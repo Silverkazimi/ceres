@@ -19,7 +19,7 @@ from praetoria.land_analysis import LandCapture, project_worksite_facts
 from praetoria.transport import ResponseData
 
 
-PLAYER = "player0005"
+PLAYER = "player0006"
 DEED = "deed-1"
 DEEDS = ("deed-1", "deed-2", "deed-3")
 RETRIEVED_AT = "2026-09-05T12:34:56Z"

@@ -6,6 +6,9 @@ from collections import defaultdict
 import math
 from typing import Any
 
+from .land199 import active as land199_active
+from .land199_buildings import BUILDINGS, building_identity, LEVELS
+
 
 MAX_STRUCTURE_WORKER_CAPACITY = 50
 # every worksite has five regular worker slots, per the game's comparison table
@@ -33,6 +36,10 @@ def _structure_identity(plot: dict[str, Any]) -> tuple[str | None, str | None]:
     facts = plot.get("facts") or {}
     project_type = str(worksite_facts.get("project_type") or "").strip().lower()
     worksite_type = str(facts.get("worksite_type") or worksite_facts.get("worksite_type") or "").strip().lower()
+    if land199_active():
+        building, level = building_identity(facts)
+        if building in BUILDINGS:
+            return f"building:{building.lower()}:{level or 'unknown'}", "building"
     if project_type:
         family = "worksite" if project_type.startswith("worksite_") else project_type.split("_", 1)[0]
         return f"project:{project_type}", family
@@ -81,6 +88,10 @@ def potential_worker_capacity(
     guessing a level field or slot constant.
     """
     identity, family = _structure_identity(plot)
+    if family == "building":
+        _building, level = building_identity(plot.get("facts") or {})
+        if level in LEVELS:
+            return LEVELS[level][0]
     if family == "worksite":
         return WORKSITE_WORKER_CAPACITY
     live_capacity = _capacity_value((plot.get("staking_facts") or {}).get("max_workers_allowed"))
@@ -91,6 +102,8 @@ def potential_worker_capacity(
         return exact[identity]
     if family and family in families:
         return families[family]
+    if identity is None and family is None and live_capacity == 0:
+        return WORKSITE_WORKER_CAPACITY
     return 0
 
 
@@ -99,6 +112,10 @@ def powered_worker_capacity(
 ) -> int:
     """Return the structure's regular-worker capacity when fully powered."""
     identity, family = _structure_identity(plot)
+    if family == "building":
+        _building, level = building_identity(plot.get("facts") or {})
+        if level in LEVELS:
+            return LEVELS[level][0]
     if family == "worksite":
         return WORKSITE_WORKER_CAPACITY
     live_capacity = _capacity_value((plot.get("staking_facts") or {}).get("max_workers_allowed"))

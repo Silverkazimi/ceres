@@ -29,7 +29,7 @@ NOW = datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc)
 # max-level PP: Chaos baseline x set multiplier, gold per the measured values
 
 MEASURED = [
-    # (card_set, rarity, foil, expected) -- the maxed copies of the 2026-10-14 player0005 snapshot
+    # (card_set, rarity, foil, expected) -- the maxed copies of the 2026-10-14 player0006 snapshot
     ("alpha", "common", 0, 10000), ("alpha", "rare", 0, 11000), ("alpha", "epic", 0, 12500), ("alpha", "legendary", 0, 15000),
     ("alpha", "rare", 1, 40000),
     ("beta", "common", 0, 5000), ("beta", "rare", 0, 5500), ("beta", "epic", 0, 6250), ("beta", "legendary", 0, 7500),
@@ -87,7 +87,7 @@ DETAILS = {
 
 def _card(detail_id, *, bucket="unstaked_apparent", **facts):
     base = {"card_detail_id": detail_id, "edition": 7, "card_set": "chaos", "foil": 0, "gold": False,
-            "level": 1, "bcx": 1, "land_base_pp": "10.000", "player": "player0005", "uid": f"C7-{detail_id}-SECRETUID"}
+            "level": 1, "bcx": 1, "land_base_pp": "10.000", "player": "player0006", "uid": f"C7-{detail_id}-SECRETUID"}
     base.update(facts)
     return {"asset_ref": f"ref-{detail_id}", "uid": base["uid"], "classification": {"bucket": bucket}, "facts": base}
 
@@ -108,7 +108,7 @@ def _report():
 
 
 def test_rows_carry_land_facts_and_never_a_uid():
-    rows = build_card_rows(_report(), DETAILS, player="player0005", now=NOW)
+    rows = build_card_rows(_report(), DETAILS, player="player0006", now=NOW)
     assert len(rows) == 6
     staked, cooling, listed, black, land, gladius = rows
     assert staked["status"] == "staked" and staked["plot"] == "065-07-089" and staked["plot_territory"] == "Central Fire"
@@ -127,7 +127,7 @@ def test_rows_carry_land_facts_and_never_a_uid():
 
 
 def _request():
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=SimpleNamespace(player="player0005"))))
+    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=SimpleNamespace(player="player0006"))))
 
 
 def test_endpoint_shape(monkeypatch):
@@ -135,8 +135,8 @@ def test_endpoint_shape(monkeypatch):
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (_report(), SimpleNamespace(token="t1", details_mtime_ns=1, generated_at="2026-10-14T11:00:00Z")))
     monkeypatch.setattr(capture_mod, "load_card_pool", lambda report: report)
     monkeypatch.setattr(routes_cards_mod, "load_details_by_id", lambda: DETAILS)
-    body = json.loads(get_cards(_request(), player="player0005").body)
-    assert body["player"] == "player0005" and body["count"] == 6 and len(body["cards"]) == 6
+    body = json.loads(get_cards(_request(), player="player0006").body)
+    assert body["player"] == "player0006" and body["count"] == 6 and len(body["cards"]) == 6
     assert body["generated_at"] == "2026-10-14T11:00:00Z"
     required = {
         "card_detail_id", "name", "edition", "card_set", "rarity", "foil", "gold", "level", "max_level", "bcx", "bcx_max",
@@ -150,14 +150,14 @@ def test_endpoint_shape(monkeypatch):
 def test_endpoint_without_snapshot_is_503(monkeypatch):
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (None, None))
     with pytest.raises(HTTPException) as raised:
-        get_cards(_request(), player="player0005")
+        get_cards(_request(), player="player0006")
     assert raised.value.status_code == 503
 
 
 def test_cards_page_is_served_with_version_and_module(tmp_path, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network")))
-    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0005")))
-    response = client.get("/cards?player=player0005")
+    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0006")))
+    response = client.get("/cards?player=player0006")
     assert response.status_code == 200
     assert "{{CERES_VERSION}}" not in response.text
     assert "/static/card-browser.js?v=" in response.text and 'class="card-browser"' in response.text

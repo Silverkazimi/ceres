@@ -1,4 +1,5 @@
 import { readyPlanCombines, preparePlanCombineRun, signPlanCombine } from './combine-chain-sign.js';
+import { registerReview } from './shared-confirmer.js';
 import { chainReturn, chainPlacementReady, chainStageBackSource } from './combine-chain.js';
 import { chainPlans } from './stage-plans.js';
 import { plannedReturnChip } from './editor.js';
@@ -43,7 +44,8 @@ async function freshRowForWorksiteSigning(deedUid) {
 }
 
 // first clears are included in the stake preview and one Keychain transaction.
-// Existing-worksite changes retain 's fresh-read, post-stake signing path below.
+// Land 1.99 also includes existing-worksite changes in the preview; legacy
+// existing-worksite changes retain 's fresh-read, post-stake signing path below.
 // Gates Undo-all / the Sign button for the FULL orchestration below, not just the card-move
 // broadcast (CERES_BROADCAST_ACTIVE already covers that half; this covers the worksite-build
 // tail that runs after it, when CERES_BROADCAST_ACTIVE has already dropped back to 0).
@@ -70,6 +72,10 @@ export async function confirmCheckoutWithWorksites({ deedUid = null } = {}) {
   CERES_WORKSITE_SIGNING = true;
   try {
     const combineRun = deedUid ? { choice: 'without', reviews: [] } : await preparePlanCombineRun();
+    for (const review of combineRun.reviews) if (review.build?.operation) {
+      review.actionId = (await registerReview(review.build.preview?.account || BOARD?.player,
+        [review.build.operation], { actionId: review.actionId || null, reviewKey: `plan-combine:${review.id}` })).actionId;
+    }
     if (combineRun.choice === 'cancel') return { ok: false, reason: 'Signing cancelled.' };
     const previewKey = deedUid || CERES_PORTFOLIO_KEY;
     const plotRow = deedUid ? BOARD?.plots?.find((plot) => plot.deed_uid === deedUid) : null;
@@ -153,10 +159,9 @@ export async function confirmCheckoutWithWorksites({ deedUid = null } = {}) {
         }
       }
     }
-    const envelopes = worksitePlans.length ? await prepareSigningBatch(worksitePlans[0].plan.account, worksitePlans.map(item => item.plan.chunk.operations), 'Posting', { runId: checkoutRunId(), runKind: 'plan' }) : null;
     for (const [index, { currentDeedUid, build, feed, fresh, plan }] of worksitePlans.entries()) {
       if (feed) {
-        const result = await signStagedWorksiteBuild(fresh, null, 0, plan, envelopes?.[index]);
+        const result = await signStagedWorksiteBuild(fresh, null, 0, plan);
         if (result.ok) {
           markFeedSent(currentDeedUid, result.txId);
           stageToast(`Feed the workers (${feed.toLabel}) was sent for signing.`);
@@ -169,7 +174,7 @@ export async function confirmCheckoutWithWorksites({ deedUid = null } = {}) {
       }
       build.pendingAccount = plan.account;
       build.pendingOperations = plan.chunk.operations;
-      const result = await signStagedWorksiteBuild(fresh, build.target, build.timeCrystals || 0, plan, envelopes?.[index]);
+      const result = await signStagedWorksiteBuild(fresh, build.target, build.timeCrystals || 0, plan);
       if (result.ok) {
         await unstageWorksiteBuild(currentDeedUid);
         stageToast(`${build.targetLabel || 'The worksite'} build was sent for signing.`);
@@ -248,9 +253,10 @@ function waitsForPlannedPower(entry) {
   return power.every((item) => item._plan_invalid_reason || item.refused_at || (item._source_deed_uid && item.group_id !== 'power_core') || (item.cooldown && item.cooldown.ready === false));
 }
 
-export function checkoutSignableEntries() {
+export function checkoutSignableEntries(includeParked = false) {
   const out = [];
   for (const entry of CERES_STAGE) {
+    if (!includeParked && entry._worksite_parked_reason) continue;
     const aside = stageSetAside(entry);
     if (!aside) { out.push(entry); continue; }
     if (aside === 'elsewhere' && !entry._unstake_tx) {
@@ -358,9 +364,9 @@ function plotLockPlanHtml(group) {
   const detail = entry.action === 'lock' ? 'Unlock delay: 3 days' : '';
   const tip = tipAttrs({ title: label, body: [detail, entry.blockedReason || '', entry.txId || '', entry.txId ? '' : 'Click to undo.'].filter(Boolean).join(' ') });
   const stageClass = entry.blockedReason ? 'is-stage-blocked' : 'is-stage-ready'; // same staged outline as the other change tiles
-  // a signed change the game has no record of is dismissed from its tile; one with no answer is checked again.
-  const signedAction = entry.notFound ? 'lock-dismiss' : entry.checkPaused ? 'lock-recheck' : '';
-  const signedTip = signedAction ? tipAttrs({ title: signedPlotLockText(entry), body: entry.notFound ? 'Click to dismiss.' : 'Click to check again.' }) : tip;
+  // a signed change that was never sent is dismissed from its tile; nothing else has a control.
+  const signedAction = entry.notFound ? 'lock-dismiss' : '';
+  const signedTip = signedAction ? tipAttrs({ title: signedPlotLockText(entry), body: 'Click to dismiss.' }) : tip;
   return `<span class="slot-tile ch-lock-plan ${stageClass}" ${entry.txId ? (signedAction ? `data-checkout-action="${signedAction}" role="button" tabindex="0" data-deed-uid="${esc(group.deedUid)}"` : 'data-lock-in-flight="true"') : `data-checkout-action="lock-undo" role="button" tabindex="0" data-deed-uid="${esc(group.deedUid)}"`}${entry.txId ? signedTip : tip}><span class="ch-lock-art">${plotLockSvg(entry.action === 'lock')}</span><span class="slot-caption"><strong class="slot-name">${esc(label)}</strong>${entry.action === 'lock' ? '<span>Unlock delay: 3 days</span>' : ''}</span></span>`;
 }
 
@@ -531,7 +537,8 @@ function plotStripHtml(group, plotsById) {
       : '<span class="editor-base-pp-cell" aria-hidden="true"></span>';
   };
   const stagedSlots = group.items.filter((item) => item.entry.group_id === 'worker').map((item) => Number(item.entry.slot_index) + 1);
-  const changedWorkerSlots = [...new Set(stagedSlots)];
+  const undoneWorkerSlots = [...CH_UNDONE.values()].filter((entry) => entry.deed_uid === group.deedUid && entry.group_id === 'worker').map((entry) => Number(entry.slot_index) + 1);
+  const changedWorkerSlots = [...new Set([...stagedSlots, ...undoneWorkerSlots])].sort((x, y) => x - y);
   const workerTiles = changedWorkerSlots.map((slot) => tile('worker', slot - 1, 'Empty')).join('');
   const workerCells = changedWorkerSlots.map((slot) => { const w = at('worker', slot - 1); return cell(w.item, w.undone); }).join('');
   // The plot view's own rule (): the Runi is the large tile with the Power Core as its satellite; with no Runi
@@ -554,7 +561,7 @@ function plotStripHtml(group, plotsById) {
   const divider = workerTiles && itemTiles ? '<span class="slot-grid-divider" aria-hidden="true"></span>' : '';
   const cellDivider = workerCells && (itemCells || group.plotLock) ? '<span class="editor-base-pp-divider" aria-hidden="true"></span>' : '';
   const lock = group.plotLock;
-  const lockState = lock?.txId ? (lock.notFound ? 'Not found' : lock.accepted ? 'Accepted · waiting' : lock.checkPaused ? 'No answer' : 'Signed · checking')
+  const lockState = lock?.txId ? (lock.notFound ? 'Not sent' : lock.accepted ? 'Accepted · waiting' : 'Signed · confirming')
     : lock?.blockedReason ? 'Blocked' : `${lock?.action === 'lock' ? 'Lock' : 'Unlock'} ready`;
   // "Unlock / ready" on two rows, aligned with "Unstake / ready" (same markup as the unstake cell).
   const lockLabelHtml = lock && !lock.txId && !lock.blockedReason ? esc(lockState).replace(' ready', '<br>ready') : esc(lockState);
@@ -606,10 +613,10 @@ function plotListHtml(group, plotsById) {
     const label = lock.action === 'lock' ? 'Lock deed' : 'Unlock deed';
     const state = lock.txId ? signedPlotLockText(lock) : lock.blockedReason || (lock.action === 'lock' ? 'Ready to sign · unlock delay: 3 days' : 'Ready to sign');
     const tone = lock.notFound ? 'bad' : lock.txId ? 'dim' : lock.blockedReason ? 'bad' : 'ok';
-    // a signed change the game has no record of gets Dismiss; one with no answer gets Check again.
-    const signedButton = lock.notFound ? 'lock-dismiss' : lock.checkPaused ? 'lock-recheck' : '';
+    // a signed change that was never sent gets Dismiss; nothing else has a control.
+    const signedButton = lock.notFound ? 'lock-dismiss' : '';
     const undo = lock.txId
-      ? (signedButton ? `<button type="button" class="ceres-btn ceres-btn--secondary ch-mrow-undo" data-control-density="compact" data-checkout-action="${signedButton}" data-deed-uid="${esc(group.deedUid)}">${lock.notFound ? 'Dismiss' : 'Check again'}</button>` : '')
+      ? (signedButton ? `<button type="button" class="ceres-btn ceres-btn--secondary ch-mrow-undo" data-control-density="compact" data-checkout-action="${signedButton}" data-deed-uid="${esc(group.deedUid)}">Dismiss</button>` : '')
       : `<button type="button" class="ceres-btn ceres-btn--secondary ch-mrow-undo" data-control-density="compact" data-checkout-action="lock-undo" data-deed-uid="${esc(group.deedUid)}">Undo</button>`;
     rows.push(`<li class="ch-mrow is-${tone}"><span class="ch-mrow-thumb is-icon" aria-hidden="true">${plotLockSvg(lock.action === 'lock')}</span>`
       + `<span class="ch-mrow-text"><strong>${esc(label)}</strong><span class="ch-status is-${tone}">${esc(state)}</span></span>${undo}</li>`);
@@ -865,6 +872,10 @@ function readyNowHtml(items = []) {
   return `<section class="hm-card ch-ready-now"><h3 class="hm-sec-h">Ready now</h3>${items.map((item) => `<div class="ch-worksite-build-row is-ready-item"><span>${esc(item.label)}</span></div>`).join('')}</section>`;
 }
 
+export function checkoutPreparingSigningDetails(review, onlyStandalone) {
+  return !!review?.loading && !review?.payload && !onlyStandalone;
+}
+
 function stagedPanelHtml(model, plotsById, readyItems = []) {
   const review = CERES_PREVIEWS.get(CERES_PORTFOLIO_KEY);
   if (review?.broadcasting) {
@@ -970,6 +981,7 @@ function stagedPanelHtml(model, plotsById, readyItems = []) {
   const undoAllButton = `<button type="button" class="hm-btn is-ghost checkout-undo-all ceres-btn ceres-btn--secondary" data-control-density="${phoneChanges ? 'compact' : 'comfortable'}" data-checkout-action="undo-all"${undoAllDisabled ? ' disabled' : ''}${undoAllTip}>Undo all</button>`;
   const unplacedNoticesHtml = serverNoticeHtml(portfolioNotices.filter((notice) => !groups.has(notice.context?.deed_uid)).map((notice) => notice.reason === notice.message ? { ...notice, reason: null } : notice));
   const signable = checkoutSignableEntries();
+  const parkedCandidates = checkoutSignableEntries(true).length > signable.length;
   const readyLocks = [...STAGED_PLOT_LOCKS.values()].filter(entry => !entry.txId && !entry.blockedReason);
   const inFlightEntries = checkoutBlockedInFlightEntries();
   const inFlightNotice = inFlightEntries.length ? noticeMessage(catalogNotice('verification_in_flight_refusal')) : '';
@@ -984,19 +996,21 @@ function stagedPanelHtml(model, plotsById, readyItems = []) {
   const uncheckedWorksites = pendingWorksitePlanCount();
   const duplicateRef = duplicateUnsignedStakeRef();
   const prepareDisabled = nothingSignable || inFlightEntries.length > 0 || CERES_WORKSITE_SIGNING || !!duplicateRef; // K6: a refusal is set aside, not a veto
+  const retryWaitingPreview = CERES_STAGE.some((entry) => entry._worksite_parked_reason?.startsWith('Waiting for this plot'))
+    || [...CERES_STAGED_WORKSITES.values()].some((build) => build.parkedReason?.startsWith('Waiting for worker details'));
   // Gate document #125: one line per blocker, never one joined paragraph.
   const prepareBlockers = [duplicateRef ? 'The same card or item is staged twice. Move or undo one change before signing.' : '', nothingSignable ? (signedLocks ? 'The deed lock signature is awaiting the live deed state.' : 'Nothing can be signed yet: every change is waiting, no longer valid, or was refused.') : '', inFlightNotice, CERES_WORKSITE_SIGNING ? 'Signing is in progress.' : ''].filter(Boolean);
   const prepareTip = prepareDisabled ? tipAttrs({ title: 'Not ready to sign', ...(prepareBlockers.length ? { items: prepareBlockers.map((effect) => ({ name: '', effect })) } : { body: prepareBlockers.join(' ') }), peer: 'checkout_blockers' }) : '';
   // the preview is prepared automatically
   // whenever the staged batch differs from the one last previewed; the same server gates still apply.
   const stageSig = JSON.stringify({
-    moves: signable.map(stageMovePayload),
-    stagedWorksites: [...CERES_STAGED_WORKSITES.entries()].map(([deedUid, build]) => ({ deed_uid: deedUid, target: build.target })),
+    moves: checkoutSignableEntries(true).map(stageMovePayload),
+    stagedWorksites: [...CERES_STAGED_WORKSITES.entries()].map(([deedUid, build]) => ({ deed_uid: deedUid, target: build.target, time_crystals: build.timeCrystals || 0 })),
   });
-  const reviewSig = review?.requestedStageSignature || null;
-  if (!prepareDisabled && !onlyStandalone && CERES_BROADCAST_ACTIVE === 0 && !review?.broadcasting && !review?.freshnessCheck
-      && (!review || (!review.loading && reviewSig !== stageSig))) {
-    queueMicrotask(() => { if (S.CERES_CHECKOUT_OPEN && (checkoutSignableEntries().length || [...CERES_STAGED_WORKSITES.values()].some((build) => build.firstClear))) requestOperationPreview({ scope: 'portfolio' }); });
+  if ((!prepareDisabled && !onlyStandalone || (retryWaitingPreview || parkedCandidates) && !inFlightEntries.length && !CERES_WORKSITE_SIGNING && !duplicateRef)
+      && CERES_BROADCAST_ACTIVE === 0 && !review?.broadcasting && !review?.freshnessCheck
+      && checkoutPreviewNeedsRefresh(review, stageSig)) {
+    queueMicrotask(() => { if (S.CERES_CHECKOUT_OPEN && (checkoutSignableEntries(true).length || [...CERES_STAGED_WORKSITES.values()].some((build) => build.firstClear || build.parkedReason?.startsWith('Waiting for worker details')))) requestOperationPreview({ scope: 'portfolio' }); });
   }
   const keychainReady = walletReady();
   const mobileKeychainMissing = mobileBoardTier() && !keychainReady;
@@ -1020,7 +1034,7 @@ function stagedPanelHtml(model, plotsById, readyItems = []) {
   const signatureCount = postingSignatures + readyLocks.length;
   const signatureParts = [postingSignatures ? `${postingSignatures} Posting (${[readyCombines ? 'combines' : '', chunks.length ? 'card changes' : '', worksiteSignatures ? 'worksite builds' : '', readyFeeds ? 'feeding workers' : ''].filter(Boolean).join(', ')})` : '', readyLocks.length ? `${readyLocks.length} Active (deed ${readyLocks.length === 1 ? readyLocks[0].action : 'locks/unlocks'})` : ''].filter(Boolean);
   const onlyUpgradePlans = !readyCombines && activeChainPlans().length > 0 && !model.intents.length && !worksiteValues.length && !STAGED_PLOT_LOCKS.size && !model.constructions?.items.length;
-  const signingSummary = onlyUpgradePlans ? `${plural(activeChainPlans().length, 'upgrade plan')} · no unstake to sign` : !review?.payload && !onlyStandalone
+  const signingSummary = onlyUpgradePlans ? `${plural(activeChainPlans().length, 'upgrade plan')} · no unstake to sign` : checkoutPreparingSigningDetails(review, onlyStandalone)
     ? `${plural(changeCount, 'change')} · preparing signing details…`
     : `${plural(changeCount, 'change')} · ${plural(signatureCount, 'signature')}${signatureParts.length ? `: ${signatureParts.join(', ')}` : ''}`;
   // (1): the reason a disabled Sign is disabled sits next to it, in the footer note.
@@ -1052,6 +1066,10 @@ function stagedPanelHtml(model, plotsById, readyItems = []) {
     + `<footer class="hm-foot"><span class="hm-note ch-signing-note" role="status" aria-live="polite">${esc(note)}</span><span class="hm-btns">${phoneChanges ? '' : undoAllButton}<span class="wallet-sign-pair">${mobileKeychainGuidanceHtml(keychainReady)}${signButton}</span></span></footer>`;
 }
 
+export function checkoutPreviewNeedsRefresh(review, stageSignature) {
+  return !review || (!review.loading && review.requestedStageSignature !== stageSignature);
+}
+
 export async function undoAllCheckoutStage() {
   const worksiteCount = CERES_STAGED_WORKSITES.size + pendingStagePlanCount(); // counted into the confirmation and cleared with the rest
   const unsignedLocks = [...STAGED_PLOT_LOCKS.values()].filter(entry => !entry.txId);
@@ -1069,6 +1087,7 @@ export async function undoAllCheckoutStage() {
     return false;
   }
   if (!discardPendingStagePlans()) return false;
+  const worksiteDeeds = [...CERES_STAGED_WORKSITES.keys()];
   CERES_STAGED_WORKSITES.clear();
   clearPlotLockPlans();
   // LOCAL INVARIANT: every optimistic slot mutation is reversed through the single-entry restore path before stage state is cleared.
@@ -1083,7 +1102,7 @@ export async function undoAllCheckoutStage() {
   const pickerDeed = S.CERES_PICKER?.deedUid;
   S.CERES_PICKER = null;
   // phase 4: redraw only the plots the undo touched (and an open picker's), never every board plot.
-  new Set([...entries.map((entry) => entry.deed_uid), ...entries.map((entry) => entry._source_deed_uid), ...unsignedLocks.map((entry) => entry.deed_uid), pickerDeed].filter(Boolean)).forEach((deedUid) => updateMountedRow(deedUid));
+  new Set([...entries.map((entry) => entry.deed_uid), ...entries.map((entry) => entry._source_deed_uid), ...worksiteDeeds, ...unsignedLocks.map((entry) => entry.deed_uid), pickerDeed].filter(Boolean)).forEach((deedUid) => updateMountedRow(deedUid));
   S.CERES_CHECKOUT_OPEN = false; // (Undo all\""): nothing is left to show
   renderCheckoutSurface();
   stageToast(`Discarded ${count} staged move${count === 1 ? '' : 's'}.`);

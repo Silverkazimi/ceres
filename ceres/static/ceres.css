@@ -1034,11 +1034,11 @@ html.start-page header.board-header, html.start-page #table-head-sticky, html.st
 body.start-page .controls-row, body.start-page #table-head-sticky, body.start-page #plot-table-scroll, body.start-page #plot-card-list, body.start-page #mobile-action-bar, body.start-page #edge-tabs,
 body.start-page #harvest-btn, body.start-page #board-notices, body.start-page #scroll-top, body.start-page #badge-bar, body.start-page #badge-flag { display: none !important; }
 /* terrain wallpaper WebPs (499 KB / 113 KB), darkened toward the bottom so the title and field stay readable. */
-body.start-page, body:has(#board-loading:not([hidden]):not(.is-done)) { background: linear-gradient(180deg, rgb(10 8 20 / .25) 0%, rgb(10 8 20 / .55) 45%, rgb(10 8 20 / .9) 100%), url('/static/assets/ui/ceres-terrain-wallpaper-4k.webp') center 30% / cover no-repeat fixed, var(--bg); }
-@media (max-width: 1000px) { body.start-page, body:has(#board-loading:not([hidden]):not(.is-done)) { background-image: linear-gradient(180deg, rgb(10 8 20 / .25) 0%, rgb(10 8 20 / .55) 45%, rgb(10 8 20 / .9) 100%), url('/static/assets/ui/ceres-terrain-wallpaper-1000.webp'); } }
-@media (max-width: 700px), (orientation: portrait) and (max-width: 1000px) { body.start-page, body:has(#board-loading:not([hidden]):not(.is-done)) { background-image: linear-gradient(180deg, rgb(10 8 20 / .25) 0%, rgb(10 8 20 / .55) 45%, rgb(10 8 20 / .9) 100%), url('/static/assets/ui/ceres-terrain-wallpaper-phone.webp'); } }
+body.start-page, body:has(#board-loading:not([hidden]):not(.is-done)) { background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 25%, transparent) 0%, color-mix(in srgb, var(--bg) 55%, transparent) 45%, color-mix(in srgb, var(--bg) 90%, transparent) 100%), url('/static/assets/ui/ceres-terrain-wallpaper-4k.webp') center 30% / cover no-repeat fixed, var(--bg); }
+@media (max-width: 1000px) { body.start-page, body:has(#board-loading:not([hidden]):not(.is-done)) { background-image: linear-gradient(180deg, color-mix(in srgb, var(--bg) 25%, transparent) 0%, color-mix(in srgb, var(--bg) 55%, transparent) 45%, color-mix(in srgb, var(--bg) 90%, transparent) 100%), url('/static/assets/ui/ceres-terrain-wallpaper-1000.webp'); } }
+@media (max-width: 700px), (orientation: portrait) and (max-width: 1000px) { body.start-page, body:has(#board-loading:not([hidden]):not(.is-done)) { background-image: linear-gradient(180deg, color-mix(in srgb, var(--bg) 25%, transparent) 0%, color-mix(in srgb, var(--bg) 55%, transparent) 45%, color-mix(in srgb, var(--bg) 90%, transparent) 100%), url('/static/assets/ui/ceres-terrain-wallpaper-phone.webp'); } }
 body:has(#board-loading:not([hidden]):not(.is-done)) header.board-header { background: transparent; }
-body.start-page .start-title, body.start-page .start-lead { text-shadow: 0 2px 10px rgb(0 0 0 / .75); }
+body.start-page .start-title, body.start-page .start-lead { text-shadow: 0 2px 10px color-mix(in srgb, var(--shadow) 75%, transparent); }
 body.start-page .start-lead { color: var(--heading); }
 /* The art is the scene now: the loading ring would sit on the character's head -- hide it and set the title and field
  in the darkened lower part of the picture. */
@@ -1046,7 +1046,7 @@ body.start-page #start-page .harvest-stage { display: none; }
 body.start-page #start-page { box-sizing: border-box; min-block-size: calc(var(--ceres-vh) * 100 - 3rem); align-content: end; padding-block: 2rem 9vh; }
 /* no header on the start screen; its large logo sits above the account field. */
 body.start-page header.board-header { display: none !important; }
-.start-logo { display: block; inline-size: clamp(220px, 28vw, 520px); max-block-size: 32vh; block-size: auto; object-fit: contain; filter: drop-shadow(0 4px 14px rgb(0 0 0 / .6)); }
+.start-logo { display: block; inline-size: clamp(220px, 28vw, 520px); max-block-size: 32vh; block-size: auto; object-fit: contain; filter: drop-shadow(0 4px 14px color-mix(in srgb, var(--shadow) 60%, transparent)); }
 @media (max-width: 1000px) { .start-logo { inline-size: clamp(180px, 40vw, 320px); max-block-size: 22vh; } }
 #start-page { display: grid; justify-items: center; gap: 1rem; padding-block: 2rem 3rem; text-align: center; }
 #start-page .harvest-stage { inline-size: min(26rem, calc(var(--ceres-vw) * 60), calc(var(--ceres-vh) * 42)); block-size: min(26rem, calc(var(--ceres-vw) * 60), calc(var(--ceres-vh) * 42)); }
@@ -1182,7 +1182,7 @@ html.ceres-lw-le-1279 .board-header #player-input { font-size: 0.82rem; line-hei
 .checkout-waiting b { color: var(--heading); font-variant-numeric: tabular-nums; }
 /* every button in a panel or modal gives clear hover feedback -- one global rule, so new buttons get it too. */
 :is(.checkout-panel, [role="dialog"]) button:not(.ceres-btn):not(:disabled):not(.ch-link, .ch-plot-badge) { transition: filter .12s ease, box-shadow .12s ease, transform .12s ease; }
-:is(.checkout-panel, [role="dialog"]) button:not(.ceres-btn):not(.candidate-grid-select):not(:disabled):not(.ch-link, .ch-plot-badge):hover { filter: brightness(1.18); box-shadow: 0 0 0 1px var(--accent), 0 3px 10px rgb(0 0 0 / .35); transform: translateY(-1px); }
+:is(.checkout-panel, [role="dialog"]) button:not(.ceres-btn):not(.candidate-grid-select):not(:disabled):not(.ch-link, .ch-plot-badge):hover { filter: brightness(1.18); box-shadow: 0 0 0 1px var(--accent), 0 3px 10px color-mix(in srgb, var(--shadow) 35%, transparent); transform: translateY(-1px); }
 :is(.checkout-panel, [role="dialog"]) button:not(.ceres-btn):not(:disabled):not(.ch-link, .ch-plot-badge):active { filter: brightness(.95); transform: translateY(0); box-shadow: 0 0 0 1px var(--accent); }
 .checkout-count { color: var(--hi); font-variant-numeric: tabular-nums; }
 /* Items 21/22 -- the owner: "showed two vertical scroll bars wich is bad style" and "rounded corners in the
@@ -1357,6 +1357,13 @@ html.ceres-lw-le-1279 .board-header #player-input { font-size: 0.82rem; line-hei
 .fill-panel .fp-donor b { font-weight: 800; }
 .fill-panel .fp-net { margin-left: auto; }
 .fill-panel .fp-gain { font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 767px) {
+  #fill-plot-overlay .fp-settings { display: flex; flex-direction: column; align-items: stretch; width: 100%; }
+  #fill-plot-overlay .fp-settings .fp-row { display: flex; }
+  #fill-plot-overlay .fp-settings .fp-row > .hm-lbl { flex-basis: 100%; }
+  #fill-plot-overlay .hm-foot { block-size: auto; flex-wrap: wrap; flex-shrink: 0; }
+  #fill-plot-overlay .hm-foot .hm-note { flex: 1 0 100%; white-space: normal; }
+}
 /* the proposal IS the plot view's tile row -- the same .slot-grid, tiles, Power slot, divider and Base PP
  badge row, only with the modal's own spacing so eight tiles fit its width. */
 /* the modal is as wide as its tile row -- no spare width right of the last tile, whatever the font or zoom */
@@ -1428,7 +1435,7 @@ body:has(.harvest-overlay:not([hidden]), .slot-hazard-overlay:not([hidden]), #wo
 .checkout-move-copy .checkout-move-status.is-included { color: var(--ok); }
 .checkout-move-copy .checkout-move-status.is-refused { color: var(--danger); }
 .checkout-move-copy .checkout-move-status.is-muted { color: var(--text-dim); }
-.nav-include-notice { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 30; max-width: calc(100vw - 2rem); padding: .45rem .8rem; border: 1px solid var(--border-bright); border-radius: var(--radius); background: var(--bg2); color: var(--text); font-size: .78rem; box-shadow: 0 4px 14px rgb(0 0 0 / .4); }
+.nav-include-notice { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 30; max-width: calc(100vw - 2rem); padding: .45rem .8rem; border: 1px solid var(--border-bright); border-radius: var(--radius); background: var(--bg2); color: var(--text); font-size: .78rem; box-shadow: 0 4px 14px color-mix(in srgb, var(--shadow) 40%, transparent); }
 .nav-include-notice button { margin-left: .4rem; }
 :is(.checkout-panel, [role="dialog"]) :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
@@ -1834,6 +1841,16 @@ thead.table-head-sticky {
   top: var(--ceres-header-row-height, 6.5rem);
   z-index: 9;
 }
+/* 9840: every plot pick removes page chrome from layout for its whole
+ lifetime, including when the page is scrolled back up. The picker lifecycle
+ restores saved scroll after the chrome returns; plot context stays visible. */
+body.ir9830-building-picker :is(header.board-header, .controls-row, #header, #edge-tabs, #scroll-top, #badge-flag, #badge-filter-tray),
+body.ir9830-building-picker :is(header.board-header, .controls-row, #header, #edge-tabs, #scroll-top, #badge-flag, #badge-filter-tray) * {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+html:not(.ceres-lw-le-1279) body.ir9830-building-picker thead.table-head-sticky { top: 0; }
 .table-scroll.board-content-hidden, .table-head-sticky.board-content-hidden, .controls-row.board-content-hidden, .plot-card-list.board-content-hidden, .mobile-action-bar.board-content-hidden { visibility: hidden; } /* board presentations hidden until reveal */
 
 /* Column sizing (board-polish batch 19, item 13 -- the owner DIRECTION CHANGE,
@@ -1865,6 +1882,13 @@ thead.table-head-sticky {
  .9375rem)`, exactly 14px at a 1280 board and 15px at 1920, replacing the old
  ~12.57-14.85px `max()` formula. Line-height 1.2 for the calmer row rhythm below. */
 table.plot-table { table-layout: auto; width: 100%; border-collapse: collapse; font-size: clamp(.875rem, .75rem + .15625cqi, .9375rem); line-height: 1.2; }
+/* IN-0267: a planned value that is pending or unknown reads as neutral status text (C-4 --meta), never a number. */
+table.plot-table td.row-plan-unknown { color: var(--meta); }
+/* A retry button in each unavailable stat must fit its column. */
+table.plot-table td.row-plan-unknown [data-plan-stats-retry] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 table.plot-table th, table.plot-table td {
   text-align: left;
   /* .375rem block padding; inline padding stays fluid, `clamp(.25rem,
@@ -2705,6 +2729,8 @@ body.badges-candidate .badge-bar-row::after {
 /* Owner 2026-09-28: "clock must be gold and much stronger pulsing" -- gold, dim-to-full with a gold glow; no size
  change (he rejected "smaller" on 2026-09-27). Stays on the shared pulse timeline (). */
 .badge-status-glyph.is-pending { animation: badge-clock-pulse 1.3s ease-in-out infinite; color: var(--gold); transform-origin: center; }
+/* A signed construction wait keeps the gold clock without asking for attention. */
+.badge-status-glyph.is-pending.is-static { animation: none; opacity: 1; filter: none; }
 @keyframes badge-clock-pulse {
   0%, 100% { opacity: .3; filter: drop-shadow(0 0 0 transparent); }
   50% { opacity: 1; filter: drop-shadow(0 0 5px var(--gold)) drop-shadow(0 0 2px var(--gold)); }
@@ -3117,7 +3143,7 @@ table.plot-table tbody tr.plot-row.row-pending > td:last-child { --glow-right: 1
  pure black (script-checked, not eyeballed -- see docs/ceres.md), never
  assumed from the theme's default text color. 12 of 14 hexes come from
  the Praetoria API's per-plot hex_code field; Badlands/Bog are
- the owner-direct (player0005 owns neither terrain) -- see the manifest's
+ the owner-direct (player0006 owns neither terrain) -- see the manifest's
  terrain_colors_source note. */
 :root {
   /* shared width of the Wallet edge picker's `.edge-toggle` and the Iris
@@ -3526,7 +3552,7 @@ td.plot-cell.territory-shimmering-coasts {
  existing Foil column's own text ("Gold"/"Regular", `fmtFoil()`), styled
  below with a plain solid colour, never a gradient or transparency. */
 .foil-gold {
-  color: #d4a017;
+  color: var(--gold);
   font-weight: 600;
 }
 
@@ -3639,7 +3665,7 @@ body:has(#reload-banner:not([hidden])) header.board-header {
   max-height: 16rem;
   overflow-y: auto;
   overflow-x: hidden;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--shadow) 35%, transparent);
   font-size: 0.85rem;
 }
 .csel-list[hidden] { display: none; }
@@ -3713,8 +3739,8 @@ body:has(#reload-banner:not([hidden])) header.board-header {
  hide it); the row darkens a step and takes the house accent bar at its left edge (as .candidate-row-item:hover
  takes the accent border). A darkening wash works on every fill, white Pristine Northwest included. */
 .csel-list .csel-option-territory:hover,
-.csel-list .csel-option-territory.is-focused { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 999px rgba(0, 0, 0, 0.14); }
-.csel-option-terrain { color: #ffffff; text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 85%, transparent), 0 0 4px color-mix(in srgb, var(--shadow) 55%, transparent); }
+.csel-list .csel-option-territory.is-focused { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 999px color-mix(in srgb, var(--shadow) 14%, transparent); }
+.csel-option-terrain { color: var(--hi); text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 85%, transparent), 0 0 4px color-mix(in srgb, var(--shadow) 55%, transparent); }
 .csel-option-terrain.terrain-river     { background: var(--terrain-river); }
 .csel-option-terrain.terrain-lake      { background: var(--terrain-lake); }
 .csel-option-terrain.terrain-hills     { background: var(--terrain-hills); }
@@ -3734,8 +3760,8 @@ body:has(#reload-banner:not([hidden])) header.board-header {
  sit on TOP of the terrain fill and hide it; a semi-transparent white wash
  keeps the terrain colour visible underneath while still signalling focus. */
 .csel-option-terrain:hover,
-.csel-option-terrain.is-focused { background-blend-mode: lighten; box-shadow: inset 0 0 0 999px rgba(255, 255, 255, 0.12); }
-.csel-option-terrain.is-selected { color: #ffffff; box-shadow: inset 0 0 0 999px rgba(255, 255, 255, 0.08); }
+.csel-option-terrain.is-focused { background-blend-mode: lighten; box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--hi) 12%, transparent); }
+.csel-option-terrain.is-selected { color: var(--hi); box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--hi) 8%, transparent); }
 /* multi-select check mark.
  Only lists the component marks aria-multiselectable carry a .csel-check slot; it sits at the row's end so
  option text and icons keep their approved position, and takes the row's own text colour (the approved
@@ -3790,7 +3816,7 @@ body:has(#reload-banner:not([hidden])) header.board-header {
   color: var(--heading);
   border: 2px solid var(--heading);
   border-radius: var(--radius);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--shadow) 45%, transparent);
   /* item 1: "Tooltips may never be longer than there content and have no fixed
  width". The box is as wide as its content and wraps only at the cap. */
   width: max-content;
@@ -4088,23 +4114,26 @@ body:has(#reload-banner:not([hidden])) header.board-header {
  The standalone plaque and anchor are intentionally gone. */
 .terrain-affinity, .terrain-affinity-scroll {
   --affinity-zero: var(--heading);
-  --affinity-bonus: #74c98b;
-  --affinity-penalty: #cf5555;
+  --affinity-art-bg: var(--bg);
+  --affinity-bonus: #95dfa4;
+  --affinity-penalty: #df6666;
 }
 [data-theme="dark"] .terrain-affinity,
 [data-theme="dark"] .terrain-affinity-scroll {
-  --affinity-bonus: #7bd59a;
-  --affinity-penalty: #d45b62;
+  --affinity-bonus: #a0e9b0;
+  --affinity-penalty: #e66d75;
 }
 [data-theme="light"] .terrain-affinity,
 [data-theme="light"] .terrain-affinity-scroll {
-  --affinity-bonus: #2a804a;
-  --affinity-penalty: #b52a38;
+  --affinity-art-bg: #171322;
+  --affinity-bonus: #1a5d34;
+  --affinity-penalty: #801b28;
 }
 [data-theme="wood"] .terrain-affinity,
 [data-theme="wood"] .terrain-affinity-scroll {
-  --affinity-bonus: #227a47;
-  --affinity-penalty: #b32633;
+  --affinity-art-bg: #1b150e;
+  --affinity-bonus: #155a32;
+  --affinity-penalty: #791a28;
 }
 .terrain-affinity-badge[data-affinity-state="favoured"] { color: var(--affinity-bonus); }
 .terrain-affinity-badge[data-affinity-state="penalised"] { color: var(--affinity-penalty); }
@@ -4128,14 +4157,16 @@ body:has(#reload-banner:not([hidden])) header.board-header {
  One soft dark shadow serves every theme -- it is near-invisible against the
  near-black grounds of alchemical/dark (--bg #0a0906 / #0E0B1A) and does the real
  work against light #F3F1FA and wood #EDE4CE, which is where he asked for it. */
-.terrain-affinity-badge { position: relative; display: block; flex: 0 0 1.5rem; box-sizing: border-box; inline-size: 1.5rem; block-size: 1.5rem; border-radius: 50%; background: var(--bg); color: var(--heading); opacity: 1; forced-color-adjust: none; pointer-events: auto; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(0, 0, 0, 0.10); }
+.terrain-affinity-badge { position: relative; display: block; flex: 0 0 1.5rem; box-sizing: border-box; inline-size: 1.5rem; block-size: 1.5rem; border-radius: 50%; background: var(--bg); color: var(--heading); opacity: 1; forced-color-adjust: none; pointer-events: auto; box-shadow: 0 1px 3px color-mix(in srgb, var(--shadow) 34%, transparent), 0 0 0 1px color-mix(in srgb, var(--shadow) 10%, transparent); }
 /* Forced-colours mode paints its own system colours and a shadow there is noise. */
 @media (forced-colors: active) { .terrain-affinity-badge, .slot-tile { box-shadow: none; } }
 .terrain-affinity-badge:focus-visible { outline: 2px solid currentColor; outline-offset: 0; }
 .terrain-affinity-badge::before, .terrain-affinity-badge::after { content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; }
-.terrain-affinity-badge::after { inset: 0.1875rem; background: var(--bg); }
+/* The original splinter artwork uses light fills. Give it a dark inner
+ backing in pale themes while retaining the theme background behind the ring. */
+.terrain-affinity-badge::after { inset: 0.1875rem; background: var(--affinity-art-bg, var(--bg)); }
 .terrain-affinity-badge[data-affinity-state="favoured"]::before { border: 0.1875rem solid currentColor; }
-.terrain-affinity-badge[data-affinity-state="penalised"]::before { padding: 0.1875rem; background: repeating-conic-gradient(currentColor 0 40deg, transparent 40deg 60deg); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+.terrain-affinity-badge[data-affinity-state="penalised"]::before { padding: 0.1875rem; background: repeating-conic-gradient(currentColor 0 40deg, transparent 40deg 60deg); -webkit-mask: linear-gradient(var(--shadow) 0 0) content-box, linear-gradient(var(--shadow) 0 0); mask: linear-gradient(var(--shadow) 0 0) content-box, linear-gradient(var(--shadow) 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
 .terrain-affinity-badge[data-affinity-state="unchanged"]::before { border: 0.0625rem solid currentColor; }
 .terrain-affinity-badge[data-affinity-state="unknown"]::before { border: 0.0625rem dotted currentColor; }
 .terrain-affinity-badge > .splinter-icon { position: absolute; inset: 0; z-index: 1; display: block; inline-size: 1rem; block-size: 1rem; margin: auto; object-fit: contain; opacity: 1; filter: none; mask: none; -webkit-mask: none; mix-blend-mode: normal; }
@@ -4338,6 +4369,9 @@ body:has(#reload-banner:not([hidden])) header.board-header {
 .slot-energized-satellite { --power-satellite-size: 2.3rem; }
 .power-satellite { position: relative; display: flex; align-items: center; justify-content: center; width: var(--power-satellite-size); height: var(--power-satellite-size); box-sizing: border-box; overflow: hidden; border: 1px solid var(--border-bright); border-radius: 999px; background: color-mix(in srgb, var(--bg3) 66%, transparent); color: var(--heading); pointer-events: auto; }
 button.power-satellite { padding: 0; cursor: pointer; }
+/* zero or unknown Power Cores -- not clickable, dimmed like an unavailable tile. */
+button.power-satellite[aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
+button.power-satellite[aria-disabled="true"]:hover { border-color: var(--border-bright); }
 .power-satellite:hover, .power-satellite:focus-visible { border-color: var(--accent); }
 .power-satellite:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .power-satellite.is-empty { border-style: dashed; }
@@ -4418,7 +4452,7 @@ tr.expand-row.is-slow-open .slot-loading-spinner, .editor-band.is-slow-open .slo
  border box, so nothing outside it can collide with or dim them. `box-shadow`
  does not participate in layout, so --slot-w/--slot-h and the reveal's fixed
  band are untouched by construction. */
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(0, 0, 0, 0.10); }
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--shadow) 38%, transparent), 0 0 0 1px color-mix(in srgb, var(--shadow) 10%, transparent); }
 .slot-tile:hover { border-color: var(--accent); }
 .slot-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .slot-tile.is-empty { align-items: center; justify-content: center; border-style: dashed; color: var(--meta); background: color-mix(in srgb, var(--bg3) 66%, transparent); }
@@ -4454,7 +4488,7 @@ tr.expand-row.is-slow-open .slot-loading-spinner, .editor-band.is-slow-open .slo
   opacity: .15; animation: stage-tile-glow 1.6s ease-in-out infinite;
 }
 @keyframes stage-tile-glow { 0%, 100% { opacity: .15; } 50% { opacity: .95; } }
-@keyframes stage-tile-outline { 0%, 100% { outline-color: var(--stage-tone); } 50% { outline-color: color-mix(in srgb, var(--stage-tone) 55%, white); } }
+@keyframes stage-tile-outline { 0%, 100% { outline-color: var(--stage-tone); } 50% { outline-color: color-mix(in srgb, var(--stage-tone) 55%, var(--hi)); } }
 @media (prefers-reduced-motion: reduce) {
   .slot-tile.is-stage-ready, .slot-tile.is-stage-blocked, .slot-tile.is-stage-elsewhere, .power-satellite.is-power-required { animation: none; }
   .slot-tile.is-stage-ready::after, .slot-tile.is-stage-blocked::after, .slot-tile.is-stage-elsewhere::after, .power-satellite.is-power-required::after { animation: none; opacity: .5; }
@@ -4470,7 +4504,7 @@ tr.expand-row.is-slow-open .slot-loading-spinner, .editor-band.is-slow-open .slo
  in half of them). `--heading` keeps the glyph itself legible everywhere (matches the
  base `.slot-flag` pairing above); `--danger` still marks this specific flag as the
  more severe (cooling, not just solo) variant via its own border colour. */
-.slot-flag.slot-flag-cooldown { top: 3px; left: 3px; color: #fff; border-color: rgba(255,255,255,.9); } /* top-left corner, free since the sole-source flag went */
+.slot-flag.slot-flag-cooldown { top: 3px; left: 3px; color: var(--hi); border-color: color-mix(in srgb, var(--hi) 90%, transparent); } /* top-left corner, free since the sole-source flag went */
 .slot-tile.is-unpowered .slot-flag.slot-flag-cooldown { top: 25px; } /* the ⚡ unpowered flag keeps the corner; ⏳ sits below it */
 /* Restore-tile affordance (2026-08-25): a slot emptied by a staged removal.
  Must read as visibly different from both a live occupant tile and a plain
@@ -4528,7 +4562,7 @@ tr.expand-row.is-slow-open .slot-loading-spinner, .editor-band.is-slow-open .slo
  letters (measured: totem 10.6px above / 11.0px below; title art 18.5 / 17.0 with its own margin). */
 .slot-tile-item .slot-art-totem img, .slot-tile-item .slot-art-title img, .slot-tile-item .slot-art-power_core img { object-position: 50% 0; padding: 0.66rem 0.35rem calc(52px + 0.44rem); } /* the large Power Core like totem and title */
 .slot-caption { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; width: 100%; height: 52px; box-sizing: border-box; padding: 2.6px 0.35rem 0; overflow: hidden; background: none; backdrop-filter: none; text-align: center; }
-.slot-tile.has-slot-art .slot-name, .slot-tile.has-slot-art .slot-meta, .slot-tile.has-slot-art .slot-badges, .changes-panel .ch-lock-plan .slot-name { margin-left: 0; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.slot-tile.has-slot-art .slot-name, .slot-tile.has-slot-art .slot-meta, .slot-tile.has-slot-art .slot-badges, .changes-panel .ch-lock-plan .slot-name { margin-left: 0; color: var(--hi); text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 90%, transparent); }
 .slot-tile.no-slot-art { background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--accent) 32%, transparent) 0%, transparent 62%), color-mix(in srgb, var(--bg3) 66%, transparent); }
 .slot-tile-item.has-slot-art { background: color-mix(in srgb, var(--bg3) 66%, transparent); }
 .slot-crest { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 2.6rem; line-height: 1; opacity: 1; pointer-events: none; }
@@ -4538,7 +4572,7 @@ tr.expand-row.is-slow-open .slot-loading-spinner, .editor-band.is-slow-open .slo
  `.slot-remove` here to dodge this same flag; swapped instead of undoing
  item 8's overflow:hidden clipping fix, see `.slot-remove` below). */
 /* Corner marks are fixed-size, high-contrast controls so they stay legible over any art. */
-.slot-flag { position: absolute; top: 3px; left: 3px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 19px; box-sizing: border-box; border-radius: 50%; background: rgba(0,0,0,.62); color: #fff; border: 1px solid rgba(255,255,255,.9); font-size: 13px; font-weight: 800; line-height: 1; pointer-events: auto; }
+.slot-flag { position: absolute; top: 3px; left: 3px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 19px; box-sizing: border-box; border-radius: 50%; background: color-mix(in srgb, var(--shadow) 62%, transparent); color: var(--hi); border: 1px solid color-mix(in srgb, var(--hi) 90%, transparent); font-size: 13px; font-weight: 800; line-height: 1; pointer-events: auto; }
 .slot-remove { position: absolute; top: 3px; right: 3px; z-index: 5; width: 19px; box-sizing: border-box; }
 .slot-zero-state { padding: 0.9rem 0.7rem; background: var(--bg3); color: var(--heading); font-size: 0.8rem; }
 /* Totem/Title/Power Core tiles now match the worker tile's own top edge and
@@ -4557,7 +4591,7 @@ tr.expand-row.is-slow-open .slot-loading-spinner, .editor-band.is-slow-open .slo
 .slot-grid.is-textonly .slot-name, .slot-grid.is-textonly .slot-badges { display: none; }
 .slot-grid.is-textonly .slot-caption { width: 100%; align-items: center; padding: 0.1rem 0.3rem; background: none; }
 .slot-grid.is-textonly .slot-meta { color: var(--text); font-size: 0.6rem; line-height: 1; white-space: nowrap; }
-.slot-name { display: -webkit-box; width: 100%; max-height: 29.4px; overflow: hidden; overflow-wrap: normal; word-break: keep-all; hyphens: none; color: #fff; font-size: 12.8px; font-weight: 700; line-height: 14.7px; text-overflow: ellipsis; text-shadow: 0 1px 2px rgba(0,0,0,.9); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.slot-name { display: -webkit-box; width: 100%; max-height: 29.4px; overflow: hidden; overflow-wrap: normal; word-break: keep-all; hyphens: none; color: var(--hi); font-size: 12.8px; font-weight: 700; line-height: 14.7px; text-overflow: ellipsis; text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 90%, transparent); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .slot-caption--long .slot-name { font-size: 11.5px; line-height: 13.2px; }
 .slot-meta, .slot-badges { color: var(--text); font-size: 0.65rem; font-variant-numeric: tabular-nums; }
 /* Worker Base PP colour, keyed to `terrain_boost`'s own sign -- see app.js's
@@ -4570,7 +4604,7 @@ tr.expand-row.is-slow-open .slot-loading-spinner, .editor-band.is-slow-open .slo
 .slot-badges { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slot-abilities { display: none; }
 /* (maintainer: the Toil and Kin and Companion badges belong on the tile, "on the bottom of the tile", in Echo's style --
- player0004 worksite-tiles.css .tc-badges/.tc-badge, worksite-abilities.css ): the ability icons and ONE labelled
+ player0005 worksite-tiles.css .tc-badges/.tc-badge, worksite-abilities.css ): the ability icons and ONE labelled
  pill per card (holder "Toil & Kin +30%" / "Toil & Kin: Solo", companion "Companion") sit INSIDE the tile in a
  bottom-anchored `.slot-foot`, 3px above the 52px name strip. editor.js renders no foot on a tile wearing the centred
  waiting / planned badge (.slot-wait-badge), so the two never meet. The Energized / six-ability arcs keep their place. */
@@ -5073,7 +5107,7 @@ html.ceres-lw-ge-1400 .candidate-visible-slice { inline-size: 100%; max-inline-s
   .candidate-card .candidate-name { font-size: 1rem; }
 }
 
-.slot-hazard-overlay { position: fixed; inset: 0; z-index: 100; display: flex; align-items: flex-start; justify-content: center; padding: calc(var(--ceres-vh) * 5) 1rem; background: rgba(0, 0, 0, 0.55); overflow-y: auto; }
+.slot-hazard-overlay { position: fixed; inset: 0; z-index: 100; display: flex; align-items: flex-start; justify-content: center; padding: calc(var(--ceres-vh) * 5) 1rem; background: color-mix(in srgb, var(--shadow) 55%, transparent); overflow-y: auto; }
 #slot-hazard-overlay { z-index: 1350; }
 .slot-hazard-overlay[hidden] { display: none; }
 .slot-hazard-panel { box-sizing: border-box; width: fit-content; min-width: min(42rem, 100%); max-width: 100%; border: 1px solid var(--border-bright); border-radius: var(--radius); background: var(--bg2); color: var(--text); }
@@ -5091,8 +5125,11 @@ html.ceres-lw-ge-1400 .candidate-visible-slice { inline-size: 100%; max-inline-s
  at 90 this toast rendered fully behind an open overlay, i.e. invisible, the
  exact "confirmed, but I can't see it" complaint this fixes. */
 .stage-toast { position: fixed; top: calc(env(safe-area-inset-top) + .65rem); bottom: auto; left: 50%; z-index: 1400; pointer-events: none; max-width: calc(var(--ceres-vw) * 100 - 2rem); transform: translateX(-50%); border: 1px solid var(--ok); border-radius: var(--radius); background: var(--bg3); color: var(--text); padding: 0.55rem 0.9rem; font-size: 0.8rem; text-align: center; }
+.stage-toast.has-action { pointer-events: auto; }
+body[data-board-mode="planning"] .stage-toast { top: auto; bottom: calc(env(safe-area-inset-bottom) + 0.75rem); }
 .stage-toast.is-error { border-color: var(--danger); background: var(--bg3); color: var(--heading); }
 .stage-toast[hidden] { display: none; }
+.confirm-notices { box-sizing: border-box; max-height: min(25vh, 12rem); overflow: hidden; overflow-wrap: anywhere; }
 
 /* The confirmation pill is the durable-looking presentation surface for a transaction outcome. */
 .ceres-pill, .worksite-banner { position: fixed; top: 1rem; left: 50%; z-index: 1400; box-sizing: border-box; width: calc(var(--ceres-vw) * 48); min-width: min(38rem, calc(var(--ceres-vw) * 100 - 2rem)); max-width: calc(var(--ceres-vw) * 100 - 2rem); min-height: 9.5rem; transform: translateX(-50%); display: flex; flex-direction: column; gap: 0.65rem; overflow: hidden; border: 1px solid var(--border-bright); border-left: 4px solid var(--border); border-radius: var(--radius); background: var(--bg2); color: var(--body); padding: 0.9rem 1.1rem 1rem; box-shadow: 0 0.6rem 1.6rem color-mix(in srgb, var(--shadow) 55%, transparent); }
@@ -5182,7 +5219,7 @@ html.ceres-lw-le-1099 .ceres-pill, html.ceres-lw-le-1099 .worksite-banner { min-
 .worksite-completion { display: flex; align-items: center; gap: .9rem; margin: 0; padding: 0; }
 .worksite-completion-lead { margin: 0; color: var(--body); font-size: .95rem; }
 .worksite-completion-art { flex: 0 0 7.5rem; aspect-ratio: 1; width: auto; margin: 0; }
-.worksite-completion-art .worksite-tile-art { background-position: 49% 91%; background-size: 158% auto; }
+.worksite-completion-art .worksite-tile-art { aspect-ratio: 1; background-position: 49% 91%; background-size: 158% auto; }
 .worksite-modal-refusal { margin: 0; }
 
 /* One tile per legal worksite, the current one pinned first and visually
@@ -5253,6 +5290,7 @@ html.ceres-lw-le-1099 .ceres-pill, html.ceres-lw-le-1099 .worksite-banner { min-
  `<b>` value inside it since a parent's opacity composites its whole
  subtree -- a child `opacity: 1` cannot undo that. */
 .worksite-tile-data-row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.6rem; font-size: 0.72rem; color: color-mix(in srgb, var(--body) 78%, transparent); }
+.worksite-tile-note { margin-top: 0.4rem; font-size: 0.72rem; line-height: 1.3; color: color-mix(in srgb, var(--body) 78%, transparent); }
 .worksite-tile-data-row b { color: var(--heading); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 /* The "Needs" row's resource icons -- `.resource-icon`'s own 1.3rem size (the
  board's compact Worksite column) is too large sitting inline in a one-line data
@@ -5298,7 +5336,7 @@ html.ceres-lw-le-960 {
   box-sizing: border-box; inline-size: 100%; max-inline-size: 100%;
   block-size: var(--eos-band-height, 18.5125rem); min-block-size: var(--eos-band-height, 18.5125rem);
   --eos-facts: .45rem; --eos-controls: 1.6rem; --eos-cards: 12.45rem; --eos-footer: 2.7rem; /* flipped: the +1.25rem sits at the top */
-  background: radial-gradient(ellipse at 16% 75%, color-mix(in srgb, var(--accent) 13%, #13111d), #13111d 65%);
+  background: radial-gradient(ellipse at 16% 75%, color-mix(in srgb, var(--accent) 13%, var(--bg2)), var(--bg2) 65%);
 }
 .editor-band[data-eos-render-error] { block-size: var(--eos-band-height, 18.5125rem); min-block-size: var(--eos-band-height, 18.5125rem); }
 .eos-narrow .editor-band { --eos-facts: .45rem; --eos-controls: 3.6rem; --eos-footer: 4.7rem; }
@@ -5329,15 +5367,15 @@ html.ceres-lw-le-960 {
 .eos-scenic-veil, .eos-worker-cover { position: absolute; inset: 0; pointer-events: none; }
 .eos-scenic-veil {
   z-index: 2; overflow: hidden;
-  background: radial-gradient(ellipse at 16% 75%, color-mix(in srgb, var(--accent) 13%, #13111d), #13111d 65%);
+  background: radial-gradient(ellipse at 16% 75%, color-mix(in srgb, var(--accent) 13%, var(--bg2)), var(--bg2) 65%);
 }
 .eos-worker-cover {
   z-index: 3; left: calc(var(--worksite-x) + var(--worksite-w) + 1.05rem);
-  background: linear-gradient(90deg, transparent, #13111d 1.2rem, #13111d);
+  background: linear-gradient(90deg, transparent, var(--bg2) 1.2rem, var(--bg2));
 }
-.eos-worker-cover::before { content: ''; position: absolute; inset: 0 0 0 1.2rem; background: #13111d; }
-.eos-plot-identity { position: absolute; left: 1.2rem; top: 1rem; color: #e6deeb; font-size: .78rem; letter-spacing: .04em; }
-.eos-horizon { position: absolute; left: 1rem; width: 23rem; bottom: var(--worksite-lift); height: 1px; background: linear-gradient(90deg, transparent, #b8a37a, transparent); opacity: .55; }
+.eos-worker-cover::before { content: ''; position: absolute; inset: 0 0 0 1.2rem; background: var(--bg2); }
+.eos-plot-identity { position: absolute; left: 1.2rem; top: 1rem; color: var(--text); font-size: .78rem; letter-spacing: .04em; }
+.eos-horizon { position: absolute; left: 1rem; width: 23rem; bottom: var(--worksite-lift); height: 1px; background: linear-gradient(90deg, transparent, var(--gold), transparent); opacity: .55; }
 .editor-band > .eos-close { position: absolute; inset: var(--eos-facts, .45rem) 0.8rem auto auto; z-index: 5; }
 
 /* (maintainer ruling 2026-09-19): the expanded plot's and slot picker's
@@ -5549,8 +5587,8 @@ header.board-header {
 .slot-tile.is-picker-focus {
   filter: none;
   opacity: 1;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5),
-              inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--shadow) 50%, transparent),
+              inset 0 1px 0 color-mix(in srgb, var(--hi) 18%, transparent);
   transition: filter 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
   z-index: 1;
 }
@@ -5666,11 +5704,10 @@ header.board-header {
 .slot-editor-footer > .harvest-bar.is-no-worksite { top: calc(7.2rem - var(--eos-cards, 12.45rem)); left: 2.75rem; transform: translateY(-50%); padding: var(--hv-pad); block-size: calc(var(--hv-btn) + 2 * var(--hv-pad) + 2px); }
 .harvest-bar-mid { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; padding: 0 .15rem; font-size: 1.4rem; inline-size: calc(2rem + .45rem + var(--amt-ch, 8ch)); } /* width reserved on the group (no bounce), icon+text centred inside it */
 .harvest-bar-res { width: 2rem; height: 2rem; object-fit: contain; display: block; }
-.harvest-bar-stack { display: flex; flex-direction: column; flex: none; }
-.harvest-bar-lbl { font-size: .66rem; font-weight: 700; color: var(--body); letter-spacing: .02em; }
-.harvest-bar-amt { font-size: 1.4rem; line-height: 1.1; font-weight: 800; color: var(--heading); font-variant-numeric: tabular-nums; }
-.harvest-bar-stack { font-size: 1.4rem; }
-.harvest-bar-lbl { font-size: .66rem !important; }
+.slot-editor-footer > .harvest-bar:not(:has(> .harvest-bar-edge:not([hidden]))) { padding-block: var(--hv-pad); }
+.harvest-bar-stack { display: flex; flex-direction: column; align-items: center; gap: .12rem; flex: none; text-align: center; }
+.harvest-bar-lbl { font-size: .75rem; line-height: 1.15; font-weight: 700; color: var(--body); letter-spacing: .02em; }
+.harvest-bar-amt { font-size: 1.25rem; line-height: 1.05; font-weight: 800; color: var(--heading); font-variant-numeric: tabular-nums; }
 .harvest-bar-state { padding: 0 .4rem; font-size: .8rem; font-weight: 700; color: var(--body); }
 .harvest-bar-btn { position: relative; flex: none; }
 .harvest-bar-btn svg { width: 1.2rem; height: 1.2rem; }
@@ -5729,7 +5766,41 @@ header.board-header {
 
 .worksite-modal-panel .hm-btn.worksite-modal-stage { min-width: 11rem; }
 /* a staged (not yet signed) worksite build is drawn on the plot, translucent until it is built. */
-.editor-band.is-staged-worksite .editor-worksite-art { opacity: .55; }
+.editor-band.is-staged-worksite .editor-worksite-art { opacity: .8; }
+/* the worksite's existing scene column wears the same outline and glow as a staged card tile. */
+.editor-worksite-mark { position: absolute; z-index: 2; left: calc(var(--ac) - (var(--art-cx) - var(--art-l)) * var(--art-fit) * var(--art-ratio)); top: calc(var(--abox-top) - (var(--art-base) - var(--art-t)) * var(--art-fit)); inline-size: calc((var(--art-r) - var(--art-l)) * var(--art-fit) * var(--art-ratio)); block-size: calc((var(--art-base) - var(--art-t)) * var(--art-fit)); border-radius: var(--radius); pointer-events: none; }
+.editor-worksite-mark.is-stage-ready, .ws-staged-icon.is-stage-ready, .plot-tile-art.is-stage-ready { --stage-tone: var(--ok); }
+.editor-worksite-mark.is-stage-blocked, .ws-staged-icon.is-stage-blocked, .plot-tile-art.is-stage-blocked { --stage-tone: var(--danger); }
+.editor-worksite-mark:is(.is-stage-ready, .is-stage-blocked), .ws-staged-icon:is(.is-stage-ready, .is-stage-blocked) { outline: 2px solid var(--stage-tone); outline-offset: -2px; animation: stage-tile-outline 1.6s ease-in-out infinite; }
+.editor-worksite-mark:is(.is-stage-ready, .is-stage-blocked)::after, .ws-staged-icon:is(.is-stage-ready, .is-stage-blocked)::after {
+  content: ''; position: absolute; inset: 0; z-index: 2; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 calc(18 * var(--eos-effect-unit)) calc(5 * var(--eos-effect-unit)) var(--stage-tone), inset 0 0 0 calc(3 * var(--eos-effect-unit)) color-mix(in srgb, var(--stage-tone) 70%, transparent);
+  opacity: .15; animation: stage-tile-glow 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .editor-worksite-mark:is(.is-stage-ready, .is-stage-blocked), .ws-staged-icon:is(.is-stage-ready, .is-stage-blocked), .editor-worksite-mark:is(.is-stage-ready, .is-stage-blocked)::after, .ws-staged-icon:is(.is-stage-ready, .is-stage-blocked)::after { animation: none; }
+  .editor-worksite-mark:is(.is-stage-ready, .is-stage-blocked)::after, .ws-staged-icon:is(.is-stage-ready, .is-stage-blocked)::after { opacity: .5; }
+}
+.ws-staged { display: inline-flex; vertical-align: middle; align-items: center; gap: .25rem; inline-size: 5.5rem; max-inline-size: 100%; block-size: 1.375rem; overflow: hidden; }
+.ws-staged-icon { position: relative; display: inline-grid; place-items: center; inline-size: clamp(1.25rem, 1rem + .3125cqi, 1.375rem); block-size: clamp(1.25rem, 1rem + .3125cqi, 1.375rem); flex: 0 0 auto; border-radius: var(--radius); }
+.ws-staged-copy { display: flex; flex-direction: column; min-inline-size: 0; max-block-size: 1.375rem; line-height: 1; text-align: left; }
+.ws-staged-copy strong, .ws-staged-copy small { display: block; overflow: hidden; max-inline-size: 100%; text-overflow: ellipsis; white-space: nowrap; font-size: .7rem; }
+.ws-staged-copy strong { color: var(--text); font-weight: 700; }
+.ws-staged-copy small { color: var(--warn); }
+.editor-band .slot-group-controls { min-inline-size: 0; max-inline-size: 100%; }
+.editor-band .slot-group-controls:has(> .editor-worksite-undo) > .editor-change-badges { min-inline-size: 0; max-inline-size: min(32rem, calc(100% - 27rem)); flex-wrap: wrap; }
+.editor-band .slot-group-controls > .editor-worksite-undo { flex: 0 0 auto; align-self: start; pointer-events: auto; }
+.editor-band .slot-group-controls:has(> .editor-worksite-undo) > .editor-change-badges .editor-change-badge { min-inline-size: 0; max-inline-size: 21rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plot-tile-art:is(.is-stage-ready, .is-stage-blocked) { outline: 2px solid var(--stage-tone); outline-offset: -2px; animation: stage-tile-outline 1.6s ease-in-out infinite; }
+.plot-tile-art:is(.is-stage-ready, .is-stage-blocked)::before {
+  content: ''; position: absolute; inset: 0; z-index: 4; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 calc(18 * var(--eos-effect-unit)) calc(5 * var(--eos-effect-unit)) var(--stage-tone), inset 0 0 0 calc(3 * var(--eos-effect-unit)) color-mix(in srgb, var(--stage-tone) 70%, transparent);
+  opacity: .15; animation: stage-tile-glow 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .plot-tile-art:is(.is-stage-ready, .is-stage-blocked), .plot-tile-art:is(.is-stage-ready, .is-stage-blocked)::before { animation: none; }
+  .plot-tile-art:is(.is-stage-ready, .is-stage-blocked)::before { opacity: .5; }
+}
 .hm-scope { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
 .hm-segs { display: inline-grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
 .hm-select { font: inherit; font-size: .92rem; font-weight: 700; padding: .4rem .7rem; margin-left: .4rem; border: 1px solid var(--border-bright); border-radius: calc(var(--radius) - 3px); background: var(--bg3); color: var(--heading); }
@@ -5880,7 +5951,7 @@ header.board-header {
 .hm-region.is-tax .hm-rhead { block-size: auto; min-block-size: 4.6rem; } /* a Keep/Castle holds up to 7 resources -- the row grows, nothing is clipped */
 .hm-region.is-tax .hm-rrec { max-block-size: none; }
 .hm-kind-btn { display: inline-flex; align-items: center; gap: .6rem; padding-inline: .9rem 1.2rem; }
-.hm-kind-btn img { inline-size: 2rem; block-size: 2rem; object-fit: contain; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .5)); }
+.hm-kind-btn img { inline-size: 2rem; block-size: 2rem; object-fit: contain; filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--shadow) 50%, transparent)); }
 .hm-kind-btn:disabled { opacity: .5; cursor: default; }
 .hm-kind-btn:disabled img { filter: grayscale(1); }
 .hm-tax-kinds { display: flex; flex-wrap: wrap; gap: .6rem; margin-block-end: .7rem; }
@@ -5889,7 +5960,7 @@ header.board-header {
 /* until the fresh plot read lands the bar keeps its final size with no number:
  an amount-sized skeleton and an empty capacity edge. */
 .harvest-bar.is-tax.is-pending .harvest-bar-amt::before, .slot-editor-footer > .harvest-bar.is-pending .harvest-bar-amt::before { content: ''; display: inline-block; inline-size: 70%; block-size: .9em; border-radius: 999px; background: color-mix(in srgb, var(--body) 22%, transparent); vertical-align: middle; }
-.harvest-bar-amt { display: block; block-size: 1.54rem; }
+.harvest-bar-amt { display: block; min-block-size: 1.05em; }
 
 /* the band's first line is .slot-group-controls; every status badge (the staged-change
  badges) sits right-aligned on that same line, left of Close. */
@@ -5899,7 +5970,7 @@ header.board-header {
  controls line; a thin pipe separates them from the buttons and exists only when badges render. */
 /* the badges share the compact buttons' box height and start-align with them, so badge text and the pipe
  sit on the buttons' own centreline (the controls line is taller than its buttons and start-aligned). */
-.slot-group-controls > .editor-change-badges { display: inline-flex; align-items: center; gap: .3rem; flex-wrap: nowrap; pointer-events: auto; align-self: start; min-block-size: 1.875rem; }
+.slot-group-controls > .editor-change-badges { display: inline-flex; align-items: center; gap: .3rem; pointer-events: auto; align-self: start; min-block-size: 1.875rem; }
 .slot-group-controls > .editor-change-badges::before { content: ''; inline-size: 1px; block-size: 1.1rem; margin-inline: .15rem .2rem; background: var(--border-bright); flex: 0 0 auto; }
 
 /* the worker group's terrain-
@@ -6554,7 +6625,8 @@ html.ceres-lw-le-1279 .candidate-source-plot .ch-plot-jump { min-block-size: 2.7
  every tab reachable to switch between resources -- the active one stays fully
  visible (opacity 1, plus the Iris chip below) rather than hidden; the
  picker's own `.edge-opt--active` ( pre-landing fix) already made the same
- choice for the same reason. */
+ choice for the same reason. (Rest opacity .4 here is the base; since IN-1177 the resource icons
+ rest at 1 and fade the others on hover/focus/touch -- see the IN-1177 block below; the chevron stays .4.) */
 .wallet-tabs--icons {
   display: inline-flex;
   align-items: center;
@@ -6588,6 +6660,16 @@ html.ceres-lw-le-1279 .candidate-source-plot .ch-plot-jump { min-block-size: 2.7
 }
 .wallet-tab--icon[disabled] { opacity: .2; cursor: default; }
 .wallet-tab--icon img { inline-size: 22px; block-size: 22px; object-fit: contain; }
+/* IN-1177: at rest every resource icon of the tray and of the drawer's tab row is at full opacity; while one
+ is hovered, keyboard-focused or touched (:active), the others fade to .55 and it stays at 1. Opacity only: no size,
+ position or layout changes. The base `.edge-opt` / `.wallet-tab--icon` rules above stay as they were (); these
+ later rules override only their opacity. A disabled tab keeps its own .2. The "Slide in" chevron (`.edge-tray-chevron`)
+ is excluded from both rules: it keeps its behaviour (rest .4) and hovering it fades nothing. */
+.edge-tray .edge-opt:not(.edge-tray-chevron),
+.wallet-tabs--icons .wallet-tab--icon:not([disabled]) { opacity: 1; }
+.edge-tray:has(.edge-opt:not(.edge-tray-chevron):is(:hover, :focus-visible, :active)) .edge-opt:not(.edge-tray-chevron):not(:is(:hover, :focus-visible, :active)),
+.wallet-tabs--icons:has(.wallet-tab--icon:not([disabled]):is(:hover, :focus-visible, :active)) .wallet-tab--icon:not([disabled]):not(:is(:hover, :focus-visible, :active)) { opacity: .55; }
+@media (prefers-reduced-motion: reduce) { .edge-opt, .wallet-tab--icon { transition: none; } }
 .wallet-token-icon { inline-size: 1.25em; block-size: 1.25em; object-fit: contain; vertical-align: -0.25em; margin-inline-start: .25em; }
 .wallet-tabs .wallet-token-icon { margin-inline-start: 0; }
 .wallet-card { padding: 1rem; margin-block: 0 1rem; border: 1px solid var(--border-bright); border-radius: var(--radius); background: var(--bg); }
@@ -7275,6 +7357,10 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay > .harvest-panel {
 :is(#harvest-modal-overlay, .harvest-receipt-ledger) .hm-batch-total-ledger, :is(#harvest-modal-overlay, .harvest-receipt-ledger) .hm-batch-region-list { overflow-y:auto; scrollbar-gutter:stable; }
 :is(#harvest-modal-overlay, .harvest-receipt-ledger) .hm-batch-region-list { display:flex; flex-direction:column; gap:.3rem; max-block-size:62vh; padding-inline:calc(.9rem + 2px); }
 :is(#harvest-modal-overlay, .harvest-receipt-ledger) .hm-batch-region { position:relative; min-inline-size:0; border-block-end:1px dashed var(--border); padding-block-end:.2rem; }
+#harvest-modal-overlay .hm-batch-waiting-row { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .5rem; min-inline-size:0; margin:.25rem 0 .35rem 5.75rem; color:var(--body); font-size:.75rem; }
+#harvest-modal-overlay .hm-batch-waiting-name { font-weight:700; }
+#harvest-modal-overlay .hm-batch-waiting-note { color:var(--warn); }
+#harvest-modal-overlay .hm-batch-badge.is-waiting { border-color:color-mix(in srgb, var(--warn) 45%, var(--border)); background:color-mix(in srgb, var(--warn) 12%, var(--bg2)); }
 :is(#harvest-modal-overlay, .harvest-receipt-ledger) .hm-batch-region-line, :is(#harvest-modal-overlay, .harvest-receipt-ledger) .hm-batch-ledger-line, :is(#harvest-modal-overlay, .harvest-receipt-ledger) .hm-batch-scrollbar-row { display:grid; grid-template-columns:5.75rem minmax(0,1fr) 2.6rem; align-items:start; gap:.5rem; column-gap:.25rem; min-inline-size:0; }
 :is(#harvest-modal-overlay, .harvest-receipt-ledger) .hm-batch-leading { display:flex; align-items:center; gap:.25rem; min-inline-size:0; }
 :is(#harvest-modal-overlay, .harvest-receipt-ledger) .hm-batch-leading .hm-rcheck { flex:none; margin:0; }
@@ -7452,6 +7538,10 @@ button.r3-route-chip { width:100%; cursor:pointer; }
 .r3-summary-line:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .r3-dec-short { display:grid; gap:6px; grid-column:1/-1; padding:12px 14px; border:1px solid var(--warn); border-inline-start-width:4px; border-radius:var(--radius); background:color-mix(in srgb, var(--warn) 12%, transparent); color:var(--heading); line-height:1.35; }
 .wallet-status.is-action, .hm-note.is-action, .r3-wallet-wait strong { color:var(--warn); font-size:1.25rem; line-height:1.25; white-space:normal; overflow:visible; text-overflow:clip; }
+.r3-run-error, .r3-stopped { flex: none; display:grid; gap:4px; margin:0; padding:10px 14px; border:1px solid var(--danger); border-inline-start-width:4px; border-radius:var(--radius); background:color-mix(in srgb, var(--danger) 12%, transparent); color:var(--heading); line-height:1.35; }
+.r3-run-error strong { color:var(--danger); }
+.r3-stopped { border-color:var(--warn); background:color-mix(in srgb, var(--warn) 12%, transparent); }
+.r3-stopped strong { color:var(--warn); }
 .r3-wallet-wait { display:grid; gap:4px; margin:10px 0; padding:12px 14px; border:1px solid var(--warn); border-inline-start-width:4px; border-radius:var(--radius); background:color-mix(in srgb, var(--warn) 12%, transparent); color:var(--heading); line-height:1.35; }
 .r3-error, .r3-reserve-note { margin:10px 0 0; padding:10px 14px; border:1px solid var(--warn); border-inline-start-width:4px; border-radius:var(--radius); background:color-mix(in srgb, var(--warn) 12%, transparent); color:var(--heading); font-size:1rem; line-height:1.35; }
 .r3-reserve-note { border-color:var(--border-bright); }
@@ -7748,7 +7838,7 @@ button.r3-route-chip { width:100%; cursor:pointer; }
 .hm-resource-summary .hm-totals--receipt .hm-resource-values small {
   display: block;
   color: var(--text-dim);
-  font-size: .72rem;
+  font-size: .7rem;
   font-weight: 700;
 }
 .hm-resource-summary .hm-totals--receipt .hm-resource-values .hm-resource-debit b { color: var(--danger); }
@@ -7831,9 +7921,10 @@ html:not(.ceres-lw-le-1279) .editor-worksite-art[data-worksite-kind="iron"] { --
 html:not(.ceres-lw-le-1279) .editor-worksite-art[data-worksite-kind="stone"] { --ws-scale: 1.1; }
 html:not(.ceres-lw-le-1279) .editor-band .harvest-bar { top: calc(15.7 * var(--plot-scene-unit)); gap: calc(8.8 * var(--plot-scene-unit)); border-width: var(--plot-scene-unit); border-radius: calc(10 * var(--plot-scene-unit)); }
 html:not(.ceres-lw-le-1279) .editor-band .harvest-bar.is-no-worksite { top: calc(115.2 * var(--plot-scene-unit) - var(--eos-cards)); left: calc(44 * var(--plot-scene-unit)); }
-html:not(.ceres-lw-le-1279) .editor-band .harvest-bar :is(.harvest-bar-mid, .harvest-bar-amt, .harvest-bar-stack) { font-size: calc(22.4 * var(--plot-scene-unit)); }
+html:not(.ceres-lw-le-1279) .editor-band .harvest-bar .harvest-bar-mid { font-size: calc(22.4 * var(--plot-scene-unit)); }
+html:not(.ceres-lw-le-1279) .editor-band .harvest-bar .harvest-bar-amt { font-size: calc(20 * var(--plot-scene-unit)); }
 html:not(.ceres-lw-le-1279) .editor-band .harvest-bar-mid { gap: calc(7.2 * var(--plot-scene-unit)); padding-inline: calc(2.4 * var(--plot-scene-unit)); inline-size: calc(39.2 * var(--plot-scene-unit) + var(--amt-ch, 8ch)); }
-html:not(.ceres-lw-le-1279) .editor-band .harvest-bar-lbl { font-size: max(10.5px, calc(10.56 * var(--plot-scene-unit))) !important; }
+html:not(.ceres-lw-le-1279) .editor-band .harvest-bar-lbl { font-size: max(10.5px, calc(11.52 * var(--plot-scene-unit))); }
 html:not(.ceres-lw-le-1279) .editor-band .harvest-bar-state { font-size: max(10.5px, calc(12.8 * var(--plot-scene-unit))); padding-inline: calc(6.4 * var(--plot-scene-unit)); }
 html:not(.ceres-lw-le-1279) .editor-band .harvest-bar-res { width: calc(32 * var(--plot-scene-unit)); height: calc(32 * var(--plot-scene-unit)); }
 html:not(.ceres-lw-le-1279) .editor-band .harvest-bar .ceres-btn { --ceres-control-icon-size: calc(19.2 * var(--plot-scene-unit)); inline-size: var(--hv-btn); block-size: var(--hv-btn); min-inline-size: var(--hv-btn); min-block-size: var(--hv-btn); padding: 0; }
@@ -8082,6 +8173,34 @@ html:not(.ceres-lw-le-1279) table.plot-table thead tr th.col-w-count { padding-i
 table.plot-table :is(th.col-w-count, td.count-cell) { padding-inline-start: .35rem; }
 /* (maintainer: the number counter column sits sticky-close to the badges although there is room): the numerals keep a clear gap from the badge strip. */
 html:not(.ceres-lw-le-1279) table.plot-table :is(thead tr th.col-w-count, tbody tr.plot-row td.count-cell) { padding-inline-end: calc(var(--table-end-reserve) + clamp(.25rem, .3125cqi, .375rem) + 1.5rem); }
+
+/* Use content-sized tracks and smaller gaps on constrained desktop tables.
+ Keep the badge bar reserve and the full-size table's spacing. */
+@container ceres-table (max-width: 119rem) {
+  html:not(.ceres-lw-le-1279) table.plot-table :is(thead th, tbody tr.plot-row td) {
+    padding-inline: .18rem;
+  }
+  html:not(.ceres-lw-le-1279) table.plot-table :is(col.col-w-dec, th[data-key="dec_needed"], tbody tr.plot-row td:nth-child(18)),
+  html:not(.ceres-lw-le-1279) table.plot-table :is(col.col-w-terrain, th[data-key="terrain"], tbody tr.plot-row td.terrain-cell) {
+    inline-size: auto; min-inline-size: 0;
+  }
+  table.plot-table col.col-w-totem, table.plot-table col.col-w-title,
+  table.plot-table th[data-key="totem_boost"], table.plot-table th[data-key="title_boost"],
+  table.plot-table td.totem-cell, table.plot-table td.title-cell { min-width: 0; }
+  html:not(.ceres-lw-le-1279) table.plot-table :is(thead tr th.col-w-count, tbody tr.plot-row td.count-cell) {
+    padding-inline-end: calc(var(--table-end-reserve) + .18rem + .5rem);
+  }
+  html:not(.ceres-lw-le-1279) table.plot-table tbody tr.plot-row td.terrain-cell { padding-inline-start: .65rem; }
+  table.plot-table th[data-key] .sort-chevron { margin-inline-start: .15rem; inline-size: .5rem; block-size: .5rem; }
+}
+
+/* On the smallest desktop boards, let long labels wrap before they push
+ the DEC and lock columns past the edge. Numeric values stay in one line. */
+@container ceres-table (max-width: 90rem) {
+  html:not(.ceres-lw-le-1279) table.plot-table :is(th, td.terrain-cell, td.territory-cell, td.resource-cell, td.title-cell, td.type-cell, td.totem-cell) {
+    white-space: normal;
+  }
+}
 
 /* four distinct steps; plan-only layout inside the existing windows. */
 :root, [data-theme="alchemical"], [data-theme="dark"], [data-theme="light"] { --stage-planned: var(--gold); }
@@ -8390,3 +8509,358 @@ html:not(.ceres-lw-le-1279) table.plot-table th[data-key] .sort-chevron, html:no
   .board-logo > .ceres-local-marker { left: auto; right: 0.1rem; top: 0.45rem; transform: none; inline-size: 0.7rem; block-size: 0.7rem; padding: 0; gap: 0; border-width: 2px; background: var(--warn); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg) 70%, transparent); font-size: 0; }
   .ceres-local-marker-id, .ceres-local-marker-text, .ceres-local-marker-short { display: none; }
 }
+
+/* Keep the master wallet layout: one sliding icon row in the tray and drawer. */
+
+/* Keep the master wallet layout: one sliding icon row in the tray and drawer. */
+.wallet-tabs--icons { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; min-inline-size: 0; max-inline-size: calc(100% - 2rem); white-space: nowrap; }
+.wallet-tabs--icons .wallet-tab--icon { flex: 0 0 auto; }
+
+/* Land 1.99: let the icon picker scroll when the region has more resources. */
+html:not(.ceres-lw-le-1279) .edge-picker[data-open="true"] .edge-tray.has-expanded-resources { max-width: min(80vw, 72rem); overflow-x: auto; }
+html:not(.ceres-lw-le-1279) .edge-tray.has-expanded-resources .edge-opt { flex: 0 0 auto; }
+
+html:not(.ceres-lw-le-1279) .hm-resource-group { grid-column: 1 / -1; margin: .4rem 0 0; font-size: .75rem; color: var(--body); }
+
+/* Keep the master wallet layout: one sliding icon row in the tray and drawer. */
+html:not(.ceres-lw-le-1279) .edge-picker[data-open="true"] .edge-tray.has-expanded-resources { position: static; display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-width: min(80vw, 72rem); }
+html:not(.ceres-lw-le-1279) .edge-tray.has-expanded-resources .edge-opt--active { display: flex; }
+
+/* Land 1.99 building calculations in the plot's structure selector. */
+.l199-building-choices { display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .6rem; }
+.l199-building-choices .is-selected { outline: 2px solid var(--primary); }
+.l199-building-facts { margin-block: .7rem; padding: .8rem; border: 1px solid var(--border); border-radius: var(--radius); }
+.l199-building-facts h3 { margin: 0 0 .4rem; }
+.l199-building-metrics { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.l199-building-metrics span { display: flex; flex-direction: column; }
+.l199-building-table-scroll { max-inline-size: 100%; overflow-x: auto; }
+.l199-building-facts table { inline-size: 100%; border-collapse: collapse; }
+.l199-building-facts th, .l199-building-facts td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--border); }
+
+/* A building has ten worker slots per level. Keep the actual slot buttons and
+ card portraits at readable size, including the foreman's occupied slot. */
+html:not(.ceres-lw-le-1279) .slot-editor.is-expanded-capacity:not(.is-building) > .editor-band {
+  --eos-slot-w: 6.7rem; --eos-slot-h: 9.4rem;
+  block-size: auto; min-block-size: 0; padding-block: .6rem;
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band > .editor-main {
+  position: relative; inset: auto; display: flex; flex-direction: column; gap: .5rem;
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-editor-body,
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-group,
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-editor-footer {
+  position: relative; inset: auto; block-size: auto;
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-group { display: flex; flex-direction: column; min-block-size: 0; }
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-group-controls { block-size: auto; min-block-size: 2rem; }
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-capacity-summary {
+  padding: .35rem .5rem; border-block: 1px solid var(--border); color: var(--heading);
+  background: var(--bg2); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-grid {
+  --slot-w: 6.7rem; --slot-h: 9.4rem;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(36rem, 1fr)); align-content: start;
+  block-size: auto; max-block-size: min(29rem, 54dvh);
+  padding: .5rem .5rem 1rem; gap: .75rem .7rem;
+  overflow-x: auto; overflow-y: auto; overscroll-behavior: contain;
+  pointer-events: auto;
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-batch {
+  display: grid; grid-template-columns: repeat(5, 6.7rem); align-content: start;
+  gap: .75rem .7rem; min-inline-size: 0;
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-batch-label {
+  grid-column: 1 / -1; color: var(--heading); font-size: .8rem; font-weight: 700;
+  letter-spacing: .025em; padding-block: .25rem; border-bottom: 1px solid var(--border);
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-batch > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame) {
+  inline-size: 6.7rem; block-size: auto; min-inline-size: 0; min-block-size: 0; align-self: start;
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-editor-footer {
+  flex-wrap: wrap; min-block-size: 2.8rem;
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .harvest-bar [data-slot-action="open-building-orders"] {
+  inline-size: auto; min-inline-size: max-content; padding-inline: .7rem;
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band :is(.editor-scene, .eos-scenic-veil, .eos-worker-cover) { display: none; }
+/* Keep the worksite controls, art and footer on their normal anchors. Only the
+ tile strip scrolls, with room inside its viewport for the card decorations. */
+.slot-editor.is-building {
+  --building-tile-pp-room: 2rem;
+  --building-tile-shadow-room: 1.125rem;
+}
+html:not(.ceres-lw-le-1279) .slot-editor.is-building > .editor-band {
+  --eos-slot-w: 6.7rem;
+  --eos-tile-gap: .7rem;
+  --eos-cards: calc(var(--eos-card-top) + var(--eos-ability-room) + var(--eos-slot-h)
+    + var(--building-tile-pp-room) + var(--building-tile-shadow-room));
+}
+html:not(.ceres-lw-le-1279) .slot-editor.is-building .editor-worksite-art {
+  --ac: calc((var(--worksite-x) + var(--eos-card-column-start)) / 2);
+}
+html:not(.ceres-lw-le-1279) .slot-editor.is-building .slot-editor-footer > .harvest-bar.is-building {
+  left: calc(var(--eos-card-column-start) / 2);
+  max-inline-size: calc(var(--eos-card-column-start) - 1rem);
+}
+.slot-editor.is-building .harvest-bar.is-building .harvest-bar-stack {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  white-space: normal;
+}
+.slot-editor.is-building .harvest-bar.is-building .harvest-bar-amt { white-space: nowrap; }
+.slot-editor-footer > .harvest-bar.has-work-order {
+  block-size: auto;
+  min-block-size: var(--hv-h);
+}
+.harvest-bar.has-work-order .harvest-bar-lbl {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.harvest-bar.has-work-order [data-work-order-icon] {
+  flex: none;
+}
+.harvest-bar.has-work-order [data-work-order-icon] .harvest-bar-res {
+  inline-size: 1.6rem;
+  block-size: 1.6rem;
+}
+.slot-editor.is-building .harvest-bar.has-work-order .harvest-bar-amt {
+  font-size: .9rem;
+}
+html:not(.ceres-lw-le-1279) .slot-editor.is-building .slot-editor-footer > .harvest-bar.has-work-order {
+  max-inline-size: var(--eos-card-column-start);
+}
+html:not(.ceres-lw-le-1279) .slot-editor.is-building .editor-band .harvest-bar [data-slot-action="open-building-orders"] {
+  flex: none;
+  inline-size: auto;
+  min-inline-size: max-content;
+  padding-inline: .5rem;
+}
+.slot-editor.is-building .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
+  display: flex;
+  align-items: flex-start;
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: inline proximity;
+  scroll-padding-inline: var(--building-tile-shadow-room);
+  padding-block-end: calc(var(--building-tile-pp-room) + var(--building-tile-shadow-room));
+  padding-inline: var(--building-tile-shadow-room);
+}
+html:not(.ceres-lw-le-1279) .slot-editor.is-building .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
+  margin-inline-start: calc(var(--eos-card-column-start) - var(--building-tile-shadow-room));
+}
+.slot-editor.is-building .slot-batch { display: contents; }
+.slot-editor.is-building .slot-batch > :is(.slot-batch-label, .slot-grid-divider) { display: none; }
+.slot-editor.is-building .slot-group[data-group-id="worker"] .slot-grid :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame[data-reveal-group="power"]) {
+  flex: 0 0 var(--slot-w);
+  inline-size: var(--slot-w);
+  scroll-snap-align: start;
+}
+.slot-editor.is-building .slot-tile-cell > .editor-base-pp-cell {
+  position: absolute;
+  inset: calc(100% + .35rem) 0 auto;
+  z-index: 2;
+  inline-size: auto;
+  pointer-events: auto;
+}
+.slot-editor.is-building .slot-tile-cell > .editor-base-pp-cell b { font-variant-numeric: tabular-nums; }
+.slot-editor.is-building:has(> .candidate-visible-slice) {
+  --building-tile-pp-room: 0rem;
+}
+.slot-editor.is-building:has(> .candidate-visible-slice) .slot-tile-cell > .editor-base-pp-cell {
+  inset: auto .2rem .2rem auto;
+  inline-size: 3.75rem;
+}
+html:not(.ceres-lw-le-1279) .slot-editor.is-building:has(> .candidate-visible-slice) > .editor-band { --eos-footer: 0rem; }
+html:not(.ceres-lw-le-1279) .slot-editor.is-building:has(> .candidate-visible-slice) .editor-worksite-art {
+  --abox-top: calc(var(--eos-facts) + var(--eos-controls) + var(--eos-cards) - var(--hv-h) - var(--art-gap));
+}
+html:not(.ceres-lw-le-1279) .slot-editor.is-building:has(> .candidate-visible-slice) .slot-editor-footer > .harvest-bar {
+  top: calc(var(--hv-h) / -2);
+}
+/* Keep candidates in their own scrolling area while the plot stays usable. */
+html:not(.ceres-lw-le-1279) .slot-editor:has(> .candidate-visible-slice) > .candidate-visible-slice .candidate-list {
+  max-block-size: 42dvh;
+  overflow-y: auto;
+}
+/* the power, totem and title tiles sit in the same grid at full tile size; a building has no
+ harvest PP strip (it works through work orders), and the divider column is not needed in a wrapped grid. */
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-batch > .slot-grid-divider,
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .editor-base-pp-row { display: none; }
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-batch > :is(.asset-slot, .eos-permanent-frame:not(.slot-tile-cell)) { position: relative; }
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .unbuilt-roster-header { display: flex; align-items: center; min-block-size: max(2rem, var(--hv-h)); }
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .unbuilt-roster-header > .harvest-bar {
+  position: relative; inset: auto; transform: none; max-inline-size: 100%; block-size: auto;
+}
+.slot-editor.is-expanded-capacity:has(.unbuilt-roster-header) .editor-band .editor-scene {
+  display: block; block-size: 6rem;
+}
+.slot-editor.is-expanded-capacity:has(.unbuilt-roster-header) .editor-band .editor-scene::before {
+  background-size: cover; background-position: center 70%;
+}
+.slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-group[data-group-id="worker"] > .slot-grid { padding-block-start: .5rem; }
+.slot-editor.is-expanded-capacity .editor-band .slot-batch:has(.slot-ability-arc) > .slot-batch-label { margin-block-end: 2.5rem; }
+.slot-editor.is-expanded-capacity .editor-band .slot-batch:has(.slot-ability-arc.is-vov) > .slot-batch-label { margin-block-end: 3.75rem; }
+.harvest-bar.is-building .harvest-bar-state { font-weight: 600; }
+/* building calculation panel (plot view and structure picker). */
+.l199-building-head { display: flex; gap: 1rem; align-items: center; }
+.l199-building-art { inline-size: 6.5rem; block-size: 6.5rem; object-fit: contain; flex: 0 0 auto; }
+.l199-building-head h3 small { font-weight: 400; color: var(--body); margin-inline-start: .4rem; }
+.l199-building-metrics { gap: .4rem 1.4rem; }
+.l199-building-metrics b { font-size: 1rem; }
+.l199-building-metrics span { font-size: .8rem; color: var(--body); }
+.l199-building-math { margin: .6rem 0; padding-inline-start: 1.1rem; font-size: .8rem; line-height: 1.45; }
+.l199-building-facts td small, .l199-building-facts th small { color: var(--body); font-weight: 400; }
+.l199-inputs { display: flex; flex-wrap: wrap; gap: .2rem .9rem; }
+.l199-ing { white-space: nowrap; display: inline-flex; align-items: center; gap: .2rem; }
+.l199-ing-icon { inline-size: 1.15rem; block-size: 1.15rem; object-fit: contain; vertical-align: middle; }
+.l199-building-build { display: flex; flex-wrap: wrap; gap: .2rem .9rem; align-items: center; font-size: .8rem; margin-block: .6rem 0; }
+.l199-building-choice { display: inline-flex; flex-direction: column; align-items: center; gap: .2rem; padding: .35rem .5rem; min-inline-size: 6.5rem; }
+.l199-building-choice img { inline-size: 3.2rem; block-size: 3.2rem; object-fit: contain; }
+.l199-building-choice span { font-size: .7rem; }
+.l199-level select { margin-inline-start: .4rem; }
+.l199-note { font-size: .8rem; color: var(--body); }
+.slot-editor > .l199-building-facts { margin: .75rem 0 0; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 92%, var(--bg2)); }
+.building-level-context { font-weight: 700; color: var(--heading); }
+.building-detail-disclosure { margin-block: .5rem; }
+.building-detail-disclosure > summary { cursor: pointer; color: var(--heading); font-weight: 700; padding: .5rem .7rem; }
+.building-detail-disclosure > .l199-building-facts { margin: .25rem 0 0; }
+/* the official Land 1.99 worksite renders are square, centred objects; show them whole. */
+.worksite-tile-art[data-bg-retry*="/land/land199/"] { background-size: contain; background-position: center 60%; }
+
+/* ==========================================================================
+ design 4 (maintainer go ) -- the desktop header: logo, Menu, the page's name; at the right Changes (only while
+ something is staged), Harvest and the player field with its avatar and go button. The Plots | Cards switcher, the My cards /
+ Market / My purchases buttons and Account live in the Menu panel (header-menu.js) and are only hidden here, never removed:
+ the phone header (html.ceres-lw-le-1279, P-0) keeps every one of them exactly as before, and none of these rules reaches
+ it. The player switch is the same element as before (same markup, avatar ring and handlers); `order` only moves it to the
+ row's end. Header height, painted sky, the Iris dock and the wallet edge tabs are untouched.
+ ========================================================================== */
+/* outside desktop the new elements are not drawn; the header context outranks buttons.css `.ceres-btn { display: inline-flex }`, which loads later */
+header.board-header :is(.hdr-menu-btn, .hdr-place, .hdr-label) { display: none; }
+html:not(.ceres-lw-le-1279) header.board-header .board-header-rows { justify-content: flex-start; }
+html:not(.ceres-lw-le-1279) header.board-header .board-header-row { flex: 1 1 auto; gap: 0.5rem; }
+html:not(.ceres-lw-le-1279) header.board-header .hdr-menu-btn { display: inline-flex; order: 1; white-space: nowrap; }
+html:not(.ceres-lw-le-1279) header.board-header .hdr-place {
+  display: block; order: 2; margin: 0 auto 0 0.5rem; white-space: nowrap;
+  font-family: var(--font-display); font-size: 1.25rem; font-weight: 700; line-height: 1.25; color: var(--heading);
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 80%, transparent), 0 0 12px color-mix(in srgb, var(--shadow) 55%, transparent);
+}
+/* d4c (): on Light and Wood the dark name does not read on the bright clouds; a quiet label chip from Iris tokens. */
+html:not(.ceres-lw-le-1279):is([data-theme="light"], [data-theme="wood"]) header.board-header .hdr-place {
+  padding: 0.15rem 0.7rem; margin-inline-start: 0.35rem; text-shadow: none;
+  background: color-mix(in srgb, var(--bg2) 86%, transparent); border: 1px solid var(--border); border-radius: var(--radius);
+}
+html:not(.ceres-lw-le-1279) header.board-header :is(.checkout-dock, .cm-cart-btn) { order: 3; }
+html:not(.ceres-lw-le-1279) header.board-header .harvest-header-btn { order: 4; white-space: nowrap; }
+html:not(.ceres-lw-le-1279) header.board-header .harvest-header-btn > .hdr-label { display: inline; }
+html:not(.ceres-lw-le-1279) header.board-header .player-switch { order: 5; }
+html:not(.ceres-lw-le-1279) header.board-header :is(.ceres-page-switch, .cb-mode, #account-menu-btn) { display: none; }
+/* Changes shows only while something is staged: the icon-only state (nothing staged) stays hidden unless its panel is open. */
+html:not(.ceres-lw-le-1279) header.board-header #checkout-btn.is-icon-only:not([aria-expanded="true"]) { display: none; }
+
+/* The Menu panel: a standard window (W-1) under the Menu button, one list in three columns. */
+.hdr-menu-panel {
+  position: fixed; z-index: 60; box-sizing: border-box; inline-size: 720px; padding: 1rem;
+  background: var(--bg2); border: 1px solid var(--border-bright); border-radius: var(--radius);
+  box-shadow: 0 18px 60px color-mix(in srgb, var(--shadow) 70%, transparent);
+}
+.hdr-menu-panel[hidden] { display: none; }
+.hdr-menu-panel .hdr-menu-top { display: flex; align-items: center; justify-content: space-between; margin-block-end: 0.75rem; }
+.hdr-menu-panel .hdr-menu-top h2 { margin: 0; font-family: var(--font-display); font-size: 1.25rem; font-weight: 700; line-height: 1.25; color: var(--heading); }
+.hdr-menu-panel .hdr-menu-top svg { inline-size: 1.2rem; block-size: 1.2rem; }
+.hdr-menu-panel .hdr-menu-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+html:not(.ceres-lw-le-1279) .hdr-menu-submenu { position: absolute; inset-block-start: 3rem; inset-inline-start: calc(100% - 1px); inline-size: 300px; box-sizing: border-box; padding: 1rem; background: var(--bg2); border: 1px solid var(--border-bright); border-radius: var(--radius); box-shadow: 0 18px 60px color-mix(in srgb, var(--shadow) 70%, transparent); max-block-size: calc(100dvh - 16rem); overflow-y: auto; }
+html:not(.ceres-lw-le-1279) .hdr-menu-submenu[hidden] { display: none; }
+html:not(.ceres-lw-le-1279) .hdr-menu-submenu h3 { margin: 0 0 0.5rem; font-family: var(--font-body); font-size: 0.75rem; color: var(--meta); text-transform: uppercase; }
+html:not(.ceres-lw-le-1279) .hdr-menu-submenu ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+html:not(.ceres-lw-le-1279) .hdr-menu-submenu li { display: flex; flex-direction: column; }
+html:not(.ceres-lw-le-1279) .hdr-menu-setup-row { display: flex; flex-direction: row !important; align-items: center; gap: 0.25rem; min-inline-size: 0; }
+html:not(.ceres-lw-le-1279) .hdr-menu-setup-row > [data-menu-entry] { flex: 1 1 0; min-inline-size: 0; overflow: hidden; }
+html:not(.ceres-lw-le-1279) .hdr-menu-setup-row .hdr-menu-txt { flex: 1 1 0; overflow: hidden; }
+html:not(.ceres-lw-le-1279) .hdr-menu-setup-row .hdr-menu-name { display: block; inline-size: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+html:not(.ceres-lw-le-1279) .hdr-menu-tick { flex: 0 0 auto; }
+html:not(.ceres-lw-le-1279) .hdr-menu-setup-row > [hidden] { display: none; }
+html:not(.ceres-lw-le-1279) .hdr-menu-setup-row > [data-setup-rename], html:not(.ceres-lw-le-1279) .hdr-menu-setup-row > [data-setup-delete] { flex: 0 0 auto; }
+html:not(.ceres-lw-le-1279) .hdr-menu-rename { flex: 1 1 0; box-sizing: border-box; inline-size: 0; min-inline-size: 0; min-block-size: 2.75rem; padding-inline: 0.65rem; font: inherit; color: var(--text); background: var(--bg3); border: 1px solid var(--border-bright); border-radius: var(--radius); }
+.hdr-menu-panel .hdr-menu-cols h3 { margin: 0 0 0.5rem; font-family: var(--font-body); font-size: 0.75rem; font-weight: 700; line-height: 1.25; color: var(--meta); letter-spacing: 0.04em; text-transform: uppercase; }
+.hdr-menu-panel .hdr-menu-cols ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.hdr-menu-panel .hdr-menu-cols li { display: flex; flex-direction: column; }
+.hdr-menu-panel .hdr-menu-entry > .hdr-ic { inline-size: 1.2rem; block-size: 1.2rem; flex: 0 0 1.2rem; }
+.hdr-menu-panel .hdr-menu-entry > .hdr-menu-img { object-fit: contain; }
+.hdr-menu-panel .hdr-menu-txt { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; min-inline-size: 0; }
+.hdr-menu-panel .hdr-menu-name { font-family: var(--font-body); font-size: 0.8rem; font-weight: 700; line-height: 1.25; }
+.hdr-menu-panel .hdr-menu-desc { font-family: var(--font-body); font-size: 0.7rem; font-weight: 400; line-height: 1.25; color: var(--meta); white-space: nowrap; }
+html:not(.ceres-lw-le-1279) .hdr-menu-panel .hdr-menu-name:has(.hdr-menu-planning-label) { display: flex; inline-size: 100%; min-inline-size: 0; white-space: nowrap; }
+html:not(.ceres-lw-le-1279) .hdr-menu-planning-label { display: block; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html:not(.ceres-lw-le-1279) .hdr-menu-chevron { display: inline-block; white-space: nowrap; }
+
+
+/* one worksite window; reuse its tiles, cards and fixed action footer. */
+#worksite-modal-overlay .worksite-modal-body { display: grid; gap: .9rem; min-inline-size: 0; }
+#worksite-modal-overlay .worksite-modal-body > .hm-card { margin: 0; min-inline-size: 0; }
+#worksite-modal-overlay .worksite-tile-grid { grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); }
+#worksite-modal-overlay .l199-building-choice { display: flex; align-items: stretch; gap: 0; padding: .75rem .7rem .7rem; min-inline-size: 0; }
+#worksite-modal-overlay .ws-building-art { display: grid; place-items: center; }
+#worksite-modal-overlay .ws-current-summary { display: flex; gap: 1rem; align-items: center; }
+#worksite-modal-overlay .ws-current-summary h3 { margin: 0; font-size: 1rem; color: var(--heading); }
+#worksite-modal-overlay .ws-current-summary p { margin: .35rem 0 0; font-size: .8rem; }
+#worksite-modal-overlay .ws-current-art { inline-size: 6.5rem; flex: none; }
+#worksite-modal-overlay .ws-fields { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem; margin-block: .6rem .9rem; }
+#worksite-modal-overlay .ws-fields > label { display: flex; flex-direction: column; gap: .35rem; min-inline-size: 0; font-size: .8rem; }
+#worksite-modal-overlay .ws-fields > .hm-check { flex-direction: row; }
+#worksite-modal-overlay .ws-fields :is(input:not([type="checkbox"]), .csel-wrap) { max-inline-size: 100%; inline-size: 12.5rem; box-sizing: border-box; }
+#worksite-modal-overlay .ws-fields input:not([type="checkbox"]) { min-block-size: 44px; }
+#worksite-modal-overlay .l199-building-metrics { padding-block: .6rem; gap: .6rem 1.4rem; }
+#worksite-modal-overlay :is(.ws-building-calculation, .ws-construction, .ws-orders) { font-size: .8rem; line-height: 1.5; }
+#worksite-modal-overlay .ws-building-calculation { margin-block: .6rem; }
+#worksite-modal-overlay .ws-building-calculation summary { cursor: pointer; color: var(--heading); }
+#worksite-modal-overlay .ws-building-calculation table { inline-size: 100%; border-collapse: collapse; }
+#worksite-modal-overlay .ws-building-calculation :is(th, td) { text-align: start; padding: .35rem .5rem; border-bottom: 1px solid var(--border); }
+#worksite-modal-overlay .ws-construction h4 { margin: .6rem 0 .35rem; color: var(--heading); font-size: .8rem; }
+#worksite-modal-overlay .ws-order-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .8rem 1rem; }
+#worksite-modal-overlay .ws-order-tabs [aria-pressed="true"] { border-color: var(--accent); color: var(--heading); }
+#worksite-modal-overlay .ws-order-list { display: grid; gap: .6rem; padding: 0; list-style: none; }
+#worksite-modal-overlay .ws-order-list li { padding: .65rem .8rem; border: 1px solid var(--border); border-radius: var(--radius); }
+#worksite-modal-overlay .ws-queue-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem; }
+#worksite-modal-overlay .ws-order-list progress { display: block; inline-size: 100%; margin-block-start: .45rem; accent-color: var(--ok); }
+#worksite-modal-overlay [data-order-summary] {
+  margin-block: 1.25rem 1.5rem;
+  padding-block: .9rem;
+  border-block: 1px solid var(--border);
+}
+#worksite-modal-overlay [data-order-summary] h4 {
+  margin: 0 0 .55rem;
+  font-size: 1.25rem;
+}
+#worksite-modal-overlay [data-order-cost] {
+  gap: .45rem 1.2rem;
+  font-size: 1rem;
+}
+#worksite-modal-overlay [data-order-cost] .l199-ing {
+  gap: .4rem;
+  white-space: normal;
+}
+#worksite-modal-overlay [data-order-cost] .l199-ing-icon {
+  flex: none;
+  inline-size: 1.7rem;
+  block-size: 1.7rem;
+}
+#worksite-modal-overlay .ws-order-list { padding-inline-start: 1.1rem; }
+#worksite-modal-overlay .ch-plot-badge { cursor: default; }
+#worksite-modal-overlay .worksite-modal-sign { flex-wrap: wrap; }
+#worksite-modal-overlay .worksite-modal-sign:has([data-building-preview], [data-order-preview], [data-claim-orders]) > button { flex-basis: 10rem; }
+html.ceres-lw-le-1279 #worksite-modal-overlay .worksite-tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html.ceres-lw-le-1279 #worksite-modal-overlay .hm-body { padding: .9rem; }
+html.ceres-lw-le-1279 #worksite-modal-overlay .worksite-tile-name { font-size: .8rem; }
+html.ceres-lw-le-1279 #worksite-modal-overlay .ws-fields > label { flex: 1 1 8rem; }
+html.ceres-lw-le-1279 #worksite-modal-overlay .ws-fields :is(input:not([type="checkbox"]), .csel-wrap) { inline-size: 100%; }
+html.ceres-lw-le-1279 #worksite-modal-overlay .worksite-modal-sign:has([data-building-preview], [data-order-preview], [data-claim-orders]) > button { flex-basis: 8rem; }
+#worksite-modal-overlay .ws-option-art { position: absolute; inline-size: 158%; max-inline-size: none; block-size: auto; inset-inline-start: 49%; inset-block-start: 91%; transform: translate(-49%, -91%); }
+#worksite-modal-overlay .ws-art-square .ws-option-art { inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; object-position: center 60%; transform: none; }
+#worksite-modal-overlay .ws-fields .csel-trigger { inline-size: 100%; min-inline-size: 0; max-inline-size: 100%; }
+#worksite-modal-overlay .ws-fields .csel-value { min-inline-size: 0; flex-shrink: 1; }
+#worksite-modal-overlay .hm-check input { accent-color: var(--primary); }
+html.ceres-lw-le-1279 #worksite-modal-overlay .ws-orders .ws-fields > label:has(select) { flex-basis: 100%; }
+
+/* ore previews show two bounds; retain both within the resource badge. */
+:is(#harvest-modal-overlay, .harvest-receipt-ledger) .hm-batch-badge.is-range { block-size:auto; min-block-size:3rem; }

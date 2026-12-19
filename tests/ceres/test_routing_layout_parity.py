@@ -38,7 +38,7 @@ def _expected(regions, rules):
     ledger = routing.Ledger(balances)
     ledger.harvested = {(r, s): Decimal("4000") for r in regions for s in SYMBOLS}
     steps = routing.plan_after_harvest(ledger, rules, POOLS, "2.5")
-    manifest = routing_plan.compile_manifest(rules=rules, steps=steps, pools=POOLS, account="player0005", regions=len(regions),
+    manifest = routing_plan.compile_manifest(rules=rules, steps=steps, pools=POOLS, account="player0006", regions=len(regions),
                                              enabled_kinds={"sale_dec", "lp_wallet", "lp_sell_half"})
     return [[{"id": op["id"], "routes": sorted({m["route_id"] for m in op["members"]})} for op in bundle["operations"]]
             for bundle in manifest["bundles"]]

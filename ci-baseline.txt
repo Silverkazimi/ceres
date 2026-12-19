@@ -1,0 +1,8 @@
+# Previously observed failures. These labels never skip tests or change their exit codes.
+tests/ceres/test_button_contract.py::test_legacy_style_ownership_matches_exact_allowlist
+tests/ceres/test_land199.py::test_browser_wallet_uses_only_registered_land199_tabs
+tests/ceres/test_slot_remove_fade.py::test_slot_remove_uses_red_glyph_on_dark_surface_and_fades
+tests/ceres/test_slot_flag_warning_style.py::test_slot_flag_gets_a_warning_border
+tests/ceres/test_slot_flag_warning_style.py::test_slot_flag_cooldown_gets_a_danger_border_and_stays_readable
+tests/ceres/test_tile_redesign_static.py::test_band_geometry_gradient_and_fixed_ability_icons_are_mutation_guarded
+tests/ceres/test_confirmation_load.py::test_slow_intent_ledger_does_not_block_loop

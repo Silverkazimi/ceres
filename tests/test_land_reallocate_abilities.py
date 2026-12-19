@@ -4,7 +4,7 @@ fixing the defect flagged in the internal rules's Land/Verico hard rule (2026-08
 which could recommend evicting a Land/Verico worker a generic replacement card could never match.
 
 Mechanism reference: docs/land-worker-abilities.md. One correction made DURING this fix, re-verified
-live against `player0005`'s full account (238 staked workers / 107 plots, 0 exceptions both ways):
+live against `player0006`'s full account (238 staked workers / 107 plots, 0 exceptions both ways):
 `card_abilities_boost` is -- like `card_bloodlines_boost` -- a PLOT-WIDE broadcast (the max
 resource-matching table rate among the plot's ability-holders, applied to every occupant), not a
 private per-card contribution as the doc's mechanism section and the internal rules's hard rule describe.
@@ -214,7 +214,7 @@ DETAILS[NEB_SENI] = {"id": NEB_SENI, "name": "Neb Seni", "color": "Gold", "sub_t
 class EndToEndAbilityAwareEvictionTests(unittest.TestCase):
     """Reproduces the real 2026-08-19 incident using Tireless Farmhand's ACTUAL plot (65-9-83,
     a sample deed) and its co-occupants Manticore/Neb Seni (base PP, colors,
-    and multiplier facts all taken verbatim from `~/.praetoria/snapshots/player0005-2026-08-19.json` and
+    and multiplier facts all taken verbatim from `~/.praetoria/snapshots/player0006-2026-08-19.json` and
     cross-checked to reproduce the exact live `total_harvest_pp` values -- Manticore 160,050.0 and
     Neb Seni 213,400.0 -- confirming the fixture matches the real API's own math).
 

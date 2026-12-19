@@ -81,7 +81,7 @@ def test_plot_row_cells_html_emits_cells_in_the_same_order():
         "formatPlotLabel(row.plot)", "plotRarityCellHtml(row)", "typeMarkHtml(",
         "terrainCell.html", "worksiteCellHtml(row)", "num(row.harvest_pp", "num(row.construction_pp", "fmtBasePp(row)",
         '<td class="totem-cell">', '<td class="title-cell"',
-        "row.multiplier", "fmtWorkPerHour(row)", "foodCell.html", "row.capacity.display",
+        "row.multiplier", "plotRate(row)", "foodCell.html", "row.capacity.display",
         "decStake.html", 'class="lock-cell col-w-lock"', 'class="count-cell col-w-count"',
     ]
     positions = [rendered.index(marker) for marker in markers]
@@ -208,7 +208,7 @@ def test_badge_strip_html_states_via_source_guard():
     js = BADGES_JS.read_text(encoding="utf-8")
     assert "export function badgeStripHtml(row) {" in js
     assert "const status = badgeStripStatus(row);" in js
-    assert "badgeStatusGlyph(status.kind)" in js
+    assert "badgeStatusGlyph(status.kind, status.pulse)" in js
     assert 'aria-label="${esc(status.label)}"' in js
     for kind in ("pending", "critical", "warning", "loading", "clean"):
         assert f'is-{kind}' in js

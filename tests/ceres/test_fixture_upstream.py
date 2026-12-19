@@ -193,3 +193,5 @@ def test_fixture_capture_never_touches_the_real_praetoria_cache(mini, tmp_path, 
     assert "ceres-fixture-cache-" in __import__("os").environ[fixture_upstream.CACHE_ENV]
     fixture_upstream.uninstall()
     assert fixture_upstream.CACHE_ENV not in __import__("os").environ
+
+

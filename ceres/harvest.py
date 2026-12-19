@@ -16,22 +16,31 @@ that row -- so a stale snapshot row still advances from the right place.
 
 from __future__ import annotations
 
+import logging
+import re
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from . import resources as _res
+from . import land199
+from praetoria.ore_split import ORES, ore_split_expectation
+
+_LOG = logging.getLogger(__name__)
 CAP_HOURS = 168.0
 DEFAULT_TAX_RATE = 0.10
-TOKENS = ("GRAIN", "WOOD", "STONE", "IRON", "SPS", "RESEARCH", "AURA")
+# the symbol lists below are views of the resource registry (ceres/resources.py); same values, same order.
+TOKENS = _res.symbols("harvestable")  # GRAIN WOOD STONE IRON SPS RESEARCH AURA
 # the three material inputs a worksite's `resource_recipe` can name today.
 # GRAIN is deliberately excluded -- it is priced off `grain_req_per_hour`, not the recipe.
-MATERIAL_COST_SYMBOLS = ("WOOD", "STONE", "IRON")
-COST_SYMBOLS = ("GRAIN", "WOOD", "STONE", "IRON")
+MATERIAL_COST_SYMBOLS = _res.symbols("material_input")  # WOOD STONE IRON
+COST_SYMBOLS = _res.symbols("cost_input")  # GRAIN WOOD STONE IRON
 FRAGMENT_RATE = 0.000007
 LABORS_LUCK_RATE = 0.000003593
 TAX_COLLECTION_WORKSITES = frozenset({"keep", "castle"})
 # Chain resource ids seen in /land/resources/history and worksite rows.
-RESOURCE_ID_SYMBOL = {1: "GRAIN", 2: "SPS", 3: "RESEARCH", 5: "WOOD", 6: "STONE", 7: "IRON", 38: "AURA"}
+REGION_BALANCE_SYMBOLS = _res.symbols("regional")  # Legacy region resources plus Land 1.99 balances
+RESOURCE_ID_SYMBOL = _res.resource_id_symbol()  # {1: GRAIN, 2: SPS, 3: RESEARCH, 5: WOOD, 6: STONE, 7: IRON, 38: AURA}
 
 
 def _num(value: Any) -> float | None:
@@ -58,6 +67,10 @@ def _worksite_token(worksite: dict[str, Any], facts: dict[str, Any]) -> str | No
             return token.upper()
     fallback = str(facts.get("resource") or "").upper()
     return fallback or None
+
+
+def _removed_iron_input(worksite: dict[str, Any], facts: dict[str, Any]) -> bool:
+    return land199.active() and _worksite_token(worksite, facts) in {"SPS", "AURA", "RESEARCH"}
 
 
 def parse_utc(value: Any) -> datetime | None:
@@ -108,11 +121,11 @@ def is_tax_collection_plot(facts: dict[str, Any], worksite: dict[str, Any] | Non
 def construction_facts(worksite: dict[str, Any], fallback: dict[str, Any]) -> dict[str, Any]:
     """: what is being built and when it is ready, for the harvest box's countdown.
     Read off the fresh active-project row first, then the capture's worksite_facts."""
-    from .worksite_swap import WORKSITE_NAME
+    from .worksite_swap import WORKSITE_NAME, construction_target
     pick = lambda k: worksite.get(k) if worksite.get(k) is not None else fallback.get(k)
-    project_type = str(pick("project_type") or "")
-    to = project_type[len("worksite_"):-len("_construction")] if project_type.endswith("_construction") else None
-    to = to or None
+    # only a `worksite_<x>_construction` names a worksite target; a Land 2.0 building's project type
+    # gives None, so the box shows today's generic construction text instead of a sliced fake name.
+    to = construction_target(pick("project_type"))
     return {
         "to": to,
         "to_label": WORKSITE_NAME.get(to) if to else None,
@@ -127,7 +140,8 @@ def construction_facts(worksite: dict[str, Any], fallback: dict[str, Any]) -> di
 
 
 def hourly_resource_costs(worksite_facts: dict[str, Any] | None,
-                           staking_facts: dict[str, Any] | None) -> dict[str, float] | None:
+                           staking_facts: dict[str, Any] | None,
+                           facts: dict[str, Any] | None = None) -> dict[str, float] | None:
     """Projected Wood/Stone/Iron cost per hour for one plot's current worksite ( plan §3).
 
     Same math `project_harvest_plot` already runs for its recipe costs: each
@@ -163,6 +177,8 @@ def hourly_resource_costs(worksite_facts: dict[str, Any] | None,
         if not isinstance(entry, dict):
             continue
         symbol = str(entry.get("symbol") or "").upper()
+        if symbol == "IRON" and _removed_iron_input(worksite_facts, facts or {}):
+            continue
         qty = _num(entry.get("qty"))
         if symbol not in MATERIAL_COST_SYMBOLS or qty is None:
             continue
@@ -231,6 +247,12 @@ def project_harvest_plot(plot: dict[str, Any], worksite_override: dict[str, Any]
     h0 = _num(worksite.get("hours_since_last_op"))
     gross_per_hour = _num(worksite.get("rewards_per_hour"))
     net0 = _num(worksite.get("projected_amount_received"))
+    if land199.active() and gross_per_hour is not None:
+        legacy_bonus = _num(staking.get("deed_status_token_boost")) or 0.0
+        construction_pp = _num(staking.get("total_construction_pp"))
+        harvest_pp = _num(staking.get("total_harvest_pp"))
+        if legacy_bonus and construction_pp is not None and harvest_pp is not None and harvest_pp > 0:
+            gross_per_hour *= max(0.0, harvest_pp - construction_pp * legacy_bonus) / harvest_pp
     if last_action is None or h0 is None or h0 < 0 or h0 > 24 * 365 * 100 or gross_per_hour is None or net0 is None:  # S10 / L3-07: absurd hours are no anchor
         out["issues"].append("missing_anchor")
         return out
@@ -259,6 +281,8 @@ def project_harvest_plot(plot: dict[str, Any], worksite_override: dict[str, Any]
             out["issues"].append("unsupported_recipe")
             continue
         symbol = str((entry or {}).get("symbol") or "").upper()
+        if symbol == "IRON" and _removed_iron_input(worksite, facts):
+            continue
         qty = _num((entry or {}).get("qty"))
         if symbol not in COST_SYMBOLS or qty is None or qty < 0:
             out["issues"].append("unsupported_recipe")
@@ -316,6 +340,12 @@ def project_harvest_plot(plot: dict[str, Any], worksite_override: dict[str, Any]
             "labors_luck_rate_per_hour": LABORS_LUCK_RATE * (base_pp / 1000.0) if base_pp is not None and ll_flag is True else None,
         },
     })
+    if land199.active() and token == "IRON":
+        # A missing PP value must not masquerade as a zero-PP mine.
+        out["ore_split"] = ore_split_expectation(base_pp) if base_pp is not None else {
+            symbol: {"min": min(ore_split_expectation(0)[symbol]["min"], bounds["min"]),
+                     "max": max(ore_split_expectation(0)[symbol]["max"], bounds["max"])}
+            for symbol, bounds in ore_split_expectation(100_000).items()}
     return out
 
 
@@ -343,8 +373,52 @@ def advance(projection: dict[str, Any], at: datetime | None = None) -> dict[str,
         cost_rates[symbol] = cost_rates.get(symbol, 0.0) + (cost.get("per_hour") or 0.0)
     for symbol, accrued in costs.items():
         costs[symbol] = accrued + cost_rates[symbol] * dh if accrued is not None and h0 < CAP_HOURS else accrued
+    ranges = {symbol: {edge: net * share[edge] / 100 for edge in ("min", "max")}
+              for symbol, share in (projection.get("ore_split") or {}).items()}
     return {"known": True, "hours": h, "capped_hours": hc, "net": net, "gross": gross, "tax": gross - net,
+            **({"ore_ranges": ranges} if ranges else {}),
             "costs": costs, "full": h >= CAP_HOURS}
+
+
+def add_preview_amounts(entry, projection, amounts):
+    """Keep numeric funding estimates conservative; display the full ore ranges."""
+    ranges = amounts.get("ore_ranges")
+    if ranges:
+        entry["ore_total"] = entry.get("ore_total", 0.0) + amounts["net"]
+        for symbol, bounds in ranges.items():
+            target = entry.setdefault("ore_ranges", {}).setdefault(symbol, {"min": 0.0, "max": 0.0})
+            for edge in ("min", "max"):
+                target[edge] += bounds[edge]
+            entry["net_by_token"][symbol] = entry["net_by_token"].get(symbol, 0.0) + bounds["min"]
+            entry["gross_by_token"][symbol] = entry["gross_by_token"].get(symbol, 0.0) + bounds["min"] / (1 - projection["tax_rate"])
+    else:
+        token = projection["token"]
+        entry["net_by_token"][token] = entry["net_by_token"].get(token, 0.0) + amounts["net"]
+        entry["gross_by_token"][token] = entry["gross_by_token"].get(token, 0.0) + amounts["gross"]
+
+
+def split_region_preview(quote, summary):
+    """Scale board-known ore ranges to the game's fresh total-ore quote."""
+    total = quote["net_by_token"].get("IRON", 0)
+    if not land199.active() or not total:
+        return quote
+    # Already split quotes must retain their reported per-token amounts.
+    if any(symbol in quote["net_by_token"] for symbol in ("TIN", "COPPER", "RHODIUM", "VANADIUM")):
+        return quote
+    if summary.get("ore_total"):
+        scale = total / summary["ore_total"]
+        ranges = {symbol: {edge: value * scale for edge, value in bounds.items()}
+                  for symbol, bounds in summary["ore_ranges"].items()}
+    else:
+        # A fresh region can be missing from the board; use the full published
+        # envelope across 0..100k PP until its individual mine PP is known.
+        low, high = ore_split_expectation(0), ore_split_expectation(100_000)
+        ranges = {s: {"min": total * min(low[s]["min"], high[s]["min"]) / 100,
+                      "max": total * max(low[s]["max"], high[s]["max"]) / 100} for s in low}
+    ratio = quote["gross_by_token"]["IRON"] / total
+    return {**quote, "ore_ranges": ranges,
+            "net_by_token": {**quote["net_by_token"], **{s: b["min"] for s, b in ranges.items()}},
+            "gross_by_token": {**quote["gross_by_token"], **{s: b["min"] * ratio for s, b in ranges.items()}}}
 
 
 def summarize_regions(report: dict[str, Any], at: datetime | None = None) -> list[dict[str, Any]]:
@@ -376,9 +450,7 @@ def summarize_regions(report: dict[str, Any], at: datetime | None = None) -> lis
             continue
         if amounts["net"] > 0:
             entry["harvesting"] += 1
-            token = projection["token"]
-            entry["net_by_token"][token] = entry["net_by_token"].get(token, 0.0) + amounts["net"]
-            entry["gross_by_token"][token] = entry["gross_by_token"].get(token, 0.0) + amounts["gross"]
+            add_preview_amounts(entry, projection, amounts)
             for symbol, value in amounts["costs"].items():  # S5 / L3-10: accrued cost is already summed per symbol: add it once
                 if value is not None:
                     entry["cost_now"][symbol] = entry["cost_now"].get(symbol, 0.0) + value
@@ -399,41 +471,109 @@ def parse_region_quote(payload: Any, tax_rate: float = DEFAULT_TAX_RATE) -> dict
         raise ValueError("region harvestable response is not a success list")
     net: dict[str, float] = {}
     costs = {symbol: 0.0 for symbol in COST_SYMBOLS}
+    skipped: list[str] = []
+    quote_tokens = set(TOKENS) | (set(ORES) if land199.active() else set())
     for row in payload["data"]:
         if not isinstance(row, dict):
             raise ValueError("region harvestable row is not an object")
         token = str(row.get("token_symbol") or "").upper()
+        if token and token not in quote_tokens:
+            # (Land 2.0 readiness): a token Ceres does not know yet (e.g. a new ore) must not fail the
+            # whole regional quote. Skip only that row, say so in the log, keep every known row.
+            _LOG.warning("region harvestable: skipped row with unrecognised token %r", token)
+            skipped.append(token)
+            continue
         amount = _num(row.get("amount_claimable"))
         fields = {"GRAIN": _num(row.get("grain_required_for_food")), "WOOD": _num(row.get("wood_required")),
                   "STONE": _num(row.get("stone_required")), "IRON": _num(row.get("iron_required"))}
-        if token not in TOKENS or amount is None or amount < 0 or any(value is None or value < 0 for value in fields.values()):
+        if token not in quote_tokens or amount is None or amount < 0 or any(value is None or value < 0 for value in fields.values()):
             raise ValueError(f"region harvestable row incomplete or unsupported token {token!r}")
         net[token] = net.get(token, 0.0) + amount
         for symbol, value in fields.items():
             costs[symbol] += value
     gross = {token: value / (1 - tax_rate) for token, value in net.items()}
-    return {"net_by_token": net, "gross_by_token": gross, "cost_now": {k: v for k, v in costs.items() if v}}
+    out = {"net_by_token": net, "gross_by_token": gross, "cost_now": {k: v for k, v in costs.items() if v}}
+    if skipped:  # only present when a row was skipped, so today's result is unchanged
+        out["skipped_tokens"] = skipped
+    return out
 
 
 def parse_region_balances(payload: Any) -> dict[str, dict[str, Any]]:
     """`/land/liquidity/region/{player}` -> {region_uid: {GRAIN..AURA balances, name}}.
 
-    Schema-checked (plan §3.7): rows must carry uid and numeric grain/wood/stone/iron; LP
-    share-only rows are rejected rather than read as spendable balances."""
+    Nested entries and explicit columns are evidence of known balances. Omission
+    is unknown until the upstream completeness contract is verified. LP share-only
+    rows, malformed rows and duplicate UIDs are rejected."""
     if not isinstance(payload, dict) or payload.get("status") not in (None, "success") or not isinstance(payload.get("data"), list):
         raise ValueError("regional balance response is not a success list")
     out: dict[str, dict[str, Any]] = {}
     for row in payload["data"]:
         if not isinstance(row, dict) or not isinstance(row.get("uid"), str):
             raise ValueError("regional balance row without uid")
-        balances = {symbol: _num(row.get(symbol.lower())) for symbol in ("GRAIN", "WOOD", "STONE", "IRON", "RESEARCH", "AURA")}
-        if any(balances[symbol] is None for symbol in COST_SYMBOLS):
+        if row["uid"] in out:
+            raise ValueError("duplicate regional balance uid")
+        balances = {symbol: _num(row.get(symbol.lower(), 0) if symbol in _res.NEW_LAND199_SYMBOLS else row.get(symbol.lower())) for symbol in REGION_BALANCE_SYMBOLS}
+        nested = row.get("resource_balances")
+        if isinstance(nested, list):
+            # An optional empty inventory does not erase explicitly known columns.
+            # A nonempty sparse list is not proof that omitted symbols are zero.
+            seen = set()
+            for item in nested:
+                if not isinstance(item, dict) or not isinstance(item.get("symbol"), str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", item["symbol"]):
+                    raise ValueError("regional balance row has a malformed resource inventory")
+                symbol = item["symbol"]
+                value = _num(item.get("amount"))
+                if symbol in seen or value is None or value < 0:
+                    raise ValueError("regional balance row has a malformed resource inventory")
+                seen.add(symbol)
+                if symbol in balances:
+                    balances[symbol] = value
+        elif nested is not None:
+            raise ValueError("regional balance row has a malformed resource inventory")
+        if any(balances[symbol] is None or balances[symbol] < 0 for symbol in COST_SYMBOLS):
             raise ValueError("regional balance row lacks grain/wood/stone/iron")
         name = str(row.get("name") or "")
         if " - " in name:
             name = name.split(" - ", 1)[1]
         out[row["uid"]] = {"balances": balances, "name": name, "plots_owned": row.get("plots_owned")}
+        # a balance column Ceres does not know yet (a Land 2.0 resource) is kept under `extra`
+        # instead of being dropped; the key is only present when there is one, so today's rows are unchanged.
+        extra = _res.unknown_resource_columns(row, REGION_BALANCE_SYMBOLS)
+        if extra:
+            _LOG.warning("regional balances: unrecognised resource columns %s", sorted(extra))
+            out[row["uid"]]["extra"] = extra
+            out[row["uid"]]["balances"].update(extra)
     return out
+
+
+def parse_region_balances_partial(payload: Any) -> tuple[dict[str, dict[str, Any]], int]:
+    """Keep valid regions, but quarantine every UID with an invalid or duplicate row."""
+    if not isinstance(payload, dict) or payload.get("status") not in (None, "success") or not isinstance(payload.get("data"), list):
+        raise ValueError("regional balance response is not a success list")
+    parsed: dict[str, dict[str, Any]] = {}
+    seen: set[str] = set()
+    quarantined: set[str] = set()
+    invalid = 0
+    for row in payload["data"]:
+        uid = row.get("uid") if isinstance(row, dict) and isinstance(row.get("uid"), str) else None
+        if uid is not None and uid in seen:
+            quarantined.add(uid)
+            parsed.pop(uid, None)
+            invalid += 1
+            continue
+        if uid is not None:
+            seen.add(uid)
+        try:
+            one = parse_region_balances({"status": "success", "data": [row]})
+        except ValueError:
+            if uid is not None:
+                quarantined.add(uid)
+                parsed.pop(uid, None)
+            invalid += 1
+        else:
+            if uid not in quarantined:
+                parsed.update(one)
+    return parsed, invalid
 
 
 def affordability(cost_now: dict[str, float], balances: dict[str, float] | None,

@@ -19,7 +19,7 @@ from .conftest import spawn_live_ceres
 from . import board_basic_recording as recording
 
 CSS = Path(__file__).parents[2] / "ceres" / "static" / "ceres.css"
-# A live plot with a rendered worksite building, from player0005's cached snapshot
+# A live plot with a rendered worksite building, from player0006's cached snapshot
 # same deed used throughout this polish pass's own manual verification.
 DEED = recording.RUNI_SLOT5.uid
 

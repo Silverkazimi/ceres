@@ -31,7 +31,10 @@ def _clean(value, limit=300) -> str:
 
 
 def _refused(request: Request, player: str, exc: Exception) -> HTTPException:
-    """: a 409 used to log only its status; keep the reason (a plain RoutingError text, never a payload)."""
+    """: a 409 used to log only its status; keep the reason (a plain RoutingError text, never a payload).
+    : a paced confirmation read is a 429 with Retry-After -- "read later", never a refusal."""
+    if isinstance(exc, runs.RoutingRateLimited):
+        return HTTPException(429, str(exc), headers={"Retry-After": str(max(1, round(exc.retry_after)))})
     _log.warning("refused path=%s player=%s reason=%s", request.url.path.rsplit("/", 1)[-1], _clean(player, 40), _clean(exc))
     return HTTPException(409, str(exc))
 
@@ -58,11 +61,50 @@ async def _body(request: Request) -> dict:
 
 
 def _execute(request: Request, player: str, run_id: str, action):
-    """Lock one account, read one run, and invoke one local or bounded action."""
-    with runs.locked(_config(request).root, player) as folder:
+    """Lock one account, read one run, and invoke one local or bounded action.
+
+    IN-1264 round 3 (L2): a held id-less claim's own-history read never runs under the account lock. Phase 1 (locked,
+    token checked) leases the due claims; phase 2 reads Hive with the lock released; phase 3 (locked again) applies
+    the proofs to the re-read record before the action. Nothing is due for a claim before its bound (about 12
+    minutes with a verified envelope, else 65), and each claim is read at most once a minute, so a live run's state and reconcile calls are not stalled."""
+    root = _config(request).root
+    with runs.locked(root, player) as folder:
         record = runs.read(folder, player, run_id)
         runs.verify_token(record, request.headers.get("x-run-token"))   # the run's own token; a name or a run id alone opens nothing
+        from .routes_confirm import ledger_routing_release
+        # An existing ledger proof (no Hive read) frees a claim first, so no new read is leased for it.
+        runs.replay_release(folder, record, lambda operations: ledger_routing_release(request, player, operations))
+        due = runs.held_due(folder, record)
+    proven = runs.prove_held(due, _held_lookup(request, player)) if due else []
+    with runs.locked(root, player) as folder:
+        record = runs.read(folder, player, run_id)
+        runs.verify_token(record, request.headers.get("x-run-token"))
+        runs.replay_release(folder, record, lambda operations: ledger_routing_release(request, player, operations))
+        runs.apply_held(folder, record, proven, _held_fence(request, player))   # IN-1264 rounds 2 and 3
+        runs.check_attached(folder, record)                                     # IN-1264 round 3, M4
         return runs.public(action(folder, record))
+
+
+def _held_lookup(request: Request, player: str):
+    """IN-1264 rounds 2 and 3: the server's own proof for a held id-less claim, begun or not."""
+    from .routes_confirm import ledger_held_release
+
+    def lookup(operations, **bounds):
+        try:
+            return ledger_held_release(request, player, operations, **bounds)
+        except Exception as exc:   # a failed own-history read proves nothing: the claim stays held, read again later
+            _log.warning("held_read_failed player=%s error=%s", _clean(player, 40), type(exc).__name__)
+            return {"status": "unproven", "scan": bounds.get("scan") or {}, "next_in_s": runs.UNBEGUN_MIN_RETRY_S}
+    return lookup
+
+
+_unbegun_lookup = _held_lookup   # round-2 name
+
+
+def _held_fence(request: Request, player: str):
+    """IN-1264 round 3 (L1): free a claim only while the confirm ledger still shows the attempts its proof saw."""
+    from .routes_confirm import ledger_release_fence
+    return lambda operations, fingerprint, envelope: ledger_release_fence(request, player, operations, fingerprint, envelope)
 
 
 @router.post("/api/harvest/routing/v2/run")
@@ -74,6 +116,14 @@ async def create_run(request: Request, player: str | None = None):
         preview = harvest_evidence.load_preview(player, body.get("preview_id"), body.get("preview_digest"))
         if preview is None:
             raise routing.RoutingError("Routing preview expired or changed")
+        # IN-1264 rounds 2 and 3: starting routing frees this account's held id-less claims (begun or not), on the
+        # server's own proof only (past Hive's expiry, own history read), and checks claims it attached; it never
+        # blocks the new run.
+        try:
+            await asyncio.to_thread(runs.release_account_unbegun, _config(request).root, player,
+                                    _held_lookup(request, player), _held_fence(request, player))
+        except Exception as exc:   # a failed own-history read leaves the claim held; the new run goes ahead
+            _log.warning("unbegun_release_failed player=%s error=%s", _clean(player, 40), type(exc).__name__)
         return await asyncio.to_thread(_create, request, player, preview)
     except routing.RoutingError as exc:
         raise _refused(request, player, exc) from exc
@@ -125,28 +175,29 @@ async def attach_transaction(request: Request, player: str | None = None):
         raise _refused(request, player, exc) from exc
 
 
-@router.post("/api/harvest/routing/v2/find")
-async def find_signed(request: Request, player: str | None = None):
-    """Owner-pressed: find a transaction the wallet signed but never reported (one metered account-history read), then attach it."""
+@router.post("/api/harvest/routing/v2/unsent")
+async def mark_unsent(request: Request, player: str | None = None):
+    """Release an id-less claim only on the server's durable sign-only envelope and own-history proof."""
     body = await _body(request)
     player = player_for_request(request, player)
+    from .routes_confirm import ledger_routing_release
+
+    def act(folder, record):
+        # fix round 1 (MEDIUM-3): the server's own proof, never the browser's claim.
+        status = record.get("bundles", {}).get(body.get("bundle_id")) or {}
+        operations = (status.get("claim") or {}).get("operations")
+        proof = ledger_routing_release(request, player, operations) if operations else None
+        return runs.mark_unsent(folder, record, body.get("bundle_id"), absence_proof=proof)
     try:
-        return await asyncio.to_thread(_execute, request, player, body.get("run_id"),
-            lambda folder, record: runs.find_signed(folder, record, body.get("bundle_id")))
+        return await asyncio.to_thread(_execute, request, player, body.get("run_id"), act)
     except routing.RoutingError as exc:
         raise _refused(request, player, exc) from exc
 
 
 @router.post("/api/harvest/routing/v2/release")
 async def release_unsigned(request: Request, player: str | None = None):
-    """Return a claimed bundle the wallet never signed to planned; zero outbound calls."""
-    body = await _body(request)
-    player = player_for_request(request, player)
-    try:
-        return await asyncio.to_thread(_execute, request, player, body.get("run_id"),
-            lambda folder, record: runs.release(folder, record, body.get("bundle_id")))
-    except routing.RoutingError as exc:
-        raise _refused(request, player, exc) from exc
+    """A browser cannot release a signed claim from its own wallet or queue report."""
+    raise HTTPException(409, "Routing claims require server-confirmed release")
 
 
 @router.post("/api/harvest/routing/v2/head")
@@ -161,15 +212,27 @@ async def counted_hive_head(request: Request, player: str | None = None):
         raise _refused(request, player, exc) from exc
 
 
+@router.post("/api/harvest/routing/v2/envelope")
+async def bind_sign_only_envelope(request: Request, player: str | None = None):
+    """Persist a server-checked expiry before the sign-only wallet prompt opens."""
+    body = await _body(request)
+    player = player_for_request(request, player)
+    try:
+        return await asyncio.to_thread(_execute, request, player, body.get("run_id"),
+            lambda folder, record: runs.bind_envelope(folder, record, body.get("bundle_id"), body.get("transaction")))
+    except routing.RoutingError as exc:
+        raise _refused(request, player, exc) from exc
+
+
 @router.post("/api/harvest/routing/v2/reconcile")
 async def reconcile_transaction(request: Request, player: str | None = None):
-    """Meter at most one physical probe or verdict lookup per explicit request."""
+    """At most one counted probe or verdict lookup per request (the shared confirmer schedules them; )."""
     body = await _body(request)
     player = player_for_request(request, player)
     try:
         return await asyncio.to_thread(_execute, request, player, body.get("run_id"),
             lambda folder, record: runs.reconcile(folder, record, body.get("bundle_id"),
-                body.get("mode"), body.get("operation_index"), manual=body.get("manual") is True))
+                body.get("mode"), body.get("operation_index")))
     except routing.RoutingError as exc:
         raise _refused(request, player, exc) from exc
 

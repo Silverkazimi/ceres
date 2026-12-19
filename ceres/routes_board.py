@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -76,7 +77,7 @@ _board_cache_lock = threading.Lock()
 _board_cache_bytes: dict[tuple[str, str, bool, str], int] = {}
 _board_cache_total_bytes = 0
 # Byte budget alongside the entry cap above: `BOARD_CACHE_MAXSIZE` bounds ENTRY COUNT
-# not size -- a whale (player0017) lean board alone retains 67.0 MB, so 64 entries is
+# not size -- a whale (player0022) lean board alone retains 67.0 MB, so 64 entries is
 # nominally gigabytes on a shared deployment. 150MB fits roughly two whale-sized boards
 # at once, the realistic worst case for a small public deployment ().
 BOARD_CACHE_MAX_BYTES = 150 * 1024 * 1024
@@ -275,7 +276,7 @@ def _cached_project_board(report, ref, details_by_id, lean, player):
     return dict(board), key, token, details_mtime_ns
 
 
-# (2026-09-20 speed audit, F4): a whale account's board (`player0017`, 6,303
+# (2026-09-20 speed audit, F4): a whale account's board (`player0022`, 6,303
 # plots) paid ~3s of CPU on EVERY `/api/board` read of the SAME snapshot -- build
 # JSON-serialize and gzip -- even though `_cached_project_board` above already
 # cached the built board OBJECT. The cost this cache removes is the serialize+gzip
@@ -695,7 +696,7 @@ PLOT_FILTER_MAX_LABELS = 20
 
 
 def _plot_label_key(value) -> str | None:
-    """`065-09-083`, `65-9-83` -> `65-9-83` (region-tract-plot without leading zeros); None if not a label."""
+    """`039-90-020`, `39-90-20` -> `39-90-20` (region-tract-plot without leading zeros); None if not a label."""
     parts = str(value or "").strip().split("-")
     if len(parts) != 3 or not all(part.isdigit() and len(part) <= 6 for part in parts):
         return None
@@ -711,11 +712,11 @@ def _parse_plot_filter(raw: str | None) -> tuple[str, ...] | None:
             continue
         key = _plot_label_key(item)
         if key is None:
-            raise HTTPException(status_code=400, detail="plots= takes plot labels like 065-09-083")
+            raise HTTPException(status_code=400, detail="plots= takes plot labels like 039-90-020")
         if key not in labels:
             labels.append(key)
     if not labels:
-        raise HTTPException(status_code=400, detail="plots= takes plot labels like 065-09-083")
+        raise HTTPException(status_code=400, detail="plots= takes plot labels like 039-90-020")
     if len(labels) > PLOT_FILTER_MAX_LABELS:
         raise HTTPException(status_code=400, detail=f"plots= takes at most {PLOT_FILTER_MAX_LABELS} labels")
     return tuple(sorted(labels))
@@ -770,6 +771,7 @@ def _filtered_board_response(request, wanted, player, ref, status, status_board,
 @router.get("/api/board")
 def get_board(request: Request, player: str | None = None, plots: str | None = None):
     from . import capture as capture_mod
+    delivery_started = time.monotonic()
 
     config = _config(request)
     player = player_for_request(request, player)
@@ -779,7 +781,7 @@ def get_board(request: Request, player: str | None = None, plots: str | None = N
     artifact = board_artifact.cached_artifact(config.snapshots_dir, player)
     if identity is None:
         identity = board_artifact.read_identity(config.snapshots_dir, player)
-    if identity is None or artifact is None or artifact.token != identity.token:
+    if identity is None or artifact is None or artifact.token != identity.token or identity.representation != board_artifact.REPRESENTATION:
         details_mtime_ns = details_cache_mtime()
         _, details_size = board_artifact.details_identity()
         if details_mtime_ns is None:
@@ -819,6 +821,11 @@ def get_board(request: Request, player: str | None = None, plots: str | None = N
         bytes_key = bytes_token = bytes_details_mtime_ns = None
     else:
         report, ref = _read_snapshot_or_503(capture_mod, config, player)
+        if (identity is not None and identity.representation != board_artifact.REPRESENTATION
+                and not capture_mod.has_plot_patches(config, player)):
+            details_by_id = load_details_by_id()
+            if board_artifact.rebuild_obsolete(config.snapshots_dir, player, identity, report, details_by_id):
+                return get_board(request, player=player, plots=plots)
         logger.warning("no board artifact for %s; projecting the board on the request thread", player)
         status = capture_mod.freshness(config, player)
         details_by_id = load_details_by_id()
@@ -837,7 +844,15 @@ def get_board(request: Request, player: str | None = None, plots: str | None = N
         else:
             source = lambda: board  # noqa: E731
             filter_mtime = bytes_details_mtime_ns
-        return _filtered_board_response(request, wanted, player, ref, status, board, source, filter_mtime)
+        response = _filtered_board_response(request, wanted, player, ref, status, board, source, filter_mtime)
+        try:
+            elapsed = time.monotonic() - delivery_started
+            capture_mod.record_board_delivery(player, elapsed, len(response.body))
+            logger.info("board delivery seconds=%.3f bytes=%d status=%d filtered=true",
+                        elapsed, len(response.body), response.status_code)
+        except Exception:
+            logger.warning("board delivery diagnostic failed", exc_info=True)
+        return response
     etag = f'"{ref.token}"' if getattr(ref, "token", None) else None
     status_header = _board_status_header(status, board)
     if artifact_valid and etag and _if_none_match(request.headers.get("if-none-match"), etag):
@@ -863,6 +878,13 @@ def get_board(request: Request, player: str | None = None, plots: str | None = N
                 headers["Content-Encoding"] = "gzip"
                 headers["Vary"] = "Accept-Encoding"
         response = Response(content=content, media_type="application/json", headers=headers)
+    try:
+        elapsed = time.monotonic() - delivery_started
+        capture_mod.record_board_delivery(player, elapsed, len(response.body))
+        logger.info("board delivery seconds=%.3f bytes=%d status=%d filtered=false",
+                    elapsed, len(response.body), response.status_code)
+    except Exception:
+        logger.warning("board delivery diagnostic failed", exc_info=True)
     return response
 
 
@@ -939,6 +961,32 @@ def _refuse_while_board_finishing(capture_mod, config, player: str):
     raise HTTPException(status_code=503, detail="the board read did not finish; refresh the board before continuing")
 
 
+@router.get("/api/plots/{deed_uid}/work-orders")
+def plot_work_orders(deed_uid: str, request: Request, player: str | None = None):
+    from . import capture as capture_mod, land199
+    from .land199_buildings import building_identity
+    from praetoria.land_analysis import LandClient
+
+    if not land199.active():
+        raise HTTPException(status_code=404, detail="Work orders are unavailable")
+    client_limits.limit(request, "plot_read")
+    account = player_for_request(request, player)
+    report, _ = _read_snapshot_or_503(capture_mod, _config(request), account)
+    plot = next((p for p in report.get("plots", []) if str(p.get("deed_uid")) == deed_uid), None)
+    facts = (plot or {}).get("facts") or {}
+    plot_id = facts.get("plot_id")
+    if not all(building_identity(facts)) or type(plot_id) is not int or plot_id < 1:
+        raise HTTPException(status_code=404, detail="No building on this plot")
+    try:
+        orders = LandClient(timeout=8, retries=1).building_work_orders(account, plot_id)
+    except Exception as exc:
+        logger.warning("Live work order read failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not read the live work order queue") from exc
+    fields = ("work_order_id", "item_symbol", "status", "total_quantity", "player_quantity", "start_date", "end_date")
+    return JSONResponse({"orders": [{key: order.get(key) for key in fields} for order in orders]},
+                        headers={"Cache-Control": "no-store"})
+
+
 @router.get("/api/plots/{deed_uid}")
 def get_plot(deed_uid: str, request: Request, player: str | None = None):
     from . import capture as capture_mod
@@ -988,7 +1036,7 @@ def get_worker_upgrade_options(deed_uid: str, asset_ref: str, request: Request, 
 def get_idle_cards(request: Request, player: str | None = None):
     """Lazy fetch for the Idle cards section ( board-fix batch). `GET /api/board`
     now omits this array from its own response in the interest of payload size --
-    measured live against `player0005`'s fully-captured account, 2026-08-21: `idle_cards`
+    measured live against `player0006`'s fully-captured account, 2026-08-21: `idle_cards`
     alone was 89% of the ENTIRE board payload (3.04 MB of 3.4 MB), the single
     biggest field by far, bigger than the sum of every plot row's own `workers`
     field. `build_idle_cards()` costs nothing extra beyond `GET /api/board` already
@@ -1009,7 +1057,7 @@ def get_idle_cards(request: Request, player: str | None = None):
     idle_cards, idle_cards_loaded = build_idle_cards(report, details_by_id)
     # Explicit JSONResponse ( whale-account performance batch) -- see
     # get_board()'s own comment; this array can be multi-MB on a large collection
-    # (2.7 MB measured for player0005's 7,609 idle cards), the same jsonable_encoder
+    # (2.7 MB measured for player0006's 7,609 idle cards), the same jsonable_encoder
     # cost applies here.
     return JSONResponse(content={"loaded": idle_cards_loaded, "cards": idle_cards})
 

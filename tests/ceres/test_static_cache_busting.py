@@ -29,6 +29,7 @@ from fastapi.testclient import TestClient
 from ceres import __version__
 from ceres.app import create_app
 from ceres.config import CeresConfig
+from ceres.routes_board import served_version
 
 
 @pytest.fixture(autouse=True)
@@ -41,19 +42,19 @@ def block_real_sockets(monkeypatch):
 
 @pytest.fixture
 def client(tmp_path) -> TestClient:
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     return TestClient(create_app(config))
 
 
-def _assert_versioned_html(html: str) -> None:
-    assert f'src="/static/app.js?v={__version__}"' in html
-    assert f'href="/static/ceres.css?v={__version__}"' in html
+def _assert_versioned_html(html: str, version: str = __version__) -> None:
+    assert f'src="/static/app.js?v={version}"' in html
+    assert f'href="/static/ceres.css?v={version}"' in html
 
 
 def test_served_html_references_versioned_static_urls(client: TestClient) -> None:
     resp = client.get("/")
     assert resp.status_code == 200
-    _assert_versioned_html(resp.text)
+    _assert_versioned_html(resp.text, served_version())
 
 
 def test_versioned_url_mutation_is_red() -> None:

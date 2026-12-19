@@ -78,7 +78,7 @@ def max_level_land_pp(card_set: Any, rarity: Any, foil: Any, *, no_pp: bool = Fa
 
 
 def plot_label(plot: Any) -> str | None:
-    """The board's plot label ("065-10-088"), never a deed UID (formatPlotLabel in format.js)."""
+    """The board's plot label ("039-10-088"), never a deed UID (formatPlotLabel in format.js)."""
     parts = str(plot or "").split("-")
     if len(parts) != 3 or not all(part.isdigit() for part in parts):
         return None

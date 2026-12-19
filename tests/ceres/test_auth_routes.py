@@ -56,9 +56,9 @@ def test_a_valid_posting_signature_opens_a_session_that_names_only_its_own_accou
 
 def test_another_players_key_a_wrong_browser_a_reused_challenge_and_a_missing_account_are_all_refused():
     alice, alice_pub = make_key(111)
-    player0009, _ = make_key(112)
+    player0010, _ = make_key(112)
     app, client = build({"alice": {"posting": authority(1, [(alice_pub, 1)]), "delegates": {}}})
-    assert login(client, "alice", player0009)[0].status_code == 401                                   # not alice's key
+    assert login(client, "alice", player0010)[0].status_code == 401                                   # not alice's key
     assert login(client, "alice", alice, verifier="w" * 30)[0].status_code == 401                  # another browser
     reply, data = login(client, "alice", alice)
     assert reply.status_code == 200
@@ -87,11 +87,11 @@ def test_multi_key_and_delegated_accounts_log_in_with_enough_weight_only():
     a, pa = make_key(131)
     b, pb = make_key(132)
     d, pd = make_key(133)
-    app, client = build({"player0003": {"posting": authority(2, [(pa, 1), (pb, 1)]), "delegates": {}},
+    app, client = build({"player0004": {"posting": authority(2, [(pa, 1), (pb, 1)]), "delegates": {}},
                          "boss": {"posting": authority(1, [], [("clerk", 1)]), "delegates": {"clerk": authority(1, [(pd, 1)])}}})
-    one = client.post("/api/auth/challenge", json={"account": "player0003", "binding": BINDING}).json()
+    one = client.post("/api/auth/challenge", json={"account": "player0004", "binding": BINDING}).json()
     assert client.post("/api/auth/verify", json={"challenge_id": one["challenge_id"], "verifier": VERIFIER, "signatures": [sign(a, one["message"].encode())]}).status_code == 401
-    two = client.post("/api/auth/challenge", json={"account": "player0003", "binding": BINDING}).json()
+    two = client.post("/api/auth/challenge", json={"account": "player0004", "binding": BINDING}).json()
     both = [sign(a, two["message"].encode()), sign(b, two["message"].encode())]
     assert client.post("/api/auth/verify", json={"challenge_id": two["challenge_id"], "verifier": VERIFIER, "signatures": both}).status_code == 200
     assert login(client, "boss", d)[0].status_code == 200

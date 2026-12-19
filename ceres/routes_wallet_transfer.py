@@ -1,6 +1,6 @@
 """: player-to-player transfer of a land resource (Grain, Wood, Stone, Iron) from the wallet's Transfer tab.
 
-The game's own transfer (maintainer player0005 -> player0004, trx <tx id>, 2026-10-13, Posting) is the region-to-region
+The game's own transfer (maintainer player0006 -> player0005, trx <tx id>, 2026-10-13, Posting) is the region-to-region
 `swap_tokens` through the resource's pool -- resource -> DEC -> resource, two legs at 5 % each -- with
 from_symbol = to_symbol and `to_player`. The quote is the routing quote (`harvest_routing.swap_quote`), the fields
 come from the routing builder (`harvest_routing_operations.region_swap_fields`); signing, the intent record and the

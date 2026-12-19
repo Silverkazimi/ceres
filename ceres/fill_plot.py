@@ -12,6 +12,7 @@ here; the browser stages the accepted proposal through its ordinary stage.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from math import isfinite
 from typing import Any
 
 from .board import load_details_by_id
@@ -26,7 +27,11 @@ from .candidates import (
     stage_impact,
 )
 from .capacity import potential_worker_capacity, powered_worker_slots, structure_capacity_index
-from praetoria.land_reallocate import _scoring_allocation
+from .fill_building import building_fill_figures, building_land_refs, building_limits, choose_building_workers
+from .land199 import active as land199_active
+from .land199_buildings import BUILDINGS, building_identity, building_projection
+from .worksite_swap import WORKSITE_NAME, deed_status_token_boost_for, legal_targets
+from praetoria.land_reallocate import _scoring_allocation, _status_adjusted_harvest
 
 ALGORITHM = "greedy-full-roster-v1"
 CANDIDATES_PER_SLOT = 12
@@ -34,7 +39,9 @@ ITEM_CANDIDATES = 6
 ITEM_GROUPS = ("power_core", "runi", "totem", "title")
 DEFAULT_SETTINGS = {
     "land_cards": True, "workers": True, "runis": True, "totems": True, "titles": True, "power_cores": True,
-    "keep_current": False, "min_gain": 0.0,
+    "summoners": True, "monsters": True,
+    "keep_current": False, "min_gain": 0.0, "min_pp": None, "max_pp": None,
+    "fill_all_workers": False, "extra_land_cards": False,
     "terrain_bonus_only": False,  # only workers whose splinter this plot boosts
     "allow_cooling": False, "allow_staked": False, "allow_survival": False,
     "allow_rented": False,  # never offered; Fill does not use rented-in cards
@@ -57,13 +64,26 @@ def clean_settings(raw: Any) -> dict[str, Any]:
     out = dict(DEFAULT_SETTINGS)
     if isinstance(raw, dict):
         for key in out:
-            if key == "min_gain":
+            if key in ("min_pp", "max_pp"):
+                value = raw.get(key)
+                if value is None or value == "":
+                    continue
+                try:
+                    pp = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError("Worker PP limits must be non-negative numbers.") from None
+                if isinstance(value, bool) or not isfinite(pp) or pp < 0:
+                    raise ValueError("Worker PP limits must be non-negative numbers.")
+                out[key] = pp
+            elif key == "min_gain":
                 try:
                     out[key] = max(0.0, float(raw.get(key, out[key])))
                 except (TypeError, ValueError):
                     pass
             elif key in raw and key != "allow_rented":
                 out[key] = bool(raw[key])
+    if out["min_pp"] is not None and out["max_pp"] is not None and out["min_pp"] > out["max_pp"]:
+        raise ValueError("Minimum worker PP cannot exceed maximum worker PP.")
     return out
 
 
@@ -122,6 +142,8 @@ def _fill_report(
     plot_row = next((row for row in report.get("plots", []) if str(row.get("deed_uid")) == str(deed_uid)), None)
     if plot_row is None:
         return report, None, False
+    if land199_active() and building_identity(plot_row.get("facts") or {})[0] in BUILDINGS:
+        return report, plot_row, False
     diagnostics = {item.get("type") for item in plot_row.get("diagnostics", []) if isinstance(item, dict)}
     first_clear = "no_worksite" in diagnostics
     if not first_clear:
@@ -141,7 +163,8 @@ def _fill_report(
 # price one exact set of moves (the proposal minus what the maintainer left out) -- no search.
 def price_fill(report: dict[str, Any], deed_uid: str, *, planned_moves: list[dict[str, Any]], moves: list[dict[str, Any]],
                details_by_id: dict[int, dict[str, Any]] | None = None,
-               staged_worksite_type: str | None = None) -> dict[str, Any]:
+               staged_worksite_type: str | None = None, planning: bool = False,
+               fill_all_workers: bool = False) -> dict[str, Any]:
     details_by_id = details_by_id if details_by_id is not None else load_details_by_id()
     report, _projected_row, _first_clear = _fill_report(report, deed_uid, staged_worksite_type)
     plots = _plots_cached(report, details_by_id)
@@ -149,31 +172,34 @@ def price_fill(report: dict[str, Any], deed_uid: str, *, planned_moves: list[dic
     plot_row = next((row for row in report.get("plots", []) if str(row.get("deed_uid")) == str(deed_uid)), None)
     if plot is None or plot_row is None:
         raise KeyError(deed_uid)
+    limits = building_limits(plot_row) if fill_all_workers else None
     facts = plot_row.get("staking_facts") or {}
-    current_total = _num(facts.get("total_harvest_pp"))
+    current_total = _status_adjusted_harvest(facts.get("total_harvest_pp"), facts.get("total_construction_pp"),
+                                             facts.get("deed_status_token_boost"))
     planned = [dict(move, deed_uid=deed_uid) for move in planned_moves if isinstance(move, dict)]
     chosen = [dict(move, deed_uid=deed_uid) for move in moves if isinstance(move, dict)]
     planned_total = _priced(report, deed_uid, planned, details_by_id, plots)
     baseline = planned_total if planned_total is not None else current_total
     proposed_total = _priced(report, deed_uid, planned + chosen, details_by_id, plots)
     if proposed_total is None:
-        if chosen:  # S10 / B5-05: a roster that cannot be priced is an error, never "no change"
+        if chosen and limits is None:  # S10 / B5-05: a roster that cannot be priced is an error
             raise ValueError("the staged roster cannot be priced safely")
         proposed_total = baseline
     removed = {str(move.get("evict_asset_ref")) for move in planned + chosen if move.get("evict_asset_ref")}
     removed.update(str(move.get("asset_ref")) for move in planned if move.get("action") == "unstake")
     final_cards = [dict(card) for card in plot.cards if str(card.get("asset_ref")) not in removed]
     for move in planned + chosen:  # S5 / L3-02: staged incoming workers are part of the final roster, not only the new ones
-        if move.get("group_id") != "worker" or move.get("action") == "unstake" or move.get("slot_index") is None:
+        if move.get("group_id") != "worker" or move.get("action") == "unstake" or move.get("slot_index") is None or (planning and str(move.get("asset_ref")) in removed):
             continue
         final_cards.append({"asset_ref": move["asset_ref"], "base": _incoming_base(move, report) or None, "slot": int(move["slot_index"]) + 1,
                             "color": _incoming_colors(move, report)[0], "secondary_color": _incoming_colors(move, report)[1]})
     base_after, boostable_after, after_cap = _roster_figures(plot, final_cards)
     cap = _num(plot.base_cap) or 100000.0
     donors = donor_losses(report, chosen, details_by_id)
+    building = building_fill_figures(report, final_cards, details_by_id, *limits) if limits else {}
     return {"deed_uid": deed_uid, "generated_at": report.get("generated_at"), "planned_total": baseline, "proposed_total": proposed_total,
             "gain": proposed_total - baseline, "base_after": base_after, "boostable_after": boostable_after, "after_cap": after_cap,
-            "base_cap": cap, "cap_room": max(0.0, cap - base_after), "donors": donors}
+            "base_cap": cap, "cap_room": max(0.0, cap - base_after), "donors": donors, **building}
 
 
 def _incoming_colors(move: dict[str, Any], report: dict[str, Any] | None) -> tuple[str, str | None]:
@@ -201,11 +227,62 @@ def _incoming_base(move: dict[str, Any], report: dict[str, Any] | None = None) -
     return _num(move.get("base_pp")) or _num((move.get("candidate") or {}).get("base_pp")) or 0.0
 
 
+def planning_fill_report(report: dict[str, Any], deed_uid: str,
+                         structure: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Price a named setup's structure and clean roster using the maintainer's candidate pool."""
+    plots = []
+    for row in report.get("plots", []):
+        if str(row.get("deed_uid")) != str(deed_uid):
+            plots.append(row)
+            continue
+        facts = dict(row.get("staking_facts") or {})
+        facts.update(worker_count=0, is_runi_staked=False, is_power_core_staked=False,
+                     is_energized=False, total_harvest_pp=0, total_construction_pp=0)
+        target_row = {**row, "staking_facts": facts}
+        if structure:
+            kind, target = structure.get("kind"), structure.get("target")
+            plot_facts = row.get("facts") or {}
+            if kind == "worksite":
+                legal = legal_targets(plot_facts.get("terrain"), plot_facts.get("resource"),
+                                      plot_facts.get("status"), plot_facts.get("magic_type"))
+                if target not in (legal or []):
+                    raise ValueError("The planned worksite is not available for this plot.")
+                bonus = deed_status_token_boost_for(target, plot_facts.get("status"))
+                target_row = {**target_row,
+                              "facts": {**plot_facts, "resource": target.upper(), "worksite_type": WORKSITE_NAME[target]},
+                              "staking_facts": {**facts, "deed_status_token_boost": bonus},
+                              "worksite_facts": {**(row.get("worksite_facts") or {}), "project_type": f"worksite_{target}",
+                                                 "resource_recipe": None}}
+            elif kind == "building":
+                if target not in BUILDINGS or structure.get("level") not in range(1, 6):
+                    raise ValueError("The planned building is not available for this plot.")
+                try:
+                    building = building_projection(target, structure["level"], plot_facts.get("terrain"), [])
+                except (ValueError, KeyError, TypeError) as exc:
+                    raise ValueError("The planned building details are unavailable.") from exc
+                target_row = {**target_row,
+                              "facts": {**plot_facts, "building_type": target, "building_level": structure["level"],
+                                        "worksite_type": target},
+                              "staking_facts": {**facts, "max_workers_allowed": building["slots_total"],
+                                                "total_base_pp_cap": building["level_cap"]},
+                              "worksite_facts": {**(row.get("worksite_facts") or {}),
+                                                 "project_type": f"building_{target.lower().replace(' ', '_')}",
+                                                 "resource_recipe": None}}
+            else:
+                raise ValueError("The planned structure is invalid.")
+            target_row["diagnostics"] = [item for item in row.get("diagnostics", [])
+                                         if not isinstance(item, dict) or item.get("type") != "no_worksite"]
+        plots.append(target_row)
+    return {**report, "plots": plots,
+            "workers": [{**worker, "stake_ref_uid": None} for worker in report.get("workers", [])],
+            "bonus_assets": [{**item, "stake_ref_uid": None} for item in report.get("bonus_assets", [])]}
+
+
 def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings: dict[str, Any],
                  planned_moves: list[dict[str, Any]], now: datetime | None = None,
                  details_by_id: dict[int, dict[str, Any]] | None = None,
                  excluded_asset_refs: set[str] | None = None, hold_slots: set[tuple[str, int]] | None = None,
-                 staged_worksite_type: str | None = None) -> dict[str, Any]:
+                 staged_worksite_type: str | None = None, planning: bool = False) -> dict[str, Any]:
     # an asset the maintainer clicked away is never proposed again, and its slot is held empty (not re-filled with
     # another card) until he brings it back.
     excluded_asset_refs = {str(ref) for ref in (excluded_asset_refs or set())}
@@ -219,13 +296,16 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
     if plot is None or plot_row is None:
         raise KeyError(deed_uid)
     facts = plot_row.get("staking_facts") or {}
-    current_total = _num(facts.get("total_harvest_pp"))
+    current_total = _status_adjusted_harvest(facts.get("total_harvest_pp"), facts.get("total_construction_pp"),
+                                             facts.get("deed_status_token_boost"))
     planned = [dict(move, deed_uid=deed_uid) for move in planned_moves if isinstance(move, dict)]
     planned_total = _priced(report, deed_uid, planned, details_by_id, plots)
     baseline = planned_total if planned_total is not None else current_total
 
     capacity_index = structure_capacity_index(report)
-    capacity = potential_worker_capacity(plot_row, capacity_index)
+    structure_limits = building_limits(plot_row)
+    limits = structure_limits if settings.get("fill_all_workers") else None
+    capacity = limits[0] if limits else potential_worker_capacity(plot_row, capacity_index)
     powered_slots = powered_worker_slots(plot_row, capacity_index)
     occupied: dict[int, str | None] = {}  # 0-based slot -> asset_ref (None = empty by a planned unstake)
     for card in plot.cards:
@@ -243,9 +323,13 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
     reserved = {str(move.get("asset_ref")) for move in planned if move.get("asset_ref")}
     reserved.update(ref for ref in occupied.values() if ref)
     reserved.update(excluded_asset_refs)
+    one_land_card = structure_limits is not None and not settings.get("extra_land_cards")
+    existing_land = building_land_refs(report, plot, occupied, details_by_id) if one_land_card and not limits else set()
+    land_on_roster = bool(existing_land)
     # (rule: Fill never suggests more raw Base PP than the plot cap): the raw Base PP of the final worker roster never exceeds
     # the plot's cap. Tracked here as the live roster (minus what is evicted or planned away) plus what is chosen.
     live_base_by_ref = {str(card.get("asset_ref")): _num(card.get("base")) for card in plot.cards}
+    planned_base_by_ref = {str(move.get("asset_ref")): _incoming_base(move, report) for move in planned if move.get("group_id") == "worker" and move.get("asset_ref")} if planning else {}
     cap = _num(plot.base_cap) or 100000.0
 
     def raw_base_now() -> float:
@@ -255,23 +339,29 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
         total = sum(base for ref, base in live_base_by_ref.items() if ref not in gone)
         total += sum(_num((move.get("candidate") or {}).get("base_pp")) for move in chosen if move["group_id"] == "worker")
         # S5 / L3-02: workers already staged (planned) on this plot count against the cap too
-        total += sum(_incoming_base(move, report) for move in planned)
+        total += sum(_incoming_base(move, report) for move in planned
+                     if not planning or str(move.get("asset_ref")) not in gone)
         return total
 
     chosen: list[dict[str, Any]] = []
     evaluated = 0
     pool_seen = 0
     notes: list[str] = []
-    workers_on = settings["workers"] or settings["land_cards"]
+    enabled_types = frozenset(kind for kind in ("summoner", "monster") if settings.get(f"{kind}s", True))
+    workers_on = bool(enabled_types) and (settings["workers"] or settings["land_cards"])
+    card_types = None if len(enabled_types) == 2 else enabled_types
 
     def current_moves() -> list[dict[str, Any]]:
         return planned + [{k: move[k] for k in ("deed_uid", "group_id", "slot_index", "action", "asset_ref", "evict_asset_ref")} for move in chosen]
 
     live_powered = power_satisfied(facts)
+    min_pp, max_pp = settings.get("min_pp"), settings.get("max_pp")
 
     def try_slot(group_id: str, slot_index: int, evict_ref: str | None, require_gain: bool = True) -> bool:
-        nonlocal evaluated, pool_seen
+        nonlocal evaluated, pool_seen, land_on_roster
         if (group_id, slot_index if group_id == "worker" else 0) in hold_slots:
+            return False
+        if group_id == "worker" and evict_ref in existing_land:
             return False
         limit = CANDIDATES_PER_SLOT if group_id == "worker" else ITEM_CANDIDATES
         # On an unpowered plot every worker's net gain against the LIVE plot is 0 (nothing produces), so the
@@ -281,17 +371,18 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
         sort = "boost" if group_id in {"totem", "title", "power_core"} else "net_gain" if live_powered or group_id != "worker" else "construction_pp"
         # the "also use" switches -- cooling cards (red, wait for their cooldown), cards on other plots (orange
         # unstake first), Survival-dead cards (red) and rented-in cards; each off by default.
-        include_cooling = bool(settings["allow_cooling"] or settings["allow_survival"])
-        bucket = "all" if settings["allow_staked"] else "idle"
+        include_cooling = bool(planning or settings["allow_cooling"] or settings["allow_survival"])
+        bucket = "all" if planning or settings["allow_staked"] else "idle"
         overlay = {
             "staged_moves": current_moves(), "staged_worksite_type": staged_worksite_type,
         } if first_clear else {}
+        worker_range = {"min_pp": min_pp, "max_pp": max_pp, "card_types": card_types} if group_id == "worker" else {}
         try:
             ranked = rank_candidates(
                 report, deed_uid, group_id, player=player, now=now, sort=sort, limit=limit * 2, bucket=bucket,
                 include_cooling=include_cooling, include_rented_in=bool(settings["allow_rented"]), include_terrain_penalised=False,
-                slot=slot_index if group_id == "worker" else None, reserved_asset_refs=set(reserved), details_by_id=details_by_id,
-                **overlay,
+                slot=slot_index if group_id == "worker" else None, reserved_asset_refs=set(reserved), details_by_id=details_by_id, include_on_land=planning,
+                **overlay, **worker_range,
             )
         except (KeyError, ValueError, LookupError) as exc:
             notes.append(f"{group_id}: {exc}")
@@ -309,15 +400,16 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
                 seen_kinds.add(kind)
                 kept.append(candidate)
             pool = kept
-        if group_id == "worker" and settings["land_cards"]:
+        allow_land = settings["land_cards"] and not (one_land_card and land_on_roster)
+        if group_id == "worker" and allow_land:
             # a card with land abilities can raise the whole plot even when the Base PP cap is full, and
             # rarely tops the construction-PP order -- so the strongest ability holders are always tried too.
             try:
                 land = rank_candidates(
                     report, deed_uid, group_id, player=player, now=now, sort=sort, limit=limit, bucket=bucket,
                     include_cooling=include_cooling, include_rented_in=bool(settings["allow_rented"]), include_terrain_penalised=False,
-                    land_only=True, slot=slot_index, reserved_asset_refs=set(reserved), details_by_id=details_by_id,
-                    **overlay,
+                    land_only=True, slot=slot_index, reserved_asset_refs=set(reserved), details_by_id=details_by_id, include_on_land=planning,
+                    **overlay, **worker_range,
                 )
                 seen = {str(c.get("asset_ref")) for c in pool}
                 pool.extend(c for c in land.get("candidates", []) if str(c.get("asset_ref")) not in seen)
@@ -334,11 +426,11 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
                 if terrain < 0 or (settings["terrain_bonus_only"] and terrain <= 0):
                     continue
                 land = _has_land_abilities(candidate)
-                if land and not settings["land_cards"]:
+                if land and not allow_land:
                     continue
                 if not land and not settings["workers"]:
                     continue
-                headroom = cap - raw_base_now() + (live_base_by_ref.get(str(evict_ref), 0.0) if evict_ref else 0.0)
+                headroom = cap - raw_base_now() + ((live_base_by_ref.get(str(evict_ref), 0.0) + planned_base_by_ref.get(str(evict_ref), 0.0)) if evict_ref else 0.0)
                 if _num(candidate.get("base_pp")) > headroom + 1e-6:
                     continue  # would push the plot over its Base PP cap
             cooldown = candidate.get("cooldown") or {}
@@ -348,7 +440,7 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
                     if not settings["allow_survival"]:
                         continue
                 elif state == "staked":
-                    if not settings["allow_staked"]:
+                    if not (planning or settings["allow_staked"]):
                         continue
                 elif not settings["allow_cooling"]:
                     continue
@@ -358,16 +450,20 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
         # the top candidates are the big cards; when none fits under the plot's cap any more, look for the
         # best card small enough for the room that is left rather than leaving the slot empty.
         if group_id == "worker" and not candidates:
-            headroom = cap - raw_base_now() + (live_base_by_ref.get(str(evict_ref), 0.0) if evict_ref else 0.0)
-            if headroom > 0:
+            headroom = cap - raw_base_now() + ((live_base_by_ref.get(str(evict_ref), 0.0) + planned_base_by_ref.get(str(evict_ref), 0.0)) if evict_ref else 0.0)
+            fallback_max = min(headroom, max_pp) if max_pp is not None else headroom
+            if headroom > 0 and (min_pp is None or min_pp <= fallback_max):
                 try:
                     small = rank_candidates(
-                        report, deed_uid, group_id, player=player, now=now, sort="net_gain", limit=limit, bucket=bucket, max_pp=headroom,
+                        report, deed_uid, group_id, player=player, now=now, sort="net_gain", limit=limit, bucket=bucket,
+                        min_pp=min_pp, max_pp=fallback_max, card_types=card_types,
                         include_cooling=include_cooling, include_rented_in=False, include_terrain_penalised=False,
-                        slot=slot_index, reserved_asset_refs=set(reserved), details_by_id=details_by_id,
+                        slot=slot_index, reserved_asset_refs=set(reserved), details_by_id=details_by_id, include_on_land=planning,
                         **overlay,
                     )
                     for candidate in small.get("candidates", []):
+                        if not (allow_land if _has_land_abilities(candidate) else settings["workers"]):
+                            continue
                         terrain = max(plot.terrain(_COLOR_BY_SPLINTER.get(str(splinter).lower(), "Gray")) for splinter in (candidate.get("splinters") or [candidate.get("splinter")]))
                         candidate["terrain_boost"] = terrain
                         cooldown = candidate.get("cooldown") or {}
@@ -375,7 +471,7 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
                             continue
                         if not cooldown.get("ready", False):
                             state = cooldown.get("state")
-                            if (state == "survival_locked" and not settings["allow_survival"]) or (state == "staked" and not settings["allow_staked"]) or (state not in {"survival_locked", "staked"} and not settings["allow_cooling"]):
+                            if (state == "survival_locked" and not settings["allow_survival"]) or (state == "staked" and not (planning or settings["allow_staked"])) or (state not in {"survival_locked", "staked"} and not settings["allow_cooling"]):
                                 continue
                         candidates.append(candidate)
                 except (KeyError, ValueError, LookupError):
@@ -405,6 +501,8 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
             return False
         chosen.append({**move, "candidate": candidate, "name": candidate.get("name"), "gain": gain, "total_after": total})
         reserved.add(move["asset_ref"])
+        if group_id == "worker" and _has_land_abilities(candidate):
+            land_on_roster = True
         return True
 
     # the raw capture carries no `bonus` on a plot row; staked items live in `bonus_assets` by deed (the
@@ -427,7 +525,20 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
             if settings[_SETTING_GROUP[group_id]] and try_slot(group_id, 0, None, require_gain=False):
                 power_first = group_id
                 break
-    if workers_on:
+    if workers_on and limits:
+        open_slots = [slot for slot in range(capacity)
+                      if occupied.get(slot) is None and ("worker", slot) not in hold_slots]
+        candidates, seen = choose_building_workers(
+            report, deed_uid, plots=plots, details=details_by_id, player=player, now=now, settings=settings,
+            occupied=occupied, open_slots=open_slots, reserved=reserved, planning=planning, level_cap=limits[1], card_types=card_types,
+        )
+        pool_seen += seen
+        evaluated += seen
+        for slot, candidate in zip(open_slots, candidates):
+            chosen.append({"deed_uid": deed_uid, "group_id": "worker", "slot_index": slot, "action": "stake",
+                           "asset_ref": str(candidate["asset_ref"]), "evict_asset_ref": None,
+                           "candidate": candidate, "name": candidate.get("name")})
+    elif workers_on:
         slot_order = sorted(range(capacity), key=lambda slot_index: (slot_index >= powered_slots, slot_index))
         for slot_index in slot_order:
             if occupied.get(slot_index) is None:
@@ -440,7 +551,7 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
     # (maintainer preference): the proposed worker cards sit by Base PP, the largest in the lowest of the slots the
     # proposal fills. Same cards, same slots, same sum -- only their order changes; live cards keep their seats.
     worker_moves = [move for move in chosen if move["group_id"] == "worker"]
-    if len(worker_moves) > 1:
+    if not limits and len(worker_moves) > 1:
         slots = sorted(((move["slot_index"], move.get("evict_asset_ref")) for move in worker_moves), key=lambda pair: pair[0])
         # the seat order uses the pick's own secondary ranking -- base PP, then terrain boost, then name, then asset ref.
         ordered = sorted(
@@ -467,7 +578,12 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
             continue
         planned_here = any(move.get("group_id") == group_id for move in planned)
         chosen_here = any(move.get("group_id") == group_id for move in chosen)
-        if planned_here or chosen_here:
+        if chosen_here:
+            continue
+        if planned_here:
+            if planning and group_id in {"totem", "title"} and not settings["keep_current"]:
+                current_ref = next(str(move["asset_ref"]) for move in planned if move.get("group_id") == group_id)
+                try_slot(group_id, 0, current_ref)
             continue
         if live_item[group_id]:
             # (plan phase 4): a stronger totem or title replaces a weaker live one -- only when it gains, never
@@ -505,12 +621,13 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
         final_cards.append({"asset_ref": move["asset_ref"], "base": _num(candidate.get("base_pp")), "slot": int(move["slot_index"]) + 1,
                             "color": _COLOR_BY_SPLINTER.get(str(candidate.get("splinter") or "").lower(), "Gray")})
     for move in planned:  # S10 round 2 / L3-02: staged incoming workers are part of the displayed final roster too
-        if move.get("group_id") != "worker" or move.get("action") == "unstake" or move.get("slot_index") is None:
+        if move.get("group_id") != "worker" or move.get("action") == "unstake" or move.get("slot_index") is None or (planning and str(move.get("asset_ref")) in removed):
             continue
         final_cards.append({"asset_ref": move.get("asset_ref"), "base": _incoming_base(move, report) or None, "slot": int(move["slot_index"]) + 1,
                             "color": _incoming_colors(move, report)[0], "secondary_color": _incoming_colors(move, report)[1]})
     base_now, boostable_now, _now_alloc = _roster_figures(plot, [dict(card) for card in plot.cards])
     base_after, boostable_after, after_cap = _roster_figures(plot, final_cards)
+    building = building_fill_figures(report, final_cards, details_by_id, *limits) if limits else {}
     return {
         "base_now": base_now, "base_after": base_after, "boostable_now": boostable_now, "boostable_after": boostable_after,
         "base_cap": cap, "after_cap": after_cap, "item_available": item_available,
@@ -523,4 +640,5 @@ def propose_fill(report: dict[str, Any], deed_uid: str, *, player: str, settings
         "worksite_prompt": "Choose a worksite to start the build" if first_clear and not staged_worksite_type else None,
         "search": {"evaluated": evaluated, "pool_seen": pool_seen, "candidates_per_slot": CANDIDATES_PER_SLOT, "exact": False},
         "notes": notes,
+        **building,
     }

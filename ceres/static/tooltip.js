@@ -670,7 +670,7 @@ export function tipAttrs(model, severity) {
   const body = items ? items.map((item) => (item.name ? `${item.name}: ${item.effect}` : item.effect)).join('\n') : suppliedBody;
   const identity = !legacy && model.layout === 'worker' && typeof model.identity === 'string' ? model.identity : '';
   const level = !legacy && model.layout === 'worker' && typeof model.level === 'string' ? model.level : '';
-  const accessibleText = [title, identity, level, key, body, foot].map(plainText).filter(Boolean).join('. ');
+  const accessibleText = [legacy ? '' : model.ariaPrefix || '', title, identity, level, key, body, foot].map(plainText).filter(Boolean).join('. ');
   const rawSeverity = legacy ? severity : (model.severity || severity);
   const sev = SEVERITIES.has(rawSeverity) ? rawSeverity : '';
   const attrs = [` data-tip="${esc(title)}"`, ` data-tip-kind="${esc(kind)}"`, ` aria-label="${esc(accessibleText)}"`];

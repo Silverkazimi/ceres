@@ -5,7 +5,7 @@
       {
         "uid": "4C87D3EC16C4A063",
         "card_detail_id": 998,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 30,
         "gold": false,
         "foil": 0,
@@ -52,7 +52,7 @@
       {
         "uid": "5F2E1B10B9262CE239",
         "item_detail_id": 322,
-        "player": "player0005",
+        "player": "player0006",
         "stake_start_date": "2026-07-20T20:49:03.000Z",
         "stake_type_uid": "STK-LND-PCR",
         "stake_ref_uid": "I-294-8bb3ce6436e586",

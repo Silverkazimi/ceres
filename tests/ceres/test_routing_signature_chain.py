@@ -126,7 +126,7 @@ def test_release_dependency_preserves_valid_child_and_expires_stale_child_withou
     run_in_module_context(r"""
 (async () => {
   navigator.locks = { request: async (_name, _options, callback) => callback() };
-  const account = 'player0005';
+  const account = 'player0006';
   const parentId = '1'.repeat(40);
   const childId = '2'.repeat(40);
   const futureId = '3'.repeat(40);
@@ -170,8 +170,8 @@ def test_routing_controller_finds_and_releases_the_queued_child_not_the_unknown_
       {step_id: 'c'.repeat(32), state: 'submitted', kind: 'sell', tx_id: childId},
     ]};
   const rows = [
-    {account: 'player0005', txId: parentId, state: 'unknown', transaction: {expiration: '2000-01-01T00:00:00'}},
-    {account: 'player0005', txId: childId, state: 'queued', dependsOn: parentId,
+    {account: 'player0006', txId: parentId, state: 'unknown', transaction: {expiration: '2000-01-01T00:00:00'}},
+    {account: 'player0006', txId: childId, state: 'queued', dependsOn: parentId,
       transaction: {expiration: '2999-01-01T00:00:00'}, signedTransaction: {signatures: ['a'.repeat(130)]}},
   ];
   signedQueueRows = () => rows;
@@ -186,7 +186,7 @@ def test_routing_controller_finds_and_releases_the_queued_child_not_the_unknown_
       : action === 'runs' ? {runs: [run]} : {logged: true};
     return {ok: true, status: 200, json: async () => data};
   };
-  const controller = createHarvestRouting({player: 'player0005', scope: run.scope, activeRunId: run.run_id,
+  const controller = createHarvestRouting({player: 'player0006', scope: run.scope, activeRunId: run.run_id,
     onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent: () => true});
   await controller.load();
   if (!controller.html().includes('data-hr="release"')) throw new Error('Release is not visible for queued child');
@@ -207,7 +207,7 @@ def test_real_routing_action_composes_handoff_queue_attach_and_next_review():
     first: {digest: 'review-one', member_ids: [firstId], operations: [['custom_json', {id: 'sm_land_operation', json: '{"n":"one"}'}]], authority: 'Posting'},
     second: {digest: 'review-two', member_ids: [secondId], operations: [['custom_json', {id: 'sm_land_operation', json: '{"n":"two"}'}]], authority: 'Posting'},
   };
-  const run = {run_id: runId, player: 'player0005', state: 'ready', phase: 'after',
+  const run = {run_id: runId, player: 'player0006', state: 'ready', phase: 'after',
     scope: {kind: 'regions', region_uids: ['PR-BRL-41']}, phase_steps: {before: []}, group_review: reviews.first,
     steps: [
       {step_id: firstId, state: 'reviewed', kind: 'sell', review: reviews.first},
@@ -221,7 +221,7 @@ def test_real_routing_action_composes_handoff_queue_attach_and_next_review():
   walletReady = () => true;
   signedQueueRows = () => [];
   prepareSigningBatch = async (_account, groups) => [{
-    account: 'player0005', authority: 'Posting', transaction: {operations: groups[0]},
+    account: 'player0006', authority: 'Posting', transaction: {operations: groups[0]},
     txId: groups[0][0][1].json.includes('one') ? '1'.repeat(40) : '2'.repeat(40),
   }];
   requestSignatureThroughGate = async (_account, operations, _callback, _authority, envelope) => {
@@ -235,7 +235,7 @@ def test_real_routing_action_composes_handoff_queue_attach_and_next_review():
     const body = options.body ? JSON.parse(options.body) : {};
     let data;
     if (action === 'state') data = {regions: [], inventory: {}, pools: [], signing_enabled: true, issues: []};
-    else if (action === 'runs') data = {player: 'player0005', runs: [run]};
+    else if (action === 'runs') data = {player: 'player0006', runs: [run]};
     else if (action === 'handoff') {
       const first = body.review_digest === reviews.first.digest;
       data = {run_id: runId, step_id: first ? firstId : secondId,
@@ -260,7 +260,7 @@ def test_real_routing_action_composes_handoff_queue_attach_and_next_review():
     } else throw new Error(`unexpected API action: ${action}`);
     return {ok: true, json: async () => data};
   };
-  const instance = createHarvestRouting({player: 'player0005', scope: run.scope, activeRunId: runId,
+  const instance = createHarvestRouting({player: 'player0006', scope: run.scope, activeRunId: runId,
     onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent: () => true});
   await instance.load();
   await instance.action('sign', {});
@@ -293,7 +293,7 @@ def test_one_consent_skips_an_empty_optional_group_and_prompts_for_the_next_grou
   walletReady = () => true;
   const handoffs = [], prompts = [];
   let reviewCalls = 0;
-  prepareSigningBatch = async () => [{account: 'player0005', authority: 'Posting',
+  prepareSigningBatch = async () => [{account: 'player0006', authority: 'Posting',
     transaction: {operations: secondReview.operations}, txId: '1'.repeat(40)}];
   requestSignatureThroughGate = async (_account, _operations, _callback, authority, envelope) => {
     prompts.push(authority); return {txId: envelope.txId, queued: true, submitted: Promise.resolve({txId: envelope.txId})};
@@ -321,7 +321,7 @@ def test_one_consent_skips_an_empty_optional_group_and_prompts_for_the_next_grou
     else throw new Error(`unexpected ${action}`);
     return {ok: true, status: 200, json: async () => data};
   };
-  const controller = createHarvestRouting({player: 'player0005', scope: run.scope, activeRunId: runId,
+  const controller = createHarvestRouting({player: 'player0006', scope: run.scope, activeRunId: runId,
     onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent: () => true});
   await controller.load();
   controller.change({dataset: {hrMember: optionalId}, checked: false});
@@ -355,7 +355,7 @@ def test_routing_controller_exposes_one_consent_plain_states_and_chained_active_
   };
   const render = async run => {
     currentRun = run;
-    const controller = createHarvestRouting({player: 'player0005', scope: run.scope, activeRunId: run.run_id,
+    const controller = createHarvestRouting({player: 'player0006', scope: run.scope, activeRunId: run.run_id,
       onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent: () => true});
     await controller.load();
     return controller.html() + controller.footerHtml();
@@ -391,16 +391,16 @@ def test_stub_wallet_prompt_gap_harness_reports_before_and_after():
   const runCase = async fastPath => {
     const runId = (fastPath ? 'f' : 'b').repeat(32);
     const firstId = '1'.repeat(32), secondId = '2'.repeat(32);
-    const firstReview = {digest: 'first-' + fastPath, member_ids: [firstId], operations: [['custom_json', {id: 'sm_land_operation', required_auths: [], required_posting_auths: ['player0005'], json: '{"n":"one"}'}]], authority: 'Posting'};
-    const secondReview = {digest: 'second-' + fastPath, member_ids: [secondId], operations: [['custom_json', {id: 'sm_land_operation', required_auths: [], required_posting_auths: ['player0005'], json: '{"n":"two"}'}]], authority: 'Posting'};
-    const run = {run_id: runId, player: 'player0005', state: 'ready', phase: 'after', signatures_total: 2, signed_signatures: 0, confirmed_signatures: 0,
+    const firstReview = {digest: 'first-' + fastPath, member_ids: [firstId], operations: [['custom_json', {id: 'sm_land_operation', required_auths: [], required_posting_auths: ['player0006'], json: '{"n":"one"}'}]], authority: 'Posting'};
+    const secondReview = {digest: 'second-' + fastPath, member_ids: [secondId], operations: [['custom_json', {id: 'sm_land_operation', required_auths: [], required_posting_auths: ['player0006'], json: '{"n":"two"}'}]], authority: 'Posting'};
+    const run = {run_id: runId, player: 'player0006', state: 'ready', phase: 'after', signatures_total: 2, signed_signatures: 0, confirmed_signatures: 0,
       scope: {kind: 'regions', region_uids: ['PR-BRL-41']}, phase_steps: {before: []}, group_review: firstReview,
       steps: [{step_id: firstId, state: 'reviewed', kind: 'sell', review: firstReview}, {step_id: secondId, state: 'planned', kind: 'sell', review: null}]};
     const prompts = [];
     let reviewCalls = 0;
     walletReady = () => true;
     signedQueueRows = () => [];
-    prepareSigningBatch = async (_account, groups) => { await wait(5); return [{account: 'player0005', authority: 'Posting', transaction: {operations: groups[0]}, txId: groups[0][0][1].json.includes('one') ? 'a'.repeat(40) : 'b'.repeat(40)}]; };
+    prepareSigningBatch = async (_account, groups) => { await wait(5); return [{account: 'player0006', authority: 'Posting', transaction: {operations: groups[0]}, txId: groups[0][0][1].json.includes('one') ? 'a'.repeat(40) : 'b'.repeat(40)}]; };
     requestSignatureThroughGate = async (_account, _operations, _callback, _authority, envelope) => {
       const prompt = {txId: envelope.txId, at: performance.now()}; prompts.push(prompt); await wait(WALLET_DELAY_MS); prompt.closedAt = performance.now();
       return {txId: envelope.txId, queued: true, submitted: Promise.resolve({txId: envelope.txId})};
@@ -436,7 +436,7 @@ def test_stub_wallet_prompt_gap_harness_reports_before_and_after():
       } else throw new Error(`unexpected API action: ${action}`);
       return {ok: true, status: 200, json: async () => data};
     };
-    const controller = createHarvestRouting({player: 'player0005', scope: run.scope, activeRunId: runId,
+    const controller = createHarvestRouting({player: 'player0006', scope: run.scope, activeRunId: runId,
       onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent: () => true});
     await controller.load();
     await controller.action('sign', null);
@@ -468,7 +468,7 @@ def test_one_consent_auto_prompts_for_active_funding_after_settlement():
   const prompts = [];
   walletReady = () => true;
   signedQueueRows = () => [];
-  prepareSigningBatch = async (_account, groups, authority) => [{account: 'player0005', authority,
+  prepareSigningBatch = async (_account, groups, authority) => [{account: 'player0006', authority,
     transaction: {operations: groups[0]}, txId: (authority === 'Active' ? '2' : '1').repeat(40)}];
   requestSignatureThroughGate = async (_account, _operations, _callback, authority, envelope) => {
     prompts.push(authority);
@@ -500,7 +500,7 @@ def test_one_consent_auto_prompts_for_active_funding_after_settlement():
     else throw new Error(`unexpected ${action}:${body.action || ''}`);
     return {ok: true, status: 200, json: async () => data};
   };
-  const controller = createHarvestRouting({player: 'player0005', scope: run.scope, activeRunId: runId,
+  const controller = createHarvestRouting({player: 'player0006', scope: run.scope, activeRunId: runId,
     onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent: () => true});
   await controller.load();
   await controller.action('sign', null);

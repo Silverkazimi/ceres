@@ -45,7 +45,12 @@ def test_cue_wiring_and_the_fade_cost_no_space():
     assert "list.classList.toggle('has-more-above'" in js and "list.classList.toggle('has-more-below'" in js
     assert "list.setAttribute('aria-label', 'Routes, scrollable')" in js
     modal = (STATIC / "harvest-modal.js").read_text(encoding="utf-8")
-    assert modal.count("updateRouteScrollCue(") == 4 and "[data-r3-more]" in modal
+    # the scroll and resize cues run through the per-frame scheduler (schedulePointerRedraw with cue), so the
+    # same four triggers are two direct calls (patch, full render) plus two scheduled ones.
+    assert modal.count("updateRouteScrollCue(") == 2 and "[data-r3-more]" in modal
+    assert "schedulePointerRedraw(el, { cue: !!event?.target?.classList?.contains('r3-route-index') })" in modal
+    assert "schedulePointerRedraw(el, { cue: true })" in modal
+    assert "if (job.cue) updateRouteScrollCue(root);" in js
     css = (STATIC / "ceres.css").read_text(encoding="utf-8")
     assert "r3-route-col" not in css and "r3-more--" not in css                       # nothing of the pill rows is left
     block = css[css.index("/* "):]

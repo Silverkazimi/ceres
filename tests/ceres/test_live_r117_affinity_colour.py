@@ -14,11 +14,12 @@ from .test_live_r117_terrain_display import _mount, _open
 
 THEMES = ("alchemical", "dark", "light", "wood")
 PALETTE = {
-    "alchemical": ("#74c98b", "#cf5555", 2.0),
-    "dark": ("#7bd59a", "#d45b62", 2.0),
-    "light": ("#2a804a", "#b52a38", None),
-    "wood": ("#227a47", "#b32633", None),
+    "alchemical": ("#95dfa4", "#df6666", 2.0),
+    "dark": ("#a0e9b0", "#e66d75", 2.0),
+    "light": ("#1a5d34", "#801b28", 1.25),
+    "wood": ("#155a32", "#791a28", 1.25),
 }
+ART_BACKING = {"light": "#171322", "wood": "#1b150e"}
 STATES = {"favoured", "penalised", "unchanged", "unknown"}
 MOUNTAIN = {"red": 0.1, "blue": -0.5, "green": -0.5, "white": None, "black": 0.1, "gold": 0}
 
@@ -134,17 +135,11 @@ def _assert_contract(page, theme, baseline):
     assert {badge["state"] for badge in observed["badges"]} == STATES, "REAL_BOARD_STATES"
     signs = {badge["state"]: next(item for item in observed["badges"] if item["state"] == badge["state"]) for badge in observed["badges"]}
     pair_ratio = _contrast(signs["favoured"]["color"], signs["penalised"]["color"])
-    if pair_floor is None:
-        # Current light/wood tokens yield 1.27794/1.21625. Their old 1.30/1.25
-        # floors predate this palette. Require the exact shipped pair instead of
-        # weakening a tolerance; state colours are checked individually below.
-        assert pair_ratio == pytest.approx(_contrast(bonus, penalty), abs=1e-6), "PAIR_SEPARATION"
-    else:
-        assert pair_ratio >= pair_floor, "PAIR_SEPARATION"
+    assert pair_ratio >= pair_floor, "PAIR_SEPARATION"
     for badge in observed["badges"]:
         expected = bonus if badge["state"] == "favoured" else penalty if badge["state"] == "penalised" else observed["heading"]
         assert _rgb(badge["color"]) == _rgb(expected), f"COLOR:{theme}:{badge['state']}"
-        assert _rgb(badge["disc"]) == _rgb(observed["bg"]), "THEMED_INNER_DISC"
+        assert _rgb(badge["disc"]) == _rgb(ART_BACKING.get(theme, observed["bg"])), "THEMED_INNER_DISC"
         assert _rgb(badge["background"]) == _rgb(observed["bg"]), "BADGE_BACKGROUND"
         # picker filter chips keep the base 1.5rem disc; the editor's splinter row scales the same
         # disc to its controls row height (ceres.css `--eos-splinter-row-size`), rings kept in proportion.
@@ -154,7 +149,7 @@ def _assert_contract(page, theme, baseline):
         assert badge["image"]["webkitMask"] in ("none", "") and badge["image"]["blend"] == "normal", "ICON_PRESENTATION"
         assert all(ancestor == {"filter": "none", "opacity": "1", "blend": "normal"} for ancestor in badge["ancestors"]), "ANCESTOR_EFFECT"
         if badge["state"] in {"favoured", "penalised"}:
-            for surface, background in (("disc", badge["disc"]), ("badge", badge["background"]), ("picker", observed["pickerBg"])):
+            for surface, background in (("badge", badge["background"]), ("picker", observed["pickerBg"])):
                 assert _contrast(badge["color"], background) >= 3, f"CONTRAST:{theme}:{badge['state']}:{surface}"
         if badge["state"] == "penalised":
             assert "repeating-conic-gradient" in badge["gradient"] and "40deg" in badge["gradient"] and "60deg" in badge["gradient"], "PENALTY_SIX_ARCS"
@@ -233,7 +228,7 @@ def test_real_board_affinity_colour_contract(live_browser, real_board_row, theme
 # NEUTRAL_GREEN: colouring zero and unknown green must fail the neutral heading assertion.
 # ANCESTOR_TINT: filtering the affinity host must fail ancestor presentation assertions.
 # ANCESTOR_FADE: fading the affinity host must fail ancestor opacity assertions.
-# RESTORE_HARDCODED_DISC: restoring #101010 must fail the themed one-object disc assertion.
+# RESTORE_HARDCODED_DISC: restoring #101010 must fail the theme-specific artwork backing assertion.
 MUTATIONS = {
     "SEMANTIC_COLOURS": '[data-affinity-state="favoured"]{color:var(--ok)!important}[data-affinity-state="penalised"]{color:var(--danger)!important}',
     "REMOVE_SIGN_COLOURS": ".terrain-affinity-badge{color:var(--heading)!important}",

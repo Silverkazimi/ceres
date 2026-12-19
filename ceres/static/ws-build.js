@@ -7,7 +7,10 @@
 import { formatCountdown } from './countdown.js';
 import { esc, humanizeInstant } from './format.js';
 import { resourceIconHtml } from './icons.js';
+import { ASSET_BASE } from './state.js';
+import { buildingArtPath } from './art.js';
 import { tipAttrs } from './tooltip.js';
+import { stagedWorksitePresentation } from './staged-worksite-view.js';
 
 const CLOCK_SVG = '<svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>';
 const TICK_SVG = '<svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
@@ -24,6 +27,16 @@ function buildTip(label, readyAt, now) {
 
 // The Worksite cell: the build-in-progress wrapper when a change is under way, the plain icon otherwise.
 export function worksiteCellHtml(row) {
+  const planning = typeof document !== 'undefined' && document.body?.dataset?.boardMode === 'planning';
+  const staged = planning ? null : stagedWorksitePresentation(row);
+  if (staged && !(staged.state === 'signed' && row.pending_change)) {
+    const stageLabel = staged.state === 'signed' ? 'Under construction' : 'Staged';
+    const art = staged.building ? `<img class="resource-icon l199-building-icon" src="${buildingArtPath(staged.building.name) || `${ASSET_BASE}/land/hammer.svg`}" alt="${esc(staged.building.name)}">`
+      : resourceIconHtml(staged.resource, staged.label, NO_TIP, row.terrain);
+    return `<span class="ws-staged" aria-label="${stageLabel} ${esc(staged.building ? 'Building' : 'Worksite')} ${esc(staged.label)} from ${esc(staged.from)}"${tipAttrs({title: `${stageLabel}: ${staged.label}`, body: `Was ${staged.from}${staged.reason ? ` · ${staged.reason}` : ''}`, peer: 'plot_pending'})}><span class="ws-staged-icon is-stage-${staged.state}">${art}</span><span class="ws-staged-copy"><strong>${esc(staged.label)}</strong><small>← ${esc(staged.from)}</small></span></span>`;
+  }
+  const building = row?.planned_building || row?.building;
+  if (building && !row.pending_change) return `<img class="resource-icon l199-building-icon" src="${buildingArtPath(building.name) || `${ASSET_BASE}/land/hammer.svg`}" alt="${esc(building.name)}"${tipAttrs({title: `${building.name} · level ${building.level}`, body: `${building.slots_used}/${building.slots_total} workers · ${building.pp_per_hour == null ? 'PP not loaded yet' : `${Math.round(building.pp_per_hour).toLocaleString()} PP/hour`} · ${building.food_per_hour == null ? '' : `${Number(building.food_per_hour.toFixed(2)).toLocaleString()} ${building.food_label}/hour`}`})}>`;
   const change = row?.pending_change;
   if (!change) return resourceIconHtml(row.resource, row.worksite_type, null, row.terrain);
   const label = change.to_label || change.to || 'New worksite';

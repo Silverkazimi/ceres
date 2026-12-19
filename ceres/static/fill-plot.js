@@ -3,9 +3,11 @@
 // the proposal in full, and stages it only on Accept -- through the ordinary stage (stageForSlot), so Undo, badges
 // kept plans and Changes all apply as for any other staged move. Cancel changes nothing.
 import { BOARD, adoptLatestCapture, playerQueryAppend } from './board.js';
+import { boardPlanningActive, boardPlanningPlan, boardPlanningStore } from './board-planning.js';
+import { planningFillSettings, requestPlanningFill, placePlanningFill } from './planning-fill.js';
 import { candidateDelta, signedPp } from './candidates.js';
 import { renderCheckoutSurface } from './checkout.js';
-import { editorGroups, editorOccupant, renderPreviewSatellite, renderPreviewTile, stagePreviewState } from './editor.js';
+import { editorGroups, editorOccupant, planningEditorRow, renderPreviewSatellite, renderPreviewTile, stagePreviewState } from './editor.js';
 import { esc, formatPlotLabel, num } from './format.js';
 import { territoryCellHtml } from './icons.js';
 import { EXPANDED_DATA_LOADED, loadPlotDetail, updateMountedRow } from './rows.js';
@@ -30,10 +32,10 @@ const ALSO = [
   ['allow_staked', 'Cards on other plots', 'Staged orange: their unstake there signs now, the stake here waits for the cooldown.'],
   ['allow_survival', 'Survival cards', 'Cards dead from Survival: staged red until they are back.'],
 ]; // no "Rented cards" switch -- Fill never uses rented-in cards
-const M = { open: false, deedUid: null, settings: null, proposal: null, loading: false, error: null, token: 0, returnFocus: null, excluded: new Map() }; // excluded: slot key -> the move the maintainer clicked away ()
+const M = { open: false, deedUid: null, settings: null, proposal: null, loading: false, error: null, token: 0, returnFocus: null, excluded: new Map(), planning: false, planningPlan: null, planningGroup: null }; // excluded: slot key -> the move the maintainer clicked away ()
 
 function defaults() {
-  return { land_cards: true, workers: true, runis: true, totems: true, titles: true, power_cores: true, keep_current: false, skip_staged: true, terrain_bonus_only: false, min_gain: 0, allow_cooling: false, allow_staked: false, allow_survival: false };
+  return { land_cards: true, workers: true, summoners: true, monsters: true, runis: true, totems: true, titles: true, power_cores: true, keep_current: false, skip_staged: true, terrain_bonus_only: false, min_gain: 0, allow_cooling: false, allow_staked: false, allow_survival: false };
 }
 function overlay() {
   let el = document.getElementById('fill-plot-overlay');
@@ -50,7 +52,10 @@ function overlay() {
     const action = event.target.closest('[data-fp]');
     if (!action) return;
     if (action.dataset.fp === 'close') closeFillPlotModal({ returnFocus: false });
-    else if (action.dataset.fp === 'accept') acceptProposal();
+    else if (action.dataset.fp === 'accept') acceptProposal().catch((error) => {
+      M.error = error?.message || String(error);
+      render();
+    });
     else if (action.dataset.fp === 'retry') requestProposal();
   });
   el.addEventListener('change', (event) => {
@@ -59,6 +64,34 @@ function overlay() {
     const box = event.target.closest('[data-fp-setting]');
     if (!box) return;
     M.settings[box.dataset.fpSetting] = box.checked;
+    requestProposal();
+  });
+  el.addEventListener('input', (event) => {
+    const field = event.target.closest('[data-fp-pp]');
+    if (!field) return;
+    M.ppDraft[field.dataset.fpPp] = field.value;
+    M.ppDirty = true;
+    el.querySelector('[data-fp-pp="max_pp"]').setCustomValidity('');
+    const accept = el.querySelector('[data-fp="accept"]');
+    if (accept) {
+      accept.disabled = true;
+      el.querySelector('.hm-note').textContent = 'Apply the PP range to update the proposal.';
+    }
+  });
+  el.addEventListener('submit', (event) => {
+    if (!event.target.matches('[data-fp-range]')) return;
+    event.preventDefault();
+    const min = event.target.querySelector('[data-fp-pp="min_pp"]');
+    const max = event.target.querySelector('[data-fp-pp="max_pp"]');
+    if (min.value !== '' && max.value !== '' && min.valueAsNumber > max.valueAsNumber) {
+      max.setCustomValidity('Minimum worker PP cannot exceed maximum worker PP.');
+      max.reportValidity();
+      return;
+    }
+    M.settings.min_pp = min.value === '' ? null : min.valueAsNumber;
+    M.settings.max_pp = max.value === '' ? null : max.valueAsNumber;
+    M.ppDraft = { min_pp: min.value, max_pp: max.value };
+    M.ppDirty = false;
     requestProposal();
   });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && M.open) { event.preventDefault(); closeFillPlotModal(); } });
@@ -74,11 +107,14 @@ function overlay() {
   return el;
 }
 
-export function openFillPlotModal(row) {
+export function openFillPlotModal(row, { planningGroup = null } = {}) {
   if (!row) return;
   const el = overlay();
   M.returnFocus = document.activeElement;
-  M.open = true; M.deedUid = row.deed_uid; M.settings = defaults(); M.proposal = null; M.error = null; M.excluded = new Map();
+  M.planning = boardPlanningActive(); M.planningPlan = M.planning ? boardPlanningPlan() : null; M.planningGroup = planningGroup;
+  M.open = true; M.deedUid = row.deed_uid; M.settings = M.planning ? planningFillSettings(planningGroup) : defaults(); M.proposal = null; M.error = null; M.excluded = new Map();
+  M.ppDraft = { min_pp: '', max_pp: '' };
+  M.ppDirty = false;
   el.hidden = false;
   render();
   el.querySelector('.harvest-x')?.focus();
@@ -115,8 +151,21 @@ function stagedElsewhereRefs() {
 
 async function requestProposal() {
   const token = ++M.token;
-  M.loading = true; M.error = null; M.proposal = null; M.priced = null;
+  M.loading = true; M.error = null; M.proposal = null; M.priced = null; M.pricing = false;
   render();
+  if (M.planning) {
+    try {
+      const payload = await requestPlanningFill({ deedUid: M.deedUid, stamp: BOARD?.generated_at,
+        plan: M.planningPlan, settings: M.settings, fetcher: fetch,
+        url: playerQueryAppend(`/api/plots/${encodeURIComponent(M.deedUid)}/fill-proposal`) });
+      if (token !== M.token) return;
+      M.loading = false; M.proposal = payload; render();
+    } catch (error) {
+      if (token !== M.token) return;
+      M.loading = false; M.error = error?.message || String(error); render();
+    }
+    return;
+  }
   for (let attempt = 0; attempt < 3; attempt += 1) {
     let response; let payload;
     try {
@@ -191,8 +240,9 @@ async function repriceRemaining() {
   try {
     const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(M.deedUid)}/fill-proposal`), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ capture_generated_at: BOARD?.generated_at || null, planned_moves: plannedMoves(), price_moves: moves,
-        staged_worksite: stagedWorksiteTarget() }),
+      body: JSON.stringify({ capture_generated_at: BOARD?.generated_at || null, settings: M.settings, planned_moves: M.planning ? [] : plannedMoves(), price_moves: moves,
+        ...(M.planning ? { planning_placements: M.planningPlan.placements,
+          planning_structure: M.planningPlan.structures?.[String(M.deedUid)] || null } : { staged_worksite: stagedWorksiteTarget() }) }),
     });
     const payload = await response.json().catch(() => ({}));
     if (token !== M.token) return;
@@ -284,20 +334,38 @@ function render() {
   const el = document.getElementById('fill-plot-overlay');
   if (!el || !M.open) return;
   const panel = el.querySelector('.fill-panel');
-  const row = BOARD?.plots.find((plot) => plot.deed_uid === M.deedUid);
+  const liveRow = BOARD?.plots.find((plot) => plot.deed_uid === M.deedUid);
+  const row = M.planning && liveRow && M.planningPlan ? planningEditorRow(liveRow, M.planningPlan) : liveRow;
   const sub = [row?.terrain, row?.worksite_type].filter(Boolean).map(esc).join(' · ');
-  const focused = document.activeElement?.dataset?.fpSetting;
+  const active = document.activeElement;
+  const focusAttribute = ['data-fp-setting', 'data-fp-number', 'data-fp-pp', 'data-fp-apply'].find((name) => active?.hasAttribute(name));
   // everything on one row -- the switches, then the not-yet-available ones; the explanations are tooltips.
   const tips = { keep_current: { title: 'Keep current cards', body: 'Only empty slots are filled; no card on the plot is replaced.' },
+    summoners: { title: 'Summoners', body: 'Include summoner cards when proposing workers.' },
+    monsters: { title: 'Monsters', body: 'Include monster cards when proposing workers.' },
+    fill_all_workers: { title: 'Fill all worker slots', body: 'Keep seated workers and fill every open slot possible. Use low base PP cards to reach the foreman and building cap.' },
+    extra_land_cards: { title: 'Allow extra land cards', body: 'Allow more than one land-ability card on this building. Only one card is the foreman.' },
     skip_staged: { title: 'Skip staged cards', body: 'A card already staged for any plot (in Changes) is not proposed.' },
     terrain_bonus_only: { title: 'Terrain bonus only', body: 'Only workers whose splinter this plot boosts are proposed; neutral ones are left out.' } };
+  if (row?.building) tips.land_cards = { title: 'Foreman', body: 'Allow a land-ability card to fill the foreman role.' };
   const switch_ = ([key, label]) => `<label class="hm-check"${tipAttrs(tips[key] || { title: label, body: 'Off: no card of this kind in the proposal; one already on the plot may be replaced.' })}><input type="checkbox" data-fp-setting="${key}"${M.settings[key] ? ' checked' : ''}> ${esc(label)}</label>`;
-  const switches = SWITCHES.map(switch_).join('');
-  const rules = RULES.map(switch_).join('');
-  const also = ALSO.map(([key, label, body]) => `<label class="hm-check"${tipAttrs({ title: label, body })}><input type="checkbox" data-fp-setting="${key}"${M.settings[key] ? ' checked' : ''}> ${esc(label)}</label>`).join('');
+  const switches = SWITCHES.map(([key, label]) => switch_([key, row?.building && key === 'land_cards' ? 'Foreman' : label])).join('');
+  const rules = RULES.filter(([key]) => !M.planning || key !== 'skip_staged').map(switch_).join('');
+  const also = ALSO.filter(([key]) => !M.planning || key !== 'allow_staked').map(([key, label, body]) => `<label class="hm-check"${tipAttrs({ title: label, body })}><input type="checkbox" data-fp-setting="${key}"${M.settings[key] ? ' checked' : ''}> ${esc(label)}</label>`).join('');
   // the minimum gain a slot must bring (PP) -- below it the slot is left as it is.
   const minGain = `<label class="hm-check fp-min"${tipAttrs({ title: 'Min gain (PP)', body: 'A slot is only changed when it gains at least this much Total PP.' })}>Min gain <input type="number" min="0" step="1000" data-fp-number="min_gain" value="${esc(String(M.settings.min_gain || 0))}"></label>`;
   const settingsCard = `<div class="hm-card fp-settings"><div class="hm-checks fp-row" data-fp-span="2"><span class="hm-lbl">Use</span>${switches}</div><div class="hm-checks fp-row" data-fp-span="4"><span class="hm-lbl">Also use</span>${also}</div><div class="hm-checks fp-row" data-fp-span="3"><span class="hm-lbl">Rules</span>${rules}${minGain}</div></div>`;
+  const buildingRules = row?.building
+    ? switch_(['fill_all_workers', 'Fill all worker slots']) + switch_(['extra_land_cards', 'Allow extra land cards']) : '';
+  const ppRange = M.planningGroup && M.planningGroup !== 'worker' ? '' : `<form class="hm-card hm-checks" data-fp-range aria-label="Worker base PP">
+    <span class="hm-lbl">Card type</span>
+    ${switch_(['summoners', 'Summoners'])}${switch_(['monsters', 'Monsters'])}
+    <span class="hm-lbl">Worker base PP</span>
+    <label class="hm-check fp-min">Min <input type="number" min="0" step="any" placeholder="Any" data-fp-pp="min_pp" value="${esc(M.ppDraft.min_pp)}"></label>
+    <label class="hm-check fp-min">Max <input type="number" min="0" step="any" placeholder="Any" data-fp-pp="max_pp" value="${esc(M.ppDraft.max_pp)}"></label>
+    <button type="submit" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-fp-apply>Apply PP range</button>
+    ${buildingRules}
+  </form>`;
   let body;
   let note = '';
   let accept = '';
@@ -318,14 +386,23 @@ function render() {
     const atCap = !over && Number.isFinite(p.base_after) && Math.abs(p.base_after - cap) < 1e-6;
     const capBody = over ? `Over the cap by ${num(p.base_after - cap)}: that much Base PP counts for nothing.` : atCap ? 'Exactly at the plot\'s Base PP cap — the most that can count.' : `${num(cap - p.base_after)} still fits under the plot\'s Base PP cap.`;
     // what the plots a card is taken from would lose, each priced as one removal by the server, and the net.
-    const donors = (p.donors || []).filter((d) => d.names?.length);
+    const donors = M.planning ? [] : (p.donors || []).filter((d) => d.names?.length);
     const donorLoss = donors.reduce((sum, d) => sum + (d.known ? Number(d.harvest_pp_delta) || 0 : 0), 0);
     const unknownDonor = donors.some((d) => !d.known);
     const donorBadge = (d) => { const drow = BOARD?.plots.find((plot) => plot.deed_uid === d.deed_uid); const { cls } = territoryCellHtml(drow?.territory, d.deed_uid); return `<span class="ch-plot-badge ${cls}" style="cursor:default">${esc(formatPlotLabel(drow?.plot || d.plot || d.deed_uid))}</span>`; };
     const donorsHtml = donors.length
       ? `<div class="fp-donors"><span class="hm-lbl">Other plots lose</span>${donors.map((d) => `<span class="fp-donor">${donorBadge(d)} <b class="ch-status is-down">${esc(d.known ? signedPp(d.harvest_pp_delta) : '—')} PP</b> <small class="hm-dim">${esc(d.names.join(', '))}</small></span>`).join('')}`
         + `<span class="fp-donor fp-net"><span class="hm-lbl">Net across plots</span><b class="ch-status${ppClass(p.gain + donorLoss)}">${esc(unknownDonor ? '—' : signedPp(p.gain + donorLoss))} PP</b></span></div>` : '';
-    const totals = `<div class="fp-totals">`
+    const building = p.building_fill;
+    const totals = building ? `<div class="fp-totals">`
+      + `<div><span class="hm-lbl">Worker slots</span><b>${building.slots_filled}/${building.slots_total}</b></div>`
+      + `<div><span class="hm-lbl">Base PP counted</span><b>${esc(num(building.base_pp_used))}</b><small class="hm-dim">of ${esc(num(p.base_cap))} cap</small></div>`
+      + `<div><span class="hm-lbl">Roster base PP</span><b>${esc(num(p.base_after))}</b></div>`
+      + (building.foreman
+        ? `<div><span class="hm-lbl">Foreman</span><b>${esc(building.foreman)}</b></div>`
+        : '<div class="building-foreman-required" role="status">Foreman required for production</div>')
+      + `</div>${donorsHtml}`
+      : `<div class="fp-totals">`
       + `<div${tipAttrs({ title: 'Base PP against the cap', body: capBody })}><span class="hm-lbl">Base PP</span><b class="${over ? 'ch-status is-down' : ''}">${esc(num(p.base_after))}</b><small class="hm-dim">of ${esc(num(cap))} cap</small></div>`
       + figure('Boostable PP', p.boostable_after, { title: 'Boostable PP', body: 'What the boosts multiply: Base PP after the cap, then the terrain bonus. Terrain is applied after the cap, so this can stand above it.' })
       + figure('Total PP', p.proposed_total, { title: 'Total PP', body: `After the proposal · now ${num(p.planned_total)}${p.planned_total !== p.current_total ? ' with your staged changes' : ''}.` })
@@ -333,17 +410,21 @@ function render() {
     body = movesHtml(row, p).replace('<div class="hm-card">', `<div class="hm-card fp-result">${totals}`);
     const n = keptMoves().length;
     const left = M.excluded.size ? ` · ${M.excluded.size} left out` : '';
-    const search = `Best found from ${num(p.search.pool_seen)} ready candidates${p.empty_slots_left ? ` · ${p.empty_slots_left} slot${p.empty_slots_left === 1 ? ' stays' : 's stay'} empty${p.cap_reached ? ' (Base PP cap reached)' : Number.isFinite(p.cap_room) && p.empty_slots_left ? ` (only ${num(p.cap_room)} Base PP left under the cap)` : ''}` : ''}.`;
-    note = M.pricing ? 'Re-pricing…' : n ? `${n} change${n === 1 ? '' : 's'} staged on Accept, not signed${left} · ${search}` : `Nothing to accept${left} · ${search}`;
-    accept = `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" data-fp="accept"${n && !M.pricing ? '' : ' disabled'}>Accept ${n ? `${n} change${n === 1 ? '' : 's'}` : ''}</button>`;
+    const emptyReason = building ? ' with the eligible workers available'
+      : p.cap_reached ? ' (Base PP cap reached)'
+      : M.settings.min_pp != null || M.settings.max_pp != null ? ' with the selected PP range'
+      : Number.isFinite(p.cap_room) ? ` (only ${num(p.cap_room)} Base PP left under the cap)` : '';
+    const search = `Best found from ${num(p.search.pool_seen)} ready candidates${p.empty_slots_left ? ` · ${p.empty_slots_left} slot${p.empty_slots_left === 1 ? ' stays' : 's stay'} empty${emptyReason}` : ''}.`;
+    note = M.ppDirty ? 'Apply the PP range to update the proposal.' : M.pricing ? 'Re-pricing…' : n ? `${n} change${n === 1 ? '' : 's'} ${M.planning ? 'saved to this setup on Accept' : 'staged on Accept, not signed'}${left} · ${search}` : `Nothing to accept${left} · ${search}`;
+    accept = `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" data-fp="accept"${n && !M.pricing && !M.ppDirty ? '' : ' disabled'}>Accept ${n ? `${n} change${n === 1 ? '' : 's'}` : ''}</button>`;
   } else body = '';
   const scroll = panel.querySelector('.hm-body')?.scrollTop || 0;
   panel.innerHTML = `<header class="hm-headr"><div><h2 id="fill-plot-title">Fill plot ${plotBadge(row)}</h2><p>${sub}</p></div><button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-fp="close" aria-label="Close">${X_ICON}</button></header>`
-    + `<div class="hm-body">${settingsCard}${body}</div>`
+    + `<div class="hm-body">${settingsCard}${ppRange}${body}</div>`
     + `<footer class="hm-foot"><span class="hm-note">${esc(note)}</span><span class="hm-btns"><button type="button" class="hm-btn is-ghost ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-fp="close">Cancel</button>${accept}</span></footer>`;
   const newBody = panel.querySelector('.hm-body');
   if (newBody) newBody.scrollTop = scroll;
-  if (focused) panel.querySelector(`[data-fp-setting="${focused}"]`)?.focus();
+  if (focusAttribute) panel.querySelector(`[${focusAttribute}="${active.getAttribute(focusAttribute)}"]`)?.focus();
 }
 
 // Accept: stage every proposed move through the ordinary stage, exactly as the picker does for one card.
@@ -351,7 +432,17 @@ async function acceptProposal() {
   const proposal = M.proposal;
   const row = BOARD?.plots.find((plot) => plot.deed_uid === M.deedUid);
   const kept = keptMoves();
-  if (!proposal || !row || !kept.length) return;
+  if (!proposal || !row || !kept.length || M.ppDirty) return;
+  if (M.planning) {
+    try {
+      const placed = await placePlanningFill({ moves: kept, plan: M.planningPlan, currentPlan: boardPlanningPlan,
+        store: boardPlanningStore(), stamp: proposal.generated_at, currentStamp: () => BOARD?.generated_at });
+      closeFillPlotModal({ returnFocus: false });
+      updateMountedRow(row.deed_uid);
+      stageToast(placed ? `Planned ${placed} card${placed === 1 ? '' : 's'} on plot ${formatPlotLabel(row.plot)}.` : 'No eligible card fits this setup.');
+    } catch (error) { M.error = error?.message || String(error); render(); }
+    return;
+  }
   if (BOARD?.generated_at !== proposal.generated_at) { M.error = 'The board changed since this proposal; it was refreshed.'; requestProposal(); return; }
   // (plan phase 3): a card already staged for another plot is MOVED here -- its old staged entry is undone
   // first (that plot's tile comes back), so the card is never staged twice.
@@ -378,7 +469,7 @@ async function acceptProposal() {
     const incoming = editorOccupant(candidate, group.id);
     const outgoing = group.slots[move.slot_index] || null;
     const action = outgoing ? 'replace' : 'stake';
-    if (stageForSlot(row.deed_uid, group.id, move.slot_index, action, incoming.asset_ref, candidateDelta(candidate), outgoing?.asset_ref || null, incoming.name,
+    if (stageForSlot(row.deed_uid, group.id, move.slot_index, action, incoming.asset_ref, candidateDelta(candidate, { groupId: group.id, row }), outgoing?.asset_ref || null, incoming.name,
       candidate.source_deed_uid || null, candidate.base_pp_delta, candidate.cooldown, { ...incoming, plot_impact: candidate.plot_impact }) === false) return;
     mutateEditorSlot(row, group, move.slot_index, incoming);
     staged += 1;

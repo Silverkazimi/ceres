@@ -13,7 +13,7 @@ from ceres.config import CeresConfig
 
 
 def _client(tmp_path: Path) -> TestClient:
-    return TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0005")))
+    return TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0006")))
 
 
 def test_traversal_player_is_refused_without_absolute_path(tmp_path: Path):
@@ -32,7 +32,7 @@ def test_traversal_player_is_refused_without_absolute_path(tmp_path: Path):
 
 def test_traversal_does_not_read_or_create_outside_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Mutation check: removing validation and the path boundary allowed the outside snapshot read; the access guard went red."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     outside = tmp_path / "outside" / "secret.jsonl"
     accesses: list[Path] = []
     original_exists = Path.exists
@@ -49,12 +49,12 @@ def test_traversal_does_not_read_or_create_outside_storage(tmp_path: Path, monke
     assert not outside.exists()
 
 
-def test_valid_player0005_player_still_works_end_to_end(tmp_path: Path):
+def test_valid_player0006_player_still_works_end_to_end(tmp_path: Path):
     """Mutation check: rejecting all non-default or valid account names made this request fail; the guard went red.
     A fresh tmp_path has no captured snapshot, so a valid player still reads 503
     ("no snapshot"), never 422 ("invalid player") -- that distinction is the proof
     validation passed the name through rather than rejecting it."""
-    response = _client(tmp_path).get("/api/board", params={"player": "player0005"})
+    response = _client(tmp_path).get("/api/board", params={"player": "player0006"})
 
     assert response.status_code == 503
     assert "invalid player" not in response.text
@@ -62,7 +62,7 @@ def test_valid_player0005_player_still_works_end_to_end(tmp_path: Path):
 
 def test_path_containment_survives_permissive_validator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Mutation check: removing `resolve_under()` let a permissive validator escape; the containment guard went red."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(security, "validate_player", lambda player: player)
 
     with pytest.raises(security.PathOutsideBase):

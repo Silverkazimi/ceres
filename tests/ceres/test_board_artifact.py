@@ -14,7 +14,7 @@ from ceres.config import CeresConfig
 from ceres.routes_board import get_board
 
 
-PLAYER = "player0005"
+PLAYER = "player0006"
 
 
 def _request(config, headers=None):
@@ -87,6 +87,45 @@ def test_cold_artifact_is_the_canonical_lean_projection(config, monkeypatch):
     assert loaded_identity.token == identity.token
     assert json.loads(payload.raw) == expected
     assert json.loads(board_artifact.artifact_path(config.snapshots_dir, PLAYER, identity.token).read_text()) == expected
+
+
+def test_old_projection_is_rebuilt_from_saved_snapshot_on_read(config, monkeypatch):
+    report = {"schema_version": "praetoria.land.analysis.v1", "query": {"player": PLAYER},
+              "generated_at": "same", "plots": []}
+    old_board = {"schema": "ceres.board.v1", "generated_at": "same", "plots": [{"deed_uid": "a", "old": True}]}
+    new_board = {"schema": "ceres.board.v1", "generated_at": "same", "plots": [{"deed_uid": "a", "new": True}]}
+    monkeypatch.setattr(board_artifact, "project_board", lambda *_args, **_kwargs: old_board)
+    _, identity = _identity(config, "c" * 32 + "-1", report)
+    board_artifact.publish(config.snapshots_dir, PLAYER, identity, report, {})
+    index = board_artifact.index_path(config.snapshots_dir, PLAYER)
+    prior = json.loads(index.read_text())
+    prior["representation"] = "lean-v1"
+    index.write_text(json.dumps(prior))
+    with board_artifact._artifact_cache_guard:
+        board_artifact._identity_cache.clear()
+        board_artifact._artifact_cache.clear()
+    monkeypatch.setattr(board_artifact, "project_board", lambda *_args, **_kwargs: new_board)
+    response = get_board(_request(config))
+    assert response.status_code == 200
+    assert json.loads(response.body)["plots"] == new_board["plots"]
+    current = json.loads(index.read_text())
+    assert current["representation"] == board_artifact.REPRESENTATION
+    assert current["token"] != identity.token
+    assert json.loads(board_artifact.artifact_path(config.snapshots_dir, PLAYER, current["token"]).read_text())["plots"] == new_board["plots"]
+
+
+def test_publish_timing_keeps_board_bytes_unchanged(config, monkeypatch):
+    expected = {"schema": "ceres.board.v1", "plots": [{"deed_uid": "a"}], "generated_at": "same"}
+    monkeypatch.setattr(board_artifact, "project_board", lambda value, details, lean: expected)
+    report = {"generated_at": "same"}
+    path, identity = _identity(config, "b" * 32 + "-1", report)
+    timing = {}
+    board_artifact.publish(config.snapshots_dir, PLAYER, identity, report, {}, timing=timing)
+    _, payload = board_artifact.load_current_payload(config.snapshots_dir, PLAYER, snapshot_path=path,
+                                                     details_mtime_ns=None)
+    assert timing["projection_seconds"] >= 0
+    assert timing["board_bytes"] == len(payload.raw)
+    assert json.loads(payload.raw) == expected
 
 
 def test_publish_writes_gzip_copy_and_sizes_it_in_identity(config, monkeypatch):

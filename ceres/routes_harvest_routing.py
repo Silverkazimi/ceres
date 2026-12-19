@@ -125,9 +125,23 @@ def _context(request: Request, player: str) -> dict[str, Any]:
 
 
 def _receipts(request: Request, player: str, identifiers: Any) -> dict[tuple[str, str], Decimal]:
+    """The routing base: net gain per (region, resource). One source for preview and every signing step.
+    The result carries `.received` (the gross received per key): a region with received > 0 stays a valid route source even if its net is 0."""
+    received, net = _receipt_amounts(request, player, identifiers)
+    result = _NetBase(net)
+    result.received = received
+    return result
+
+
+class _NetBase(dict):
+    received: dict = {}
+
+
+def _receipt_amounts(request: Request, player: str, identifiers: Any) -> tuple[dict[tuple[str, str], Decimal], dict[tuple[str, str], Decimal]]:
     if not isinstance(identifiers, list) or len(identifiers) > 5000 or any(not isinstance(v, str) for v in identifiers):
         raise routing.RoutingError("Invalid harvest receipt selection")
     received: dict[tuple[str, str], Decimal] = {}
+    consumed: dict[tuple[str, str], Decimal] = {}
     nonces = set()
     recovered = 0
     for identifier in set(identifiers):
@@ -155,7 +169,17 @@ def _receipts(request: Request, player: str, identifiers: Any) -> dict[tuple[str
                 region = routing.INVENTORY if symbol in {"DEC", "SPS", "VOUCHER"} else member["region_uid"]
                 key = (region, symbol)
                 received[key] = received.get(key, routing.ZERO) + routing.amount(value)
-    return received
+            # Owner ruling (2026-11-16): a route's percent applies to the NET GAIN of grain, wood, stone and iron
+            # received after tax minus what the same harvest consumed of that resource in that region (grain the
+            # workers ate, wood/stone/iron that research and SPS plots used up). Other tokens keep the received base.
+            # A receipt with no recorded costs (missing field) is treated as zero consumption: it routes on the full
+            # received amount. This fallback is deliberate, not an oversight.
+            for symbol, value in (member.get("costs_by_token") or {}).items():
+                if symbol in routing.COST_TOKENS:
+                    key = (member["region_uid"], symbol)
+                    consumed[key] = consumed.get(key, routing.ZERO) + routing.amount(value)
+    # Net is summed per region and resource over every selected harvest; a net of zero or less routes nothing.
+    return received, {key: max(routing.ZERO, value - consumed.get(key, routing.ZERO)) for key, value in received.items()}
 
 
 async def _body(request: Request) -> dict[str, Any]:
@@ -270,10 +294,12 @@ async def preview(request: Request, player: str | None = None):
                 selected_attempts = await asyncio.to_thread(guard_attempts)
                 body = {**body, "harvest_attempt_ids": selected_attempts}
             harvested = await asyncio.to_thread(_receipts, request, player, selected_attempts)
-            selected = {region for (region, _symbol), amount in harvested.items()
+            received = getattr(harvested, "received", harvested)
+            # A region that received anything stays a valid source even when its net gain is 0 (its routes swap nothing).
+            selected = {region for (region, _symbol), amount in received.items()
                         if amount > routing.ZERO and region != routing.INVENTORY} & selected
             if not selected:
-                only_inventory = any(amount > routing.ZERO for amount in harvested.values())
+                only_inventory = any(amount > routing.ZERO for amount in received.values())
                 raise routing.RoutingError(
                     "This harvest produced only DEC, SPS or Voucher, which routing does not move yet" if only_inventory
                     else "No confirmed harvest proceeds are available for routing")

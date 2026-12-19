@@ -8,6 +8,7 @@ verification response, then assert the copy a player can actually read.
 from __future__ import annotations
 
 import json
+import time
 import urllib.request
 
 import pytest
@@ -35,10 +36,10 @@ def _worksite_api_route(
             status=200,
             content_type="application/json",
             body=json.dumps({
-                "account": "player0005",
+                "account": "player0006",
                 "target": (request.post_data_json or {}).get("target"),
                 "key_tier": "Posting",
-                "chunks": [{"operations": [["custom_json", {"id": "sm_land_operation", "json": "{}", "required_auths": [], "required_posting_auths": ["player0005"]}]]}],
+                "chunks": [{"operations": [["custom_json", {"id": "sm_land_operation", "json": json.dumps({"op": "update_worksite", "deed_uid": deed_uid["value"], "n": "c0ffee00c0ffee00"}), "required_auths": [], "required_posting_auths": ["player0006"]}]]}],
                 "notices": [],
                 "time_crystals": False,
             }),
@@ -81,9 +82,10 @@ def _confirmed_worksite(live_browser: tuple[Browser, str]) -> tuple[Page, object
     )
     page.add_init_script(
         """window.hive_keychain = {requestBroadcast: (account, operations, key, callback) => {
-          callback({success: true, result: {id: 'FAKE-WORKSITE-TX'}});
+          callback({success: true, result: {id: '258efe66ca90054d1f8e05464bf8ac616eeb967c'}});
         }};"""
     )
+    page.route("**/api/confirm/intent*", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({"begin_token": "c0ffee00c0ffee00", "server_now": int(time.time() * 1000)})))
     page.goto(base_url)
     wait_for_board(page)
 
@@ -109,8 +111,8 @@ def _confirmed_worksite(live_browser: tuple[Browser, str]) -> tuple[Page, object
             modal.locator("[data-worksite-action='close']").first.click()
             continue
         deed_uid["value"] = modal.get_attribute("data-deed-uid")
-        art_style = options.first.locator(".worksite-tile-art").get_attribute("style") or ""
-        assert "productionBuildingSquare/" in art_style
+        art_src = options.first.locator(".worksite-tile-art img").get_attribute("src")
+        assert art_src and art_src.startswith("/static/assets/land/worksites/productionBuildingSquare/")
         # app.js is loaded as an ES module (`<script type="module">`), so its
         # top-level `let BOARD` is module-scoped and unreachable from
         # page.evaluate() -- fetch the same board data the page itself

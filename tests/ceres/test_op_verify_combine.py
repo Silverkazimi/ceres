@@ -50,7 +50,7 @@ REAL_COMBINE_PAYLOAD = {
 def _combine_op() -> list:
     return ["custom_json", {
         "id": "sm_combine_cards", "json": json.dumps(REAL_COMBINE_PAYLOAD),
-        "required_auths": ["player0005"], "required_posting_auths": [],
+        "required_auths": ["player0006"], "required_posting_auths": [],
     }]
 
 
@@ -85,7 +85,7 @@ def _post_combine_collection() -> SimpleNamespace:
 
 
 def test_real_combine_payload_is_domain_confirmed_not_mismatch(monkeypatch, tmp_path):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (_pre_combine_records(), None))
     # A confirmed combine now also triggers a background quick re-capture
@@ -121,14 +121,14 @@ def test_real_combine_payload_is_domain_confirmed_not_mismatch(monkeypatch, tmp_
     # cannot pick it up -- this is the SEPARATE combine-specific trigger.
     assert payload["refreshed_deeds"] == []
     assert payload["combine_refresh"] == {"triggered": True, "mode": "quick", "already_running": False}
-    assert started_for == ["player0005"]
+    assert started_for == ["player0006"]
 
 
 def test_confirmed_combine_triggers_quick_recapture_not_full(monkeypatch, tmp_path):
     """MUTATION INJECTION: restore `start_refresh_full` in the route -- this goes red
     because `quick_started` stays empty and `full_started` is populated. The guard
     ensures the combine path keeps using the cheap capture."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (_pre_combine_records(), None))
     monkeypatch.setattr(capture_mod, "is_running", lambda player: False)
@@ -146,13 +146,13 @@ def test_confirmed_combine_triggers_quick_recapture_not_full(monkeypatch, tmp_pa
     body = {"tx_id": "tx-combine-1", "operations": [_combine_op()], "verification_attempt": 1}
     op_verify(body, _request(config), player=None)
 
-    assert quick_started == ["player0005"]
+    assert quick_started == ["player0006"]
     assert full_started == []
 
 
 def test_combine_refresh_replaces_an_already_running_capture(monkeypatch, tmp_path):
     """A pre-confirmation read can contain the old collection and must be replaced."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (_pre_combine_records(), None))
     monkeypatch.setattr(capture_mod, "is_running", lambda player: True)
@@ -171,13 +171,13 @@ def test_combine_refresh_replaces_an_already_running_capture(monkeypatch, tmp_pa
     payload = json.loads(response.body)
 
     assert payload["combine_refresh"] == {"triggered": True, "mode": "quick", "already_running": True}
-    assert started_for == ["player0005"]
+    assert started_for == ["player0006"]
 
 
 def test_unpropagated_combine_is_pending_not_mismatch(monkeypatch, tmp_path):
     """The consumed copy is still present (propagation lag) -- must be pending, never
     treated as either success or a hard failure."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (_pre_combine_records(), None))
 
@@ -199,7 +199,7 @@ def test_unpropagated_combine_is_pending_not_mismatch(monkeypatch, tmp_path):
 
 def test_missing_pre_combine_snapshot_is_could_not_verify(monkeypatch, tmp_path):
     """No snapshot to predict the survivor from -- genuinely unknown, never mismatch."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (None, None))
 
@@ -220,7 +220,7 @@ def test_missing_pre_combine_snapshot_is_could_not_verify(monkeypatch, tmp_path)
 def test_land_ops_still_go_through_land_verification_spec(monkeypatch, tmp_path):
     """Guard against a dispatch that routes everything to the combine checker instead --
     a land op must still resolve via LandVerificationSpec, unchanged from before this fix."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     monkeypatch.setattr(capture_mod, "MnemosyneEvidence", _LandEvidence)
 

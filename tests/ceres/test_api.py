@@ -31,7 +31,7 @@ def block_real_sockets(monkeypatch):
 
 @pytest.fixture
 def config(tmp_path) -> CeresConfig:
-    return CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    return CeresConfig(root=tmp_path / ".ceres", player="player0006")
 
 
 @pytest.fixture
@@ -104,7 +104,7 @@ def test_capture_refresh_replaces_an_already_running_read(client, monkeypatch):
     resp = client.post("/api/capture/refresh")
     assert resp.status_code == 202
     assert resp.json()["state"] == "queued"
-    assert started == ["player0005"]
+    assert started == ["player0006"]
 
 
 def test_capture_refresh_threads_load_order_to_supervisor(client, monkeypatch):
@@ -121,7 +121,7 @@ def test_capture_refresh_threads_load_order_to_supervisor(client, monkeypatch):
     )
     resp = client.post("/api/capture/refresh?load_id=tab-1&load_generation=7")
     assert resp.status_code == 202
-    assert started == [("player0005", {"load_id": "tab-1", "load_generation": 7})]
+    assert started == [("player0006", {"load_id": "tab-1", "load_generation": 7})]
 
 
 def test_capture_refresh_reports_stale_generation_as_superseded_noop(client, monkeypatch):
@@ -147,10 +147,10 @@ def test_capture_estimate_reports_deed_count_and_cost(client, monkeypatch):
         capture_mod, "estimate_capture",
         lambda player: {"player": player, "deeds": 6303, "requests_estimated": 6970, "estimated_seconds": 2091.0, "estimated_minutes": 34.9},
     )
-    resp = client.get("/api/capture/estimate", params={"player": "player0017"})
+    resp = client.get("/api/capture/estimate", params={"player": "player0022"})
     assert resp.status_code == 200
     body = resp.json()
-    assert body["player"] == "player0017"
+    assert body["player"] == "player0022"
     assert body["deeds"] == 6303
     assert body["estimated_minutes"] == 34.9
 
@@ -160,7 +160,7 @@ def test_capture_estimate_502_when_preflight_fails(client, monkeypatch):
         raise RuntimeError("upstream down")
 
     monkeypatch.setattr(capture_mod, "estimate_capture", boom)
-    resp = client.get("/api/capture/estimate", params={"player": "player0017"})
+    resp = client.get("/api/capture/estimate", params={"player": "player0022"})
     assert resp.status_code == 502
 
 

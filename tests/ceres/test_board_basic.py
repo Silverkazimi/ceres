@@ -33,7 +33,7 @@ def _deed_uids() -> set[str]:
     for path in SET.rglob("*.json"):
         entry = json.loads(path.read_text(encoding="utf-8"))
         request = entry.get("request") or {}
-        if request.get("path") == "/land/deeds" and request.get("query") == f"player={PLAYER}":
+        if request.get("path") == "/land/deeds" and request.get("query") == f"status=collection&player={PLAYER}":
             return {d["deed_uid"] for d in entry["body"]["data"]["deeds"]}
     raise AssertionError("bundle not recorded")
 

@@ -65,11 +65,11 @@ def test_disconnect_condition_behaviour_via_node() -> None:
       const Date = {{ now: () => now }};
       return eval({expr!r});
     }}
-    const liveSession = {{ account: 'player0005', expire: 2000 }};
+    const liveSession = {{ account: 'player0006', expire: 2000 }};
     // Keychain connected + stored HiveAuth session -> no Disconnect
-    console.log(JSON.stringify(evalCondition('keychain', liveSession, 'player0005', 1000)));
+    console.log(JSON.stringify(evalCondition('keychain', liveSession, 'player0006', 1000)));
     // HiveAuth connected -> Disconnect shown
-    console.log(JSON.stringify(evalCondition('hiveauth', liveSession, 'player0005', 1000)));
+    console.log(JSON.stringify(evalCondition('hiveauth', liveSession, 'player0006', 1000)));
     """
     result = subprocess.run(
         ["node", "-e", script],

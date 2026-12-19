@@ -7,14 +7,25 @@ import { BOARD, BOARD_GENERATION, CURRENT_PLAYER, CAPTURE_STATUS_MAX_WAIT_MS, ca
 import { WORKER_UPGRADE_OPTIONS, workerUpgradeIsAvailable, workerUpgradeKey } from './candidates.js';
 import { basePpTipAttrs, boostablePpTipAttrs, boostTipAttrs, decStakeCell, esc, fmtBasePp, fmtTitle, fmtTotem, fmtWorkPerHour, formatPlotLabel, num, ppAttrs, titleTipAttrs, totalPpTipAttrs } from './format.js';
 import { plotRarityCellHtml, plotTypeTipAttrs, resourceIconHtml, terrainCellHtml, territoryCellHtml, territorySlug, tooltipIconPath, typeMarkHtml } from './icons.js';
-import { closeMobilePickerSelection, initPickerFilterDropdowns, updatePickerRegion, workerSubtable } from './picker-actions.js';
+import { afterMobilePickerSheetRender, beforeMobilePickerSheetRender, closeMobilePickerSelection, dismissPlotPicker, initPickerFilterDropdowns, updatePickerRegion, workerSubtable } from './picker-actions.js';
 import { ASSET_BASE, PLOT_TABLE_COLUMN_COUNT, S } from './state.js';
 import { worksiteCellHtml } from './ws-build.js';
+import { stagedWorksitePresentation, stagedWorksiteArtRow, stagedWorksiteForecast } from './staged-worksite-view.js';
+const plotRate = (row) => fmtWorkPerHour({ ...row, staged_work_per_hour: stagedWorksiteForecast(row) });
 import { CERES_STAGE, applyStageToRow, reconcileCapPrediction } from './staging.js';
-import { CURRENT_ROWS, ensureRowMounted, scrollPlotUnderHeader, captureTableAnchor, refreshVirtualLayout, acquirePlotViewportLease, cancelPlotViewportLease, releasePlotViewportLease, plotViewportLeaseIsCurrent, render as renderTable } from './table.js';
+import { CURRENT_ROWS, ensureRowMounted, scrollPlotUnderHeader, captureTableAnchor, refreshVirtualLayout, acquirePlotViewportLease, cancelPlotViewportLease, releasePlotViewportLease, plotViewportLeaseIsCurrent, syncBuildingPickerChrome, render as renderTable } from './table.js';
 import { PLOT_UNREACHABLE_ERROR, setPlotReconnecting, setPlotFinishing, configureEos, plotGeometryProfile, beginPlotOpening, getPlotPresentation, ensurePlotPresentation, beforePlotContentReplace, parkPlotPresentation, mountPlotPresentation, centreReservedPlot, closePlotPresentation, invalidatePlotPresentations, adoptPlotPresentations, reconcilePlotHandoff, spliceDecodedArt } from './eos.js';
 import { availableTableWidth } from './scale.js';
 import { plotLockIconHtml } from './plot-lock.js';
+import { BOARD_PLANNING_CHANGED_EVENT, BOARD_PLANNING_EVALUATED_EVENT, BOARD_PLANNING_EVENT, boardPlanningProjection,
+  boardPlanningActive, boardPlanningRetry, boardPlanningTotals, boardPlanningViewRow, setBoardPlanningRowState } from './board-planning.js';
+import { tipAttrs } from './tooltip.js';
+
+// the pulse class from the row the badges read -- in planning the projected row (the plan), never the
+// live stage; in Live the row itself.
+function rowPendingClass(row) {
+  return badgeStripStatus(row).pulse ? ' row-pending' : '';
+}
 
 export function renderRow(row, rowIndex) {
   const session = getPlotPresentation(row.deed_uid);
@@ -28,7 +39,7 @@ export function renderRow(row, rowIndex) {
   // silently shift for every row after the first one ever expanded.
   // (maintainer: the pulsing clock is far right and can be missed): a row whose status is the pending clock also pulses
   // a subtle gold across the whole row, in step with the clock.
-  tr.className = 'plot-row' + (rowIndex % 2 === 1 ? ' row-alt' : '') + (badgeStripStatus(row).kind === 'pending' ? ' row-pending' : '');
+  tr.className = 'plot-row' + (rowIndex % 2 === 1 ? ' row-alt' : '') + rowPendingClass(boardPlanningViewRow(row));
   // data-deed-uid ( board-fix batch): lets updateMountedRow() find this exact
   // row's DOM later without a linear scan, and lets the virtualization window
   // recompute confirm a row is (or isn't) currently mounted.
@@ -126,7 +137,34 @@ configureEos({
   releaseLease: releasePlotViewportLease, leaseIsCurrent: plotViewportLeaseIsCurrent,
   redraw: updateMountedRow,
   refreshHeight: (uid) => refreshVirtualLayout(uid, captureTableAnchor()),
-  close: (uid) => { abortWorkerUpgradeOptions(uid); closePlotPresentation(uid); EXPANDED_ROWS.delete(uid); updateMountedRow(uid); },
+  close: collapsePlot,
+});
+
+function collapsePlot(uid) {
+  dismissPlotPicker(uid);
+  abortWorkerUpgradeOptions(uid);
+  closePlotPresentation(uid);
+  EXPANDED_ROWS.delete(uid);
+  updateMountedRow(uid);
+}
+
+// IN-0267: planning is a view projection. A mode switch re-renders the table once (collapsed cells and
+// open slot rows read the same saved plan); an evaluator answer re-renders only the rows it answered.
+// IN-0315: the totals strip follows the plan too -- on the mode switch, on every answer and on every saved edit.
+// the badge rail and slide-outs follow the same projection, so they resync on each of these too.
+window.addEventListener(BOARD_PLANNING_EVENT, () => { renderTable(false); renderTotalsStrip(); syncBadgeOverlay(); });
+window.addEventListener(BOARD_PLANNING_EVALUATED_EVENT, (event) => {
+  for (const deedUid of event?.detail?.deeds || []) updateMountedRow(deedUid);
+  renderTotalsStrip();
+  syncBadgeOverlay();
+});
+window.addEventListener(BOARD_PLANNING_CHANGED_EVENT, (event) => {
+  for (const deedUid of event?.detail?.deeds || []) updateMountedRow(deedUid);
+  renderTotalsStrip();
+  syncBadgeOverlay();
+});
+window.addEventListener('click', (event) => {
+  if (event.target.closest?.('[data-plan-stats-retry]')) boardPlanningRetry();
 });
 
 // root fix: the opened-plot geometry reads the SAME authoritative
@@ -175,7 +213,22 @@ export const EXPANDED_HEIGHTS = new Map();
 // content in place without tearing down and recreating its <tr>, which is what
 // full re-render did before and is the same freeze-causing pattern at whale scale
 // applied to a single row).
+// the board's row state, registered once so the sort, the badges and the open plot's power warning
+// (board-planning.js boardPlanningProjection) ask the evaluator the same question as these cells.
+setBoardPlanningRowState((row) => ({
+  detailLoaded: EXPANDED_DATA_LOADED.has(row.deed_uid) || row.assets_loaded === true,
+  coverageComplete: !EXPAND_ERRORS.has(row.deed_uid),
+}));
+function planningRowProjection(row) {
+  return boardPlanningProjection(row);
+}
 export function plotRowCellsHtml(row, rowIndex = null) {
+  // IN-0267 Q2: in planning, a row the plan changes shows its PLANNED values in these same cells.
+  // IN-0315: every other row is the plan's clean sheet
+  // the same cells and helpers as Live, fed a row whose stats are 0/— -- so no live figure shows in planning.
+  const planned = planningRowProjection(row);
+  if (planned?.changed) return plannedRowCellsHtml(row, planned, rowIndex);
+  if (planned) row = planned.row;
   const terrainCell = terrainCellHtml(row.terrain);
   const decStake = decStakeCell(row);
   const foodCell = foodPerHourCell(row);
@@ -202,13 +255,68 @@ export function plotRowCellsHtml(row, rowIndex = null) {
     <td class="totem-cell">${totemHtml}</td>
     <td class="title-cell"${titleTipAttrs(row)}>${titleHtml}</td>
     <td class="col-num"${boostTipAttrs(row)}>${row.multiplier !== null ? row.multiplier.toFixed(2) + 'x' : '—'}</td>
-    <td class="col-num">${fmtWorkPerHour(row)}</td>
+    <td class="col-num">${plotRate(row)}</td>
     <td class="col-num"${foodCell.tip}>${foodCell.html}</td>
     <td class="col-num col-w-wood"${woodCell.tip}>${woodCell.html}</td>
     <td class="col-num col-w-stone"${stoneCell.tip}>${stoneCell.html}</td>
     <td class="col-num col-w-iron"${ironCell.tip}>${ironCell.html}</td>
     <td class="col-num">${row.capacity.display}</td>
     <td class="col-num"${decStake.tip}>${decStake.html}</td>
+    <td class="lock-cell col-w-lock">${plotLockIconHtml(row)}</td>
+    <td class="count-cell col-w-count">${Number.isInteger(rowIndex) ? rowIndex + 1 : ''}</td>`;
+}
+
+// Planned values come only from a complete evaluator answer for this exact roster. Pending or unknown
+// cells say "Unknown" in the row's own status text (never 0, never the live figure under a planned label).
+const PLANNED_UNKNOWN_TIP = {
+  pending: 'Planned value is being worked out from the loaded board.',
+  unknown: 'Not enough card data to calculate this plot.',
+  error: 'Plan stats could not load — Retry.',
+};
+function plannedMissingFact(reason) {
+  if (!reason) return '';
+  if (reason.includes('level')) return ' The card level is missing.';
+  if (reason.includes('ability')) return ' Card ability data is missing.';
+  if (reason.includes('asset') || reason.includes('card') || reason.includes('item')) return ' Card details are missing.';
+  if (reason.includes('building') || reason.includes('structure') || reason.includes('worksite')) return ' Building or worksite details are missing.';
+  return ' Plot details are missing.';
+}
+function plannedRowCellsHtml(row, planned, rowIndex) {
+  const d = planned.row;
+  const known = planned.status === 'planned';
+  const statusAttrs = ` data-row-plan-status="${planned.status}"`;
+  const unknownTip = known ? '' : tipAttrs({ title: 'Planned value', body: `${PLANNED_UNKNOWN_TIP[planned.status] || PLANNED_UNKNOWN_TIP.unknown}${planned.status === 'unknown' ? plannedMissingFact(planned.row.planning?.reason) : ''}` });
+  const pendingText = planned.status === 'pending' ? 'Loading…' : planned.status === 'error' ? 'Plan stats could not load — Retry' : 'Not enough card data';
+  const valueCell = (cls, attrs, html) => known
+    ? `<td class="${cls}"${statusAttrs}${attrs}>${html}</td>`
+    : `<td class="${cls} row-plan-unknown"${statusAttrs}${unknownTip}>${planned.status === 'error' ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-plan-stats-retry>${pendingText}</button>` : pendingText}</td>`;
+  const terrainCell = terrainCellHtml(row.terrain);
+  const foodCell = known ? foodPerHourCell(d) : null;
+  const woodCell = known ? materialCostCell(d, 'WOOD') : null;
+  const stoneCell = known ? materialCostCell(d, 'STONE') : null;
+  const ironCell = known ? materialCostCell(d, 'IRON') : null;
+  const typeTip = plotTypeTipAttrs(row);
+  const territoryCell = territoryCellHtml(row.territory, row.deed_uid);
+  const plannedTip = (title) => tipAttrs({ title, body: 'Planned value for this plot’s planned cards, from the loaded board. Not signed; Live is unchanged.' });
+  return `
+    <td class="${territoryCell.cls}"${territoryCell.tip}>${esc(formatPlotLabel(row.plot))}</td>
+    <td class="rarity-cell">${plotRarityCellHtml(row)}</td>
+    <td class="type-cell"${typeTip}>${typeMarkHtml(row.plot_status, row.magic_type, row.worksite_type, Boolean(typeTip))}</td>
+    <td class="${terrainCell.cls}">${terrainCell.html}</td>
+    <td class="resource-cell">${worksiteCellHtml(row)}</td>
+    ${valueCell('col-num', known ? `${ppAttrs(d.harvest_pp)}${plannedTip('Planned Total PP')}` : '', known ? num(d.harvest_pp, 0) : '')}
+    ${valueCell('col-num', known ? `${ppAttrs(d.construction_pp)}${plannedTip('Planned Boostable PP')}` : '', known ? num(d.construction_pp, 0) : '')}
+    ${valueCell('col-num', known ? `${ppAttrs(d.base_pp_after_cap ?? d.base_pp)}${plannedTip('Planned Base PP')}` : '', known ? fmtBasePp(d) : '')}
+    <td class="totem-cell"${statusAttrs}>${fmtTotem(d)}</td>
+    <td class="title-cell"${statusAttrs}${titleTipAttrs(d)}>${fmtTitle(d)}</td>
+    ${valueCell('col-num', known ? plannedTip('Planned boost') : '', known && Number.isFinite(Number(d.multiplier)) ? Number(d.multiplier).toFixed(2) + 'x' : '—')}
+    ${valueCell('col-num', '', known ? d.planned_structure?.kind === 'worksite' && d.work_per_hour == null ? 'Not available for this worksite' : fmtWorkPerHour(d) : '')}
+    ${valueCell('col-num', known ? foodCell.tip : '', known ? foodCell.html : '')}
+    ${valueCell('col-num col-w-wood', known ? woodCell.tip : '', known ? woodCell.html : '')}
+    ${valueCell('col-num col-w-stone', known ? stoneCell.tip : '', known ? stoneCell.html : '')}
+    ${valueCell('col-num col-w-iron', known ? ironCell.tip : '', known ? ironCell.html : '')}
+    ${valueCell('col-num', known ? plannedTip('Planned workers') : '', known ? esc(d.capacity?.display ?? '—') : '')}
+    <td class="col-num"${statusAttrs}${tipAttrs({ title: 'Planned DEC stake', body: d.planned_building ? 'The planned building’s plot stake.' : 'Not calculated in planning.' })}>${d.planned_building ? num(d.dec.needed, 0) : 'Not calculated in planning'}</td>
     <td class="lock-cell col-w-lock">${plotLockIconHtml(row)}</td>
     <td class="count-cell col-w-count">${Number.isInteger(rowIndex) ? rowIndex + 1 : ''}</td>`;
 }
@@ -240,13 +348,14 @@ function plotTileArtStyle(row) {
 }
 
 export function plotCardHtml(row, rowIndex) {
+  const worksiteStage = boardPlanningActive() ? null : stagedWorksitePresentation(row);
   const badges = badgeHtml(row);
   const territory = territorySlug(row.territory);
   const type = [row.plot_status, String(row.plot_status).toLowerCase() === 'magical' ? row.magic_type : null].filter(Boolean).join(' · ');
   const rarity = String(row.rarity || 'unknown').toLowerCase().replace(/[^a-z]/g, '');
-  const marks = [row.rarity || 'Unknown', type || 'Unknown', row.terrain, row.worksite_type].filter(Boolean).join(' · ');
+  const marks = [row.rarity || 'Unknown', type || 'Unknown', row.terrain, worksiteStage ? `Staged: ${worksiteStage.label} (was ${worksiteStage.from})` : row.worksite_type].filter(Boolean).join(' · ');
   return `<article class="plot-card plot-tile rarity-${esc(rarity)}${rowIndex % 2 === 1 ? ' row-alt' : ''}" data-deed-uid="${esc(row.deed_uid)}" data-row-index="${rowIndex}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Open plot ${esc(formatPlotLabel(row.plot))}">
-    <div class="plot-tile-art" style="${plotTileArtStyle(row)}">
+    <div class="plot-tile-art${worksiteStage ? ` is-stage-${worksiteStage.state}` : ''}" style="${plotTileArtStyle(worksiteStage ? stagedWorksiteArtRow(row, worksiteStage) : row)}">
       <span class="plot-tile-scene" aria-hidden="true"></span><span class="plot-tile-building" aria-hidden="true"></span>
       <strong class="ch-plot-badge plot-tile-id${territory ? ` territory-${territory}` : ''}">${esc(formatPlotLabel(row.plot))}</strong>
       <span class="plot-card-classification plot-tile-marks" role="img" aria-label="${esc(marks)}">${plotRarityCellHtml(row)}</span>
@@ -260,7 +369,7 @@ export function plotCardHtml(row, rowIndex) {
 // cells. This is presentation reuse only; none of these figures is recomputed.
 export function plotStatsHtml(row) {
   return `<dl class="plot-card-stats">
-    <div><dt>Harvest/hr</dt><dd>${fmtWorkPerHour(row)}</dd></div>
+    <div><dt>Harvest/hr</dt><dd>${plotRate(row)}</dd></div>
     <div><dt>Total PP</dt><dd>${num(row.harvest_pp, 0)}</dd></div>
   </dl>`;
 }
@@ -324,19 +433,20 @@ function decorateMobileWorkerTiles(body) {
   if (!grid) return;
   grid.querySelectorAll('.slot-grid-divider').forEach((node) => node.remove());
   const ppRow = body.querySelector('.editor-base-pp-row');
-  [...grid.children].forEach((cell) => {
+  const groupedCells = grid.querySelectorAll('.slot-batch > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame)');
+  (groupedCells.length ? [...groupedCells] : [...grid.children]).forEach((cell) => {
     const tile = cell.querySelector?.('.slot-tile');
     if (!tile) return;
     const groupId = cell.querySelector('.slot-power') ? 'runi' : tile.dataset.groupId;
     const slotIndex = groupId === 'runi' ? '0' : tile.dataset.slotIndex;
-    if (groupId === 'worker' && tile.classList.contains('is-empty')) {
+    if (!groupedCells.length && groupId === 'worker' && tile.classList.contains('is-empty')) {
       const label = document.createElement('span');
       label.className = 'mobile-worker-slot-label';
       label.innerHTML = `<strong>Worker slot ${Number(slotIndex) + 1}</strong>`;
       cell.append(label);
     }
     const badge = ppRow?.querySelector(`.editor-base-pp-cell.is-filled[data-group-id="${groupId}"][data-slot-index="${slotIndex}"]`);
-    if (badge) {
+    if (badge && !groupedCells.length) {
       const wrap = document.createElement('span');
       wrap.className = 'mobile-boostable-pp';
       wrap.append(badge, Object.assign(document.createElement('small'), { textContent: groupId === 'worker' ? 'Boostable PP' : groupId === 'runi' ? 'Base PP' : 'Boost' }));
@@ -410,6 +520,14 @@ function decorateMobileHarvestBar(row, body, worksite) {
   const footer = body.querySelector('.slot-editor-footer');
   const harvestBand = worksite.querySelector('.mobile-plot-harvest-band');
   if (!footer || !harvestBand) return;
+  if (body.querySelector('.slot-editor.is-building')) {
+    harvestBand.querySelector('.mobile-plot-rate')?.remove();
+  }
+  const unbuiltHeader = body.querySelector('.unbuilt-roster-header');
+  if (unbuiltHeader) {
+    footer.prepend(unbuiltHeader.querySelector('.harvest-bar'));
+    unbuiltHeader.remove();
+  }
   footer.classList.add('mobile-plot-actions');
   harvestBand.appendChild(footer);
 }
@@ -520,13 +638,17 @@ function arrangeMobilePicker(sheet, body, worksite) {
   const picker = body.querySelector('.candidate-visible-slice');
   const detail = S.MOBILE_SLOT_DETAIL?.deedUid === MOBILE_PLOT_UID ? S.MOBILE_SLOT_DETAIL : null;
   const focused = Boolean(picker || detail);
+  const editor = body.querySelector('.slot-editor');
+  const buildingPicker = Boolean(picker && editor && S.CERES_PICKER?.mobileBuildingDock);
   if (focused) {
     const region = document.createElement('section');
     region.className = 'mobile-picker-focus-region';
     region.setAttribute('aria-label', 'Slot details and selection');
-    if (detail) appendMobileSlotDetails(region, body, detail);
+    if (detail && !buildingPicker) appendMobileSlotDetails(region, body, detail);
     if (picker) region.appendChild(picker);
-    worksite.after(region);
+    // Keep the roster above the candidate list so a second tile can retarget it.
+    const anchor = buildingPicker && !worksite.contains?.(editor) ? editor : worksite;
+    anchor.after(region);
     const context = region.querySelector('.picker-context');
     if (context) context.textContent = context.dataset.mobileContext;
     const filters = region.querySelector('.picker-filters');
@@ -544,15 +666,18 @@ function arrangeMobilePicker(sheet, body, worksite) {
       });
     }
     if (S.CERES_PICKER?.groupId === 'worker') {
-      region.querySelectorAll('.picker-keep-open, .picker-close').forEach((button) => button.remove());
+      region.querySelectorAll(buildingPicker ? '.picker-keep-open' : '.picker-keep-open, .picker-close').forEach((button) => button.remove());
       const end = region.querySelector('.picker-bar-end');
       if (end && !end.children.length) end.remove();
     }
-    body.scrollTop = 0;
-    window.scrollTo(0, 0); // the phone sheet scrolls with the page
+    if (!buildingPicker || !S.CERES_PICKER?.mobileDockStarted) {
+      body.scrollTop = 0;
+      window.scrollTo(0, 0); // the phone sheet scrolls with the page
+      if (buildingPicker && S.CERES_PICKER) S.CERES_PICKER.mobileDockStarted = true;
+    }
   }
-  const editor = body.querySelector('.slot-editor');
-  if (editor) editor.inert = focused;
+  if (editor) editor.inert = focused && !buildingPicker;
+  sheet.classList.toggle('is-picker-docked', buildingPicker);
   sheet.classList.toggle('is-picker-focused', wasFocused);
   requestAnimationFrame(() => {
     if (!sheet.hidden && worksite.isConnected && sheet.dataset.deedUid === MOBILE_PLOT_UID) sheet.classList.toggle('is-picker-focused', focused);
@@ -587,6 +712,9 @@ function renderMobilePlotSheet(row) {
   const sheet = document.getElementById('mobile-plot-sheet');
   const body = document.getElementById('mobile-plot-sheet-body');
   if (!sheet || !body || MOBILE_PLOT_UID !== row.deed_uid) return false;
+  const previousRoster = body.querySelector('.slot-editor.is-expanded-capacity .slot-group[data-group-id="worker"] > .slot-grid');
+  const rosterTop = previousRoster?.scrollTop || 0;
+  const rosterLeft = previousRoster?.scrollLeft || 0;
   MOBILE_NAME_OBSERVER?.disconnect();
   MOBILE_NAME_OBSERVER = null;
   // the plot number
@@ -597,12 +725,16 @@ function renderMobilePlotSheet(row) {
   title.textContent = formatPlotLabel(row.plot);
   title.className = `ch-plot-badge mobile-plot-sheet-plate${territory ? ` territory-${territory}` : ''}`;
   title.setAttribute?.('aria-label', `Plot ${formatPlotLabel(row.plot)}`);
-  document.getElementById('mobile-plot-sheet-subtitle').innerHTML = [row.territory, row.terrain, row.worksite_type]
+  const worksiteStage = boardPlanningActive() ? null : stagedWorksitePresentation(row);
+  const artRow = worksiteStage ? stagedWorksiteArtRow(row, worksiteStage) : row;
+  document.getElementById('mobile-plot-sheet-subtitle').innerHTML = [row.territory, row.terrain, worksiteStage?.label || row.worksite_type]
     .filter(Boolean).map((part) => `<span class="mobile-plot-sheet-chip">${esc(part)}</span>`).join('');
+  if (worksiteStage) document.getElementById('mobile-plot-sheet-subtitle').insertAdjacentHTML('beforeend', `<span class="mobile-plot-sheet-chip">${worksiteStage.state === 'signed' ? 'Building' : 'Staged'} · from ${esc(worksiteStage.from)}</span>`);
   const back = document.getElementById('mobile-plot-sheet-close');
   back?.classList.add('ceres-btn', 'ceres-btn--secondary', 'mobile-plot-back');
   back?.setAttribute('data-control-density', 'touch');
-  body.innerHTML = `<section class="mobile-plot-worksite rarity-${esc(String(row.rarity || 'unknown').toLowerCase().replace(/[^a-z]/g, ''))}"><span class="plot-tile-marks mobile-plot-rarity-corner">${plotRarityCellHtml(row)}</span><div class="mobile-plot-harvest-band"><span class="mobile-plot-rate"><small>Harvest/hr</small><strong>${fmtWorkPerHour(row)}</strong></span></div></section>${workerSubtable(row, { mobile: true })}${mobileTotalPpHtml(row)}${mobileResourceFlowHtml(row)}`;
+  beforeMobilePickerSheetRender(row.deed_uid);
+  body.innerHTML = `<section class="mobile-plot-worksite rarity-${esc(String(row.rarity || 'unknown').toLowerCase().replace(/[^a-z]/g, ''))}"><span class="plot-tile-marks mobile-plot-rarity-corner">${plotRarityCellHtml(row)}</span><div class="mobile-plot-harvest-band"><span class="mobile-plot-rate"><small>Harvest/hr</small><strong>${plotRate(row)}</strong></span></div></section>${workerSubtable(row, { mobile: true })}${mobileTotalPpHtml(row)}${mobileResourceFlowHtml(row)}`;
   constrainMobileEditorActions(body);
   if (S.CERES_PICKER?.deedUid === row.deed_uid) initPickerFilterDropdowns(body);
   const band = body.querySelector('.editor-band');
@@ -620,11 +752,11 @@ function renderMobilePlotSheet(row) {
     const scene = band.querySelector('.editor-scene');
     const worksite = body.querySelector('.mobile-plot-worksite');
     if (scene && worksite) {
-      const layers = editorSceneLayers(row);
+      const layers = editorSceneLayers(artRow);
       scene.style.setProperty('--scene-terrain', layers.terrain ? `url('${layers.terrain}')` : 'none');
       const setWorksiteLayer = (url, fallback = false) => {
         scene.style.setProperty('--scene-worksite', url ? `url('${url}')` : 'none');
-        const geometry = worksiteArtGeometry(row, { fallback });
+        const geometry = worksiteArtGeometry(artRow, { fallback });
         const art = scene.querySelector?.('.editor-worksite-art');
         if (!art || !geometry) return;
         art.style.setProperty('--art-cx', geometry.cx);
@@ -647,7 +779,7 @@ function renderMobilePlotSheet(row) {
       // (maintainer: "Make sure the worksite and terrain artworks fit properly together on single plot view. On the
       // board it already works well"): the same aligned pair as the board card -- terrain and the building's full scene in
       // one frame, the building's measured centre on the picture's centre.
-      const plate = tilePlateLayers(row);
+      const plate = worksiteStage ? null : tilePlateLayers(row);
       scene.classList.toggle?.('has-plate', Boolean(plate));
       if (plate) {
         scene.style.setProperty('--tile-terrain', `url('${plate.terrain}')`);
@@ -671,6 +803,11 @@ function renderMobilePlotSheet(row) {
       decorateMobileHarvestBar(row, body, worksite);
       decorateMobileStagedChanges(body, worksite);
       decorateMobileDetailTargets(body);
+      const buildingEditor = body.querySelector('.slot-editor.is-building');
+      if (buildingEditor) {
+        worksite.classList.add('has-building-roster');
+        worksite.appendChild(buildingEditor);
+      }
       arrangeMobilePicker(sheet, body, worksite);
       if (typeof ResizeObserver === 'function') {
         let previousWidth = -1;
@@ -686,6 +823,12 @@ function renderMobilePlotSheet(row) {
       }));
     }
   }
+  const roster = body.querySelector('.slot-editor.is-expanded-capacity .slot-group[data-group-id="worker"] > .slot-grid');
+  if (roster) {
+    roster.scrollTop = rosterTop;
+    roster.scrollLeft = rosterLeft;
+  }
+  afterMobilePickerSheetRender(row.deed_uid);
   return true;
 }
 
@@ -709,6 +852,7 @@ export function openMobilePlotSheet(deedUid, returnTarget = null) {
   sheet.dataset.deedUid = deedUid;
   sheet.hidden = false;
   document.body.classList.add('mobile-plot-sheet-open');
+  if (wasHidden) document.getElementById('mobile-plot-sheet-body')?.style?.removeProperty?.('padding-bottom'); // no picker room left from an earlier plot
   if (wasHidden) window.scrollTo(0, 0); // the sheet is part of the page; the board position is restored on close
   renderMobilePlotSheet(row);
   document.getElementById('mobile-plot-sheet-close')?.focus();
@@ -732,9 +876,10 @@ export function closeMobilePlotSheet({ restoreFocus = true } = {}) {
   MOBILE_PLOT_UID = null;
   MOBILE_PLOT_ADDED_EXPANSION = false;
   const sheet = document.getElementById('mobile-plot-sheet');
-  if (sheet) { sheet.hidden = true; sheet.classList.remove('is-picker-focused'); sheet.removeAttribute('data-deed-uid'); }
+  if (sheet) { sheet.hidden = true; sheet.classList.remove('is-picker-focused', 'is-picker-docked'); sheet.removeAttribute('data-deed-uid'); }
   document.getElementById('mobile-plot-sheet-body')?.replaceChildren();
   document.body.classList.remove('mobile-plot-sheet-open');
+  cancelPlotViewportLease(); // a selection restore must not outlive the sheet's board-position restore
   window.scrollTo(0, MOBILE_PLOT_SCROLL_Y); // V->L
   if (restoreFocus) MOBILE_PLOT_RETURN_TARGET?.focus?.();
   MOBILE_PLOT_RETURN_TARGET = null;
@@ -879,12 +1024,7 @@ export async function openAllVisiblePlots() {
 }
 
 export function closeAllPlots() {
-  [...EXPANDED_ROWS].forEach((uid) => {
-    abortWorkerUpgradeOptions(uid);
-    closePlotPresentation(uid);
-    EXPANDED_ROWS.delete(uid);
-    updateMountedRow(uid);
-  });
+  [...EXPANDED_ROWS].forEach(collapsePlot);
   syncCloseAll();
 }
 
@@ -922,7 +1062,7 @@ export function refreshChangeBadges() {
     const key = keys.get(deedUid) || '0|0'; // phase 3: both badges
     if ((CHANGE_BADGE_COUNTS.get(deedUid) || '0|0') === key) continue;
     if (key !== '0|0') CHANGE_BADGE_COUNTS.set(deedUid, key); else CHANGE_BADGE_COUNTS.delete(deedUid);
-    const row = plotsByDeed.get(deedUid);
+    const row = boardPlanningViewRow(plotsByDeed.get(deedUid)); // the plan's badges in planning
     // amendment: the strip is no longer a table cell -- it is #badge-bar's own
     // per-row element (only present while this deed's <tr> is mounted, same universe
     // as before).
@@ -934,6 +1074,9 @@ export function refreshChangeBadges() {
 
 export function updateMountedRow(deedUid, { reserveOnly = false, readiness = false } = {}) {
   queueMicrotask(syncCloseAll); // every open/close path passes through here
+  if (!S.CERES_PICKER && document.body.classList.contains?.('ir9830-building-picker')
+      && !document.body.classList.contains?.('ir9830-restoring')) document.body.style.minHeight = '';
+  syncBuildingPickerChrome();
   const row = BOARD?.plots.find((p) => p.deed_uid === deedUid);
   if (!row) return false;
   if (MOBILE_PLOT_UID === deedUid && renderMobilePlotSheet(row)) return true;
@@ -1002,10 +1145,7 @@ async function toggleRow(row, { keepViewport = false } = {}) {
     if (scroller && scroller.scrollLeft !== savedLeft) scroller.scrollLeft = savedLeft;
   });
   if (EXPANDED_ROWS.has(row.deed_uid)) {
-    abortWorkerUpgradeOptions(row.deed_uid);
-    closePlotPresentation(row.deed_uid);
-    EXPANDED_ROWS.delete(row.deed_uid);
-    updateMountedRow(row.deed_uid);
+    collapsePlot(row.deed_uid);
     restoreScroll();
     return;
   }
@@ -1321,7 +1461,7 @@ export async function loadPlotDetail(row, generation = BOARD_GENERATION) {
     DETAIL_REQUESTS.delete(deedUid);
     LOADING_PLOTS.delete(deedUid);
     markSlowOpen(deedUid, false); // fix: detail landed or failed -- the spinner switch goes off before the redraw
-    if (BOARD && document.getElementById('badge-filter')?.value) {
+    if (BOARD && document.getElementById('badge-filter')?.value && !boardPlanningActive()) {
       renderTable();
       // The filtered board rebuild does not redraw the separate mobile sheet.
       if (MOBILE_PLOT_UID === deedUid) updateMountedRow(deedUid, { readiness: true });
@@ -1340,10 +1480,16 @@ export async function loadPlotDetail(row, generation = BOARD_GENERATION) {
 // number, never a second hand-maintained copy that can drift (same reasoning as
 // notices.py's BADGE_ORDER). refreshBoardTotals() below is what keeps this fresh
 // after a confirmed broadcast without a full loadBoard().
+// The shared number format, reachable inside renderTotalsStrip() below where `num` is the plan-aware wrapper.
+const totalsFigure = (value) => num(value);
 export function renderTotalsStrip() {
-  const totals = BOARD?.totals;
+  // IN-0315: while planning the five figures come from the plan only (boardPlanTotals): 0 for a new plan
+  // "Unknown" while a planned plot is not worked out -- never the live BOARD.totals.
+  const totals = (BOARD?.plots && boardPlanningTotals(BOARD.plots, planningRowProjection)) || BOARD?.totals;
   const strip = document.getElementById('totals-strip');
   if (!totals || !strip) return;
+  // A plan total that is not worked out (null) reads "Unknown", never a live or blank figure; Live is unchanged.
+  const num = (value) => (totals.planning && value === null ? totals.pending_plots ? 'Loading…' : totals.error_plots ? 'Plan stats could not load — Retry' : 'Unavailable' : totalsFigure(value));
   // "Portfolio PP/DEC" removed from the header ( board-fix batch, the owner
   // does not want that figure there) -- it was the metric whose denominator
   // (totals.portfolio_dec_efficiency, derived from the untrustworthy
@@ -1356,9 +1502,9 @@ export function renderTotalsStrip() {
   strip.innerHTML = `
     <span>Base PP: <strong>${num(totals.base_pp)}</strong></span>
     <span>Total PP: <strong>${num(totals.harvest_pp)}</strong></span>
-    <span>DEC stake: <strong>${num(totals.dec_needed)}</strong></span>
+    <span>DEC stake: <strong>${totals.planning && totals.dec_needed === null ? 'Not calculated in planning' : num(totals.dec_needed)}</strong></span>
     <span>Idle plots: <strong>${totals.plots_idle}</strong></span>
-    <span>Plots: <strong>${totals.plots}</strong></span>`;
+    <span>Plots: <strong>${totals.plots}</strong></span>${totals.planning && totals.pending_plots ? '<span role="status">Loading plan stats…</span>' : ''}`;
 }
 
 // Item 9 of the worker-table rebuild (maintainer's spec): "100% of page data updated

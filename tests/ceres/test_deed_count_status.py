@@ -86,18 +86,18 @@ def test_corrupt_file_falls_back_to_seed(tmp_path, monkeypatch):
 
 # (v0.9.376): a player's own last measured read beats the shared model.
 def test_player_own_timing_preferred_over_seed():
-    capture_mod.record_quick_timing(129, 3.2, player="player0005")
-    assert capture_mod.estimate_quick_seconds(129, player="player0005") == pytest.approx(3.2)
+    capture_mod.record_quick_timing(129, 3.2, player="player0006")
+    assert capture_mod.estimate_quick_seconds(129, player="player0006") == pytest.approx(3.2)
     # A second run folds in with alpha 0.5.
-    capture_mod.record_quick_timing(129, 4.0, player="player0005")
-    assert capture_mod.estimate_quick_seconds(129, player="player0005") == pytest.approx(3.6)
+    capture_mod.record_quick_timing(129, 4.0, player="player0006")
+    assert capture_mod.estimate_quick_seconds(129, player="player0006") == pytest.approx(3.6)
     # Plot count within 10 %: unscaled; beyond: scaled by the ratio.
-    assert capture_mod.estimate_quick_seconds(135, player="player0005") == pytest.approx(3.6)
-    assert capture_mod.estimate_quick_seconds(258, player="player0005") == pytest.approx(7.2)
+    assert capture_mod.estimate_quick_seconds(135, player="player0006") == pytest.approx(3.6)
+    assert capture_mod.estimate_quick_seconds(258, player="player0006") == pytest.approx(7.2)
 
 
 def test_unknown_player_uses_shared_model():
-    capture_mod.record_quick_timing(129, 3.2, player="player0005")
+    capture_mod.record_quick_timing(129, 3.2, player="player0006")
     assert capture_mod.estimate_quick_seconds(500, player="somebody") == capture_mod.estimate_quick_seconds(500)
     assert capture_mod.estimate_quick_seconds(500, player="somebody") >= 3.2
     assert capture_mod.estimate_quick_seconds(500, player="somebody") == float(math.ceil(max(3.2, 500 * 3.2 / 129)))
@@ -105,12 +105,12 @@ def test_unknown_player_uses_shared_model():
 
 def test_players_round_trip_through_file(tmp_path, monkeypatch):
     config = CeresConfig(root=tmp_path)
-    capture_mod.record_quick_timing(129, 3.2, config, player="player0005")
+    capture_mod.record_quick_timing(129, 3.2, config, player="player0006")
     stored = json.loads(capture_mod._quick_timing_path(config).read_text(encoding="utf-8"))
-    assert stored["players"]["player0005"]["seconds"] == pytest.approx(3.2)
-    assert stored["players"]["player0005"]["deeds"] == 129
-    assert "at" in stored["players"]["player0005"]
+    assert stored["players"]["player0006"]["seconds"] == pytest.approx(3.2)
+    assert stored["players"]["player0006"]["deeds"] == 129
+    assert "at" in stored["players"]["player0006"]
 
     _reset_globals(monkeypatch)  # restart
-    assert capture_mod.estimate_quick_seconds(129, config, player="player0005") == pytest.approx(3.2)
+    assert capture_mod.estimate_quick_seconds(129, config, player="player0006") == pytest.approx(3.2)
     assert capture_mod.estimate_quick_seconds(129, config, player="player0001") == float(math.ceil(max(3.2, 129 * 3.2 / 129)))

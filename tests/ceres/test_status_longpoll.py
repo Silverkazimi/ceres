@@ -33,7 +33,7 @@ def block_real_sockets(monkeypatch):
 
 @pytest.fixture
 def config(tmp_path) -> CeresConfig:
-    return CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    return CeresConfig(root=tmp_path / ".ceres", player="player0006")
 
 
 @pytest.fixture

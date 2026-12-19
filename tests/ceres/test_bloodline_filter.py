@@ -43,8 +43,8 @@ def _report() -> dict:
         "plots": [{"deed_uid": "plot-bloodline", "facts": {"plot": "1-1-1", "rarity": "common", "status": "occupied", "resource": "GRAIN", "territory": "T"}, "staking_facts": facts}],
         "workers": [{"name": "Solo Holder", "card_detail_id": 866, "land_base_pp": 150, "total_harvest_pp": 150, "asset_ref": "holder", "stake_ref_uid": "plot-bloodline", "asset_kind": "worker_card", "slot": 1}],
         "cards": [
-            {"asset_ref": "elf", "uid": "elf", "classification": {"bucket": "unstaked_apparent"}, "facts": {"uid": "elf", "player": "player0005", "card_detail_id": 40001, "land_base_pp": 8000, "level": 1}},
-            {"asset_ref": "human", "uid": "human", "classification": {"bucket": "unstaked_apparent"}, "facts": {"uid": "human", "player": "player0005", "card_detail_id": 40002, "land_base_pp": 9000, "level": 1}},
+            {"asset_ref": "elf", "uid": "elf", "classification": {"bucket": "unstaked_apparent"}, "facts": {"uid": "elf", "player": "player0006", "card_detail_id": 40001, "land_base_pp": 8000, "level": 1}},
+            {"asset_ref": "human", "uid": "human", "classification": {"bucket": "unstaked_apparent"}, "facts": {"uid": "human", "player": "player0006", "card_detail_id": 40002, "land_base_pp": 9000, "level": 1}},
             {"asset_ref": "holder", "facts": {"level": 10}},
         ],
         "unassigned_items": {},
@@ -53,7 +53,7 @@ def _report() -> dict:
 
 def test_pair_lens_filters_real_companion_by_sub_type_without_scoring_priority():
     body = rank_candidates(
-        _report(), "plot-bloodline", "worker", player="player0005", now=NOW,
+        _report(), "plot-bloodline", "worker", player="player0006", now=NOW,
         bucket="idle", include_cooling=True, limit=10, details_by_id=DETAILS,
         bloodline_sub_types={"Elf"},
     )
@@ -66,10 +66,10 @@ def test_rank_candidate_holder_carries_level_correct_bloodline_metadata():
     report["cards"].append({
         "asset_ref": "incoming-holder", "uid": "incoming-holder",
         "classification": {"bucket": "unstaked_apparent"},
-        "facts": {"uid": "incoming-holder", "player": "player0005", "card_detail_id": 867, "land_base_pp": 8000, "level": 1},
+        "facts": {"uid": "incoming-holder", "player": "player0006", "card_detail_id": 867, "land_base_pp": 8000, "level": 1},
     })
     body = rank_candidates(
-        report, "plot-bloodline", "worker", player="player0005", now=NOW,
+        report, "plot-bloodline", "worker", player="player0006", now=NOW,
         bucket="idle", include_cooling=True, limit=10, details_by_id=DETAILS,
     )
     candidate = next(item for item in body["candidates"] if item["asset_ref"] == "incoming-holder")
@@ -84,7 +84,7 @@ def test_solo_holder_slot_is_a_normal_eviction_target_while_pair_lens_is_availab
     report = _report()
     report["plots"][0]["staking_facts"]["max_workers_allowed"] = 1
     body = rank_candidates(
-        report, "plot-bloodline", "worker", player="player0005", now=NOW,
+        report, "plot-bloodline", "worker", player="player0006", now=NOW,
         bucket="idle", include_cooling=True, limit=10, details_by_id=DETAILS, slot=0,
     )
     assert body["candidates"]

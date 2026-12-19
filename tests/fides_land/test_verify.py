@@ -9,31 +9,31 @@ from fides_land.verify import LandDomainVerificationError, LandVerificationSpec,
 def stake_op(deed_uid, card_uid, slot="1"):
     import json
     payload = {"unstake": {"cards": [], "items": []}, "stake": {"cards": [{"card_uid": card_uid, "stake_type_uid": "STK-LND-WKR", "slot": slot}], "items": []}, "deed_uid": deed_uid, "auto_buy_grain": False, "app": "x", "n": "n"}
-    return {"id": "sm_stake_change", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}
+    return {"id": "sm_stake_change", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}
 
 
 def unstake_op(deed_uid, card_uid):
     import json
     payload = {"unstake": {"cards": [{"card_uid": card_uid}], "items": []}, "stake": {"cards": [], "items": []}, "deed_uid": deed_uid, "auto_buy_grain": False, "app": "x", "n": "n"}
-    return {"id": "sm_stake_change", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}
+    return {"id": "sm_stake_change", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}
 
 
 def item_unstake_op(deed_uid, item_uid):
     import json
     payload = {"unstake": {"cards": [], "items": [{"item_uid": item_uid}]}, "stake": {"cards": [], "items": []}, "deed_uid": deed_uid, "auto_buy_grain": False, "app": "x", "n": "n"}
-    return {"id": "sm_stake_change", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}
+    return {"id": "sm_stake_change", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}
 
 
 def item_stake_op(deed_uid, item_uid):
     import json
     payload = {"unstake": {"cards": [], "items": []}, "stake": {"cards": [], "items": [{"item_uid": item_uid, "stake_type_uid": "STK-LND-PCR"}]}, "deed_uid": deed_uid, "auto_buy_grain": False, "app": "x", "n": "n"}
-    return {"id": "sm_stake_change", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}
+    return {"id": "sm_stake_change", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}
 
 
 CAPTURED_POWER_CORE_ITEM = {
     "uid": "5F2E1B10B9262CE239",
     "item_detail_id": 322,
-    "player": "player0005",
+    "player": "player0006",
     "stake_start_date": "2026-07-20T20:49:03.000Z",
     "stake_type_uid": "STK-LND-PCR",
     "stake_ref_uid": "I-294-8bb3ce6436e586",
@@ -73,12 +73,12 @@ def worksite_change_op_dict(deed_uid, target, region_uid="PR-BRL-41"):
      "deed_uids":["I-298-2dd53d9ac60331"],"time_crystals":0,"app":"...","n":"..."}"""
     import json
     payload = {"op": f"worksite_{target}_construction", "region_uid": region_uid, "deed_uids": [deed_uid], "time_crystals": 0, "app": "x", "n": "n"}
-    return {"id": "sm_land_operation", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}
+    return {"id": "sm_land_operation", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}
 
 
 def worksite_feed_op_dict(deed_uid, project_id=397948, region_uid="PR-BRL-41"):
     payload = {"op": "update_worksite", "region_uid": region_uid, "deed_uids": [deed_uid], "project_id": project_id, "time_crystals": 0, "auto_buy_grain": False, "app": "x", "n": "n"}
-    return {"id": "sm_land_operation", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}
+    return {"id": "sm_land_operation", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}
 
 
 class InterpretAssetsResponseTests(unittest.TestCase):
@@ -285,7 +285,7 @@ class LandVerificationSpecTests(unittest.TestCase):
         # structurally broken payload is a defect, not a timing question.
         import json
         payload = {"op": "worksite_aura_construction", "region_uid": "PR-BRL-41", "deed_uids": [], "time_crystals": 0, "app": "x", "n": "n"}
-        op = {"id": "sm_land_operation", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}
+        op = {"id": "sm_land_operation", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}
         spec = LandVerificationSpec(lambda d: {}, fetch_worksite_facts=lambda d: {"project_type": "worksite_aura_construction"})
         result = spec.check_domain("wave-1", [op])
         self.assertEqual(result["status"], "domain_mismatch")
@@ -302,7 +302,7 @@ class LandVerificationSpecTests(unittest.TestCase):
 
         import json
         payload = {"op": "worksite_aura_construction", "region_uid": "PR-BRL-41", "deed_uids": ["deed-1", "deed-2"], "time_crystals": 0, "app": "x", "n": "n"}
-        op = {"id": "sm_land_operation", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}
+        op = {"id": "sm_land_operation", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}
         spec = LandVerificationSpec(lambda d: {}, fetch_worksite_facts=fetch_worksite)
         result = spec.check_domain("wave-1", [op])
         self.assertEqual(sorted(calls), ["deed-1", "deed-2"])
@@ -320,7 +320,7 @@ class LandVerificationSpecTests(unittest.TestCase):
 
         import json
         payload = {"op": "worksite_aura_construction", "region_uid": "PR-BRL-41", "deed_uids": ["deed-1", "deed-2"], "time_crystals": 0, "app": "x", "n": "n"}
-        op = {"id": "sm_land_operation", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}
+        op = {"id": "sm_land_operation", "json": json.dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}
         spec = LandVerificationSpec(lambda d: {}, fetch_worksite_facts=fetch_worksite)
         result = spec.check_domain("wave-1", [op])
         self.assertEqual(result["status"], "domain_could_not_verify")

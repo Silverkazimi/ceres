@@ -8,7 +8,20 @@
 
 @font-face { font-family: "Ceres Badge Inter"; font-style: normal; font-weight: 100 900; font-display: block; src: url("vendor/inter/inter-latin-var.woff2") format("woff2"); }
 
-html:not(.bf-off) .slot-tile {
+[data-building-foreman] > .slot-tile {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+
+.building-foreman-required {
+  padding: .35rem .6rem;
+  border-inline-start: 2px solid var(--warn);
+  background: var(--bg2);
+  color: var(--heading);
+  font-weight: 600;
+}
+
+html:not(.bf-off) :is(.slot-tile, .slot-tile-cell) {
   --bf-u: var(--ability-unit, 1.2px);
   --bf-h: calc(18 * var(--bf-u));
   --bf-pad: calc(5 * var(--bf-u));
@@ -23,7 +36,8 @@ html:not(.bf-off) .slot-tile {
 }
 
 /* ── the face (shared) ─────────────────────────────────────────────────────────────────────────────────────────────── */
-html:not(.bf-off) .slot-tile :is(.slot-kin-badge, .slot-wait-badge, .slot-flag) {
+html:not(.bf-off) .slot-tile :is(.slot-kin-badge, .slot-wait-badge, .slot-flag),
+html:not(.bf-off) :is(.slot-editor.is-building:has(> .candidate-visible-slice), .mobile-plot-sheet.is-picker-docked .slot-editor.is-building) .slot-tile-cell > .editor-base-pp-cell.is-filled {
   --bf-tone: var(--border-bright);
   --bf-ink: var(--heading);
   box-sizing: border-box;
@@ -45,11 +59,30 @@ html:not(.bf-off) .slot-tile :is(.slot-kin-badge, .slot-wait-badge, .slot-flag) 
 html:not(.bf-off) .slot-tile .slot-kin-badge.is-paired,
 html:not(.bf-off) .slot-tile .slot-kin-badge.is-companion { --bf-tone: var(--ok); }
 html:not(.bf-off) .slot-tile .slot-kin-badge.is-solo { --bf-tone: var(--warn); }
+html:not(.bf-off) .slot-tile .slot-kin-badge.is-foreman { --bf-tone: var(--gold); }
 html:not(.bf-off) .slot-tile .slot-wait-badge { --bf-tone: var(--gold); }
 html:not(.bf-off) .slot-tile .slot-wait-badge.is-elsewhere { --bf-tone: var(--warn); }
 html:not(.bf-off) .slot-tile .slot-wait-badge.is-planned { --bf-tone: var(--stage-planned); }
 html:not(.bf-off) .slot-tile .slot-wait-badge.is-unpowered { --bf-tone: var(--danger); }
 html:not(.bf-off) .slot-tile .slot-wait-badge.is-removal { --bf-tone: var(--ok); }
+
+/* The picker moves the PP box onto the art. Use the same glass face and keep
+ the card's role and ability tags in their reserved name-strip row. */
+:is(.slot-editor.is-building:has(> .candidate-visible-slice), .mobile-plot-sheet.is-picker-docked .slot-editor.is-building) .slot-tile-cell > .editor-base-pp-cell {
+  inset: .2rem auto auto .2rem;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 2rem);
+  container-type: normal;
+}
+html:not(.bf-off) :is(.slot-editor.is-building:has(> .candidate-visible-slice), .mobile-plot-sheet.is-picker-docked .slot-editor.is-building) .slot-tile-cell > .editor-base-pp-cell.is-filled {
+  --bf-tone: var(--primary);
+  block-size: var(--bf-h);
+  padding: 0 var(--bf-pad);
+  white-space: nowrap;
+}
+html:not(.bf-off) :is(.slot-editor.is-building:has(> .candidate-visible-slice), .mobile-plot-sheet.is-picker-docked .slot-editor.is-building) .slot-tile-cell > .editor-base-pp-cell.is-terrain-bonus { --bf-tone: var(--ok); }
+html:not(.bf-off) :is(.slot-editor.is-building:has(> .candidate-visible-slice), .mobile-plot-sheet.is-picker-docked .slot-editor.is-building) .slot-tile-cell > .editor-base-pp-cell:is(.is-cap-clipped, .is-terrain-penalised, .is-unpowered) { --bf-tone: var(--danger); }
+html:not(.bf-off) :is(.slot-editor.is-building:has(> .candidate-visible-slice), .mobile-plot-sheet.is-picker-docked .slot-editor.is-building) .slot-tile-cell > .editor-base-pp-cell b { font: inherit; }
 
 /* ── shape 1: tag ─────────────────────────────────────────────────────────────────────────────────────────────────── */
 html:not(.bf-off) .slot-tile .slot-kin-badge {
@@ -95,6 +128,7 @@ html:not(.bf-off) .slot-tile .slot-tags .slot-kin-text { white-space: nowrap; te
 html:not(.bf-off) .slot-tile .slot-tags .slot-kin-badge.is-icon-only { width: 20px; padding: 0; }
 html:not(.bf-off) .slot-tile .slot-tags .slot-kin-badge.is-icon-only .slot-kin-text { display: none; }
 html:not(.bf-off) .slot-tile .slot-tags .slot-kin-more { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1px solid var(--border-bright); border-radius: var(--bf-radius); background: var(--bf-glass); color: var(--heading); font: 600 10px var(--bf-font); }
+html:not(.bf-off) .slot-tile .slot-tags [data-foreman-overflow] { display: none; }
 /* the cooling mark: the same tag, square */
 html:not(.bf-off) .slot-tile .slot-tags .slot-flag {
   inline-size: 20px;

@@ -44,7 +44,7 @@ def _rows():
 
 
 BOARD = {
-    "schema": "ceres.board.v1", "player": "player0005", "plots": _rows(),
+    "schema": "ceres.board.v1", "player": "player0006", "plots": _rows(),
     "totals": {"plots": 3, "base_pp": 60, "plots_idle": 1}, "notices": [], "idle_plots": ["I-1-c"],
     "badge_meta": {"x": 1}, "pad": "x" * 2000,
 }
@@ -61,8 +61,8 @@ def _clear_board_caches():
 
 
 def _fallback(monkeypatch, report, tmp_path, *, token="tok-1"):
-    config = CeresConfig(root=tmp_path / "ceres", player="player0005")
-    ref = capture_mod.SnapshotRef(path=str(tmp_path / "snap.json"), generated_at="t", player="player0005", token=token)
+    config = CeresConfig(root=tmp_path / "ceres", player="player0006")
+    ref = capture_mod.SnapshotRef(path=str(tmp_path / "snap.json"), generated_at="t", player="player0006", token=token)
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, ref))
     monkeypatch.setattr(capture_mod, "freshness", lambda config, player: capture_mod.CaptureStatus(state="idle", age_seconds=1, stale=False))
     monkeypatch.setattr("ceres.routes_board.load_details_by_id", lambda: {})
@@ -115,10 +115,10 @@ def test_unknown_label_is_404_and_malformed_is_400(monkeypatch, report, tmp_path
 def test_filter_is_part_of_the_cache_key(monkeypatch, report, tmp_path):
     _clear_board_caches()
     config = _fallback(monkeypatch, report, tmp_path)
-    ref = capture_mod.SnapshotRef(path="p", generated_at="t", player="player0005", token="tok")
-    plain, _, _ = _board_cache_key(ref, "player0005", True)
-    one, _, _ = _board_cache_key(ref, "player0005", True, plots=("65-9-83",))
-    two, _, _ = _board_cache_key(ref, "player0005", True, plots=("7-1-2",))
+    ref = capture_mod.SnapshotRef(path="p", generated_at="t", player="player0006", token="tok")
+    plain, _, _ = _board_cache_key(ref, "player0006", True)
+    one, _, _ = _board_cache_key(ref, "player0006", True, plots=("65-9-83",))
+    two, _, _ = _board_cache_key(ref, "player0006", True, plots=("7-1-2",))
     assert len({plain, one, two}) == 3
 
     import praetoria.fastjson as fastjson_mod
@@ -154,10 +154,10 @@ def test_filtered_read_on_the_artifact_path_parses_the_published_bytes(monkeypat
     import praetoria.fastjson as fastjson_mod
 
     _clear_board_caches()
-    config = CeresConfig(root=tmp_path / "ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / "ceres", player="player0006")
     raw = fastjson_mod.dumps(BOARD)
     identity = SimpleNamespace(token="art-1", write_counter=1, snapshot_mtime_ns=1, snapshot_size=1,
-                               details_mtime_ns=5, details_size=1, interim=False)
+                               details_mtime_ns=5, details_size=1, interim=False, representation=board_artifact.REPRESENTATION)
     artifact = SimpleNamespace(token="art-1", raw=raw, gzip=b"", meta={"generated_at": "t", "coverage": {}})
     monkeypatch.setattr(board_artifact, "cached_identity", lambda *a: identity)
     monkeypatch.setattr(board_artifact, "cached_artifact", lambda *a: artifact)
@@ -304,12 +304,12 @@ def _artifact_setup(monkeypatch, tmp_path, *, interim: bool, patches: bool):
     import praetoria.fastjson as fastjson_mod
 
     _clear_board_caches()
-    config = CeresConfig(root=tmp_path / "ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / "ceres", player="player0006")
     lean = json.loads(json.dumps(BOARD))
     for row in lean["plots"]:
         row["assets_loaded"] = False  # this read has not loaded any plot's detail yet
     identity = SimpleNamespace(token="live-1", write_counter=2, snapshot_mtime_ns=None, snapshot_size=None,
-                               details_mtime_ns=5, details_size=1, interim=interim)
+                               details_mtime_ns=5, details_size=1, interim=interim, representation=board_artifact.REPRESENTATION)
     artifact = SimpleNamespace(token="live-1", raw=fastjson_mod.dumps(lean), gzip=b"", meta={"generated_at": "t", "coverage": {}})
     monkeypatch.setattr(board_artifact, "cached_identity", lambda *a: identity)
     monkeypatch.setattr(board_artifact, "cached_artifact", lambda *a: artifact)
@@ -318,7 +318,7 @@ def _artifact_setup(monkeypatch, tmp_path, *, interim: bool, patches: bool):
     # the PREVIOUS read's snapshot with an old /expand patch laid over it: plot a claims a loaded detail
     previous = json.loads(json.dumps(BOARD))
     previous["plots"][0]["assets_loaded"] = True
-    ref = capture_mod.SnapshotRef(path=str(tmp_path / "snap.json"), generated_at="old", player="player0005", token=None)
+    ref = capture_mod.SnapshotRef(path=str(tmp_path / "snap.json"), generated_at="old", player="player0006", token=None)
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda *a: (previous, ref))
     monkeypatch.setattr(capture_mod, "freshness", lambda *a: capture_mod.CaptureStatus(state="running", age_seconds=1, stale=False))
     monkeypatch.setattr("ceres.routes_board.load_details_by_id", lambda: {})

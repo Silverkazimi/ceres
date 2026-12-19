@@ -9,7 +9,7 @@ confirmed dead by grep), so a full plot's eviction search ran against the WHOLE 
 plural) and kept whichever occupant scored best across the entire plot -- never
 specifically the occupant of the slot the user actually clicked.
 
-Quantified against the real player0005 snapshot (~/.ceres/snapshots/land-player0005-latest.json)
+Quantified against the real player0006 snapshot (~/.ceres/snapshots/land-player0006-latest.json)
 BEFORE this fix: 93 of 123 (75.6%) occupied-slot clicks on the snapshot's 25 full worker
 plots showed a top recommendation scored against a DIFFERENT occupant than the one
 actually in the clicked slot -- not a latent bug, the dominant real-world behaviour.
@@ -80,7 +80,7 @@ def _worker(name: str, slot: int, *, base: float = 5000, ref: str | None = None,
 def _idle_candidate(ref: str, base: float = 8000) -> dict:
     return {
         "asset_ref": ref, "uid": ref, "classification": {"bucket": "unstaked_apparent"},
-        "facts": {"uid": ref, "player": "player0005", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None, "card_detail_id": 40002, "land_base_pp": base, "level": None},
+        "facts": {"uid": ref, "player": "player0006", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None, "card_detail_id": 40002, "land_base_pp": base, "level": None},
     }
 
 
@@ -130,7 +130,7 @@ def test_slot_targets_the_specific_occupant_not_whole_roster():
     report["cards"][0]["facts"]["land_base_pp"] = 60000  # must beat "Strong Worker" to score positive
     details = dict(DETAILS)
     body = rank_candidates(
-        report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+        report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=details, slot=1,  # UI index 1 -> real slot 2
     )
     assert body["candidates"], "expected at least one scored candidate"
@@ -146,7 +146,7 @@ def test_slot_boundary_first_and_last_slot_resolve_correctly():
     report = _report(capacity=5, workers=workers, idle_refs=("candidate-a",))
     for ui_index, expected_name in ((0, "Worker 1"), (4, "Worker 5")):
         body = rank_candidates(
-            report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+            report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
             include_cooling=True, limit=5, details_by_id=dict(DETAILS), slot=ui_index,
         )
         assert body["candidates"], f"expected candidates for slot index {ui_index}"
@@ -169,7 +169,7 @@ def test_runi_occupied_plot_never_targets_runi_for_eviction():
     ], runi=True, idle_refs=("candidate-a",))
     for ui_index, expected_name in ((0, "Worker One"), (1, "Worker Two")):
         body = rank_candidates(
-            report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+            report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
             include_cooling=True, limit=5, details_by_id=dict(DETAILS), slot=ui_index,
         )
         assert body["candidates"]
@@ -182,7 +182,7 @@ def test_runi_plot_with_one_free_monster_slot_scores_a_plain_add_not_an_eviction
     """Regression for  (2026-08-26). A Runi plot's `max_workers_allowed` counts
     monster-card slots only -- it does NOT already have the Runi subtracted out. A live
     plot with `max_workers_allowed: 5` and 4 staked monster workers therefore has one
-    genuinely free monster-card slot (5 - 4 = 1), matching real player0005 plot 41-9-56.
+    genuinely free monster-card slot (5 - 4 = 1), matching real player0006 plot 41-9-56.
     Before the fix, `build_plots` wrongly computed `capacity = max_workers_allowed - 1
     = 4`, read as already full by 4 workers, and scored a plain add as an eviction.
     After the fix, clicking the free slot must add the candidate with no eviction and a
@@ -194,7 +194,7 @@ def test_runi_plot_with_one_free_monster_slot_scores_a_plain_add_not_an_eviction
         _worker("Worker Four", 4, base=1000),
     ], runi=True, idle_refs=("candidate-a",))
     body = rank_candidates(
-        report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+        report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=dict(DETAILS), slot=4,  # slot index 4 -> real slot 5, the free one
     )
     assert body["candidates"]
@@ -209,7 +209,7 @@ def test_empty_slot_click_runs_no_eviction_search():
     candidate."""
     report = _report(capacity=3, workers=[_worker("Sole Worker", 1, base=1000)], idle_refs=("candidate-a",))
     body = rank_candidates(
-        report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+        report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=dict(DETAILS), slot=1,
     )
     assert body["candidates"]
@@ -225,7 +225,7 @@ def test_occupied_slot_is_netted_on_full_and_non_full_plots_alike(capacity):
     ]
     report = _report(capacity=capacity, workers=workers, idle_refs=("candidate-a",))
     body = rank_candidates(
-        report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+        report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=dict(DETAILS), slot=1,
     )
     assert body["candidates"]
@@ -244,7 +244,7 @@ def _non_full_occupied_report() -> dict:
 def test_occupied_slot_on_non_full_plot_names_that_slots_occupant_as_evicted():
     """An occupied non-full slot must identify its own occupant, not the cheapest roster victim."""
     body = rank_candidates(
-        _non_full_occupied_report(), "deed-slot-test", "worker", player="player0005", now=NOW,
+        _non_full_occupied_report(), "deed-slot-test", "worker", player="player0006", now=NOW,
         bucket="idle", include_cooling=True, limit=5, details_by_id=dict(DETAILS), slot=1,
     )
     assert body["candidates"]
@@ -254,7 +254,7 @@ def test_occupied_slot_on_non_full_plot_names_that_slots_occupant_as_evicted():
 def test_occupied_slot_on_non_full_plot_still_yields_a_point_net_gain():
     """Removing the clicked occupant before scoring must preserve point net-gain scoring."""
     body = rank_candidates(
-        _non_full_occupied_report(), "deed-slot-test", "worker", player="player0005", now=NOW,
+        _non_full_occupied_report(), "deed-slot-test", "worker", player="player0006", now=NOW,
         bucket="idle", include_cooling=True, limit=5, details_by_id=dict(DETAILS), slot=1,
     )
     assert body["candidates"]
@@ -266,7 +266,7 @@ def test_empty_slot_on_non_full_plot_is_still_a_plain_add():
     """An empty slot on a non-full plot remains an unnetted add with no eviction."""
     report = _report(capacity=3, workers=[_worker("Sole Worker", 1, base=1000)], idle_refs=("candidate-a",))
     body = rank_candidates(
-        report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+        report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=dict(DETAILS), slot=1,
     )
     assert body["candidates"]
@@ -278,7 +278,7 @@ def test_non_full_plot_with_no_slot_supplied_is_a_plain_add_never_a_roster_searc
     """An omitted slot on a non-full plot remains a plain add, never a roster eviction."""
     report = _report(capacity=3, workers=[_worker("Sole Worker", 1, base=1000)], idle_refs=("candidate-a",))
     body = rank_candidates(
-        report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+        report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=dict(DETAILS),
     )
     assert body["candidates"]
@@ -298,7 +298,7 @@ def test_solo_bloodline_holder_slot_is_now_a_normal_eviction_target():
         _worker("Ordinary Companion", 2, base=5000, detail_id=40001),
     ], idle_refs=("candidate-a",))
     body = rank_candidates(
-        report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+        report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=dict(DETAILS), slot=0,  # slot 1 = the holder
     )
     assert body["candidates"]
@@ -319,7 +319,7 @@ def test_slot_missing_falls_back_to_whole_roster_search():
         _worker("Strong Worker", 2, base=50000),
     ], idle_refs=("candidate-a",))
     body = rank_candidates(
-        report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+        report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=dict(DETAILS),  # slot omitted -> None
     )
     assert body["candidates"]
@@ -333,7 +333,7 @@ def test_slot_missing_falls_back_to_whole_roster_search():
         _worker("Cheap Worker", 2, base=100),
     ], idle_refs=("candidate-a",))
     body2 = rank_candidates(
-        swapped, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+        swapped, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=dict(DETAILS),
     )
     assert body2["candidates"][0]["evicted"]["name"] == "Cheap Worker"
@@ -348,7 +348,7 @@ def test_unresolvable_slot_falls_back_to_whole_roster_search():
         _worker("Strong Worker", 2, base=50000),
     ], idle_refs=("candidate-a",))
     body = rank_candidates(
-        report, "deed-slot-test", "worker", player="player0005", now=NOW, bucket="idle",
+        report, "deed-slot-test", "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=dict(DETAILS), slot=99,
     )
     assert body["candidates"]
@@ -356,15 +356,15 @@ def test_unresolvable_slot_falls_back_to_whole_roster_search():
 
 
 # THE regression test: the real "Grandmaster Rathe" vs "Shin-Lo" case found during
-# investigation, replayed against the real player0005 snapshot. Fails on pre-fix code
+# investigation, replayed against the real player0006 snapshot. Fails on pre-fix code
 # (top pick evicted "Shin-Lo" regardless of which slot was clicked; scored 14,100 for
 # the whole-roster pick vs 10,800 for the correct slot-specific one), passes after.
 
-SNAPSHOT_PATH = Path.home() / ".ceres" / "snapshots" / "land-player0005-latest.json"
+SNAPSHOT_PATH = Path.home() / ".ceres" / "snapshots" / "land-player0006-latest.json"
 
 
 def test_real_snapshot_grandmaster_rathe_regression():
-    """REAL snapshot data (~/.ceres/snapshots/land-player0005-latest.json), skipped if that
+    """REAL snapshot data (~/.ceres/snapshots/land-player0006-latest.json), skipped if that
     file isn't present in this environment. Plot `I-290-4bb57b41841c5a` is at full
     worker capacity; "Grandmaster Rathe" is one of its real occupants. Before this fix,
     clicking Rathe's slot showed a top recommendation evicting "Shin-Lo" instead (a
@@ -384,7 +384,7 @@ def test_real_snapshot_grandmaster_rathe_regression():
     ui_index = real_slot - 1
     details_by_id = load_details_by_id()
     body = rank_candidates(
-        report, deed_uid, "worker", player="player0005", now=NOW, bucket="idle",
+        report, deed_uid, "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, limit=5, details_by_id=details_by_id, slot=ui_index,
     )
     assert body["candidates"], "expected at least one scored candidate for this real plot/slot"

@@ -33,7 +33,7 @@ from ceres import board_artifact
 
 @pytest.fixture
 def config(tmp_path) -> CeresConfig:
-    cfg = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    cfg = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     cfg.ensure_dirs()
     return cfg
 
@@ -68,19 +68,19 @@ def _report(plots: list[dict], workers: list[dict] | None = None) -> dict:
 # 1. A corrupt snapshot must not block a capture from recovering it.
 
 def test_save_merged_overwrites_a_corrupt_existing_snapshot(config):
-    path = capture._latest_path(config, "player0005")
+    path = capture._latest_path(config, "player0006")
     path.write_text("{not valid json at all", encoding="utf-8")
 
     # Sanity: the corrupt file really does raise on a direct read, same as
     # `_run_capture_quick`/`_run_capture_full` would hit before this fix.
     with pytest.raises(CacheError):
-        capture.latest_snapshot(config, "player0005")
+        capture.latest_snapshot(config, "player0006")
 
     fresh = _report([_plot("a", True)], workers=[{"stake_ref_uid": "a", "name": "W1"}])
-    merged = capture._save_merged(config, "player0005", fresh)
+    merged = capture._save_merged(config, "player0006", fresh)
 
     assert merged["plots"][0]["deed_uid"] == "a"
-    persisted, _ref = capture.latest_snapshot(config, "player0005")
+    persisted, _ref = capture.latest_snapshot(config, "player0006")
     assert persisted["plots"][0]["deed_uid"] == "a"
 
 
@@ -88,7 +88,7 @@ def test_save_merged_overwrites_a_corrupt_existing_snapshot(config):
 
 def test_concurrent_expand_plot_preserves_both_deeds(config, monkeypatch):
     base = _report([_plot("a", False), _plot("b", False)])
-    capture._save_snapshot_and_refresh_cache(base, capture._latest_path(config, "player0005"))
+    capture._save_snapshot_and_refresh_cache(base, capture._latest_path(config, "player0006"))
 
     def fake_expand_deed(self, deed_uid, player, offline=False, bundle_ttl=3600, include_collection=False, narrow=False, plot_id=None):
         # Real expand_deed semantics: every plot present, only `deed_uid` retrieved
@@ -117,7 +117,7 @@ def test_concurrent_expand_plot_preserves_both_deeds(config, monkeypatch):
 
     def _expand(deed_uid: str) -> None:
         try:
-            capture.expand_plot(config, "player0005", deed_uid)
+            capture.expand_plot(config, "player0006", deed_uid)
         except Exception as exc:  # pragma: no cover - surfaced via assertion below
             results[deed_uid] = exc
 
@@ -129,7 +129,7 @@ def test_concurrent_expand_plot_preserves_both_deeds(config, monkeypatch):
 
     assert not results, f"expand_plot raised: {results}"
 
-    persisted, _ref = capture.latest_snapshot(config, "player0005")
+    persisted, _ref = capture.latest_snapshot(config, "player0006")
     statuses = {p["deed_uid"]: p["asset_fetch"]["status"] for p in persisted["plots"]}
     assert statuses == {"a": "retrieved", "b": "retrieved"}, (
         "one deed's expand was silently dropped by the other's concurrent write"
@@ -139,7 +139,7 @@ def test_concurrent_expand_plot_preserves_both_deeds(config, monkeypatch):
 
 def test_save_snapshot_removes_temp_file_after_replace_exception(tmp_path, monkeypatch):
     """Removing save_snapshot's finally must make this post-write failure guard red."""
-    target = tmp_path / "land-player0005-latest.json"
+    target = tmp_path / "land-player0006-latest.json"
 
     def fail_replace(source, destination):
         assert source.exists()
@@ -162,7 +162,7 @@ def test_concurrent_saves_publish_monotonic_tokens_with_existing_artifacts(confi
 
     def save():
         try:
-            capture._save_snapshot_and_refresh_cache(report, capture._latest_path(config, "player0005"))
+            capture._save_snapshot_and_refresh_cache(report, capture._latest_path(config, "player0006"))
         except Exception as exc:
             errors.append(exc)
 
@@ -173,12 +173,12 @@ def test_concurrent_saves_publish_monotonic_tokens_with_existing_artifacts(confi
         thread.join()
 
     for _ in range(100):
-        identity = board_artifact.read_identity(config.snapshots_dir, "player0005")
+        identity = board_artifact.read_identity(config.snapshots_dir, "player0006")
         if identity is not None and identity.complete:
             break
         time.sleep(0.01)
-    identity = board_artifact.read_identity(config.snapshots_dir, "player0005")
-    artifacts = list(config.snapshots_dir.glob(f"board-player0005-{identity.token}.json"))
+    identity = board_artifact.read_identity(config.snapshots_dir, "player0006")
+    artifacts = list(config.snapshots_dir.glob(f"board-player0006-{identity.token}.json"))
     assert not errors
     assert identity.complete is True
     assert artifacts
@@ -190,10 +190,10 @@ def test_heal_counter_is_not_suppressed_by_pool_flag(config, monkeypatch):
     report = _report([_plot("a", True)])
     monkeypatch.setattr("ceres.board.load_details_by_id", lambda: {})
     monkeypatch.setattr(board_artifact, "project_board", lambda value, details, lean: {"schema": "ceres.board.v1"})
-    capture._save_snapshot_and_refresh_cache(report, capture._latest_path(config, "player0005"))
-    first = board_artifact.read_identity(config.snapshots_dir, "player0005")
-    capture._save_snapshot_and_refresh_cache(report, capture._latest_path(config, "player0005"), pool_may_have_changed=False)
-    second = board_artifact.read_identity(config.snapshots_dir, "player0005")
+    capture._save_snapshot_and_refresh_cache(report, capture._latest_path(config, "player0006"))
+    first = board_artifact.read_identity(config.snapshots_dir, "player0006")
+    capture._save_snapshot_and_refresh_cache(report, capture._latest_path(config, "player0006"), pool_may_have_changed=False)
+    second = board_artifact.read_identity(config.snapshots_dir, "player0006")
 
     assert second.write_counter == first.write_counter + 1
     assert second.token != first.token

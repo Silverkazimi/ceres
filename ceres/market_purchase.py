@@ -570,8 +570,8 @@ def combine_outcome(info: Any, player: str, tx: str, payload: dict[str, Any], ex
     The game's own record is the answer, as for the purchase: ``success`` true with ``result.updated_card`` (one of the signed
     cards, now this player's, with the merged CC) and ``result.removed_cards`` (exactly the other signed cards) is the combine
     done. The live collection re-read of /api/op-verify is not used here: it also demands that the survivor's collection power
-    equals the inputs' sum, which the game does not keep (maintainer's combine e72cfe27: the record shows 2,400 = the survivor's own
-    60 CC at 40 per CC; minutes later /cards/find shows 4,830 = 115 CC at 42), so a finished combine stayed "pending" until the
+    equals the inputs' sum, which the game does not keep (in a recorded combine the record showed the survivor's own 60 CC at
+    40 per CC; minutes later /cards/find showed 115 CC at 42), so a finished combine stayed "pending" until the
     3-minute clock turned it red. Only ``success`` false is ``failed`` (with the game's text); everything else is not a failure.
     No card id is returned (the page shows card names, never ids)."""
     from fides.game_verdict import _inner_refusal

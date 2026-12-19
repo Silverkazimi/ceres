@@ -199,7 +199,7 @@ def test_runi_or_item_stake_class_cannot_enter_worker_upgrade_cycle():
 
 def test_get_route_reads_snapshot_only_and_returns_projection(monkeypatch, tmp_path):
     report = _report([_card(CURRENT, "C-CURRENT", 3), _card("copy-a", "C-A", 1)])
-    config = CeresConfig(root=tmp_path, player="player0005")
+    config = CeresConfig(root=tmp_path, player="player0006")
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, object()))
     monkeypatch.setattr("ceres.routes_board.load_details_by_id", lambda: {})
@@ -213,6 +213,6 @@ def test_get_route_reads_snapshot_only_and_returns_projection(monkeypatch, tmp_p
 
 
 def test_get_route_is_registered_under_plot_board_routes(tmp_path):
-    app = create_app(CeresConfig(root=tmp_path, player="player0005"))
+    app = create_app(CeresConfig(root=tmp_path, player="player0006"))
 
     assert "/api/plots/{deed_uid}/workers/{asset_ref}/upgrade-options" in app.openapi()["paths"]

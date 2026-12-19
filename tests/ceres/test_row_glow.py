@@ -6,7 +6,7 @@ STATIC = Path(__file__).parents[2] / "ceres" / "static"
 
 def test_pending_rows_get_the_class():
     rows = (STATIC / "rows.js").read_text(encoding="utf-8")
-    assert "badgeStripStatus(row).kind === 'pending' ? ' row-pending'" in rows
+    assert "badgeStripStatus(row).pulse ? ' row-pending'" in rows
 
 
 def test_the_glow_is_an_inner_edge_glow_never_a_background_change():
@@ -38,4 +38,4 @@ def test_the_row_class_follows_the_clock_on_every_sync():
     """ set the class only when a row was built, so a change staged afterwards pulsed the clock but not the row."""
     overlay = (STATIC / "badge-overlay.js").read_text(encoding="utf-8")
     assert "tr.classList.toggle('row-pending', barRow.dataset.pending === 'true');" in overlay
-    assert "barRow.dataset.pending = row && badgeStripStatus(row).kind === 'pending' ? 'true' : 'false';" in overlay
+    assert "barRow.dataset.pending = row && badgeStripStatus(row).pulse ? 'true' : 'false';" in overlay

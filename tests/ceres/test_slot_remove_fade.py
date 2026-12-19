@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _rules(css: str):
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     return re.findall(r"([^{}]+)\{([^{}]*)\}", css)
 
 

@@ -26,7 +26,7 @@ def _request(config: CeresConfig, headers: dict | None = None):
 def test_existing_snapshot_get_never_starts_capture(monkeypatch, report, tmp_path):
     """G01 mutation trial: inserting `start_refresh()` into GET made this RED; the
     restored snapshot-only route is GREEN."""
-    config = CeresConfig(root=tmp_path / "ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / "ceres", player="player0006")
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, object()))
     monkeypatch.setattr(capture_mod, "freshness", lambda config, player: capture_mod.CaptureStatus(state="idle", age_seconds=1, stale=False))
     monkeypatch.setattr(capture_mod, "start_refresh", lambda *args: (_ for _ in ()).throw(AssertionError("GET must not capture")))
@@ -40,7 +40,7 @@ def test_existing_snapshot_get_never_starts_capture(monkeypatch, report, tmp_pat
 def test_missing_snapshot_get_returns_503_without_capture(monkeypatch, tmp_path):
     """G02 mutation trial: replacing the 503 branch with capture startup made this
     guard RED; the restored no-data response is GREEN."""
-    config = CeresConfig(root=tmp_path / "ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / "ceres", player="player0006")
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (None, None))
     monkeypatch.setattr(capture_mod, "start_refresh", lambda *args: (_ for _ in ()).throw(AssertionError("GET must not capture")))
 
@@ -61,8 +61,8 @@ def _fallback_setup(monkeypatch, report, tmp_path, *, token="tok-1", details_mti
     `_board_cache_key` derive no cache key at all). Patches `project_board` (the
     lowest-level projection), NOT `_cached_project_board` itself, so the real
     key-derivation, object-cache and bytes-cache code under test actually runs."""
-    config = CeresConfig(root=tmp_path / "ceres", player="player0005")
-    ref = capture_mod.SnapshotRef(path=str(tmp_path / "snap.json"), generated_at="t", player="player0005", token=token)
+    config = CeresConfig(root=tmp_path / "ceres", player="player0006")
+    ref = capture_mod.SnapshotRef(path=str(tmp_path / "snap.json"), generated_at="t", player="player0006", token=token)
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, ref))
     monkeypatch.setattr(capture_mod, "freshness", lambda config, player: capture_mod.CaptureStatus(state="idle", age_seconds=1, stale=False))
     monkeypatch.setattr("ceres.routes_board.load_details_by_id", lambda: {})
@@ -146,7 +146,7 @@ def test_key_derivation_failure_still_returns_200_uncached(monkeypatch, report, 
     from ceres.routes_board import _board_bytes_cache
 
     _clear_board_caches()
-    config = CeresConfig(root=tmp_path / "ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / "ceres", player="player0006")
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, object()))
     monkeypatch.setattr(capture_mod, "freshness", lambda config, player: capture_mod.CaptureStatus(state="idle", age_seconds=1, stale=False))
     monkeypatch.setattr("ceres.routes_board.load_details_by_id", lambda: {})
@@ -204,8 +204,8 @@ def test_gzip_from_an_older_raw_generation_is_never_served_with_newer_raw(monkey
     from ceres.routes_board import _board_bytes_cache, _board_cache_key, _cached_board_bytes, _cached_board_gzip
 
     _clear_board_caches()
-    ref = capture_mod.SnapshotRef(path=str(tmp_path / "snap.json"), generated_at="t", player="player0005", token="tok-1")
-    key, token, _ = _board_cache_key(ref, "player0005", True)
+    ref = capture_mod.SnapshotRef(path=str(tmp_path / "snap.json"), generated_at="t", player="player0006", token="tok-1")
+    key, token, _ = _board_cache_key(ref, "player0006", True)
 
     board_a = {"schema": "ceres.board.v1", "plots": [], "pad": "A" * 2000}
     board_b = {"schema": "ceres.board.v1", "plots": [], "pad": "B" * 2000}

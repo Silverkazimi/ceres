@@ -44,6 +44,8 @@ class ResponseData:
     # previous parse because the ETag matched. The fetch itself still happened ().
     etag: str | None = None
     reused: bool = False
+    decoded_bytes: int | None = None
+    retry_wait_seconds: float = 0.0
 
 
 class _BodyStream:
@@ -157,6 +159,7 @@ class FixedGetTransport:
         origin = self._origin_key(url)
         trace_id = uuid.uuid4().hex
         last_error: Exception | None = None
+        retry_wait_seconds = 0.0
         for attempt in range(1, self.retries + 1):
             dispatch["retry_ordinal"] = attempt
             dispatch["redirect_hop"] = 0
@@ -171,11 +174,21 @@ class FixedGetTransport:
                 else:
                     payload = body  # already parsed by the caller's streaming parser
                 self.check_envelope(payload)
-                return ResponseData(payload, datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), attempt, etag)
+                return ResponseData(payload, datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), attempt, etag,
+                                    decoded_bytes=len(body) if body_parser is None else None,
+                                    retry_wait_seconds=retry_wait_seconds)
             except urllib.error.HTTPError as exc:
                 last_error = exc
                 if exc.code not in RETRYABLE_HTTP_STATUS:
-                    raise UpstreamError(f"HTTP {exc.code} from Splinterlands API") from exc
+                    try:
+                        excerpt = exc.read(512).decode("utf-8", "replace").replace("\n", " ")
+                    except Exception:
+                        excerpt = ""
+                    path_query = urllib.parse.urlsplit(url).path + ("?" + urllib.parse.urlsplit(url).query if urllib.parse.urlsplit(url).query else "")
+                    detail = f"HTTP {exc.code} from Splinterlands API at {path_query}"
+                    if excerpt:
+                        detail += f"; body: {excerpt[:300]}"
+                    raise UpstreamError(detail) from exc
             except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as exc:
                 last_error = exc
             except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -183,8 +196,12 @@ class FixedGetTransport:
             except (SchemaError, UpstreamError):
                 raise
             if attempt < self.retries:
+                wait_started = time.monotonic()
                 time.sleep(min(2 ** (attempt - 1), 8))
-        raise TransportError(f"Splinterlands API request failed after {self.retries} attempts: {last_error}")
+                retry_wait_seconds += time.monotonic() - wait_started
+        parts = urllib.parse.urlsplit(url)
+        path_query = parts.path + ("?" + parts.query if parts.query else "")
+        raise TransportError(f"Splinterlands API request failed at {path_query} after {self.retries} attempts: {last_error}")
 
     @staticmethod
     def _origin_key(url: str) -> tuple[str, int]:
@@ -206,7 +223,7 @@ class FixedGetTransport:
     # (2026-09-07), v0.9.27: a small FREE-LIST of warm connections per origin, shared
     # by every thread. v0.9.22 gave each pool thread its own connection, which removed the
     # per-origin queue but paid a TLS handshake per thread per origin -- 0.5-0.6 s per tail
-    # call on player0005 where a reused connection answers in 0.13 s. A connection is checked out
+    # call on player0006 where a reused connection answers in 0.13 s. A connection is checked out
     # for exactly one round trip (the guard is held for the pop/push only, never across the
     # request), returned when the body was read completely, and closed -- not returned -- on
     # any failure, so a half-read socket can never be reused ().
@@ -286,7 +303,8 @@ class FixedGetTransport:
                 if 300 <= response.status < 400:
                     raise UpstreamError("redirects are not permitted by Praetoria")
                 if response.status >= 400:
-                    raise urllib.error.HTTPError(url, response.status, response.reason, response.headers, None)
+                    # Preserve unread error bodies as incomplete; never drain them for an exception payload.
+                    raise urllib.error.HTTPError(url, response.status, response.reason, response.headers, io.BytesIO())
                 etag = self._etag(response)
                 if body_parser is None:
                     body = self._read_response_body(CountingReader(response, event), url, trace_id)

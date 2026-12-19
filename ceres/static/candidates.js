@@ -4,6 +4,7 @@ import { upgradeActionHtml } from './combine-chain-ui.js';
 import { abilityRowText, abilityTipModel, bloodlineOutranked, foilBadgeHtml, workerSubType } from './badges.js';
 import { CB_ABILITY_LABELS, CB_ANY_ABILITY, cbAbilityCodes, cbList } from './card-browser-model.js';
 import { BOARD, catalogNotice, noticeMessage } from './board.js';
+import { boardPlanningActive, boardPlanningPlan } from './board-planning.js';
 import { tokenIcon, tokenLabel } from './harvest-state.js';
 import { candidateCombineInfo, combineTipModel } from './combine.js';
 import { editorCardImageHtml, editorSlotLabel } from './editor.js';
@@ -35,7 +36,21 @@ export function workerUpgradeIsAvailable(worker, options) {
   return !(Number.isFinite(bcx) && Number.isFinite(bcxMax) && bcx >= bcxMax);
 }
 
+// IN-0267: while planning, the picker reserves the plan's own other placements (one asset per plan), not the
+// live stage; the live staged roster is not sent, because the plan is a separate virtual sheet.
+function pickerReservedRefs(picker) {
+  if (!boardPlanningActive()) return typeof stagedIncomingAssetRefs === 'function' ? stagedIncomingAssetRefs() : new Set();
+  const plan = boardPlanningPlan();
+  return new Set((plan?.placements || []).filter((p) => !(String(p.deed_uid) === String(picker?.deedUid) && p.group_id === picker?.groupId
+    && p.slot_index === picker?.slotIndex)).map((p) => String(p.asset_ref)));
+}
+function pickerElsewhereBlocked(ref, picker) {
+  if (boardPlanningActive()) return false;
+  return typeof pendingIncomingRefElsewhere === 'function' && pendingIncomingRefElsewhere(ref, picker.deedUid, picker.groupId, picker.slotIndex);
+}
+
 function appendStagedPlan(params, deedUid) {
+  if (boardPlanningActive()) return;
   const entries = typeof stagedEntriesForRow === 'function'
     ? stagedEntriesForRow(deedUid).filter((entry) => !entry.txId && !entry._synthetic && !entry._asset?.planned)
     : [];
@@ -63,7 +78,7 @@ function workerUpgradeCopyCount(row, candidate) {
 }
 
 export function pickerEditionOptionsHtml(picker) {
-  return '<option value="">Any edition</option>' + (picker.availableEditions || [])
+  return '<option value="">All</option>' + (picker.availableEditions || [])
     .map((id) => `<option value="${id}"${String(picker.filters.edition) === String(id) ? ' selected' : ''}>${esc(editionDisplayLabel(id))}</option>`).join('');
 }
 
@@ -81,7 +96,7 @@ export function candidateQuery(picker, offset) {
     sort: workerLike ? (picker.sort || 'construction_pp') : itemLike ? (picker.sort || 'boost') : 'net_gain',
     slot: String(picker.slotIndex),
   });
-  stagedReleasedItemRefs(picker.groupId, picker.deedUid).forEach((ref) => params.append('released_asset_ref', ref));
+  if (!boardPlanningActive()) stagedReleasedItemRefs(picker.groupId, picker.deedUid).forEach((ref) => params.append('released_asset_ref', ref));
   // reserve the inputs even before the first signature; only then expose the result.
   if (picker.groupId === 'worker') {
     const summaries = [];
@@ -97,8 +112,7 @@ export function candidateQuery(picker, offset) {
   if (filters.rarity) params.set('rarity', filters.rarity);
   if (itemLike) {
     // No splinter/edition/min_pp/bucket/preset: those describe worker cards only.
-    const reserved = typeof stagedIncomingAssetRefs === 'function' ? stagedIncomingAssetRefs() : new Set();
-    reserved.forEach((assetRef) => params.append('reserved_asset_ref', assetRef));
+    pickerReservedRefs(picker).forEach((assetRef) => params.append('reserved_asset_ref', assetRef));
     appendStagedPlan(params, picker.deedUid);
     return `/api/plots/${encodeURIComponent(picker.deedUid)}/candidates?${params}`;
   }
@@ -130,8 +144,7 @@ export function candidateQuery(picker, offset) {
     const legacyPreset = ({ base_pp: 'highest_pp', cooldown_free: 'cooldown_free', everything: 'everything' })[picker.preset] || 'net_gain_default';
     params.set('preset', legacyPreset);
   }
-  const reserved = typeof stagedIncomingAssetRefs === 'function' ? stagedIncomingAssetRefs() : new Set();
-  reserved.forEach((assetRef) => params.append('reserved_asset_ref', assetRef));
+  pickerReservedRefs(picker).forEach((assetRef) => params.append('reserved_asset_ref', assetRef));
   appendStagedPlan(params, picker.deedUid);
   return `/api/plots/${encodeURIComponent(picker.deedUid)}/candidates?${params}`;
 }
@@ -161,6 +174,7 @@ function candidateEvaluation(candidate, key, legacyKey) {
 }
 
 export function candidateDelta(candidate, picker) {
+  if (picker.groupId === 'worker' && picker.row?.building) return null;
   const impact = candidateEvaluation(candidate, 'plot_impact', 'net_gain');
   return impact.status === 'point' ? impact.value : null;
 }
@@ -176,6 +190,7 @@ function candidateReason(reason) {
   return ({
     not_calculated: 'Not calculated',
     item_scoring_not_applicable: 'Not applicable to this asset',
+    building_foreman_cap_not_scored: 'Building output depends on its foreman and level cap',
   })[reason] || (reason ? String(reason).replaceAll('_', ' ') : 'Not calculated');
 }
 
@@ -265,7 +280,7 @@ export function candidateStatusModel(candidate) {
   }
   if (cooldown.state === 'survival_locked') {
     const bracket = candidate.survival_bracket ? `Bracket ${candidate.survival_bracket} · ` : '';
-    return { tone: 'danger', icon: '✕', label: 'Dead in Survival', countdownUntil: cooldown.ready_at || null, detail: `${bracket}may revive earlier at the season reset`, selectable: false };
+    return { tone: 'danger', icon: '✕', label: 'Dead in Survival', countdownUntil: cooldown.ready_at || null, detail: `${bracket}may revive earlier at the season reset`, selectable: boardPlanningActive() }; // IN-0267: plannable as a waiting card, never signable
   }
   if (cooldown.state === 'cooling') {
     // with a known source plot the detail line is "Unstaked from" + the shared plot
@@ -405,7 +420,8 @@ export function bloodlineRelationHtml(candidate, picker, row) {
 
 // item 10: the whole move, in one extended tooltip -- what the number is, then
 // each part the server priced, then what it is not.
-function plotChangeTipAttrs(candidate, impact, impactText) {
+function plotChangeTipAttrs(candidate, impact, impactText, buildingWorker = false) {
+  if (buildingWorker) return tipAttrs({ title: 'Building PP change', body: 'Building output depends on its foreman and level cap. The card figures show potential before that cap.', peer: 'candidate_metric' });
   // the figure is the
   // whole move across the account -- what THIS plot gains, minus what the plot the card leaves loses. The
   // server's own/residual split is internal; this plot's change is shown as one number.
@@ -470,6 +486,7 @@ function candidateHarvestChange(candidate, picker) {
   return { parts, totals: [...byResource.entries()] };
 }
 function harvestChangeHtml(candidate, picker) {
+  if (picker.groupId === 'worker' && picker.row?.building) return '';
   const change = candidateHarvestChange(candidate, picker);
   if (!change) return `<span class="candidate-metric candidate-harvest-change"${tipAttrs({ title: 'Harvest change', body: 'Not calculated for this card.', peer: 'candidate_metric' })}><strong>—</strong><small>Harvest /hr</small></span>`;
   const line = ([resource, value]) => {
@@ -493,10 +510,7 @@ function itemMoveSourceHtml(candidate) {
 
 function itemCopyAvailable(candidate, picker) {
   if (!candidate?.asset_ref) return false;
-  const reserved = typeof stagedIncomingAssetRefs === 'function' ? stagedIncomingAssetRefs() : new Set();
-  return !reserved.has(String(candidate.asset_ref))
-    && (typeof pendingIncomingRefElsewhere !== 'function'
-      || !pendingIncomingRefElsewhere(candidate.asset_ref, picker.deedUid, picker.groupId, picker.slotIndex));
+  return !pickerReservedRefs(picker).has(String(candidate.asset_ref)) && !pickerElsewhereBlocked(candidate.asset_ref, picker);
 }
 
 function renderCandidateRow(candidate, index, picker, replacing) {
@@ -526,14 +540,17 @@ function renderCandidateRow(candidate, index, picker, replacing) {
   }
   const delta = candidateDelta(candidate, picker);
   const construction = candidateEvaluation(candidate, 'construction_pp', null);
-  const impact = candidateEvaluation(candidate, 'plot_impact', 'net_gain');
+  const buildingWorker = picker.groupId === 'worker' && !!picker.row?.building;
+  const impact = buildingWorker
+    ? { status: 'unknown', value: null, reason: 'building_foreman_cap_not_scored' }
+    : candidateEvaluation(candidate, 'plot_impact', 'net_gain');
   const constructionText = evaluationText(construction, 'Boostable');
-  const impactText = evaluationText(impact, 'Total PP change', true);
+  const impactText = evaluationText(impact, buildingWorker ? 'Building PP change' : 'Total PP change', true);
   const terrain = terrainValue(candidate.terrain_boost);
   const terrainText = terrain !== null ? `${signedPp(terrain * 100)}%` : '—';
   const terrainSignClass = terrain !== null && terrain > 0 ? ' is-r117-positive' : terrain !== null && terrain < 0 ? ' is-r117-negative' : '';
   const terrainFigure = `<strong${terrainSignClass ? ` class="${terrainSignClass.trim()}"` : ''}>${terrainText}</strong>`;
-  const detail = renderCandidateBreakdown(candidate);
+  const detail = buildingWorker ? '' : renderCandidateBreakdown(candidate);
   const foilChip = foilBadgeHtml(candidate, 'candidate-tag is-foil');
   const iconBox = (html) => (html ? `<span class="candidate-icon-box">${html}</span>` : '');
   const identity = `<span class="candidate-identity"><span class="candidate-icon-row">${cardSplinters(candidate).map(value => iconBox(splinterIconHtml(value))).join('')}${iconBox(rarityGemHtml(candidate.rarity))}${iconBox(setIconOnlyHtml(candidate.card_set, candidate.edition))}</span>${foilChip}<span>Lv ${esc(candidate.level ?? '—')}</span><span>${esc(editionDisplayLabel(candidate.edition))}</span></span>`;
@@ -560,7 +577,7 @@ function renderCandidateRow(candidate, index, picker, replacing) {
     ? { title: `${cardSplinterTipHtml(candidate)} on ${tipIcon(tooltipIconPath('terrain', targetTerrain))}${targetTerrain}`,
       body: terrain > 0 ? `Terrain bonus ${terrainText} production` : terrain < 0 ? `Terrain penalty ${terrainText} production` : 'No terrain effect', peer: 'candidate_terrain' }
     : { title: 'Terrain effect not reported', body: `No modifier is known for ${targetTerrain}.`, peer: 'candidate_terrain' };
-  const metrics = `<span class="candidate-metrics"><span class="candidate-metric candidate-base"><strong>${basePp}</strong><small>Base PP</small></span><span class="candidate-metric candidate-construction"${tipAttrs({ title: `Boostable ${constructionText.value} PP`, body: "This card's Base PP after this plot's terrain, before harvest boosts.", peer: 'candidate_metric' })}><strong>${constructionText.value}</strong><small>Boostable</small>${constructionText.reason ? `<em>${esc(constructionText.reason)}</em>` : ''}</span><span class="candidate-metric candidate-terrain"${tipAttrs(terrainTipModel)}>${terrainFigure}<small>Terrain</small></span><span class="candidate-metric candidate-plot-change"${plotChangeTipAttrs(candidate, impact, impactText)}><strong${impactSign}>${impactText.value}</strong><small>Total PP change</small>${impactText.reason ? `<em>${esc(impactText.reason)}</em>` : ''}</span>${harvestChangeHtml(candidate, picker)}</span>`;
+  const metrics = `<span class="candidate-metrics"><span class="candidate-metric candidate-base"><strong>${basePp}</strong><small>Base PP</small></span><span class="candidate-metric candidate-construction"${tipAttrs({ title: `Boostable ${constructionText.value} PP`, body: "This card's Base PP after this plot's terrain, before harvest boosts.", peer: 'candidate_metric' })}><strong>${constructionText.value}</strong><small>Boostable</small>${constructionText.reason ? `<em>${esc(constructionText.reason)}</em>` : ''}</span><span class="candidate-metric candidate-terrain"${tipAttrs(terrainTipModel)}>${terrainFigure}<small>Terrain</small></span><span class="candidate-metric candidate-plot-change"${plotChangeTipAttrs(candidate, impact, impactText, buildingWorker)}><strong${impactSign}>${impactText.value}</strong><small>${buildingWorker ? 'Building PP change' : 'Total PP change'}</small>${impactText.reason ? `<em>${esc(impactText.reason)}</em>` : ''}</span>${harvestChangeHtml(candidate, picker)}</span>`;
   // cards replace the placeholders in place (no fade from 0 -- that was the blink); only the art fades.
   const entering = '';
   return `<div class="candidate-row candidate-card ${candidate.planned ? 'is-planned ' : ''}${classification}${notReady}${entering}"${rowAction} data-candidate-index="${index}" style="--ci:${Math.min(index, 10)}" role="button"${rowDisabled} aria-label="${esc(accessible)}">${candidate.planned ? candidateGridArtHtml(candidate) : candidateCardImageHtml(candidate)}${identityBlock}<span class="candidate-status">${status.html}</span>${metrics}${actionsHtml}</div>`;
@@ -651,10 +668,9 @@ function renderItemRarityGridCards(picker, replacing) {
     return rarities.indexOf(right) - rarities.indexOf(left);
   });
   const assetLabel = isTitle ? 'Title' : 'Totem';
-  const reserved = typeof stagedIncomingAssetRefs === 'function' ? stagedIncomingAssetRefs() : new Set();
+  const reserved = pickerReservedRefs(picker);
   const tierOf = (item) => String(item?.rarity || item?.name?.split(' ')[0] || '').toLowerCase();
-  const isFree = (item) => item?.asset_ref && !reserved.has(String(item.asset_ref))
-    && (typeof pendingIncomingRefElsewhere !== 'function' || !pendingIncomingRefElsewhere(item.asset_ref, picker.deedUid, picker.groupId, picker.slotIndex));
+  const isFree = (item) => item?.asset_ref && !reserved.has(String(item.asset_ref)) && !pickerElsewhereBlocked(item.asset_ref, picker);
   return orderedRarities.map((rarity) => {
     const group = picker.rarityGroups?.[rarity] || { count: 0, candidate: null };
     const copies = [...new Map([group.candidate, ...(picker.candidates || []).filter((item) => tierOf(item) === rarity)]
@@ -847,9 +863,11 @@ export function renderInlineCandidatePicker(row) {
   const occupantPp = replacing ? Number(picker.currentOccupant.current_harvest_pp) : NaN;
   const action = replacing ? `Replace ${picker.currentOccupant.name || 'worker'}${Number.isFinite(occupantPp) ? ` (${num(occupantPp)} PP)` : ''}` : 'Add';
   const filter = picker.filters;
+  const landLabel = row.building ? 'Foreman' : 'Land Cards';
+  const landTip = row.building ? 'Show only land-ability cards eligible for the foreman role.' : 'Only cards with land abilities: the Land set and Visions of Verico.';
   const [groupIcon, groupTitle] = PICKER_GROUP_META[picker.groupId] || ['🎴', picker.groupLabel];
   const group = { id: picker.groupId, label: picker.groupLabel };
-  const context = `${action} · ${row.terrain || 'Plot'} · ${row.worksite_type || 'plot'} · ${editorSlotLabel(group, picker.slotIndex)}`;
+  const context = `${action} · ${row.terrain || 'Plot'} · ${row.building?.name || row.worksite_type || 'plot'} · ${editorSlotLabel(group, picker.slotIndex)}`;
   const mobileContext = picker.groupId === 'worker' ? `${replacing ? `Replace ${picker.currentOccupant.name || 'worker'}` : 'Add worker'} · Worker slot ${Number(picker.slotIndex) + 1}` : context;
   const region = pickerRegionHtml(picker, replacing, row);
   const editionOptions = pickerEditionOptionsHtml(picker);
@@ -868,15 +886,15 @@ export function renderInlineCandidatePicker(row) {
   // splinter still shows its icon + name (customSelect's existing decorateOption).
   const nameField = `<label class="picker-filter-field"${tip('Search by name', 'Matches any part of the card name.')}><span class="sr-only">Name</span><input type="text" class="ceres-wide-input" data-picker-filter="q" value="${esc(filter.q)}" placeholder="Search name…" aria-label="Search by name"></label>`;
   const workerNameField = `<label class="board-filter-field picker-filter-field"${tip('Search by name', 'Matches any part of the card name.')}><span class="sr-only">Name</span><input type="text" class="ceres-wide-input" data-picker-filter="q" value="${esc(filter.q)}" placeholder="Search name…" aria-label="Search by name"></label>`;
-  const rarityField = (label, values) => `<label class="picker-filter-field"${tip(label, `Show only one ${label.toLowerCase()}.`)}><span class="sr-only">${esc(label)}</span><select data-picker-filter="rarity" aria-label="${esc(label)} filter"><option value="">Any ${label.toLowerCase()}</option>${values.map((value) => `<option value="${value}"${filter.rarity === value ? ' selected' : ''}>${esc(value.charAt(0).toUpperCase() + value.slice(1))}</option>`).join('')}</select></label>`;
+  const rarityField = (label, values) => `<label class="picker-filter-field"${tip(label, `Show only one ${label.toLowerCase()}.`)}><span class="sr-only">${esc(label)}</span><select data-picker-filter="rarity" aria-label="${esc(label)} filter"><option value="">All</option>${values.map((value) => `<option value="${value}"${filter.rarity === value ? ' selected' : ''}>${esc(value.charAt(0).toUpperCase() + value.slice(1))}</option>`).join('')}</select></label>`;
   // Worker: the plot's splinter icons are the Splinter filter (maintainer, §9); Runi keeps the dropdown.
-  const splinterSelect = isWorker ? '' : `<label class="picker-filter-field"${tip('Splinter', 'Show only one splinter.')}><span class="sr-only">Splinter</span><select data-picker-filter="splinter" aria-label="Splinter filter"><option value="">Any splinter</option>${['fire', 'water', 'earth', 'life', 'death', 'dragon', 'neutral'].map((value) => `<option value="${value}"${filter.splinter === value ? ' selected' : ''}>${esc(value.charAt(0).toUpperCase() + value.slice(1))}</option>`).join('')}</select></label>`;
+  const splinterSelect = isWorker ? '' : `<label class="picker-filter-field"${tip('Splinter', 'Show only one splinter.')}><span class="sr-only">Splinter</span><select data-picker-filter="splinter" aria-label="Splinter filter"><option value="">All</option>${['fire', 'water', 'earth', 'life', 'death', 'dragon', 'neutral'].map((value) => `<option value="${value}"${filter.splinter === value ? ' selected' : ''}>${esc(value.charAt(0).toUpperCase() + value.slice(1))}</option>`).join('')}</select></label>`;
   const abilityField = `<label class="picker-filter-field"${tip('Ability', 'Match any selected Land ability among loaded candidates.')}><span class="sr-only">Ability</span><select data-picker-filter="ability" aria-label="Ability filter" multiple><option value="">All</option><option value="${CB_ANY_ABILITY}"${cbList(filter.ability).includes(CB_ANY_ABILITY) ? ' selected' : ''}>Has an ability</option>${Object.entries(CB_ABILITY_LABELS).map(([code, label]) => `<option value="${code}"${cbList(filter.ability).includes(code) ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select></label>`;
   // no Source filter; the list always shows idle and staked cards.
   const workerFields = isWorker
-    ? `${workerNameField}<label class="board-filter-field picker-filter-field"${tip('Min Base PP', 'Only cards with at least this Base PP.')}><span class="sr-only">Min Base PP</span><input type="text" class="ceres-wide-input" data-picker-filter="min_pp" inputmode="decimal" value="${esc(filter.min_pp)}" placeholder="Min PP" aria-label="Min Base PP"></label><label class="board-filter-field picker-filter-field"${tip('Max Base PP', "Only cards with at most this Base PP -- for filling the plot's Base PP cap precisely.")}><span class="sr-only">Max Base PP</span><input type="text" class="ceres-wide-input" data-picker-filter="max_pp" inputmode="decimal" value="${esc(filter.max_pp || '')}" placeholder="Max PP" aria-label="Max Base PP"></label><span class="controls-sep" aria-hidden="true"></span>${rarityField('Rarity', ['common', 'rare', 'epic', 'legendary'])}<label class="picker-filter-field"${tip('Edition', 'Show only one edition.')}><span class="sr-only">Edition</span><select data-picker-filter="edition" aria-label="Edition filter">${editionOptions}</select></label>${abilityField}<span class="controls-sep" aria-hidden="true"></span>${toggle('ready_now', 'Ready only', filter.ready_now === true, "Only cards that can be staked right now -- no cooldown running, not dead in Survival. Cards already on land are hidden unless 'On land' is on.")}${toggle('include_on_land', 'On land', filter.include_on_land === true, 'Also show cards already staked on another plot. Moving one here costs a 72 h cooldown.')}${toggle('land_only', 'Land Cards', filter.land_only === true, 'Only cards with land abilities: the Land set and Visions of Verico.')}${S.CERES_PICKER?.bloodlineSubTypes?.length ? toggle('bloodline_pairs', 'Bloodline pairs', filter.bloodline_pairs, 'Only cards that pair with a Toil and Kin holder on this plot.') : ''}`
+    ? `${workerNameField}<label class="board-filter-field picker-filter-field"${tip('Min Base PP', 'Only cards with at least this Base PP.')}><span class="sr-only">Min Base PP</span><input type="text" class="ceres-wide-input" data-picker-filter="min_pp" inputmode="decimal" value="${esc(filter.min_pp)}" placeholder="Min PP" aria-label="Min Base PP"></label><label class="board-filter-field picker-filter-field"${tip('Max Base PP', "Only cards with at most this Base PP -- for filling the plot's Base PP cap precisely.")}><span class="sr-only">Max Base PP</span><input type="text" class="ceres-wide-input" data-picker-filter="max_pp" inputmode="decimal" value="${esc(filter.max_pp || '')}" placeholder="Max PP" aria-label="Max Base PP"></label><span class="controls-sep" aria-hidden="true"></span>${rarityField('Rarity', ['common', 'rare', 'epic', 'legendary'])}<label class="picker-filter-field"${tip('Edition', 'Show only one edition.')}><span class="sr-only">Edition</span><select data-picker-filter="edition" aria-label="Edition filter">${editionOptions}</select></label>${abilityField}<span class="controls-sep" aria-hidden="true"></span>${toggle('ready_now', 'Ready only', filter.ready_now === true, "Only cards that can be staked right now -- no cooldown running, not dead in Survival. Cards already on land are hidden unless 'On land' is on.")}${toggle('include_on_land', 'On land', filter.include_on_land === true, 'Also show cards already staked on another plot. Moving one here costs a 72 h cooldown.')}${toggle('land_only', landLabel, filter.land_only === true, landTip)}${S.CERES_PICKER?.bloodlineSubTypes?.length ? toggle('bloodline_pairs', 'Bloodline pairs', filter.bloodline_pairs, 'Only cards that pair with a Toil and Kin holder on this plot.') : ''}`
     : `${rarityField('Rarity', ['common', 'rare', 'epic', 'legendary'])}${splinterSelect}<label class="picker-filter-field"${tip('Edition', 'Show only one edition.')}><span class="sr-only">Edition</span><select data-picker-filter="edition" aria-label="Edition filter">${editionOptions}</select></label>${nameField}<label class="picker-filter-field"${tip('Min Base PP', 'Only cards with at least this Base PP.')}><span class="sr-only">Min Base PP</span><input type="text" class="ceres-wide-input" data-picker-filter="min_pp" inputmode="decimal" value="${esc(filter.min_pp)}" placeholder="Min PP" aria-label="Min Base PP"></label><label class="picker-filter-field"${tip('Max Base PP', "Only cards with at most this Base PP -- for filling the plot's Base PP cap precisely.")}><span class="sr-only">Max Base PP</span><input type="text" class="ceres-wide-input" data-picker-filter="max_pp" inputmode="decimal" value="${esc(filter.max_pp || '')}" placeholder="Max PP" aria-label="Max Base PP"></label>${toggle('ready_now', 'Ready only', filter.ready_now === true, "Only cards that can be staked right now -- no cooldown running, not dead in Survival. Cards already on land are hidden unless 'On land' is on.")}${toggle('include_on_land', 'On land', filter.include_on_land === true, 'Also show cards already staked on another plot. Moving one here costs a 72 h cooldown.')}`;
-  const legacyFields = `${nameField}${rarityField('Rarity', ['common', 'rare', 'epic', 'legendary'])}<label class="picker-filter-field"><span class="sr-only">Splinter</span><select data-picker-filter="splinter" aria-label="Splinter filter"><option value="">Any splinter</option>${['fire', 'water', 'earth', 'life', 'death', 'dragon', 'neutral'].map((value) => `<option value="${value}"${filter.splinter === value ? ' selected' : ''}>${value}</option>`).join('')}</select></label><label class="picker-filter-field"><span class="sr-only">Edition</span><input type="text" class="ceres-wide-input" data-picker-filter="edition" inputmode="numeric" value="${esc(filter.edition)}" placeholder="Any edition" aria-label="Edition"></label><label class="picker-filter-field"><span class="sr-only">Min PP</span><input type="text" class="ceres-wide-input" data-picker-filter="min_pp" inputmode="decimal" value="${esc(filter.min_pp)}" placeholder="Min PP" aria-label="Min PP"></label>`;
+  const legacyFields = `${nameField}${rarityField('Rarity', ['common', 'rare', 'epic', 'legendary'])}<label class="picker-filter-field"><span class="sr-only">Splinter</span><select data-picker-filter="splinter" aria-label="Splinter filter"><option value="">All</option>${['fire', 'water', 'earth', 'life', 'death', 'dragon', 'neutral'].map((value) => `<option value="${value}"${filter.splinter === value ? ' selected' : ''}>${value}</option>`).join('')}</select></label><label class="picker-filter-field"><span class="sr-only">Edition</span><input type="text" class="ceres-wide-input" data-picker-filter="edition" inputmode="numeric" value="${esc(filter.edition)}" placeholder="Edition" aria-label="Edition"></label><label class="picker-filter-field"><span class="sr-only">Min PP</span><input type="text" class="ceres-wide-input" data-picker-filter="min_pp" inputmode="decimal" value="${esc(filter.min_pp)}" placeholder="Min PP" aria-label="Min PP"></label>`;
   // Totem tier ladder is Common/Rare/Epic/Legendary; Title's is Rare/Epic/Legendary
   // only (no Common title exists -- the internal rules's title-boost ladder). Different
   // asset classes, different value lists -- never merge them.
@@ -902,7 +920,8 @@ export function renderInlineCandidatePicker(row) {
   const sortHtml = `<div class="picker-sort-chips" role="group" aria-label="Sort">${chips}</div>`;
   // fill a plot without closing the picker -- after a card is staged the picker moves to the next empty slot.
   // the switch also shows on the Runi, Totem and Title pickers the fill run opens.
-  const keepOpenHtml = isWorker || picker.chain ? `<label class="picker-toggle picker-keep-open fill-action ceres-btn ceres-btn--choice" data-control-density="compact" data-control-case="signal"${tip('Fill next slot', 'Keep this picker open and move to the next empty slot after each card, skipping categories with nothing to add.')}><span class="ceres-btn__check" aria-hidden="true"></span><input type="checkbox" data-picker-filter="keep_open"${filter.keep_open || picker.chain ? ' checked' : ''}>${FILL_TRAY_ICON}<span>Fill next slot</span></label>` : '';
+  const fillNextTip = boardPlanningActive() ? tip('Fill next slot', 'Plan the best eligible card in the next empty slot of this setup.') : tip('Fill next slot', 'Keep this picker open and move to the next empty slot after each card, skipping categories with nothing to add.');
+  const keepOpenHtml = isWorker || picker.chain ? `<label class="picker-toggle picker-keep-open fill-action ceres-btn ceres-btn--choice" data-control-density="compact" data-control-case="signal"${fillNextTip}><span class="ceres-btn__check" aria-hidden="true"></span><input type="checkbox" data-picker-filter="keep_open"${filter.keep_open || picker.chain ? ' checked' : ''}>${FILL_TRAY_ICON}<span>Fill next slot</span></label>` : '';
   const candidateListAttrs = picker.viewMode === 'grid' ? ' class="candidate-list is-card-grid" data-picker-view="grid"' : ' class="candidate-list"';
   return `<div class="candidate-visible-slice"><section class="inline-picker${picker.openedAt && performance.now() - picker.openedAt < 250 ? ' is-opening' : ''}" data-picker="1" data-picker-group="${esc(picker.groupId)}"><header class="picker-bar"><div class="picker-bar-title"><span class="picker-group-icon" aria-hidden="true">${groupIcon}</span><span class="picker-group-title">${esc(groupTitle)}</span><span class="picker-context" data-mobile-context="${esc(mobileContext)}">${esc(context)}</span>${replacing && !picker.mobile && picker.groupId === 'worker' ? upgradeActionHtml(picker.currentOccupant, 'occupant', true) : ''}</div><div class="picker-bar-end">${keepOpenHtml}${sortHtml}<span class="picker-bar-sep" aria-hidden="true"></span><button type="button" class="picker-close chevron-close" data-picker-action="close" aria-label="Close picker" data-tip="Close">${CHEVRON_CLOSE_ICON}</button></div>${filtersHtml}</header>${columns}<div${candidateListAttrs}>${region.rows}</div><footer class="picker-footer">${region.footer}</footer></section></div>`;
 }

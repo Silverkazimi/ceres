@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from . import capture as capture_mod
 from . import capture_freshness
 from .board import load_details_by_id
-from .fill_plot import clean_settings, price_fill, propose_fill
+from .fill_plot import clean_settings, planning_fill_report, price_fill, propose_fill
 from .routes_board import _config, _read_snapshot_or_503, _require_same_origin
 from .security import player_for_request
 
@@ -69,8 +69,47 @@ async def post_fill_proposal(deed_uid: str, request: Request, player: str | None
         report = await asyncio.to_thread(capture_mod.load_card_pool, dict(report))
     except LookupError as exc:
         raise HTTPException(status_code=409, detail={"code": "collection_incomplete", "message": str(exc)}) from exc
-    settings = clean_settings(body.get("settings"))
-    planned = _clean_moves(body.get("planned_moves"))
+    try:
+        settings = clean_settings(body.get("settings"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    planning = body.get("planning_placements") is not None
+    structure = body.get("planning_structure")
+    if structure is not None and (not planning or not isinstance(structure, dict)
+                                  or structure.get("kind") not in {"worksite", "building"}
+                                  or not isinstance(structure.get("target"), str)
+                                  or len(structure["target"]) > 80):
+        raise HTTPException(status_code=422, detail="invalid planning structure")
+    if planning:
+        raw = body["planning_placements"]
+        if not isinstance(raw, list) or len(raw) > 3000:
+            raise HTTPException(status_code=422, detail="planning_placements must be a list of at most 3000")
+        seen_slots, seen_refs, planned = set(), set(), []
+        for placement in raw:
+            if not isinstance(placement, dict):
+                raise HTTPException(status_code=422, detail="invalid planning placement")
+            deed = placement.get("deed_uid")
+            group = placement.get("group_id")
+            index = placement.get("slot_index")
+            ref = placement.get("asset_ref")
+            if not isinstance(deed, str) or len(deed) > 200 or group not in {"worker", "runi", "power_core", "totem", "title"} \
+                    or not isinstance(index, int) or isinstance(index, bool) or index < 0 or index > 49 \
+                    or (group != "worker" and index != 0) or not isinstance(ref, str) or not ref or len(ref) > 200:
+                raise HTTPException(status_code=422, detail="invalid planning placement")
+            slot = (deed, group, index)
+            if slot in seen_slots or ref in seen_refs:
+                raise HTTPException(status_code=422, detail="duplicate planning placement")
+            seen_slots.add(slot); seen_refs.add(ref)
+            if deed == deed_uid:
+                planned.append({"group_id": group, "slot_index": index, "action": "stake", "asset_ref": ref, "evict_asset_ref": None})
+        try:
+            report = planning_fill_report(report, deed_uid, structure)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        seen_refs = set()
+    if not planning:
+        planned = _clean_moves(body.get("planned_moves"))
     staged_worksite = body.get("staged_worksite")
     if staged_worksite is not None and (
         not isinstance(staged_worksite, str) or not staged_worksite.strip() or len(staged_worksite) > 32
@@ -86,7 +125,8 @@ async def post_fill_proposal(deed_uid: str, request: Request, player: str | None
         try:
             return JSONResponse(content=await asyncio.to_thread(
                 lambda: price_fill(report, deed_uid, planned_moves=planned, moves=moves, details_by_id=load_details_by_id(),
-                                   staged_worksite_type=staged_worksite)))
+                                   staged_worksite_type=staged_worksite, planning=planning,
+                                   fill_all_workers=settings["fill_all_workers"])))
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=f"unknown deed_uid: {deed_uid}") from exc
         except ValueError as exc:
@@ -97,9 +137,10 @@ async def post_fill_proposal(deed_uid: str, request: Request, player: str | None
     if not isinstance(staged, list) or len(staged) > 1000 or any(not isinstance(ref, str) or len(ref) > 200 for ref in staged):
         raise HTTPException(status_code=422, detail="reserved_asset_refs must be a list of at most 1000 strings")
     excluded.extend(staged)
+    excluded.extend(seen_refs)
     holds = body.get("hold_slots") or []
-    if not isinstance(excluded, list) or len(excluded) > 1050 or any(not isinstance(ref, str) or len(ref) > 200 for ref in excluded):
-        raise HTTPException(status_code=422, detail="excluded_asset_refs must be a list of at most 50 strings")
+    if not isinstance(excluded, list) or len(excluded) > (4050 if planning else 1050) or any(not isinstance(ref, str) or len(ref) > 200 for ref in excluded):
+        raise HTTPException(status_code=422, detail="excluded_asset_refs or planning placements exceed the limit")
     if not isinstance(holds, list) or len(holds) > 50:
         raise HTTPException(status_code=422, detail="hold_slots must be a list of at most 50")
     hold_slots = set()
@@ -114,7 +155,7 @@ async def post_fill_proposal(deed_uid: str, request: Request, player: str | None
             lambda: propose_fill(report, deed_uid, player=account, settings=settings, planned_moves=planned,
                                  now=datetime.now(timezone.utc), details_by_id=load_details_by_id(),
                                  excluded_asset_refs=set(excluded), hold_slots=hold_slots,
-                                 staged_worksite_type=staged_worksite))
+                                 staged_worksite_type=staged_worksite, planning=planning))
     except KeyError as exc:
         if exc.args != (deed_uid,):
             raise

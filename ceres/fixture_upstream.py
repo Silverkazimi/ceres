@@ -13,7 +13,7 @@ Set layout (see work/notes/-fixture-upstream-spec.md §3): ``fixture-manifest.js
 entry per request anywhere below the set directory::
 
     {"request": {"method": "GET", "host": "vapi.splinterlands.com", "path": "/land/deeds",
-                 "query": "player=sample01"},
+                 "query": "status=collection&player=sample01"},
      "status": 200, "headers": {"Content-Type": "application/json"}, "body": {...}}
 
 JSON-RPC entries carry ``"rpc": {"method": ..., "params": ...}`` in ``request`` instead of a query. The
@@ -158,20 +158,27 @@ class FixtureSet:
             delta = timedelta(seconds=int(((now or datetime.now(timezone.utc)) - recorded).total_seconds()))
         epoch_keys = frozenset(str(k) for k in manifest.get("epoch_ms_keys") or ())
         self.entries: dict[str, dict[str, Any]] = {}
-        for path in sorted(self.root.rglob("*.json")):
-            if path.name == MANIFEST or path.parent.name == "overlays":
-                continue
-            entry = json.loads(path.read_text(encoding="utf-8"))
-            request = entry.get("request") if isinstance(entry, dict) else None
-            if not isinstance(request, dict):
-                continue
-            key = request_key(request.get("method", "GET"), request.get("host", ""), request.get("path", "/"),
-                              request.get("query", ""), request.get("rpc"))
-            if key in self.entries:
-                raise FixtureRefusal(f"duplicate fixture request in {path}")
-            body = _shift(entry.get("body"), delta, epoch_keys) if delta else entry.get("body")
-            self.entries[key] = {"status": int(entry.get("status", 200)), "headers": dict(entry.get("headers") or {}),
-                                 "body": body, "request": request}
+        # A named scenario can reuse the sanitized base recordings while keeping
+        # only its own edits on disk. Restrict the reference to sibling sets.
+        base_name = manifest.get("base_set")
+        if base_name is not None and (not isinstance(base_name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", base_name) or base_name == self.root.name):
+            raise FixtureRefusal(f"invalid base fixture set: {base_name!r}")
+        source_roots = [self.root.parent / base_name, self.root] if base_name else [self.root]
+        for source_root in source_roots:
+            for path in sorted(source_root.rglob("*.json")):
+                if path.name == MANIFEST or path.parent.name == "overlays":
+                    continue
+                entry = json.loads(path.read_text(encoding="utf-8"))
+                request = entry.get("request") if isinstance(entry, dict) else None
+                if not isinstance(request, dict):
+                    continue
+                key = request_key(request.get("method", "GET"), request.get("host", ""), request.get("path", "/"),
+                                  request.get("query", ""), request.get("rpc"))
+                if key in self.entries:
+                    raise FixtureRefusal(f"duplicate fixture request in {path}")
+                body = _shift(entry.get("body"), delta, epoch_keys) if delta else entry.get("body")
+                self.entries[key] = {"status": int(entry.get("status", 200)), "headers": dict(entry.get("headers") or {}),
+                                     "body": body, "request": request}
         if overlays is None:
             env = os.environ.get(OVERLAYS_ENV, "").strip()
             overlays = [n.strip() for n in env.split(",") if n.strip()] if env else list(manifest.get("overlays") or [])

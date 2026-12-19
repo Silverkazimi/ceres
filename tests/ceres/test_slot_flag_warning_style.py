@@ -52,9 +52,9 @@ def test_slot_flag_gets_a_warning_border() -> None:
     match = re.search(r"\.slot-flag\s*\{([^}]*)\}", source)
     assert match is not None, ".slot-flag rule not found"
     rule_body = match.group(1)
-    assert "background: rgba(0,0,0,.62)" in rule_body
-    assert "color: #fff" in rule_body
-    assert re.search(r"border:\s*1px solid rgba\(255,255,255,\.9\)", rule_body), ".slot-flag must carry a high-contrast white border"
+    assert "background: color-mix(in srgb, var(--shadow) 62%, transparent)" in rule_body
+    assert "color: var(--hi)" in rule_body
+    assert "border: 1px solid color-mix(in srgb, var(--hi) 90%, transparent)" in rule_body
 
 
 def test_slot_flag_cooldown_gets_a_danger_border_and_stays_readable() -> None:
@@ -68,8 +68,8 @@ def test_slot_flag_cooldown_gets_a_danger_border_and_stays_readable() -> None:
     match = re.search(r"\.slot-flag\.slot-flag-cooldown\s*\{([^}]*)\}", source)
     assert match is not None, ".slot-flag.slot-flag-cooldown rule not found"
     rule_body = match.group(1)
-    assert "border-color: rgba(255,255,255,.9)" in rule_body
-    assert "color: #fff" in rule_body
+    assert "border-color: color-mix(in srgb, var(--hi) 90%, transparent)" in rule_body
+    assert "color: var(--hi)" in rule_body
 
 
 def test_canonical_theme_tokens_match_fixture() -> None:

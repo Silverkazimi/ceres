@@ -8,4 +8,4 @@ from __future__ import annotations
 
 
 SCHEMA_BOARD = "ceres.board.v1"
-__version__ = "1.0.1"
+__version__ = "1.6.6"

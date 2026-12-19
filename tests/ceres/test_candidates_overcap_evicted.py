@@ -1,6 +1,6 @@
 """R-103 guards for over-cap candidate eviction and point projections.
 
-The fixture was extracted from ``~/.ceres/snapshots/land-player0005-latest.json`` at
+The fixture was extracted from ``~/.ceres/snapshots/land-player0006-latest.json`` at
 ``2026-09-03T20:33:43.925765Z`` for deed ``I-295-116f9bb372e311``. The plan labels that
 capture ``2026-09-03T22:33Z``; the source file's UTC ``generated_at`` is authoritative and
 the discrepancy is recorded in the fixture's ``provenance`` object. It is committed because
@@ -78,7 +78,7 @@ def _details() -> dict[int, dict]:
 
 def _rows(report: dict, *, slot: int | None) -> list[dict]:
     return rank_candidates(
-        report, DEED_UID, "worker", player="player0005", now=NOW, bucket="idle",
+        report, DEED_UID, "worker", player="player0006", now=NOW, bucket="idle",
         include_cooling=True, include_terrain_penalised=True, limit=100,
         details_by_id=_details(), slot=slot,
     )["candidates"]
@@ -242,7 +242,7 @@ def _donor_terrain_unknown_report() -> tuple[dict, dict]:
 def test_g5_donor_suppression_does_not_suppress_destination_eviction() -> None:
     report, details = _donor_terrain_unknown_report()
     row = next(row for row in rank_candidates(
-        report, "target", "worker", player="player0005", now=NOW, bucket="staked",
+        report, "target", "worker", player="player0006", now=NOW, bucket="staked",
         include_cooling=True, include_terrain_penalised=True, limit=100,
         details_by_id=details, slot=0,
     )["candidates"] if row["asset_ref"] == "donor")

@@ -52,7 +52,7 @@ def _capture(tmp_path, monkeypatch, payloads):
 def test_incomplete_bundle_is_refetched_once_then_publishes_complete_board(tmp_path, monkeypatch):
     capture, land_client = _capture(tmp_path, monkeypatch, [_payload(complete=False), _payload(complete=True)])
 
-    report = capture.capture_quick("player0005")
+    report = capture.capture_quick("player0006")
     board = project_board(report, lean=True)
 
     assert land_client.bundle_calls == 2
@@ -64,7 +64,7 @@ def test_incomplete_bundle_is_refetched_once_then_publishes_complete_board(tmp_p
 def test_incomplete_bundle_twice_is_refetched_once_and_board_notice_is_present(tmp_path, monkeypatch):
     capture, land_client = _capture(tmp_path, monkeypatch, [_payload(complete=False), _payload(complete=False)])
 
-    report = capture.capture_quick("player0005")
+    report = capture.capture_quick("player0006")
     board = project_board(report, lean=True)
 
     assert land_client.bundle_calls == 2
@@ -75,7 +75,7 @@ def test_incomplete_bundle_twice_is_refetched_once_and_board_notice_is_present(t
 def test_complete_bundle_does_not_refetch(tmp_path, monkeypatch):
     capture, land_client = _capture(tmp_path, monkeypatch, [_payload(complete=True)])
 
-    report = capture.capture_quick("player0005")
+    report = capture.capture_quick("player0006")
 
     assert land_client.bundle_calls == 1
     assert report["warnings"] == []

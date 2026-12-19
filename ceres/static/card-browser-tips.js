@@ -18,18 +18,18 @@ const RARITIES = ['common', 'rare', 'epic', 'legendary'];
 
 const ABILITY_NAME = {
   GRAIN: 'Bountiful Grain', WOOD: 'Bountiful Wood', STONE: 'Bountiful Stone',
-  IRON: 'Bountiful Iron', AURA: 'Bountiful Aura', RESEARCH: 'Bountiful Research', SPS: 'Bountiful SPS',
+  IRON: 'Bountiful Ore', ORE: 'Bountiful Ore', AURA: 'Bountiful Essence', ESSENCE: 'Bountiful Essence', RESEARCH: 'Bountiful Research', SPS: 'Bountiful SPS',
   BLOODLINE: 'Toil and Kin', DD: 'Dark Discount', RATIONING: 'Rationing',
   RATIONING_LITE: 'Light Rationing', ENERGIZED: 'Energized', LL: "Labor's Luck",
   ALTERATION: 'Alteration', GLINT_RECOVERY: 'Glint Recovery', FORTUNE_SEEKER: 'Fortune Seeker',
   STATIC_CHARGE: 'Static Charge',
 };
 const ABILITY_SLUG = {
-  GRAIN: 'bountiful-grain', WOOD: 'bountiful-wood', STONE: 'bountiful-stone', IRON: 'bountiful-iron', AURA: 'bountiful-aura',
+  GRAIN: 'bountiful-grain', WOOD: 'bountiful-wood', STONE: 'bountiful-stone', IRON: 'bountiful-iron', ORE: 'bountiful-iron', AURA: 'bountiful-aura', ESSENCE: 'bountiful-aura',
   BLOODLINE: 'toil-and-kin', DD: 'dark-discount', RATIONING: 'rationing', RATIONING_LITE: 'light-rationing',
   ENERGIZED: 'energized', LL: 'labors-luck', ALTERATION: 'alteration', GLINT_RECOVERY: 'glint-recovery', FORTUNE_SEEKER: 'fortune-seeker',
 };
-const RESOURCE_ABILITY = { GRAIN: 'Grain', WOOD: 'Wood', STONE: 'Stone', IRON: 'Iron', AURA: 'Aura', RESEARCH: 'Research', SPS: 'SPS' };
+const RESOURCE_ABILITY = { GRAIN: 'Grain', WOOD: 'Wood', STONE: 'Stone', IRON: 'Ore', ORE: 'Ore', AURA: 'Essence', ESSENCE: 'Essence', RESEARCH: 'Research', SPS: 'SPS' };
 
 // format.js EDITION_LABEL / editionDisplayLabel (the board's "Edition: …" tooltip line).
 const EDITION_LABEL = {
@@ -182,6 +182,8 @@ function decodeAbilityBody(entry) {
 function abilityRowText(entry) {
   const code = Array.isArray(entry) ? entry[0] : entry;
   const rate = abilityRate(entry);
+  if (code === 'IRON' || code === 'ORE') return `${signedRate(rate)} on an Ore Mine (all five ores)`;
+  if (code === 'AURA' || code === 'ESSENCE') return `${signedRate(rate)} on an Essence worksite`;
   if (RESOURCE_ABILITY[code]) return `${signedRate(rate)} on ${resourceWorksite(RESOURCE_ABILITY[code])}`.trim();
   if (code === 'DD') return `${reductionRate(rate)} ${tipIcon(DEC_ICON)}DEC stake needed`.trim();
   const lessGrain = `Workers eat ${rate === null ? '' : `${Math.abs(rate * 100).toFixed(0)}% `}less ${tipIcon(RESOURCE_ICON.grain)}Grain`;
@@ -201,6 +203,8 @@ export function cbAbilityTipModel(entry) {
   const icon = cbAbilityIconPath(code);
   const title = ABILITY_NAME[code] || code;
   if (code === 'BLOODLINE') return { title, body: decodeAbilityBody(entry), icon };
+  if (code === 'IRON' || code === 'ORE') return { title, icon, body: `${signedRate(rate)} production on an Ore Mine (all five ores) · plot-wide, best holder counts` };
+  if (code === 'AURA' || code === 'ESSENCE') return { title, icon, body: `${signedRate(rate)} Essence production · plot-wide, best holder counts` };
   if (RESOURCE_ABILITY[code]) return { title, icon, body: `${signedRate(rate)} production on ${resourceWorksite(RESOURCE_ABILITY[code])} · plot-wide, best holder counts`.trim() };
   if (code === 'DD') return { title, icon, body: `${abilityRowText(entry)} · no effect with a Runi` };
   if (code === 'STATIC_CHARGE') return { title: `${title}${rate === null ? '' : ` ${signedRate(rate)}`}`, icon, body: 'Effect not documented yet.' };

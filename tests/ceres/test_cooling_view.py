@@ -43,7 +43,7 @@ def _report(cards, *, complete=True):
         "generated_at": "2026-09-03T19:06:27.883486Z",
         "cards": cards,
         "coverage": {"assets": {"complete": complete}},
-        "query": {"player": "player0005"},
+        "query": {"player": "player0006"},
     }
 
 
@@ -109,7 +109,7 @@ def test_cooling_route_answers_only_for_the_boards_own_capture(tmp_path, monkeyp
     """ /  phase 1: the stamp of the board the page drew is required and must match."""
     report = _report([_card("route", "stake_cooling_down")])
     client = _app_with(report, tmp_path, monkeypatch)
-    body = client.get("/api/cooling", params={"player": "player0005", "capture_generated_at": report["generated_at"]}).json()
+    body = client.get("/api/cooling", params={"player": "player0006", "capture_generated_at": report["generated_at"]}).json()
     assert body["generated_at"] == report["generated_at"]
     assert [row["asset_ref"] for row in body["cooling"]] == ["route"]
     assert "age_seconds" not in body and "stale" not in body
@@ -118,9 +118,9 @@ def test_cooling_route_answers_only_for_the_boards_own_capture(tmp_path, monkeyp
 def test_cooling_route_refuses_missing_or_older_stamp(tmp_path, monkeypatch):
     report = _report([_card("route", "stake_cooling_down")])
     client = _app_with(report, tmp_path, monkeypatch)
-    missing = client.get("/api/cooling", params={"player": "player0005"})
+    missing = client.get("/api/cooling", params={"player": "player0006"})
     assert missing.status_code == 409 and missing.json()["detail"]["code"] == "capture_unknown"
-    older = client.get("/api/cooling", params={"player": "player0005", "capture_generated_at": "2026-09-01T00:00:00Z"})
+    older = client.get("/api/cooling", params={"player": "player0006", "capture_generated_at": "2026-09-01T00:00:00Z"})
     assert older.status_code == 409 and older.json()["detail"]["code"] == "capture_superseded"
 
 

@@ -231,7 +231,16 @@ function renderSummary() {
   // (maintainer chose "Option 1"): with Maxed on, the maxed cards and the listings behind them.
   const maxedOn = Boolean(market.deps.filters().maxed);
   const shown = '<span class="cb-summary-item">' + cmSummaryCount(s, maxedOn) + scope + '</span>';
-  box.innerHTML = shown + best + time;
+  box.innerHTML = shown + best + time + cmUncertainNote(m);
+}
+
+// IN-1447-F3/F4: the summary bar says so when prints were not read because the read reached its call ceiling (`skipped`), so
+// they never vanish silently. Prints merely not proven best (`uncertain` without `skipped`) existed before and show no note.
+export function cmUncertainNote(m) {
+  const skipped = Math.min(Number(m && m.uncertain) || 0, Number(m && m.skipped) || 0);
+  if (skipped <= 0) return '';
+  const text = num(skipped) + ' ' + (skipped === 1 ? 'print' : 'prints') + ' not read (market busy), so cheaper offers may be missing; read again in a minute';
+  return '<span class="cb-summary-item cb-summary-note cm-uncertain-note">' + esc(text) + '</span>';
 }
 
 function renderMore() {
@@ -576,6 +585,7 @@ export function setMode(mode) {
 function initialMode(player) {
   const fromUrl = new URLSearchParams(location.search).get('mode');
   if (fromUrl === 'market' || fromUrl === 'cards' || fromUrl === 'purchases') return fromUrl;
+  if (fromUrl === 'combine') return 'cards';  // Find combinables from the board's Menu is a view of My cards (card-combinables.js)
   // no player -> the Market.
   if (!player) return 'market';
   try { return localStorage.getItem(MODE_KEY) === 'market' ? 'market' : 'cards'; } catch (_) { return 'cards'; }

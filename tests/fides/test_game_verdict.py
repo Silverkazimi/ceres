@@ -25,7 +25,7 @@ class RecordingTransport:
         return ResponseData(self.responses.get(url), "2026-09-03T00:00:00Z", 1)
 
 
-def response(*, nonce, success=True, player="player0005", deed_uid=None, error=None):
+def response(*, nonce, success=True, player="player0006", deed_uid=None, error=None):
     data = {"n": nonce}
     if deed_uid is not None:
         data["deed_uid"] = deed_uid
@@ -39,7 +39,7 @@ class GameVerdictTests(unittest.TestCase):
     def test_g1_preserves_refusal_error_verbatim(self):
         recorded = json.loads((FIXTURES / "refusal_error_45.json").read_text(encoding="utf-8"))
         transport = RecordingTransport({"https://api.splinterlands.com/transactions/lookup?trx_id=tx-1": recorded})
-        result = game_verdict("tx-1", op_count=1, expected_nonces=["ZyXwVuTsRq"], account="player0005", transport=transport)
+        result = game_verdict("tx-1", op_count=1, expected_nonces=["ZyXwVuTsRq"], account="player0006", transport=transport)
         self.assertEqual(result["status"], "game_rejected")
         self.assertEqual(result["evidence"]["error"], SURVIVAL_REFUSAL_ERROR)
 
@@ -52,7 +52,7 @@ class GameVerdictTests(unittest.TestCase):
             f"https://api.splinterlands.com/transactions/lookup?trx_id={tx_id}-2": response(nonce="n3"),
             f"https://api.splinterlands.com/transactions/lookup?trx_id={tx_id}-3": response(nonce="n1"),
         })
-        result = game_verdict(tx_id, op_count=4, expected_nonces=nonces, account="player0005", transport=transport)
+        result = game_verdict(tx_id, op_count=4, expected_nonces=nonces, account="player0006", transport=transport)
         self.assertEqual(result["status"], "game_accepted")
         self.assertEqual([url.rsplit("=", 1)[1] for url in transport.urls], [tx_id, f"{tx_id}-1", f"{tx_id}-2", f"{tx_id}-3"])
         self.assertEqual([op["nonce"] for op in result["evidence"]["operations"]], nonces)
@@ -65,7 +65,7 @@ class GameVerdictTests(unittest.TestCase):
             f"https://api.splinterlands.com/transactions/lookup?trx_id={tx_id}-2": response(nonce="n2", success=False, deed_uid="I-294-refused", error="game refused"),
             f"https://api.splinterlands.com/transactions/lookup?trx_id={tx_id}-3": response(nonce="n3"),
         })
-        result = game_verdict(tx_id, op_count=4, expected_nonces=["n0", "n1", "n2", "n3"], account="player0005", transport=transport)
+        result = game_verdict(tx_id, op_count=4, expected_nonces=["n0", "n1", "n2", "n3"], account="player0006", transport=transport)
         self.assertEqual(result["status"], "game_rejected")
         self.assertEqual(result["evidence"]["refused"][0]["deed_uid"], "I-294-refused")
 
@@ -76,7 +76,7 @@ class GameVerdictTests(unittest.TestCase):
         ):
             with self.subTest(payload=payload):
                 transport = RecordingTransport({"https://api.splinterlands.com/transactions/lookup?trx_id=tx-attr": payload})
-                result = game_verdict("tx-attr", op_count=1, expected_nonces=["n0"], account="player0005", transport=transport)
+                result = game_verdict("tx-attr", op_count=1, expected_nonces=["n0"], account="player0006", transport=transport)
                 self.assertEqual(result["status"], "game_unknown")
 
     def test_g5_not_found_is_unknown_and_only_a_missing_bare_id_stops_the_walk(self):
@@ -95,7 +95,7 @@ class GameVerdictTests(unittest.TestCase):
                     "error_code": 1,
                 }
                 transport = RecordingTransport(responses)
-                result = game_verdict(tx_id, op_count=4, expected_nonces=["n0", "n1", "n2", "n3"], account="player0005", transport=transport)
+                result = game_verdict(tx_id, op_count=4, expected_nonces=["n0", "n1", "n2", "n3"], account="player0006", transport=transport)
                 self.assertEqual(result["status"], "game_unknown")
                 self.assertEqual(len(transport.urls), 1 if missing_at == 0 else 4)
 
@@ -104,7 +104,7 @@ class GameVerdictTests(unittest.TestCase):
             "tx-network",
             op_count=1,
             expected_nonces=["n0"],
-            account="player0005",
+            account="player0006",
             transport=RecordingTransport(error=OSError("offline")),
         )
         self.assertEqual(result["status"], "game_unknown")
@@ -117,7 +117,7 @@ class GameVerdictTests(unittest.TestCase):
             "46cff4df769dc7c3e051cdb123ad1a25045472de",
             op_count=1,
             expected_nonces=["ZyXwVuTsRq"],
-            account="player0005",
+            account="player0006",
             transport=transport,
         )
         self.assertEqual(result["status"], "game_rejected")

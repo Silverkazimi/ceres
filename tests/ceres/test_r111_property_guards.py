@@ -160,35 +160,106 @@ def _scan_markup(source: str) -> tuple[set[str], list[str]]:
 
 
 def _iter_js_literals(source: str):
-    index = 0
-    while index < len(source):
-        if source.startswith("//", index):
-            newline = source.find("\n", index + 2)
-            index = len(source) if newline < 0 else newline + 1
-            continue
-        if source.startswith("/*", index):
-            end = source.find("*/", index + 2)
-            index = len(source) if end < 0 else end + 2
-            continue
-        quote = source[index]
-        if quote not in "'\"`":
-            index += 1
-            continue
+    """Scan strings and template text while keeping `${...}` in JavaScript code mode."""
+    literals = []
+    length = len(source)
+
+    def quoted(index: int, quote: str) -> tuple[int, str]:
+        body = []
+        index += 1
+        while index < length:
+            char = source[index]
+            if char == "\\" and index + 1 < length:
+                body.extend((char, source[index + 1]))
+                index += 2
+            elif char == quote:
+                return index + 1, "".join(body)
+            else:
+                body.append(char)
+                index += 1
+        return index, "".join(body)
+
+    def template(index: int) -> int:
         start = index
         index += 1
-        body: list[str] = []
-        while index < len(source):
-            character = source[index]
-            if character == "\\" and index + 1 < len(source):
-                body.extend((character, source[index + 1]))
+        body = []
+        while index < length:
+            char = source[index]
+            if char == "\\" and index + 1 < length:
+                body.extend((char, source[index + 1]))
                 index += 2
-                continue
-            if character == quote:
-                yield start, quote, "".join(body), source[max(0, start - 180):start]
+            elif char == "`":
+                literals.append((start, "`", "".join(body), source[max(0, start - 180):start]))
+                return index + 1
+            elif source.startswith("${", index):
+                body.append("${}")  # Code in the interpolation is never template text.
+                index = code(index + 2, stop_at_brace=True)
+            else:
+                body.append(char)
                 index += 1
+        return index
+
+    def regex_end(index: int) -> int:
+        # A regex character class can contain quotes and backticks as data.
+        # Treat `/` as a regex opener only after an expression prefix.
+        prefix = source[:index].rstrip()
+        if prefix and prefix[-1] not in "=(:,!?[{;" and not re.search(r"\b(?:return|case|throw|yield)\s*$", prefix):
+            return index + 1
+        cursor = index + 1
+        in_class = False
+        while cursor < length:
+            char = source[cursor]
+            if char == "\\" and cursor + 1 < length:
+                cursor += 2
+                continue
+            if char == "[":
+                in_class = True
+            elif char == "]":
+                in_class = False
+            elif char == "/" and not in_class:
+                cursor += 1
+                while cursor < length and source[cursor].isalpha():
+                    cursor += 1
+                return cursor
+            elif char == "\n":
                 break
-            body.append(character)
+            cursor += 1
+        return index + 1
+
+    def code(index: int, stop_at_brace: bool = False) -> int:
+        depth = 1 if stop_at_brace else 0
+        while index < length:
+            if source.startswith("//", index):
+                newline = source.find("\n", index + 2)
+                index = length if newline < 0 else newline + 1
+                continue
+            if source.startswith("/*", index):
+                end = source.find("*/", index + 2)
+                index = length if end < 0 else end + 2
+                continue
+            char = source[index]
+            if char in "'\"":
+                end, body = quoted(index, char)
+                literals.append((index, char, body, source[max(0, index - 180):index]))
+                index = end
+                continue
+            if char == "`":
+                index = template(index)
+                continue
+            if char == "/":
+                index = regex_end(index)
+                continue
+            if stop_at_brace and char == "{":
+                depth += 1
+            elif stop_at_brace and char == "}":
+                depth -= 1
+                if depth == 0:
+                    return index + 1
             index += 1
+        return index
+
+    code(0)
+    yield from sorted(literals, key=lambda literal: literal[0])
 
 
 def _js_literal_is_visible(body: str, before: str) -> bool:
@@ -229,6 +300,40 @@ def _visible_client_strings(source: str) -> list[str]:
         else:
             visible.append(body)
     return visible
+
+
+def test_visible_literal_scanner_ignores_code_comments() -> None:
+    # This is the actual harvest modal construct that previously made a closing
+    # template backtick look like an opening one, swallowing the later timer comment.
+    source = (STATIC / "harvest-modal.js").read_text(encoding="utf-8")
+    excerpt = source[source.index("function modalBodyHtml() {"):source.index("function render() {")]
+    assert "const routeList = panel.querySelector(" in excerpt
+    assert "stale/failed response retries" in excerpt
+    excerpt += "\n// stale capture: this is code commentary, not client copy.\n"
+    literals = list(_iter_js_literals(excerpt))
+    assert literals and all("stale/failed response retries" not in body for _, _, body, _ in literals)
+    assert all("stale capture: this is code commentary" not in body for _, _, body, _ in literals)
+    assert not any("stale/failed response retries" in value for value in _visible_client_strings(excerpt))
+    checkout = (STATIC / "card-checkout.js").read_text(encoding="utf-8")
+    assert ".replace(/[&<>\"']/g" in checkout
+    assert not any("from this browser's clock" in body for _, _, body, _ in _iter_js_literals(checkout))
+
+
+@pytest.mark.parametrize("copy", ["STALE", "age: 2h", "Refresh board"])
+@pytest.mark.parametrize("location", ["template", "interpolation_string"])
+def test_visible_literal_scanner_detects_nested_visible_copy(copy: str, location: str) -> None:
+    # Match the harvest modal's nested footer and route-index markup, including
+    # a string, escaped quotes/backticks, comments and nested expression braces.
+    value = copy if location == "template" else "${({ nested: { label: '" + copy + "' } }).nested.label}"
+    source = (
+        "const routeList = panel.querySelector('.r3-setup .r3-route-index');\n"
+        "// stale capture is a code comment.\n"
+        "panel.innerHTML = `<div data-tip=\\\"route \\`icon\\\"\">"
+        "${routeList ? `<span>${({ nested: { label: 'ok' } }).nested.label}</span>` : ''}"
+        + value + "</div>`;\n"
+    )
+    visible = _visible_client_strings(source)
+    assert any(copy in text for text in visible), visible
 
 
 def _string_constants(node: ast.AST) -> list[str]:
@@ -606,7 +711,7 @@ def _combine_report(generated_at: str) -> dict:
             "stake_ref_uid": "deed-1", "slot": 1, "asset_kind": "worker_card", "name": "Old",
             "delegated_to": None, "rental_type": None,
         }],
-        "cards": [{"asset_ref": "new-ref", "uid": "CARD-NEW", "facts": {"uid": "CARD-NEW", "player": "player0005", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None}}],
+        "cards": [{"asset_ref": "new-ref", "uid": "CARD-NEW", "facts": {"uid": "CARD-NEW", "player": "player0006", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None}}],
         "bonus_assets": [],
         "unassigned_items": {},
     }
@@ -621,7 +726,7 @@ def test_pre_sign_combine_staleness_gate_still_refuses_old_board(tmp_path, monke
 
     Silent failure: a survivor can be staged from a board read older than its combine, creating a stale transaction preview.
     """
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     stale = _combine_report("2026-08-29T00:59:59Z")
     monkeypatch.setattr(routes_op_preview.capture_mod, "latest_snapshot", lambda _config, _player: (stale, object()))
     body = {
@@ -640,7 +745,7 @@ def test_combine_verification_performs_the_post_combine_collection_read(tmp_path
 
     Silent failure: a successful combine cannot verify against post-combine collection state and restaking remains blocked until manual reload.
     """
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     reads: list[str] = []
 
     class FakeClient:
@@ -672,14 +777,14 @@ def test_combine_verification_performs_the_post_combine_collection_read(tmp_path
             "operations": [["custom_json", {
                 "id": "sm_combine_cards",
                 "required_auths": [],
-                "required_posting_auths": ["player0005"],
+                "required_posting_auths": ["player0006"],
                 "json": '{"cards":["CARD-A","CARD-B"],"app":"splinterlands","n":"nonce"}',
             }]],
         },
         _request(config),
     )
     assert response.status_code == 200
-    assert reads == ["player0005"]
+    assert reads == ["player0006"]
 
 
 def test_no_age_renderer_or_stale_marker_is_left_in_visible_client_copy() -> None:

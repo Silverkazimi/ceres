@@ -18,7 +18,7 @@ function affinityBadge(peer, name, interactive = false, selectedSplinter = '', s
   if (interactive) {
     // the picker filter may hold several splinters, comma-separated.
     const selected = String(selectedSplinter).toLowerCase().split(',').includes(String(peer.splinter).toLowerCase());
-    return `<button type="button" class="terrain-affinity-badge${selected ? ' is-selected' : ''}" data-picker-action="splinter" data-splinter="${esc(peer.splinter)}" data-affinity-state="${peer.state}"${knownValue} aria-label="Filter ${esc(peer.splinter)} cards" aria-pressed="${selected}"${tipAttrs({ ...name, icon: tooltipIconPath('splinter', peer.splinter), foot: selected ? 'Click again to remove this splinter from the filter.' : 'Click to add this splinter to the filter.', peer: 'picker_filters' })}>${splinterIconHtml(peer.splinter, false, { decorativeImage: true })}</button>`;
+    return `<button type="button" class="terrain-affinity-badge${selected ? ' is-selected' : ''}" data-picker-action="splinter" data-splinter="${esc(peer.splinter)}" data-affinity-state="${peer.state}"${knownValue} aria-pressed="${selected}"${tipAttrs({ ...name, ariaPrefix: `Filter ${peer.splinter} cards`, icon: tooltipIconPath('splinter', peer.splinter), foot: selected ? 'Click again to remove this splinter from the filter.' : 'Click to add this splinter to the filter.', peer: 'picker_filters' })}>${splinterIconHtml(peer.splinter, false, { decorativeImage: true })}</button>`;
   }
   // the plot's own row ('editor-row') is a plain icon, not a tab stop
   // every other non-interactive surface (the mobile sheet's 'editor', the overlay) keeps

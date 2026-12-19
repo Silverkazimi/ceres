@@ -116,11 +116,37 @@ def amounts(rows: list[dict[str, Any]], *, tax_collection: bool = False) -> dict
         else:
             symbol = row.get("resource_symbol")
             is_grain = isinstance(symbol, str) and symbol.upper() == "GRAIN"
+            splits = row.get("split_results")
+            # Land 1.99 includes an empty split list on ordinary resource rows.
+            # The IRON parent must still carry its ore split evidence when the
+            # field is present; an empty parent split remains unavailable.
+            if splits == [] and isinstance(symbol, str) and symbol.upper() != "IRON":
+                splits = None
+            if splits is not None:
+                # Land 1.99: the parent IRON amounts are the total ore, not an
+                # additional iron reward. Costs belong to the parent only.
+                if not isinstance(splits, list) or not splits or any(
+                        not isinstance(item, dict) or "split_results" in item for item in splits):
+                    raise ValueError("invalid harvest split")
+                symbols = [item.get("resource_symbol") for item in splits]
+                if any(not isinstance(s, str) or not s for s in symbols) or len({s.upper() for s in symbols}) != len(symbols):
+                    raise ValueError("invalid harvest split symbols")
+                for field in ("resource_amount", "tax_amount", "received_amount"):
+                    split_total = sum((_number(item.get(field)) for item in splits), Decimal(0))
+                    # The game rounds each child to three decimals independently.
+                    if field in row and abs(split_total - _number(row[field])) > Decimal("0.001") * len(splits):
+                        raise ValueError("game harvest split does not reconcile")
+                split_values = amounts(splits)
+                for bucket in ("before_tax", "tax", "received"):
+                    for name in symbols:
+                        totals[bucket].setdefault(name.upper(), Decimal(0))
+                    for name, value in split_values[bucket].items():
+                        add(bucket, name, value)
             if "received_amount" not in row:
                 raise ValueError("harvest receipt is missing received amount")
             for field, bucket in (("resource_amount", "before_tax"), ("tax_amount", "tax"),
                                   ("received_amount", "received")):
-                if field in row:
+                if field in row and splits is None:
                     add(bucket, symbol, row[field])
             if all(field in row for field in ("resource_amount", "tax_amount", "received_amount")):
                 rewards_eaten = _number(row["grain_rewards_eaten"]) if is_grain and "grain_rewards_eaten" in row else Decimal(0)
@@ -241,8 +267,11 @@ def receipt(header: dict[str, Any], lookup: Any, extras: dict[str, Any] | None =
                           "costs": "kingdom_grain_cost/dec_spent" if operation == "tax_collection" else "grain_eaten/grain_rewards_eaten(non-GRAIN rows)/inputs_consumed/dec_spent",
                           "before_tax": "resource_amount", "tax": "tax_amount"}
                 for field in ("received", "costs", "before_tax", "tax"):
-                    result["provenance"][field] = {symbol: f"game.transactions.lookup.result.data.{fields[field]}"
-                                                    for symbol in values[field]}
+                    split_symbols = {str(child.get("resource_symbol", "")).upper()
+                                     for row in rows for child in (row.get("split_results") or [])}
+                    result["provenance"][field] = {
+                        symbol: f"game.transactions.lookup.result.data.{'split_results[].' if field != 'costs' and symbol in split_symbols else ''}{fields[field]}"
+                        for symbol in values[field]}
                 result["provenance"]["net"] = {symbol: "derived: received minus same-resource costs" for symbol in values["net"]}
         fragment_history = extras.get("fragment_history")
         fragment_rows = fragment_history.get("data") if isinstance(fragment_history, dict) else fragment_history

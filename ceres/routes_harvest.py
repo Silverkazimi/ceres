@@ -16,7 +16,7 @@ import logging
 import threading
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote as urlquote, urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -25,9 +25,10 @@ from starlette.concurrency import run_in_threadpool
 
 from fides_land.harvest import harvest_all_op, harvest_resources_op, plan_chunks, signature_count, tax_collection_op
 from fides_land.ops import LandOpError
-from praetoria.land_analysis import LandClient
+from praetoria.land_analysis import LAND_ORIGIN, REGION_BALANCES_PATH, LandClient
 from praetoria.singleflight import singleflight
 
+from . import aura_lab_state
 from . import client_limits
 from . import harvest as hv
 from . import harvest_evidence as evidence
@@ -57,6 +58,7 @@ _tax_client = LandClient(timeout=5.0, retries=2)
 _pace_lock = threading.Lock()
 _last_dispatch = [0.0]
 _cache: dict[tuple, tuple[float, Any]] = {}
+_cache_epoch = [0]
 _cache_lock = threading.Lock()
 _state_cache: dict[tuple, dict[str, Any]] = {}
 
@@ -76,18 +78,25 @@ def _inflight_kw(flag):
 
 def _cached(key: tuple, fn, *args, fresh: bool = False, inflight: bool = False):
     now = time.monotonic()
-    if not fresh:
-        with _cache_lock:
+    with _cache_lock:
+        if fresh:
+            _cache.pop(key, None)
+            _cache_epoch[0] += 1
+        generation = _cache_epoch[0]
+        if not fresh:
             hit = _cache.get(key)
-        if hit and now - hit[0] < DISPLAY_CACHE_SECONDS:
-            return hit[1]
+            if hit and now - hit[0] < DISPLAY_CACHE_SECONDS:
+                return hit[1]
     endpoint = {
         "active": "/land/projects/deed/{deed_uid}/active",
         "owned": "/land/deeds/owned/{player}",
         "bal": "/land/liquidity/region/{player}",
         "quote": "/land/resources/production/region/harvestable",
     }.get(key[0], key[0])
-    request_key = ("GET", endpoint, *key[1:])
+    # A post-confirmation read must not join an ordinary fetch begun before confirmation.
+    # Each forced read advances the confirmation boundary. A later confirmation
+    # cannot join a forced request that was already in flight.
+    request_key = ("GET", endpoint, *key[1:], "fresh" if fresh else "ordinary", generation)
     fetch = lambda: _paced(fn, *args)
     value = singleflight(request_key, fetch) if inflight else fetch()
     if fresh:
@@ -95,14 +104,26 @@ def _cached(key: tuple, fn, *args, fresh: bool = False, inflight: bool = False):
     with _cache_lock:
         if len(_cache) > 512:
             _cache.clear()
-        _cache[key] = (time.monotonic(), value)
+        if _cache_epoch[0] == generation:
+            _cache[key] = (time.monotonic(), value)
     return value
 
 
+def _raw_region_balances(client: LandClient, player: str):
+    # The general LandClient adapter fills omitted nested symbols with zero. Harvest
+    # needs the raw response so an unverified sparse omission stays unknown.
+    return client.transport.get_json(LAND_ORIGIN + REGION_BALANCES_PATH.format(player=urlquote(player, safe="")))
+
+
 def _balances(player: str, fresh: bool = False, client: LandClient = _region_client, inflight: bool = False) -> tuple[dict[str, Any] | None, str | None]:
-    # Harvest all/preview read balances on the region client; the plot box keeps the short one ().
+    # Keep independent regions, but quarantine a UID when any row for it is
+    # malformed or duplicated. The response envelope must still be successful.
     try:
-        return hv.parse_region_balances(_cached(("bal", player), client.regional_balances, player, fresh=fresh, **_inflight_kw(inflight))), None
+        payload = _cached(("bal", player), _raw_region_balances, client, player, fresh=fresh, **_inflight_kw(inflight))
+        parsed, invalid = hv.parse_region_balances_partial(payload)
+        if not parsed and invalid:
+            raise ValueError("no valid regional balance rows")
+        return parsed, f"{invalid} regional balance row(s) unavailable" if invalid else None
     except Exception as exc:  # unknown balances block signing, never read as zero
         return None, f"region balances unavailable ({type(exc).__name__})"
 
@@ -130,7 +151,8 @@ def _summaries(report, ref, player) -> list[dict[str, Any]]:
 
 def _public_region(summary: dict[str, Any]) -> dict[str, Any]:
     return {k: summary[k] for k in ("region_uid", "region_number", "plots", "harvesting", "net_by_token",
-                                     "gross_by_token", "cost_now", "cost_per_hour", "tax_collection", "unknown")}
+                                     "gross_by_token", "cost_now", "cost_per_hour", "tax_collection", "unknown",
+                                     "ore_ranges") if k in summary}
 
 
 @router.get("/api/harvest/state")
@@ -174,6 +196,8 @@ def plot_harvest(deed_uid: str, request: Request, player: str | None = None, fre
             symbol = cost["symbol"]
             cost_per_hour[symbol] = cost_per_hour.get(symbol, 0.0) + float(cost["per_hour"])
     credits = {projection["token"]: amounts["net"]} if projection.get("token") in hv.COST_SYMBOLS and amounts.get("net", 0) > 0 else {}
+    if amounts.get("ore_ranges"):
+        credits = {symbol: bounds["min"] for symbol, bounds in amounts["ore_ranges"].items()}
     afford = hv.affordability(cost_now, region_bal["balances"] if region_bal else None,
                               cost_per_hour, MARGIN_HOURS, credits)
     if not projection.get("costs_known", True) and afford["status"] == "covered":
@@ -242,7 +266,9 @@ def _nothing_reason(report: dict[str, Any], region_uid: str) -> dict[str, Any]:
     nothing accrued is `idle` (listed last, faded)."""
     now = hv.now_utc()
     cooling, other, producing = [], set(), 0
+    waiting_entries = []
     waiting: dict[str, float] = {}
+    waiting_summary = {"net_by_token": waiting, "gross_by_token": {}}
     for plot in report.get("plots") or []:
         if (plot.get("facts") or {}).get("region") != region_uid:
             continue
@@ -252,13 +278,23 @@ def _nothing_reason(report: dict[str, Any], region_uid: str) -> dict[str, Any]:
             continue
         if projection["state"] == "harvesting" and (projection.get("gross_per_hour") or 0) > 0:  # 0 PP plots produce nothing
             producing += 1
-        amounts = hv.advance(projection) if projection["state"] in ("harvesting", "idle") else {"known": False}
-        if amounts.get("known") and amounts["net"] > 0 and projection.get("token"):
-            waiting[projection["token"]] = waiting.get(projection["token"], 0.0) + amounts["net"]
         next_op = hv.parse_utc(projection.get("next_op_allowed_date"))
         if next_op and next_op > now:
             cooling.append(next_op)
-    out: dict[str, Any] = {"waiting_net_by_token": waiting, "idle": not cooling and not producing and not waiting}
+            if projection["state"] != "harvesting" or (projection.get("gross_per_hour") or 0) <= 0 or not projection.get("token"):
+                continue
+            amounts = hv.advance(projection, now)
+            if not amounts.get("known") or amounts["net"] <= 0:
+                continue
+            hv.add_preview_amounts(waiting_summary, projection, amounts)
+            waiting_entries.append({"deed_uid": projection.get("deed_uid"), "plot": projection.get("plot"),
+                                    "token": projection["token"], "net": amounts["net"],
+                                    "ore_ranges": amounts.get("ore_ranges"), "next_op_at": hv.iso(next_op),
+                                    "estimated_at": hv.iso(now), "board_read_at": report.get("generated_at")})
+    out: dict[str, Any] = {"waiting_net_by_token": waiting, "waiting_entries": waiting_entries,
+                           "idle": not cooling and not producing and not waiting}
+    if waiting_summary.get("ore_ranges"):
+        out["waiting_ore_ranges"] = waiting_summary["ore_ranges"]
     if cooling:
         out.update(next_op_at=hv.iso(min(cooling)), cooling_plots=len(cooling),
                    reason=f"Harvest cooldown on {len(cooling)} plot{'s' if len(cooling) != 1 else ''}")
@@ -304,19 +340,29 @@ def _region_rows(player, scope, report, ref, fresh: bool, inflight: bool = False
     rows = []
     for uid in sorted(wanted, key=hv.region_number):
         summary = summaries.get(uid, {})
+        waiting = _nothing_reason(report, uid)
         q, err = quotes[uid]
+        if q is not None:
+            q = hv.split_region_preview(q, summary)
         bal = (balances or {}).get(uid)
         row = {"region_uid": uid, "region_number": hv.region_number(uid), "name": (bal or {}).get("name"),
                "plots": summary.get("plots"), "harvesting": summary.get("harvesting", 0), "tax_collection": summary.get("tax_collection") or [],
                "cost_per_hour": summary.get("cost_per_hour") or {}, "balances": bal["balances"] if bal else None}
+        row.update({key: waiting[key] for key in ("waiting_net_by_token", "waiting_entries")})
+        if waiting.get("waiting_ore_ranges"):
+            row["waiting_ore_ranges"] = waiting["waiting_ore_ranges"]
+        if waiting.get("next_op_at"):
+            row["next_op_at"] = waiting["next_op_at"]
         if q is None:
             row.update(status="unavailable", reason=f"fresh region quote unavailable ({err})")
         else:
+            if q.get("ore_ranges"):
+                row["ore_ranges"] = q["ore_ranges"]
             row.update(net_by_token={k: v for k, v in q["net_by_token"].items() if v > 0},
                        gross_by_token={k: v for k, v in q["gross_by_token"].items() if v > 0}, cost_now=q["cost_now"])
             if not row["net_by_token"]:
                 row.update(status="nothing", affordability={"status": "covered", "rows": [], "short": {}, "margin_hours": MARGIN_HOURS},
-                           **_nothing_reason(report, uid))
+                           **waiting)
             else:
                 afford = hv.affordability(q["cost_now"], row["balances"], row["cost_per_hour"], MARGIN_HOURS,
                                           q["net_by_token"])
@@ -395,9 +441,7 @@ def _deed_rows(player, scope, report, fresh: bool, inflight: bool = False) -> tu
                 member["reason"] = "Nothing to harvest"
             else:
                 member["eligible"] = True
-                token = projection["token"]
-                entry["net_by_token"][token] = entry["net_by_token"].get(token, 0.0) + amounts["net"]
-                entry["gross_by_token"][token] = entry["gross_by_token"].get(token, 0.0) + amounts["gross"]
+                hv.add_preview_amounts(entry, projection, amounts)
                 for symbol, value in amounts["costs"].items():  # S5 / L3-10: once per symbol, not once per recipe entry
                     if value:
                         entry["cost_now"][symbol] = entry["cost_now"].get(symbol, 0.0) + value
@@ -440,6 +484,32 @@ def _signing_allowed(request: Request, player: str, scope: dict[str, Any]) -> bo
     return bool(deeds) and len(deeds) == 1 and (player, deeds[0]) in (config.harvest_signing_allowlist or frozenset())
 
 
+def _aura_lab_preview(preview: dict[str, Any], report: dict[str, Any], harvestable: list[dict[str, Any]], by_deed: bool) -> None:
+    """L20-1-7: after the buildings release, name the Aura Lab plots whose type the game changes at this harvest.
+    Adds nothing while the Aura Lab worksite is live, so today's preview is unchanged."""
+    members = ([{"op": "harvest_resources", "deed_uids": [m["deed_uid"] for m in r.get("deeds", []) if m.get("eligible")]} for r in harvestable]
+               if by_deed else [{"op": "harvest_all", "region_uid": r["region_uid"]} for r in harvestable])
+    changes = aura_lab_state.harvest_changes(report, members)
+    if changes:
+        preview["aura_lab_changes"] = changes
+
+
+def _aura_lab_receipt(request: Request, player: str, out: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """L20-1-7: the receipt's line for each Aura Lab plot an accepted member harvested, and the mark that keeps
+    the plot out of every worksite change until a fresh capture has read its new type. Empty while live."""
+    accepted = [r for r in out if r.get("game_state") == "accepted"]
+    if not accepted or not aura_lab_state.is_ended():
+        return []
+    try:
+        report, _ref = _snapshot(request, player)
+    except Exception as exc:  # noqa: BLE001 -- the receipt never fails for this line
+        _log.warning("aura_lab_receipt_snapshot_failed error=%s", type(exc).__name__)
+        return []
+    changes = aura_lab_state.harvest_changes(report, accepted)
+    aura_lab_state.note_harvested([c["deed_uid"] for c in changes])
+    return changes
+
+
 def _build_preview(request: Request, player: str, scope: dict[str, Any], fresh: bool, inflight: bool = False) -> dict[str, Any]:
     report, ref = _snapshot(request, player)
     if scope["kind"] in ("deeds", "taxes"):
@@ -457,6 +527,7 @@ def _build_preview(request: Request, player: str, scope: dict[str, Any], fresh: 
         "signatures": signature_count(op_count), "signing_enabled": _signing_allowed(request, player, scope),
         "chunks": [],
     }
+    _aura_lab_preview(preview, report, harvestable, by_deed)
     if blocked or not harvestable:
         return preview  # plan §6.2: no signable operations in a blocked preview
     try:
@@ -872,4 +943,8 @@ def _verify_harvest_attempt_inner(request: Request, player: str, body: dict[str,
                         elapsed_ms=(diagnostic_time.monotonic() - diagnostic_started) * 1000,
                         operation_count=len(members), family="harvest",
                         outcome={"state": overall, "game": {"status": verdict.get("status")}})
-    return {"outcome": overall, "game_status": verdict.get("status"), "tx_id": tx_id, "members": out}
+    result = {"outcome": overall, "game_status": verdict.get("status"), "tx_id": tx_id, "members": out}
+    aura_changes = _aura_lab_receipt(request, player, out)
+    if aura_changes:
+        result["aura_lab_changes"] = aura_changes
+    return result

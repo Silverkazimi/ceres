@@ -120,6 +120,12 @@ def withdraw_view(pool, shares: Decimal, vesting: Decimal, fraction) -> dict:
             "early_fee": factor < 1, "position_shares": routing.text(shares), "locked_shares": routing.text(min(vesting, shares))}
 
 
+def _available_balance(value, symbol=""):
+    if value is None:
+        raise routing.RoutingError(f"Fresh {symbol + ' ' if symbol else ''}balance is unavailable")
+    return Decimal(str(value))
+
+
 def _build(player: str, body: dict, pools: dict, balances: list[dict], regions_payload: dict, position=None) -> dict:
     kind = _kind(body)
     region = body.get("region_uid")
@@ -138,9 +144,9 @@ def _build(player: str, body: dict, pools: dict, balances: list[dict], regions_p
         deposit = routing.liquidity_deposit(pool, body.get("resource_amount"))
         account = account_section(balances)
         held = account[token] if wallet_token else region_map[region][token]
-        if Decimal(str(held)) < Decimal(deposit["resource_amount"]):
+        if _available_balance(held) < Decimal(deposit["resource_amount"]):
             raise routing.RoutingError("Fresh balance is too low")
-        if Decimal(str(account["DEC"])) < Decimal(deposit["dec_amount"]):
+        if _available_balance(account["DEC"], "DEC") < Decimal(deposit["dec_amount"]):
             raise routing.RoutingError("Fresh DEC balance is too low")
         return {**operations.add(player, region, token, deposit["resource_amount"], deposit["dec_amount"], nonce=nonce), "deposit": deposit}
     if kind == "remove":
@@ -152,12 +158,12 @@ def _build(player: str, body: dict, pools: dict, balances: list[dict], regions_p
     if kind == "swap_sell":
         quote = routing.swap_quote(operations._swap_symbol(token), "DEC", body.get("resource_amount"), pools, slippage)
         held = account_section(balances)[token] if wallet_token else region_map[region][token]
-        if Decimal(str(held)) < quote.input:
+        if _available_balance(held) < quote.input:
             raise routing.RoutingError("Fresh balance is too low")
         return operations.sell(player, region, token, quote.input, _promised_output(body, quote), slippage, nonce=nonce)
     if kind == "swap_buy":
         quote = routing.swap_quote("DEC", operations._swap_symbol(token), body.get("dec_amount"), pools, slippage)
-        if Decimal(str(account_section(balances)["DEC"])) < quote.input:
+        if _available_balance(account_section(balances)["DEC"], "DEC") < quote.input:
             raise routing.RoutingError("Fresh DEC balance is too low")
         return operations.buy(player, region, token, quote.input, _promised_output(body, quote), slippage, nonce=nonce)
     source, destination = operations._symbol(body.get("from_symbol")), operations._symbol(body.get("to_symbol"))
@@ -226,7 +232,7 @@ def input_for_output(kind: str, symbol, target, maximum, pools: dict) -> tuple[D
 def _projected(kind: str, view: dict, balances: list[dict], regional: dict, region: str) -> dict:
     """After-swap wallet DEC and region resource, from the same fresh reads the preview used."""
     account = account_section(balances)
-    dec = Decimal(str(account["DEC"]))
+    dec = _available_balance(account["DEC"], "DEC")
     symbol = view["resource_symbol"]
     held = Decimal(str(account[symbol] if symbol in ACCOUNT_SWAP_SYMBOLS else
                        {row["region_uid"]: row["balances"] for row in regions_section(regional)}[region][symbol]))
@@ -607,7 +613,7 @@ def _pending_id(effects: dict, key: str):
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
-SPS_BRIDGE_ACCOUNT = "player0016"  # the game's SPS/DEC pool account (a tx <tx id>: params.to)
+SPS_BRIDGE_ACCOUNT = "player0021"  # the game's SPS/DEC pool account (a tx <tx id>: params.to)
 
 
 def sps_funding_operation(player: str, info, tx: str, body: dict) -> dict:
@@ -721,9 +727,12 @@ async def settle_swap(request: Request, player: str | None = None):
             # (audit #4): the wallet's answer to the SPS transfer was lost. Look for that transfer in the player's OWN recent
             # history by its memo (/: only the maintainer's own transfer, by its reference). Not found proves nothing
             # the swap stays settling and nothing is offered for signing again.
+            # fix round 1 (F1/F7): only when the browser asks (`find_funding`: a receipt from before without
+            # its funding operations, once per page load). A current receipt's lost transfer is found by the shared
+            # confirmer's bounded finder; this route never re-reads own history on every settlement read.
             pending = _pending_id(effects, "pending_deposit_id" if deposit else "pending_swap_id")
             amount_text = effects.get("pending_external_amount") or (effects.get("resource_amount") if deposit else None)
-            if pending is not None and amount_text is not None:
+            if pending is not None and amount_text is not None and body.get("find_funding") is True:
                 from .harvest_routing_bridge import _history
                 rows = await asyncio.to_thread(_history, player, -1)
                 found_funding = find_funding_in_history(rows, player, str(effects.get("external_transfer_account") or ""),

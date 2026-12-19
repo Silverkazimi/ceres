@@ -17,8 +17,8 @@ export const CB_SORTS = {
   name: 'Name',
 };
 export const CB_ABILITY_LABELS = Object.freeze({
-  GRAIN: 'Bountiful Grain', WOOD: 'Bountiful Wood', STONE: 'Bountiful Stone', IRON: 'Bountiful Iron',
-  AURA: 'Bountiful Aura', RESEARCH: 'Bountiful Research', SPS: 'Bountiful SPS', BLOODLINE: 'Toil and Kin',
+  GRAIN: 'Bountiful Grain', WOOD: 'Bountiful Wood', STONE: 'Bountiful Stone', IRON: 'Bountiful Ore', ORE: 'Bountiful Ore',
+  AURA: 'Bountiful Essence', ESSENCE: 'Bountiful Essence', RESEARCH: 'Bountiful Research', SPS: 'Bountiful SPS', BLOODLINE: 'Toil and Kin',
   DD: 'Dark Discount', RATIONING: 'Rationing', RATIONING_LITE: 'Light Rationing', ENERGIZED: 'Energized',
   LL: "Labor's Luck", ALTERATION: 'Alteration', GLINT_RECOVERY: 'Glint Recovery', FORTUNE_SEEKER: 'Fortune Seeker',
   STATIC_CHARGE: 'Static Charge',

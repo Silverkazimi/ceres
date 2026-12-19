@@ -1,0 +1,20 @@
+{
+  "data": [
+    {
+      "name": "Sample Region",
+      "plots_owned": 3,
+      "resource_balances": [
+        {
+          "amount": 2.623,
+          "symbol": "RESEARCH"
+        },
+        {
+          "amount": 2.623,
+          "symbol": "RESEARCHP"
+        }
+      ],
+      "uid": "PR-TEST-1"
+    }
+  ],
+  "status": "success"
+}

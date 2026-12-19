@@ -23,9 +23,11 @@ from praetoria.land_reallocate import (
     plot_abilities_boost,
     plot_bloodline_boost,
     _scoring_allocation,
+    _status_adjusted_harvest,
 )
 
 from .board import RUNI_CARD_DETAIL_ID, card_splinters, load_details_by_id
+from . import land199
 from .capacity import (
     _structure_identity,
     potential_worker_capacity,
@@ -36,7 +38,7 @@ from .metrics import classify_idle_availability, rental_direction
 from .metrics import ability_codes, land_ability_row
 from .notices import candidate_notices, format_notice, notice_catalog
 from praetoria.land_analysis import item_catalogue_lookup
-from .worksite_swap import _RATE_PER_PP, resource_key
+from .worksite_swap import _RATE_PER_PP, projected_rate, resource_key
 from .combine_chain import upgrade_inputs
 from .worker_upgrade import _facts as _upgrade_facts, _identity as _upgrade_identity, _uid as _upgrade_uid
 
@@ -214,7 +216,7 @@ def _snapshot_identity(report: dict[str, Any]) -> tuple:
     first = cards[0] if cards and isinstance(cards[0], dict) else {}
     last = cards[-1] if cards and isinstance(cards[-1], dict) else {}
     return (
-        id(plots), id(cards),
+        id(plots), id(cards), land199.active(),
         str(report.get("generated_at")), len(plots), plot_marks,
         len(cards), str(first.get("asset_ref")), str(last.get("asset_ref")),
         str(collection.get("fetched_at") or pool.get("fetched_at")),
@@ -456,14 +458,15 @@ def power_satisfied(staking_facts: dict[str, Any]) -> bool:
     return any(_true(staking_facts.get(key)) for key in ("is_power_core_staked", "is_energized", "is_runi_staked"))
 
 
-def _model_card(facts: dict[str, Any], detail: dict[str, Any], *, origin: str, bucket: str, worker: dict[str, Any] | None = None) -> MovableCard:
+def _model_card(facts: dict[str, Any], detail: dict[str, Any], *, origin: str, bucket: str,
+                worker: dict[str, Any] | None = None, status_boost: Any = 0) -> MovableCard:
     worker = worker or {}
     return MovableCard(
         name=detail.get("name") or facts.get("name") or worker.get("name") or "Unknown card",
         color=detail.get("color") or facts.get("color") or "Gray",
         secondary_color=detail.get("secondary_color") or facts.get("secondary_color"),
         base=_number(worker.get("land_base_pp", facts.get("land_base_pp"))),
-        current_harvest=_number(worker.get("total_harvest_pp")) if origin == "staked" else 0.0,
+        current_harvest=(_status_adjusted_harvest(worker.get("total_harvest_pp"), worker.get("total_construction_pp"), status_boost) or 0.0) if origin == "staked" else 0.0,
         origin=origin,
         source_uid=worker.get("stake_ref_uid"),
         source_rarity=None,
@@ -514,6 +517,8 @@ def _eligible_card_rows(
     facts_by_ref = {} if requested_bucket == "idle" else {
         str(row.get("asset_ref")): row.get("facts", {}) for row in report.get("cards", []) if row.get("asset_ref")
     }
+    status_boost_by_deed = {str(row.get("deed_uid")): (row.get("staking_facts") or {}).get("deed_status_token_boost")
+                            for row in report.get("plots", [])}
     wanted_type = GROUP_TO_SOURCE[group_id][2]
 
     def count(key: str, bucket: str) -> None:
@@ -571,7 +576,8 @@ def _eligible_card_rows(
         )
         detail_id = facts.get("card_detail_id", (worker or {}).get("card_detail_id"))
         detail = details_by_id.get(detail_id, {}) if detail_id is not None else {}
-        card = _model_card(facts, detail, origin="staked" if bucket == "staked" else "idle", bucket=bucket, worker=worker)
+        card = _model_card(facts, detail, origin="staked" if bucket == "staked" else "idle", bucket=bucket,
+                           worker=worker, status_boost=status_boost_by_deed.get(str((worker or {}).get("stake_ref_uid"))))
         if card.base <= 0:
             count("missing_base", bucket)
             return
@@ -673,6 +679,13 @@ def _item_rows(report: dict[str, Any], group_id: str, now: datetime, released_as
         stake_type_uid = item.get("stake_type_uid", facts.get("stake_type_uid", GROUP_TO_SOURCE[group_id][2]))
         rows.append(CandidateRow(card, catalogue_item, facts, card.bucket, stake_type_uid, cooldown_state(card.bucket, None, stake_type_uid, now, survival_date=None)))
     return rows, {"market_listed": 0, "delegated": 0, "rented": 0, "unlock_locked": 0, "cooling": 0, "survival_locked": 0, "unknown_direction": 0, "missing_base": 0, "capacity": 0, "base_cap": 0, "same_plot": 0, "negative_net_gain": 0, "terrain_penalty": 0}
+
+
+def candidate_has_card_type(row: CandidateRow, card_types: frozenset[str] | None) -> bool:
+    if card_types is None:
+        return True
+    card_type = row.details.get("type") or row.facts.get("type") or ""
+    return str(card_type).strip().lower() in card_types
 
 
 def _matches(row: CandidateRow, q: str | None, rarity: str | None, splinter: str | None, edition: int | None, min_pp: float | None, bucket: str, max_pp: float | None = None) -> bool:
@@ -860,7 +873,7 @@ def plot_removal_delta(
         raise KeyError(deed_uid)
     # the route prices from the saved snapshot, which carries no card collection, so
     # `build_plots` leaves card levels empty and every ability prices at its weakest (removing
-    # Toiling Ox on 065-09-083 priced at -14,575 instead of -125,875). Take the levels the board
+    # Toiling Ox on 039-90-020 priced at -14,575 instead of -125,875). Take the levels the board
     # already shows on its tiles instead of loading the collection (maintainer ruling ).
     from .board import _level_by_asset_ref
     board_levels = _level_by_asset_ref(report)
@@ -891,6 +904,10 @@ def plot_removal_delta(
         ref: worker for ref, worker in worker_by_ref.items()
         if worker.get("stake_type_uid") == "STK-LND-RUNI"
     }
+    if land199.active():
+        runi_by_ref = {ref: {**worker, "total_harvest_pp": _status_adjusted_harvest(worker.get("total_harvest_pp"),
+                       worker.get("total_construction_pp"), staking_facts.get("deed_status_token_boost"))}
+                       for ref, worker in runi_by_ref.items()}
 
     removed_cards: list[dict[str, Any]] = []
     removed_items: list[dict[str, Any]] = []
@@ -1112,7 +1129,8 @@ def plot_removal_delta(
     if ability_pp_delta < 0:
         notices.append(format_notice("plot_ability_loss", context={"deed_uid": deed_uid, "pp_delta": ability_pp_delta}, reason="plot-wide ability value changed"))
     current_workers = _number(staking_facts.get("worker_count")) or 0
-    current_pp = _number(staking_facts.get("total_harvest_pp")) or 0
+    current_pp = _status_adjusted_harvest(staking_facts.get("total_harvest_pp"), staking_facts.get("total_construction_pp"),
+                                          staking_facts.get("deed_status_token_boost")) or 0
     if before_powered and not after_powered and (current_workers > 0 or current_pp > 0):
         notices.append(format_notice("power_source_removed_warning", context={"deed_uid": deed_uid}, reason="the plot loses its last proven power source"))
 
@@ -1288,6 +1306,10 @@ def _projected_worksite_row(plot_row: dict[str, Any], staged_worksite_type: str 
     projected_row["worksite_facts"] = worksite_facts
     projected_row["staking_facts"] = staking_facts
     worksite_facts["project_type"] = f"worksite_{target}"
+    # A staged worksite replaces a source building, including its identity fields.
+    for field in ("building_type", "building_name", "structure_type", "building_level", "structure_level", "level"):
+        facts.pop(field, None)
+    facts["project_type"] = f"worksite_{target}"
     facts["worksite_type"] = target
     return projected_row, target
 
@@ -1308,13 +1330,17 @@ def _energized_card(card: dict[str, Any], details_by_id: dict[int, dict[str, Any
 
 def _project_staged_plot_state(
     report: dict[str, Any], deed_uid: str, moves: list[dict[str, Any]], details_by_id: dict[int, dict[str, Any]],
-    plot: Plot, plot_row: dict[str, Any], *, force_full_power: bool = False,
+    plot: Plot, plot_row: dict[str, Any], *, force_full_power: bool = False, target_roster: bool = False,
 ) -> dict[str, Any]:
     facts = plot_row.get("staking_facts") or {}
     current_cards = [dict(card) for card in plot.cards]
     current_runis = [dict(worker) for worker in report.get("workers", [])
                      if str(worker.get("stake_ref_uid")) == str(deed_uid)
                      and worker.get("stake_type_uid") == "STK-LND-RUNI"]
+    if land199.active():
+        for runi in current_runis:
+            runi["total_harvest_pp"] = _status_adjusted_harvest(runi.get("total_harvest_pp"),
+                                  runi.get("total_construction_pp"), facts.get("deed_status_token_boost"))
     current_items = [dict(item) for item in report.get("bonus_assets", [])
                      if str(item.get("stake_ref_uid")) == str(deed_uid)]
     current_by_ref = {str(card.get("asset_ref")): card for card in current_cards}
@@ -1326,6 +1352,11 @@ def _project_staged_plot_state(
     after_mult = plot.mult
     after_flags = dict(facts)
     current_item_refs = {str(item.get("asset_ref")) for item in [*current_items, *current_runis]}
+    if target_roster:
+        current_cards, current_runis, current_items, current_by_ref = [], [], [], {}
+        after_cards, after_runis, after_items, current_item_refs = [], [], [], set()
+        after_mult = plot.mult - sum(_number(facts.get(key)) for key in ("totem_boost", "title_boost", "runi_boost"))
+        after_flags.update(is_power_core_staked=False, is_runi_staked=False, is_energized=False)
     incoming_refs: set[str] = set()
 
     def remove_asset(asset_ref: str | None) -> dict[str, Any] | None:
@@ -1435,6 +1466,8 @@ def stage_impact(
     *,
     force_full_power: bool = False,
     plots: dict[str, Any] | None = None,
+    target_roster: bool = False,
+    staged_worksite_type: str | None = None,
 ) -> dict[str, Any]:
     """Price all staged moves against one final plot roster.
 
@@ -1446,7 +1479,7 @@ def stage_impact(
     # staged moves -- what an unpowered card (and its abilities) costs the whole plot. No
     # incoming asset is looked up, so the card pool is not needed; `plots` lets a caller
     # pricing many plots build them once.
-    if not moves and not force_full_power:
+    if not moves and not force_full_power and not target_roster:
         raise ValueError("moves must be a non-empty list")
     if moves and not isinstance(report.get("cards"), list):
         from .capture import load_card_pool
@@ -1465,7 +1498,7 @@ def stage_impact(
     staged = _validate_staged_move_contract(deed_uid, moves)
 
     state = _project_staged_plot_state(
-        report, deed_uid, staged, details_by_id, plot, plot_row, force_full_power=force_full_power,
+        report, deed_uid, staged, details_by_id, plot, plot_row, force_full_power=force_full_power, target_roster=target_roster,
     )
     current_by_ref = state["current_by_ref"]
     after_cards = state["after_cards"]
@@ -1474,7 +1507,7 @@ def stage_impact(
     after_powered = state["after_powered"]
     # a card beyond the plot's powered worker slots produces nothing and lends no
     # abilities or bloodline to the plot. A Runi alone powers fewer slots than a Power Core or
-    # an Energized worker (plot 065-09-083: 4 vs 5), so staging a Power Core there unlocks the
+    # an Energized worker (plot 039-90-020: 4 vs 5), so staging a Power Core there unlocks the
     # slot-5 card -- its own PP and its abilities on every tile -- and staging anything else
     # must not count that card as producing.
     powered_slots = state["worker_capacity"]
@@ -1505,8 +1538,8 @@ def stage_impact(
     )
     if not after_powered:
         resulting_harvest = 0.0
-    observed_current = facts.get("total_harvest_pp")
-    current_harvest = _number(observed_current) if observed_current not in (None, "") else 0.0
+    current_harvest = _status_adjusted_harvest(facts.get("total_harvest_pp"), facts.get("total_construction_pp"),
+                                               facts.get("deed_status_token_boost")) or 0.0
     harvest_delta = resulting_harvest - current_harvest
     per_move = []
     for move in staged:
@@ -1535,11 +1568,35 @@ def stage_impact(
     # worksite model's rate per PP -- so an empty plot gets a figure too. SPS is a pool share with no per-PP rate: None.
     rate_key = resource_key(plot.resource)
     resulting_work = resulting_harvest * _RATE_PER_PP[rate_key] if rate_key in _RATE_PER_PP else None
+    # Price the target against the final staged roster, including target-specific card
+    # abilities and the status bonus that changes when the worksite changes.
+    staged_worksite_rate = None
+    if staged_worksite_type is not None:
+        target = resource_key(staged_worksite_type)
+        if target is None:
+            raise ValueError("staged_worksite must be a known worksite target")
+        target_abilities = plot_abilities_boost(after_cards, target.upper(), details_by_id)
+        construction_pp = sum(
+            allocation[str(card["asset_ref"])] * (1 + plot.terrain(card.get("color", "Gray"), card.get("secondary_color")))
+            for card in after_cards
+        ) + sum(_number(runi.get("land_base_pp")) for runi in after_runis)
+        current_dstb = 0.0 if land199.active() else _number(facts.get("deed_status_token_boost"))
+        target_rate = projected_rate(
+            target, total_construction_pp=construction_pp,
+            total_boost=after_mult + target_abilities + bloodline - 1,
+            deed_status_token_boost=current_dstb, status=plot.status,
+        )
+        if not after_powered:
+            target_rate["value"] = 0.0 if target_rate["kind"] == "point" else None
+        efficiency = _number(facts.get("efficiency"), None)
+        if target_rate["value"] is not None and efficiency is not None and efficiency < 1 and not after_runis:
+            target_rate["value"] *= efficiency
+        staged_worksite_rate = target_rate
     # the region's DEC efficiency scales the rate unless a Runi (live or staged) exempts the plot.
     if resulting_work is not None:
         facts = next((p.get("staking_facts") or {} for p in report.get("plots", []) if str(p.get("deed_uid")) == str(deed_uid)), {})
         efficiency = _number(facts.get("efficiency"), None)
-        runi = _true(facts.get("is_runi_staked")) or any(m.get("group_id") == "runi" and m.get("action") != "unstake" for m in moves)
+        runi = bool(after_runis) if target_roster else _true(facts.get("is_runi_staked")) or any(m.get("group_id") == "runi" and m.get("action") != "unstake" for m in moves)
         if efficiency is not None and efficiency < 1 and not runi:
             resulting_work *= efficiency
     grain_economics = None
@@ -1563,6 +1620,8 @@ def stage_impact(
         "deed_uid": deed_uid, "current_harvest": current_harvest,
         "resulting_harvest": resulting_harvest, "harvest_pp_delta": harvest_delta,
         "resulting_work_per_hour": resulting_work, "grain_economics": grain_economics,
+        "staged_worksite_rate": staged_worksite_rate,
+        "staged_worksite": resource_key(staged_worksite_type) if staged_worksite_type is not None else None,
         "per_move": per_move, "notices": [],
     }
 
@@ -1579,6 +1638,7 @@ def rank_candidates(
     released_asset_refs: set[str] | None = None,
     bloodline_sub_types: set[str] | None = None,
     land_only: bool = False,
+    card_types: frozenset[str] | None = None,
     ability_filter: frozenset[str] | None = None,
     include_on_land: bool = False,  # staked-elsewhere cards hidden by default
     staged_moves: list[dict[str, Any]] | None = None,
@@ -1615,7 +1675,7 @@ def rank_candidates(
         )
         staged_incoming_refs = state["incoming_refs"]
     _capacity_identity, capacity_family = _structure_identity(plot_row)
-    if group_id == "worker" and (capacity_family == "worksite" or plot.card_capacity == 0):
+    if group_id == "worker" and (capacity_family in {"worksite", "building"} or plot.card_capacity == 0):
         # The picker is shaped by structural capacity, including slots that are currently
         # unpowered. Live max_workers_allowed remains the board's powered-state truth.
         plot.card_capacity = potential_worker_capacity(plot_row, structure_capacity_index(report))
@@ -1657,7 +1717,7 @@ def rank_candidates(
         match_key = (
             _snapshot_identity(report), str(deed_uid), group_id, _resolve_real_slot(slot) if group_id == "worker" else None,
             (q, rarity, splinter, edition, min_pp, max_pp, bucket, cooldown_free_only, include_cooling, include_rented_in,
-             include_terrain_penalised, land_only, ability_filter, include_on_land, None if bloodline_sub_types is None else frozenset(bloodline_sub_types),
+             include_terrain_penalised, land_only, card_types, ability_filter, include_on_land, None if bloodline_sub_types is None else frozenset(bloodline_sub_types),
              frozenset(reserved_asset_refs), _staged_moves_signature(staged_moves), staged_worksite_type),
             int(now.timestamp() // _MATCHING_WINDOW_SECONDS), id(_eligible_card_rows), id(evaluate_candidates_for_plot),
             (offset + limit) if page_mode else None, sort if page_mode else None,
@@ -1685,7 +1745,7 @@ def rank_candidates(
             key = "survival_locked" if row.cooldown.get("state") == "survival_locked" else "cooling"
             excluded[key] = excluded.get(key, 0) + 1
             continue
-        if not _matches(row, q, rarity, splinter, edition, min_pp, bucket, max_pp):
+        if not candidate_has_card_type(row, card_types) or not _matches(row, q, rarity, splinter, edition, min_pp, bucket, max_pp):
             continue
         if bloodline_sub_types is not None:
             candidate_sub_type = row.details.get("sub_type")
@@ -1731,7 +1791,7 @@ def rank_candidates(
     # such swap as a plain add (the evicted card's Base PP was never subtracted) AND, because
     # `target_slot` below is passed regardless, put two cards in one slot, which
     # `_cap_allocation`'s duplicate-slot guard refuses -- collapsing plot_impact to `unknown`
-    # for every candidate on the list. Measured: 2,765 of 2,765 on plot 41-2-27.
+    # for every candidate on the list. Measured: 2,765 of 2,765 on plot 7-25-93.
     real_slot = _resolve_real_slot(slot) if is_worker else None
     target_card = next(
         (c for c in plot.cards if real_slot is not None and c.get("slot") == real_slot), None
@@ -1771,7 +1831,7 @@ def rank_candidates(
         # penalty (a worker card whose colour the plot punishes) is known before scoring
         # `plot.terrain(colour)` is exactly what the evaluation reports as `terrain_boost`
         # so the rows the post-scoring filter would drop are dropped here, counted the same.
-        if not include_terrain_penalised:
+        if not include_terrain_penalised and capacity_family != "building":
             kept: list[CandidateRow] = []
             for row in to_score:
                 terrain = plot.terrain(row.card.color or "Gray", row.card.secondary_color)
@@ -1796,7 +1856,9 @@ def rank_candidates(
         if len(to_score) > bound:
             to_score = heapq.nsmallest(bound, to_score, key=_proxy)
     if is_full and slot_specific_occupant is None and not occupants:
-        excluded["capacity"] = excluded.get("capacity", 0) + len(to_score)
+        excluded["capacity"] = excluded.get("capacity", 0) + ((pool_total or 0) if page_mode else len(to_score))
+        if page_mode:
+            pool_total = 0
     elif to_score:
         # each candidate is scored against the plot's current cards and the clicked
         # slot's occupant, independently of every other candidate (`_score_candidate_points_
@@ -1891,8 +1953,18 @@ def rank_candidates(
                 row.evicted = slot_evicted
             else:
                 row.evicted = None
+            if group_id == "worker" and capacity_family == "building":
+                # The worksite harvest scorer has no building foreman/level cap or
+                # order context. Keep the card's terrain PP, but do not claim a
+                # whole-building production change from that unrelated model.
+                row.score = None
+                row.breakdown = None
+                row.plot_impact = {
+                    "status": "unknown", "value": None, "low": None, "high": None,
+                    "reason": "building_foreman_cap_not_scored",
+                }
             evaluated_rows.append(row)
-        terrain_penalties_fit = include_terrain_penalised
+        terrain_penalties_fit = include_terrain_penalised or capacity_family == "building"
         for row in evaluated_rows:
             if _has_terrain_penalty(row) and not terrain_penalties_fit:
                 excluded["terrain_penalty"] += 1
@@ -1954,6 +2026,11 @@ def rank_candidates(
     if group_id == "worker":
         for candidate, row in zip(candidates_out, selected):
             candidate["upgrade"] = {"usable_copies": upgrade_counts.get(_upgrade_identity(row.facts), 0), "eligible": _upgrade_uid(row.facts) in upgrade_eligible}
+    notices = candidate_notices(excluded, selected, deed_uid)
+    if group_id == "worker" and capacity_family == "building" and plot.card_capacity == 0 and excluded.get("capacity", 0):
+        for notice in notices:
+            if notice["code"] == "capacity":
+                notice["message"] = "This building's worker capacity is unavailable until its level or powered capacity is known."
     return {
         "group_id": group_id, "deed_uid": deed_uid, "target_slot_id": f"{group_id}:{slot}",
         "source": source_label, "pool_size": pool_total if pool_total is not None else len(matching),
@@ -1964,7 +2041,7 @@ def rank_candidates(
         "available_editions": available_editions,
         "estimate_counts": estimate_counts,
         "rarity_groups": rarity_groups,
-        "notices": candidate_notices(excluded, selected, deed_uid), "notice_catalog": notice_catalog(),
+        "notices": notices, "notice_catalog": notice_catalog(),
     }
 
 
@@ -2009,7 +2086,7 @@ def serialize_candidate(row: CandidateRow, plot_number_by_deed: dict[str, str] |
     result = {
         "asset_ref": card.asset_ref, "card_uid": card.card_uid, "uid": card.card_uid, "name": card.name,
         "source_deed_uid": card.source_uid if row.bucket == "staked" else None,
-        # The real, human-readable plot number (e.g. "65-10-88", from the source
+        # The real, human-readable plot number (e.g. "39-10-88", from the source
         # plot's own `facts.plot`) -- internal deed UIDs like "I-294" are not
         # user-readable. `deed_uid` (`source_deed_uid` above) stays as the
         # internal staging/lookup key; this is display-only and must be what

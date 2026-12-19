@@ -88,7 +88,7 @@ def test_dialog_uses_the_fit_and_takes_the_proposed_set():
 
 
 ADDRESS_JS = r"""
-const ok = combinePrintFromAddress('?player=player0005&combine=433-7-0');
+const ok = combinePrintFromAddress('?player=player0006&combine=433-7-0');
 const bad = ['?combine=C7-433-ABC', '?combine=433-7', '?combine=433-7-9', '?plot=1'].map(combinePrintFromAddress);
 const group = { print: { id: '433-7-0', name: 'Chaos Dragon', card_detail_id: 433, edition: 7, foil: 0, card_set: 'chaos', rarity: 'legendary',
   bcx_max: 11, thresholds: [1, 3, 6, 9, 11] }, copies: [
@@ -146,7 +146,7 @@ const cart = { items: [], removed: [] };
 const add = cxCartAdd(cart, upgrades.get('1-7-0').data, { now: 1000, rand: () => 0.5 });
 const inCart = cxInCart(cart, upgrades.get('1-7-0').data);
 const maxGroups = cartMaxGroups(cart, '1-7-0').length;
-_cxForTests.deps = { tileHtml: (t) => `<article class="cb-tile">${t.card.name}</article>`, cards: () => [], filters: () => cbDefaultFilters(), player: () => 'player0005' };
+_cxForTests.deps = { tileHtml: (t) => `<article class="cb-tile">${t.card.name}</article>`, cards: () => [], filters: () => cbDefaultFilters(), player: () => 'player0006' };
 _cxForTests.upgrades = upgrades;
 const html1 = cxEntryHtml(g1);
 const html2 = cxEntryHtml(g2);

@@ -254,7 +254,7 @@ def test_board_coverage_passthrough_includes_pending_detail_without_incomplete_n
             "complete": True,
         }
     )
-    config = CeresConfig(root=tmp_path, player="player0005")
+    config = CeresConfig(root=tmp_path, player="player0006")
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
     monkeypatch.setattr(routes_board, "_read_snapshot_or_503", lambda *_args: (report, SimpleNamespace(generated_at="2099")))
     # Security hardening 5618d210: route status fakes implement CaptureStatus.as_dict().

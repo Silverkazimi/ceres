@@ -8,6 +8,7 @@ import { prepareSigningBatch, requestSignatureThroughGate } from './broadcast-ga
 import { releaseSignedQueueDependency, signedQueueRows } from './transaction-queue.js';
 import { createRoutingSignatureChain } from './routing-signature-chain.js';
 import { tipAttrs } from './tooltip.js';
+import { resourceSymbolsWhere, resourceOrder } from './resources.js';
 
 const ROOT = '/api/harvest/routing/';
 const LABELS = { transfer: 'Move to a region', sell: 'Sell harvest', liquidity: 'Add to liquidity pool', liquidity_funding_swap: 'Swap pool resource for DEC', buy_remainder: 'Cover remaining costs' };
@@ -15,7 +16,7 @@ const STATE_LABELS = { ready_harvest: 'Harvest review required', planned: 'Waiti
 const resourceLabel = (symbol) => ['DEC', 'SPS'].includes(symbol) ? symbol : tokenLabel(symbol);
 const TERMINAL = new Set(['complete', 'cancelled', 'failed', 'stopped']);
 const IN_FLIGHT = new Set(['awaiting_wallet', 'pending', 'submitted', 'settling']);
-const CHAINABLE_SALE_SYMBOLS = new Set(['GRAIN', 'WOOD', 'STONE', 'IRON', 'RESEARCH', 'AURA']);
+const CHAINABLE_SALE_SYMBOLS = new Set(resourceSymbolsWhere('regional').filter(symbol => !resourceOrder('wallet_tabs').slice(9).includes(symbol))); // confirmed legacy ids only
 const DEFAULT_MAX_OPS_PER_TX = 4;
 const ROUTING_RUN_IDS = new Map();
 export function mintHarvestRunId(now = new Date()) {
@@ -536,7 +537,7 @@ export function createHarvestRouting({ player, scope, receipts = [], activeRunId
       ${field(rule, 'kind', 'Action', `<select DATA>${['transfer', 'sell', 'liquidity'].map((kind) => option(kind, LABELS[kind], rule.kind)).join('')}</select>`)}
       ${field(rule, 'source_region', 'From', `<select DATA>${regions.map((r) => option(r.region_uid, regionLabel(r.region_uid), rule.source_region)).join('')}${option('inventory', 'Wallet inventory', rule.source_region)}</select>`)}
       ${field(rule, 'symbol', 'Resource', `<select DATA>${symbols.filter((symbol) => rule.source_region === 'inventory' ? ['SPS', 'VOUCHER'].includes(symbol) : !['SPS', 'VOUCHER'].includes(symbol)).map((symbol) => option(symbol, resourceLabel(symbol), rule.symbol)).join('')}</select>`)}
-      ${field(rule, 'quantity_mode', 'Allocate', `<select DATA>${option('percent', 'Percentage of harvest', rule.quantity_mode)}${option('amount', 'Fixed amount', rule.quantity_mode)}</select>`)}
+      ${field(rule, 'quantity_mode', 'Allocate', `<select DATA>${option('percent', 'Percentage of net gain', rule.quantity_mode)}${option('amount', 'Fixed amount', rule.quantity_mode)}</select>`)}
       ${field(rule, 'quantity', rule.quantity_mode === 'percent' ? 'Percent' : 'Amount', `<input DATA type="number" inputmode="decimal" min="0" step="0.001" value="${esc(rule.quantity)}">`)}
       ${rule.kind === 'sell' ? field(rule, 'destination_symbol', 'Receive', `<select DATA>${['DEC', ...symbols].map((symbol) => option(symbol, resourceLabel(symbol), rule.destination_symbol)).join('')}</select>`) : ''}
       ${rule.kind === 'transfer' || (rule.kind === 'sell' && !['DEC', 'SPS', 'VOUCHER'].includes(rule.destination_symbol)) ? field(rule, 'destination_region', 'Destination', `<select DATA>${destinations.map((r) => option(r.region_uid, regionLabel(r.region_uid), rule.destination_region)).join('')}</select>`) : ''}
@@ -597,7 +598,7 @@ export function createHarvestRouting({ player, scope, receipts = [], activeRunId
   }
   function savedRulesHtml() {
     const rules = S.run?.rules || [];
-    return `<section class="hr-saved-rules"><h3>After this harvest</h3>${rules.length ? `<ul>${rules.map(rule => `<li><strong>${esc(LABELS[rule.kind] || rule.kind)}</strong><span>${rule.quantity_mode === 'percent' ? `${esc(rule.quantity)}% of harvested` : esc(rule.quantity)} ${tokenIcon(rule.symbol) ? `<img class="hr-summary-icon" src="${esc(tokenIcon(rule.symbol))}" alt="">` : ''}${esc(resourceLabel(rule.symbol))} · ${regionBadge(rule.source_region)}${rule.kind === 'sell' ? ` → ${esc(resourceLabel(rule.destination_symbol))}` : rule.kind === 'transfer' ? ` → ${regionBadge(rule.destination_region)}` : ''}</span></li>`).join('')}</ul>` : '<p>No after-harvest routing rules.</p>'}</section>`;
+    return `<section class="hr-saved-rules"><h3>After this harvest</h3>${rules.length ? `<ul>${rules.map(rule => `<li><strong>${esc(LABELS[rule.kind] || rule.kind)}</strong><span>${rule.quantity_mode === 'percent' ? `${esc(rule.quantity)}% of net gain` : esc(rule.quantity)} ${tokenIcon(rule.symbol) ? `<img class="hr-summary-icon" src="${esc(tokenIcon(rule.symbol))}" alt="">` : ''}${esc(resourceLabel(rule.symbol))} · ${regionBadge(rule.source_region)}${rule.kind === 'sell' ? ` → ${esc(resourceLabel(rule.destination_symbol))}` : rule.kind === 'transfer' ? ` → ${regionBadge(rule.destination_region)}` : ''}</span></li>`).join('')}</ul>` : '<p>No after-harvest routing rules.</p>'}</section>`;
   }
   function harvestRewardsHtml() {
     const seen = new Set();

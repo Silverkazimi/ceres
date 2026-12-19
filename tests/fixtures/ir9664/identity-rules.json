@@ -1,0 +1,13 @@
+{
+  "fixture_globs": [
+    "tests/fixtures/land199_real/*.json"
+  ],
+  "identity_key_pattern": "(^id$|_id$|uid$|block|^(plot|tract|region)_number$|player|_tx$|transaction)",
+  "maximum_synthetic_number": 100000,
+  "synthetic_timestamp_prefixes": ["2000-", "2099-"],
+  "synthetic_value_pattern": "(synthetic|syn[0-9]|sample|player[0-9]|^player$|^deed_uid$|^tx_id$|^pr-tst-|^f0{8,})",
+  "forbidden_value_patterns": [
+    "^[0-9a-f]{40}$",
+    "^[0-9a-f]{64}$"
+  ]
+}

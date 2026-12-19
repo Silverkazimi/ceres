@@ -1,9 +1,12 @@
 import { plannedPlacementReason } from './candidates.js';
+import { boardPlanningActive, boardPlanningPlan, boardPlanningStore } from './board-planning.js';
+import { pickerOnLandAtOpen } from './picker-defaults.js';
 import { chainReturn } from './combine-chain.js';
 import { chainPlans, pendingIncomingRefElsewhere } from './stage-plans.js';
 import { handleUpgradeAction, loadOccupantUpgrade } from './combine-chain-ui.js';
 import { revealStagedChange } from './stage-navigation.js';
 import { openFillPlotModal } from './fill-plot.js';
+import { planningFillSettings, planningNextEmptySlot, requestPlanningFill, placePlanningFill } from './planning-fill.js';
 import { bloodlinePlotSubTypes } from './badges.js';
 import { BOARD, BOARD_GENERATION, CURRENT_PLAYER, catalogNotice, noticeMessage, playerQueryAppend } from './board.js';
 import { candidateDelta, candidateQuery, candidateStableKey, pickerEditionOptionsHtml, pickerFiltersActive, pickerRegionHtml, signedPp, workerUpgradeIsAvailable, workerUpgradeOptionsFor } from './candidates.js';
@@ -12,17 +15,18 @@ import { checkoutBlockedInFlightEntries, checkoutSignableEntries, confirmCheckou
 import { COMBINE_DIALOG, confirmCombineBroadcast, handleCombineAction, handleCombineStakePromptAction, openCombineGroupDialog, openPlotCombineChooser } from './combine-dialog.js';
 import { IDLE_COMBINE_GROUPS, candidateCombineInfo, combineGroupKey, idleCombineGroups, groupHasCombinableRow, plotCombineCandidates } from './combine.js';
 import { initCustomSelect, selectValues, setSelectValues, syncCustomSelect } from './customSelect.js';
-import { alternativePowerSourceLabel, editorGroups, editorOccupant, editorSlotLabel, editorVisibleColumnCounts, renderSlotEditor, syncPickerFocusRings } from './editor.js';
+import { alternativePowerSourceLabel, editorGroups, editorOccupant, editorSlotLabel, editorVisibleColumnCounts, planningEditorRow, renderSlotEditor, syncPickerFocusRings } from './editor.js';
 import { esc, formatPlotLabel, num, terrainAffinityProfile } from './format.js';
 import { closeHazard, isSoleSource, openHazard } from './hazard.js';
 import { CHEVRON_CLOSE_ICON, rarityGemHtml, splinterIconHtml } from './icons.js';
 import { CHECKOUT_VERIFY_TARGETS, clearOperationPollTimer, confirmOperationBroadcast, requestOperationPreview, verifyBroadcast } from './operations.js';
 import { abortWorkerUpgradeOptions, EXPANDED_DATA_LOADED, EXPANDED_ROWS, EXPAND_ERRORS, loadPlotDetail, presentationForRow, requestWorkerUpgradeOptions, updateMountedRow, workerUpgradeOptionsState } from './rows.js';
-import { CERES_STAGE, hasStagedWorksiteBuilds, mutateEditorSlot, stageForSlot, stagePricedRemovals, stageToast, stagedReleasedItemRefs, stagedIncomingAssetRefs, stagedPowerCoreRefs, unstageWorksiteBuild } from './staging.js';
+import { CERES_STAGE, hasStagedWorksiteBuilds, mutateEditorSlot, stageForSlot, stageImpactPendingForRow, stageImpactRevisionForRow, stagePricedRemovals, stageToast, stagedReleasedItemRefs, stagedIncomingAssetRefs, stagedPowerCoreRefs, unstageWorksiteBuild } from './staging.js';
 import { S } from './state.js';
 import { bindTerrainAffinityOverflow, terrainAffinityHtml } from './terrainAffinity.js';
 import { bindCountdowns, unbindCountdowns } from './countdown.js';
-import { STAGED_PLOT_LOCKS, dismissPlotLock, recheckPlotLock, togglePlotLock } from './plot-lock.js';
+import { STAGED_PLOT_LOCKS, dismissPlotLock, togglePlotLock } from './plot-lock.js';
+import { clearBuildingPick } from './building-preview.js';
 
 const RENDER_ERROR_LOGGED_DEEDS = new Set();
 
@@ -72,8 +76,8 @@ function pickerElementFor(deedUid) {
   return pickerPlotHost(deedUid)?.querySelector('.inline-picker[data-picker="1"]') || null;
 }
 import { scrollPlotAfterSlotAdd, scrollPlotUnderHeader as scrollRowUnderHeader } from './table.js';
-import { acquirePlotViewportLease, cancelPlotViewportLease, plotRowScrollGoal, plotViewportLeaseIsCurrent, releasePlotViewportLease } from './table.js';
-import { TC_SWAP_COST, WORKSITE_MODAL_SELECTED, closeWorksiteModal, confirmWorksiteBroadcast, openWorksiteCancelDialog, openWorksiteModal, renderWorksiteModalBody, renderWorksiteVerdict, requestWorksiteCompletionPreview, requestWorksitePreview, selectWorksiteTile, stageThisWorksiteBuild, verifyWorksiteBroadcast, worksiteStageOnly } from './worksite.js';
+import { acquirePlotViewportLease, buildingPickerScrollGoal, cancelPlotViewportLease, plotRowScrollGoal, plotTilesScrollGoal, plotViewportLeaseIsCurrent, releasePlotViewportLease, syncBuildingPickerChrome } from './table.js';
+import { TC_SWAP_COST, WORKSITE_MODAL_SELECTED, closeWorksiteModal, confirmWorksiteBroadcast, openBuildingOrdersModal, openWorksiteCancelDialog, openWorksiteModal, renderWorksiteModalBody, renderWorksiteVerdict, requestWorksiteCompletionPreview, requestWorksitePreview, selectWorksiteTile, stageThisWorksiteBuild, verifyWorksiteBroadcast, worksiteStageOnly } from './worksite.js';
 
 // Dropdown-unification batch (2026-08-25, the owner: "we have inconsistency of
 // dropdown behavior, JS script for main table, default behavior for worker
@@ -330,6 +334,9 @@ export async function fetchPickerPage(reset = false) {
 }
 
 let CERES_PICKER_GENERATION = 0;
+let PICKER_RESTORE_EPOCH = 0;
+let RESTORING_PICKER = null;
+let PHONE_RETURN_OWNER = null;
 
 // `filterOverrides` (optional) seeds the initial filters object -- e.g. the
 // bloodline-companion affordance below opens straight into `bloodline_pairs
@@ -431,16 +438,45 @@ function stagedBloodlineSubTypes(deedUid) {
 // `opts.advance` (): a jump from the fill run -- no push-open, no scroll, the list keeps its height and fades.
 // `opts.chain` (): this picker was opened by the fill run and continues it.
 function openPicker(row, group, index, mode, filterOverrides, extraBloodlines = [], opts = {}) {
+  // A new selection owns the viewport; stop a still-running close restoration.
+  const interruptedRestore = RESTORING_PICKER;
+  PICKER_RESTORE_EPOCH++;
+  if (PHONE_RETURN_OWNER) cancelPlotViewportLease();
+  if (document.body.classList.contains?.('ir9830-restoring')) {
+    cancelPlotViewportLease();
+    document.body.classList.remove('ir9830-restoring');
+  }
+  RESTORING_PICKER = null;
   const mobile = Boolean(mobilePickerHost(row.deed_uid));
+  const previousPicker = S.CERES_PICKER;
+  const samePlot = previousPicker?.deedUid === row.deed_uid;
+  // The fill run changes groups, but its original worker selection still owns
+  // the dock, scroll and return focus until the whole run ends.
+  const continuingDock = Boolean(opts.chain && previousPicker?.deedUid === row.deed_uid);
+  const buildingDock = !mobile && Boolean(pickerPlotHost(row.deed_uid)?.querySelector('.slot-editor'))
+    || Boolean(continuingDock && previousPicker.buildingDock);
+  const mobileBuildingDock = mobile && Boolean(pickerPlotHost(row.deed_uid)?.querySelector('.slot-editor'))
+    || Boolean(continuingDock && previousPicker.mobileBuildingDock);
+  const activeSlot = document.activeElement?.dataset;
+  const resumedRestore = interruptedRestore?.deedUid === row.deed_uid ? interruptedRestore : null;
+  const returnFocus = continuingDock && previousPicker.returnFocus
+    ? previousPicker.returnFocus
+    : resumedRestore?.returnFocus ? resumedRestore.returnFocus
+    : activeSlot?.deedUid === row.deed_uid && activeSlot?.groupId === group.id && Number.isInteger(Number(activeSlot.slotIndex))
+      ? { groupId: activeSlot.groupId, slotIndex: Number(activeSlot.slotIndex) }
+      : { groupId: group.id, slotIndex: index };
+  // Capture before the height hold is released or the selected editor is redrawn.
+  const savedScroll = previousPicker?.deedUid === row.deed_uid && Number.isFinite(previousPicker.savedScroll)
+    ? previousPicker.savedScroll : Number.isFinite(resumedRestore?.savedScroll) ? resumedRestore.savedScroll : window.scrollY;
   const heldList = opts.advance ? pickerPlotHost(row.deed_uid)?.querySelector('.candidate-list') : null;
   const heldHeight = heldList ? heldList.offsetHeight : 0;
-  if (opts.advance) holdFillRunHeight(); else releaseFillRunHeight();
-  if (!opts.advance && !mobile) reservePickerRoom(row.deed_uid); // room for the plot to reach the top
+  if (opts.advance) holdFillRunHeight(); else if (!samePlot) releaseFillRunHeight();
+  if (!opts.advance && !mobile && !samePlot) reservePickerRoom(row.deed_uid, buildingDock);
   const occupant = group.slots[index];
   const workerLike = group.id === 'worker' || group.id === 'runi';
   const itemLike = group.id === 'totem' || group.id === 'title';
   const remembered = readPickerMemory(group.id);
-  const filters = { show_upgrade: false, q: '', rarity: '', splinter: '', edition: '', ability: [], min_pp: '', max_pp: '', bucket: 'all', ready_now: false, include_on_land: false, include_terrain_penalised: false, bloodline_pairs: false, ...(remembered?.filters || {}), ...(filterOverrides || {}) };
+  const filters = { show_upgrade: false, q: '', rarity: '', splinter: '', edition: '', ability: [], min_pp: '', max_pp: '', bucket: 'all', ready_now: false, include_on_land: false, include_terrain_penalised: false, bloodline_pairs: false, ...(remembered?.filters || {}), include_on_land: pickerOnLandAtOpen(boardPlanningActive(), remembered?.filters?.include_on_land), ...(filterOverrides || {}) };
   const overrideKeys = new Set(Object.keys(filterOverrides || {}));
   // never open with both Land Cards and Bloodline pairs on; the one just asked for wins, else Bloodline pairs.
   if (filters.land_only && filters.bloodline_pairs) {
@@ -452,13 +488,10 @@ function openPicker(row, group, index, mode, filterOverrides, extraBloodlines = 
   if (group.id === 'worker') seedSplinterSelection(filters, row);
   const defaultSort = workerLike ? 'construction_pp' : itemLike ? 'boost' : 'net_gain';
   const ringKey = `${row.deed_uid}\u001f${group.id}\u001f${index}`;
-  const previousPicker = S.CERES_PICKER;
   if (previousPicker && previousPicker.deedUid !== row.deed_uid) abortWorkerUpgradeOptions(previousPicker.deedUid);
-  // the scroll position from before the picker opened; another slot of the same plot keeps it
-  const savedScroll = previousPicker?.deedUid === row.deed_uid && Number.isFinite(previousPicker.savedScroll) ? previousPicker.savedScroll : window.scrollY;
   const ringStartedAt = previousPicker?.ringKey === ringKey && Number.isFinite(previousPicker.ringStartedAt)
     ? previousPicker.ringStartedAt : (typeof performance !== 'undefined' ? performance.now() : Date.now());
-  S.CERES_PICKER = { row, deedUid: row.deed_uid, groupId: group.id, groupLabel: group.label, slotIndex: index, ringKey, ringStartedAt, mode, currentOccupant: occupant, generation: ++CERES_PICKER_GENERATION, preset: 'net_gain_default', sort: remembered?.sort || defaultSort, viewMode: mobile ? 'grid' : readPickerViewPreference(), mobile, selectedKey: null, detailKey: null, detailPinned: false, overrideKeys, targetTerrain: row.terrain || null, bloodlineSubTypes, extraBloodlines: extraBloodlines.filter(Boolean), offset: 0, total: null, source: '', excludedCounts: {}, rarityGroups: {}, notices: [], candidates: [], loading: true, error: null, upgradeOptionsDemand: true, filters, openedAt: opts.advance ? 0 : performance.now(), chain: Boolean(opts.chain), advancing: Boolean(opts.advance), savedScroll };
+  S.CERES_PICKER = { row, deedUid: row.deed_uid, groupId: group.id, groupLabel: group.label, slotIndex: index, ringKey, ringStartedAt, mode, currentOccupant: occupant, generation: ++CERES_PICKER_GENERATION, preset: 'net_gain_default', sort: remembered?.sort || defaultSort, viewMode: mobile ? 'grid' : readPickerViewPreference(), mobile, buildingDock, mobileBuildingDock, mobileDockStarted: Boolean(mobileBuildingDock && previousPicker?.deedUid === row.deed_uid && previousPicker.mobileDockStarted), returnFocus, selectedKey: null, detailKey: null, detailPinned: false, overrideKeys, targetTerrain: row.terrain || null, bloodlineSubTypes, extraBloodlines: extraBloodlines.filter(Boolean), offset: 0, total: null, source: '', excludedCounts: {}, rarityGroups: {}, notices: [], candidates: [], loading: true, error: null, upgradeOptionsDemand: true, filters, openedAt: opts.advance ? 0 : performance.now(), chain: Boolean(opts.chain), advancing: Boolean(opts.advance), savedScroll, savedSheetScroll: mobile ? (previousPicker?.deedUid === row.deed_uid && Number.isFinite(previousPicker.savedSheetScroll) ? previousPicker.savedSheetScroll : Number.isFinite(resumedRestore?.savedSheetScroll) ? resumedRestore.savedSheetScroll : mobilePickerHost(row.deed_uid).scrollTop) : null };
   loadOccupantUpgrade(S.CERES_PICKER);
   updateMountedRow(row.deed_uid);
   // one selection at a time -- the plot that held the picker before is redrawn
@@ -466,13 +499,18 @@ function openPicker(row, group, index, mode, filterOverrides, extraBloodlines = 
   if (previousPicker && previousPicker.deedUid !== row.deed_uid) updateMountedRow(previousPicker.deedUid);
   if (group.id === 'worker') demandWorkerUpgradeOptions(row, S.CERES_PICKER.generation);
   updatePickerRegion(row.deed_uid);
+  if (samePlot && !opts.advance) {
+    pickerPlotHost(row.deed_uid)?.querySelector(`.slot-tile.is-picker-focus[data-group-id="${CSS.escape(group.id)}"][data-slot-index="${index}"]`)?.focus?.({ preventScroll: true });
+  } else if (buildingDock || mobileBuildingDock) {
+    pickerElementFor(row.deed_uid)?.querySelector('.picker-close')?.focus?.({ preventScroll: true });
+  }
   if (opts.advance) {
     const list = pickerPlotHost(row.deed_uid)?.querySelector('.candidate-list');
     if (list) { if (heldHeight) list.style.minHeight = `${heldHeight}px`; list.classList.add('is-advancing'); }
-    if (!mobile) scrollRowUnderHeader(row.deed_uid); // instant re-snap under the header
+    if (!mobile) scrollRowUnderHeader(row.deed_uid, { tiles: !buildingDock, buildingPicker: buildingDock }); // instant re-snap
   }
   fetchPickerPage(true);
-  if (!opts.advance && !mobile) scrollPlotUnderHeader(row.deed_uid); // the plot is already in place; a second scroll bounced
+  if (!opts.advance && !mobile && !samePlot) scrollPlotUnderHeader(row.deed_uid);
 }
 
 // "Fill next slot": the next empty worker slot (after this one, then from the start); with no worker
@@ -534,11 +572,11 @@ function collapseToNextSlot(row, group, next, chosenIndex) {
   const drawn = host.querySelector('.candidate-visible-slice');
   if (!drawn) {
     updatePickerRegion(row.deed_uid);
-    if (!picker.mobile) scrollRowUnderHeader(row.deed_uid);
+    if (!picker.mobile) scrollRowUnderHeader(row.deed_uid, { buildingPicker: picker.buildingDock });
     return true;
   }
   drawn.replaceWith(slice);
-  if (!picker.mobile) scrollRowUnderHeader(row.deed_uid); // instant; the plot stays right under the header
+  if (!picker.mobile) scrollRowUnderHeader(row.deed_uid, { buildingPicker: picker.buildingDock }); // keep the building row under the visible table head
   const context = slice.querySelector('.picker-context');
   if (context) context.textContent = `Add · ${row.terrain || 'Plot'} · ${row.worksite_type || 'plot'} · ${editorSlotLabel(group, next)}`;
   // The cards after the used one move up one place in the list.
@@ -575,28 +613,204 @@ function holdFillRunHeight() {
   const need = Math.ceil(window.scrollY + window.innerHeight);
   if (need > (parseFloat(document.body.style.minHeight) || 0)) document.body.style.minHeight = `${need}px`;
 }
+function holdPhoneReturnHeight(picker) {
+  holdFillRunHeight();
+  if (!Number.isFinite(picker?.savedScroll)) return;
+  const need = Math.ceil(picker.savedScroll + window.innerHeight);
+  if (need > (parseFloat(document.body.style.minHeight) || 0)) document.body.style.minHeight = `${need}px`;
+}
 function releaseFillRunHeight() { document.body.style.minHeight = ''; }
+
+// (phones): no docking here. An open picker takes over the plot sheet (is-picker-focused: the slot editor, so the
+// tiles, collapses to 0 height and the picker region is the first thing under the sheet head; arrangeMobilePicker resets
+// the scroll to 0), and the sheet body is not a scroller (it grows with its content; the page scrolls). The picker already
+// sits at the top, so there is nothing to dock and no room to reserve.
 
 // as Echo Reapers'
 // worksite picker does it (ui/worksite-actions.js, ): on open the scroll position is kept and the page gets room
 // so even the last plot's row can reach the line under the sticky header (the cards are still loading while the plot
 // travels); an explicit close (the picker's Close, or the open tile pressed again) scrolls back to where the user was
-// the page keeping its height until the view is back, then letting it go. A choice still follows (the plot
-// stays under the header; scrollPlotAfterSlotAdd). Phones (the plot sheet) do not scroll the board: see notes.
-function reservePickerRoom(deedUid) {
-  const goal = plotRowScrollGoal(deedUid);
+// the page keeping its height until the view is back, then letting it go. All choices return to saved scroll
+// phones use the native plot sheet.
+function reservePickerRoom(deedUid, buildingPicker = false) {
+  const goal = buildingPicker ? buildingPickerScrollGoal(deedUid) : plotTilesScrollGoal(deedUid) ?? plotRowScrollGoal(deedUid);
   if (goal === null) return;
-  const need = Math.ceil(goal + window.innerHeight);
+  const editor = buildingPicker ? pickerPlotHost(deedUid)?.querySelector('.editor-band') : null;
+  const editorBottom = editor?.getBoundingClientRect().bottom || 0;
+  // Reserve enough travel before collapsing the editor, including while
+  // candidate cards are still loading.
+  const need = Math.ceil(Math.max(goal + window.innerHeight, window.scrollY + editorBottom + window.innerHeight));
   if (need > (parseFloat(document.body.style.minHeight) || 0)) document.body.style.minHeight = `${need}px`;
 }
+function pickerFocusTarget(picker) {
+  if (!picker?.returnFocus || S.CERES_PICKER) return false;
+  const { groupId, slotIndex } = picker.returnFocus;
+  if (!Number.isInteger(slotIndex)) return false;
+  const host = picker.mobile ? mobilePickerHost(picker.deedUid) : document.querySelector(`tr.expand-row[data-deed-uid="${CSS.escape(picker.deedUid)}"]`);
+  const target = host?.querySelector(`.slot-tile[data-group-id="${CSS.escape(groupId)}"][data-slot-index="${slotIndex}"]`);
+  if (!target || target.isConnected === false || target.getClientRects?.().length === 0 || target.closest?.('[inert]')) return null;
+  return target;
+}
+function restorePickerFocus(picker) {
+  const target = pickerFocusTarget(picker);
+  if (!target) return false;
+  if (document.activeElement === target) return true;
+  target.focus?.({ preventScroll: true });
+  return document.activeElement === target || !('activeElement' in document);
+}
+// The sheet replaces descendants on every redraw, including a delayed impact
+// response after the first successful focus. Keep one bounded maintainer for that
+// exact selection revision until its final render has settled.
+function restorePhonePickerViewport(picker, epoch) {
+  const owner = { picker, epoch, lease: null, timer: null,
+    initial: false, lastFocused: null, renderSerial: 0, applyingFocus: false };
+  PHONE_RETURN_OWNER = owner;
+  const cleanup = () => {
+    if (PHONE_RETURN_OWNER !== owner) return;
+    PHONE_RETURN_OWNER = null;
+    clearTimeout(owner.timer);
+    document.removeEventListener?.('focusin', onFocusIn, true);
+    RESTORING_PICKER = null;
+    document.body.classList.remove('ir9830-restoring');
+    if (!S.CERES_PICKER) releaseFillRunHeight();
+    releasePlotViewportLease(owner.lease);
+  };
+  const cancel = () => { if (PHONE_RETURN_OWNER === owner) { ++PICKER_RESTORE_EPOCH; cleanup(); } };
+  owner.lease = acquirePlotViewportLease({ pickerRestore: true }, cancel);
+  // A never-settling request cannot retain listeners, callbacks or a focus trap.
+  owner.timer = setTimeout(cancel, 30000);
+  const onFocusIn = (event) => {
+    if (!owner.applyingFocus && event.target !== owner.lastFocused) cancel();
+  };
+  document.addEventListener?.('focusin', onFocusIn, true);
+  let frames = 0;
+  let stable = 0;
+  let lastGeometry = null;
+  const current = () => PHONE_RETURN_OWNER === owner && epoch === PICKER_RESTORE_EPOCH && plotViewportLeaseIsCurrent(owner.lease)
+    && !S.CERES_PICKER && Boolean(mobilePickerHost(picker.deedUid));
+  owner.current = current;
+  owner.cancel = cancel;
+  owner.restore = () => {
+    if (!current()) return false;
+    const active = document.activeElement;
+    const target = pickerFocusTarget(picker);
+    if (active && active !== document.body && active !== document.documentElement && active.isConnected !== false &&
+        active !== owner.lastFocused && active !== target) { cancel(); return false; }
+    owner.applyingFocus = true;
+    const focused = restorePickerFocus(picker);
+    owner.applyingFocus = false;
+    if (focused) owner.lastFocused = document.activeElement;
+    return focused;
+  };
+  owner.afterRender = () => {
+    if (!current() || !owner.initial) return;
+    const serial = ++owner.renderSerial;
+    let attempts = 0;
+    let previousGeometry = null;
+    const settleRendered = () => {
+      if (!current() || serial !== owner.renderSerial) return;
+      if (picker.restoreImpactRevision !== undefined &&
+          stageImpactRevisionForRow(picker.deedUid) !== picker.restoreImpactRevision) { cancel(); return; }
+      const sheet = document.getElementById('mobile-plot-sheet');
+      const body = mobilePickerHost(picker.deedUid);
+      const editor = body?.querySelector('.slot-editor');
+      const animating = sheet?.getAnimations?.({ subtree: true })?.some((animation) =>
+        'transitionProperty' in animation && animation.playState === 'running');
+      const geometry = `${document.documentElement.scrollHeight || 0}:${body?.scrollHeight || 0}:${editor?.getBoundingClientRect?.().height || 0}`;
+      if (sheet?.classList?.contains?.('is-picker-focused') || editor?.inert || animating || geometry !== previousGeometry) {
+        previousGeometry = geometry;
+        if (++attempts < 32) requestAnimationFrame(settleRendered); else cancel();
+        return;
+      }
+      const active = document.activeElement;
+      const target = pickerFocusTarget(picker);
+      if (active && active !== document.body && active !== document.documentElement && active.isConnected !== false &&
+          active !== owner.lastFocused && active !== target) { cancel(); return; }
+      if (Number.isFinite(picker.savedSheetScroll)) body.scrollTo({ top: picker.savedSheetScroll, behavior: 'instant' });
+      if (Number.isFinite(picker.savedScroll)) window.scrollTo({ top: picker.savedScroll, behavior: 'instant' });
+      releaseFillRunHeight();
+      if (!owner.restore()) { cancel(); return; }
+      if (!stageImpactPendingForRow(picker.deedUid, picker.restoreImpactRevision)) cleanup();
+    };
+    requestAnimationFrame(() => requestAnimationFrame(settleRendered));
+  };
+  const settle = () => {
+    if (!current()) return;
+    const sheet = document.getElementById('mobile-plot-sheet');
+    const body = mobilePickerHost(picker.deedUid);
+    const editor = body?.querySelector('.slot-editor');
+    const closed = !sheet?.classList?.contains?.('is-picker-focused') && !editor?.inert;
+    const animating = sheet?.getAnimations?.({ subtree: true })?.some((animation) =>
+      'transitionProperty' in animation && animation.playState === 'running') || false;
+    const geometry = `${document.documentElement.scrollHeight || 0}:${body?.scrollHeight || 0}:${editor?.getBoundingClientRect?.().height || 0}`;
+    stable = closed && !animating && geometry === lastGeometry ? stable + 1 : 0;
+    lastGeometry = geometry;
+    if (++frames < 32 && stable < 1) { requestAnimationFrame(settle); return; }
+    // A changed sheet or new picker owns the viewport. No late scroll/focus.
+    if (!current()) return;
+    if (!closed || animating) {
+      cancel();
+      return;
+    }
+    const active = document.activeElement;
+    const target = pickerFocusTarget(picker);
+    if (active && active !== document.body && active !== document.documentElement && active.isConnected !== false &&
+        active !== owner.lastFocused && active !== target) { cancel(); return; }
+    if (Number.isFinite(picker.savedSheetScroll)) body.scrollTo({ top: picker.savedSheetScroll, behavior: 'instant' });
+    if (Number.isFinite(picker.savedScroll)) window.scrollTo({ top: picker.savedScroll, behavior: 'instant' });
+    document.body.classList.remove('ir9830-restoring');
+    releaseFillRunHeight();
+    owner.initial = owner.restore();
+    if (!owner.initial) { cancel(); return; }
+    if (picker.restoreImpactRevision !== undefined &&
+        stageImpactRevisionForRow(picker.deedUid) !== picker.restoreImpactRevision) { cancel(); return; }
+    if (picker.restoreImpactRevision === undefined ||
+        !stageImpactPendingForRow(picker.deedUid, picker.restoreImpactRevision)) cleanup();
+  };
+  requestAnimationFrame(settle);
+}
+export function beforeMobilePickerSheetRender(deedUid) {
+  const owner = PHONE_RETURN_OWNER;
+  if (owner?.picker.deedUid === deedUid && owner.current?.()) holdPhoneReturnHeight(owner.picker);
+}
+export function afterMobilePickerSheetRender(deedUid) {
+  const owner = PHONE_RETURN_OWNER;
+  if (owner?.picker.deedUid === deedUid) owner.afterRender?.();
+}
+function clearCompletedPickerDetail(row, picker) {
+  const detail = S.MOBILE_SLOT_DETAIL;
+  // Consume only the completed selection's detail. The Fill return focus is
+  // the original trigger and may belong to a different slot by now.
+  if (picker?.mobileBuildingDock && detail?.deedUid === row.deed_uid &&
+      detail.groupId === picker.groupId && detail.slotIndex === picker.slotIndex)
+    S.MOBILE_SLOT_DETAIL = null;
+}
 function closePickerRestoringScroll(row, picker) {
-  const saved = picker.mobile ? null : picker.savedScroll;
-  if (Number.isFinite(saved)) holdFillRunHeight(); else releaseFillRunHeight();
+  const restoreEpoch = ++PICKER_RESTORE_EPOCH;
+  RESTORING_PICKER = picker;
+  const saved = picker.mobile && !picker.mobileBuildingDock ? null : picker.savedScroll;
+  const sheetHost = picker.mobile ? mobilePickerHost(row.deed_uid) : null;
+  if (picker.mobileBuildingDock) holdPhoneReturnHeight(picker);
+  else if (Number.isFinite(saved)) holdFillRunHeight(); else releaseFillRunHeight();
+  if (picker.buildingDock || picker.mobileBuildingDock) document.body.classList.add('ir9830-restoring');
   unbindCountdowns();
   abortWorkerUpgradeOptions(row.deed_uid);
+  clearCompletedPickerDetail(row, picker);
   S.CERES_PICKER = null;
   updateMountedRow(row.deed_uid);
-  if (Number.isFinite(saved)) scrollWindowBack(saved, () => { if (!S.CERES_PICKER) releaseFillRunHeight(); });
+  if (picker.mobileBuildingDock && sheetHost) {
+    restorePhonePickerViewport(picker, restoreEpoch);
+    return;
+  }
+  if (Number.isFinite(saved)) scrollWindowBack(saved, () => {
+    if (restoreEpoch !== PICKER_RESTORE_EPOCH) return;
+    RESTORING_PICKER = null;
+    document.body.classList.remove('ir9830-restoring');
+    if (!S.CERES_PICKER) releaseFillRunHeight();
+    restorePickerFocus(picker);
+  });
+  else { RESTORING_PICKER = null; document.body.classList.remove('ir9830-restoring'); restorePickerFocus(picker); }
+  if (sheetHost && Number.isFinite(picker.savedSheetScroll)) sheetHost.scrollTo({ top: picker.savedSheetScroll, behavior: 'instant' });
 }
 // 300 ms ease-out like the open (table.js scrollPlotUnderHeader), under the same viewport lease so the user's own wheel
 // key or touch stops it; instant with reduced motion.
@@ -623,15 +837,35 @@ function scrollWindowBack(top, done) {
 }
 
 function closeGridPickerAfterChoice(row, picker) {
-  holdFillRunHeight();
+  const restoreEpoch = ++PICKER_RESTORE_EPOCH;
+  RESTORING_PICKER = picker;
+  if (picker.mobileBuildingDock) holdPhoneReturnHeight(picker);
+  else holdFillRunHeight();
+  if (picker.buildingDock || picker.mobileBuildingDock) document.body.classList.add('ir9830-restoring');
   const finish = () => {
-    if (S.CERES_PICKER !== picker) { releaseFillRunHeight(); return; }
+    if (S.CERES_PICKER !== picker || restoreEpoch !== PICKER_RESTORE_EPOCH) return;
     unbindCountdowns();
     abortWorkerUpgradeOptions(row.deed_uid);
+    clearCompletedPickerDetail(row, picker);
     S.CERES_PICKER = null;
     updateMountedRow(row.deed_uid);
-    if (typeof scrollPlotAfterSlotAdd === 'function') scrollPlotAfterSlotAdd(row.deed_uid);
-    requestAnimationFrame(() => requestAnimationFrame(releaseFillRunHeight));
+    if (picker.mobileBuildingDock && mobilePickerHost(row.deed_uid)) {
+      restorePhonePickerViewport(picker, restoreEpoch);
+      return;
+    }
+    if (picker.mobileBuildingDock && Number.isFinite(picker.savedSheetScroll)) {
+      mobilePickerHost(row.deed_uid)?.scrollTo({ top: picker.savedSheetScroll, behavior: 'instant' });
+    }
+    if ((picker.buildingDock || picker.mobileBuildingDock) && Number.isFinite(picker.savedScroll)) {
+      window.scrollTo({ top: picker.savedScroll, behavior: 'instant' });
+    } else if (typeof scrollPlotAfterSlotAdd === 'function') scrollPlotAfterSlotAdd(row.deed_uid);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (restoreEpoch !== PICKER_RESTORE_EPOCH) return;
+      RESTORING_PICKER = null;
+      document.body.classList.remove('ir9830-restoring');
+      releaseFillRunHeight();
+      restorePickerFocus(picker);
+    }));
   };
   const panel = document.querySelector(`tr.expand-row[data-deed-uid="${CSS.escape(row.deed_uid)}"] .inline-picker[data-picker="1"]`);
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -640,20 +874,47 @@ function closeGridPickerAfterChoice(row, picker) {
   setTimeout(finish, 220);
 }
 
-export function closeMobilePickerSelection(deedUid, { render = true } = {}) {
+export function dismissPlotPicker(deedUid) {
   const picker = S.CERES_PICKER?.deedUid === deedUid ? S.CERES_PICKER : null;
   const detail = S.MOBILE_SLOT_DETAIL?.deedUid === deedUid;
-  if (!picker && !detail) return false;
+  const restoring = RESTORING_PICKER?.deedUid === deedUid;
+  const phoneReturn = PHONE_RETURN_OWNER?.picker.deedUid === deedUid;
+  if (!picker && !detail && !restoring && !phoneReturn) return false;
+  if (picker) {
+    clearTimeout(picker.filterTimer);
+    S.CERES_PICKER = null;
+  }
+  if (detail) S.MOBILE_SLOT_DETAIL = null;
+  if (restoring) {
+    PICKER_RESTORE_EPOCH++;
+    RESTORING_PICKER = null;
+    document.body.classList.remove('ir9830-restoring');
+  }
+  if (picker?.scrolling || restoring || phoneReturn) cancelPlotViewportLease();
   releaseFillRunHeight();
   unbindCountdowns();
+  syncBuildingPickerChrome();
+  return true;
+}
+
+export function closeMobilePickerSelection(deedUid, { render = true } = {}) {
+  const picker = S.CERES_PICKER;
+  if (render && picker?.deedUid === deedUid && picker.mobileBuildingDock) {
+    closePickerRestoringScroll({ deed_uid: deedUid }, picker);
+    return true;
+  }
+  if (!dismissPlotPicker(deedUid)) return false;
   abortWorkerUpgradeOptions(deedUid);
-  if (picker) S.CERES_PICKER = null;
-  if (detail) S.MOBILE_SLOT_DETAIL = null;
   if (render) updateMountedRow(deedUid);
   return true;
 }
 
 function closePickerAfterFill(row) {
+  const picker = S.CERES_PICKER;
+  if (picker?.buildingDock || picker?.mobileBuildingDock) {
+    closePickerRestoringScroll(row, picker);
+    return;
+  }
   releaseFillRunHeight();
   unbindCountdowns();
   abortWorkerUpgradeOptions(row.deed_uid);
@@ -674,7 +935,7 @@ function scrollPlotUnderHeader(deedUid) {
     const pending = picker.afterScroll; picker.afterScroll = null; pending?.();
   };
   const safety = setTimeout(finish, 2500);
-  scrollRowUnderHeader(deedUid, { animate: true, owner: { picker: true, deedUid }, onDone: () => { clearTimeout(safety); finish(); } });
+  scrollRowUnderHeader(deedUid, { tiles: !picker.buildingDock, buildingPicker: picker.buildingDock, animate: true, owner: { picker: true, deedUid }, onDone: () => { clearTimeout(safety); finish(); } });
 }
 
 function demandWorkerUpgradeOptions(row, pickerGeneration) {
@@ -820,6 +1081,13 @@ function closeGridDetails(pickerElement, exceptCard = null) {
 
 export function handlePickerKeydown(event) {
   const pickerElement = event.target.closest?.('.inline-picker[data-picker="1"]');
+  const picker = S.CERES_PICKER;
+  if (event.key === 'Escape' && !event.defaultPrevented && picker?.buildingDock && !picker.mobile
+      && !picker.detailKey && (event.target === document.body || pickerPlotHost(picker.deedUid)?.contains(event.target))) {
+    event.preventDefault();
+    closePickerRestoringScroll(picker.row, picker);
+    return;
+  }
   if (!pickerElement || !S.CERES_PICKER || S.CERES_PICKER.viewMode !== 'grid') return;
   if (event.key === 'Escape') {
     const detailCard = event.target.closest('.candidate-grid-card');
@@ -860,6 +1128,7 @@ export async function handleSlotEditorClick(event) {
   if (!action && !checkoutAction && !pickerAction && !combineAction && !hazardAction && !opAction && !noticeAction && !worksiteAction && !combineStakeAction && !plotLockAction) return;
   event.preventDefault();
   event.stopPropagation();
+  if (plotLockAction && planningBoardActive()) { stageToast(PLANNING_REFUSAL, true); return; } // IN-0267: no live lock change while planning
   if (plotLockAction?.dataset.plotLockAction === 'toggle') {
     const row = BOARD?.plots.find(plot => plot.deed_uid === plotLockAction.dataset.deedUid);
     if (row && togglePlotLock(row)) { updateMountedRow(row.deed_uid); renderCheckoutSurface(); }
@@ -879,6 +1148,7 @@ export async function handleSlotEditorClick(event) {
   if (combineAction) { handleCombineAction(combineAction); return; }
   if (worksiteAction) {
     const worksiteActionKind = worksiteAction.dataset.worksiteAction;
+    if (planningBoardActive() && !['close', 'select-tile'].includes(worksiteActionKind)) return;
     const overlay = document.getElementById('worksite-modal-overlay');
     const row = overlay ? BOARD?.plots.find((plot) => plot.deed_uid === overlay.dataset.deedUid) : null;
     if (worksiteActionKind === 'close') closeWorksiteModal();
@@ -899,7 +1169,7 @@ export async function handleSlotEditorClick(event) {
       // a stage-only plot (H1 not yet live, but would pass once its own staged
       // power/workers confirm) never calls the server preview -- it always 400s until then.
       // The tile is just visually selected; the footer offers "Stage this build" instead.
-      if (row && nextTarget && worksiteStageOnly(row)) renderWorksiteModalBody(row);
+      if (row && nextTarget && (planningBoardActive() || worksiteStageOnly(row))) renderWorksiteModalBody(row);
       else if (row && nextTarget) requestWorksitePreview(row, nextTarget, overlay.querySelector('.worksite-modal-tc input')?.checked ? TC_SWAP_COST : 0);
       else if (row) renderWorksiteModalBody(row);
     } else if (worksiteActionKind === 'confirm') {
@@ -934,12 +1204,7 @@ export async function handleSlotEditorClick(event) {
         const msg = 'This plot could not be found on the current board anymore. Close this dialog and reopen it before signing -- nothing was broadcast.';
         renderWorksiteVerdict(overlay, { tone: 'danger', title: 'Plot no longer on the board', detail: msg, retry: false });
       }
-    } else if (worksiteActionKind === 'verify-again') {
-      // Requirement 3 -- "not yet observable" gets its own re-check action
-      // rather than forcing a full page reload to find out whether the
-      // change has landed since the last check.
-      if (S.WORKSITE_MODAL_LAST_VERIFY) verifyWorksiteBroadcast(S.WORKSITE_MODAL_LAST_VERIFY.deedUid, S.WORKSITE_MODAL_LAST_VERIFY.chunk, S.WORKSITE_MODAL_LAST_VERIFY.txId);
-    }
+    }  // no "verify-again" re-check; the shared confirmer reads on by itself
     return;
   }
   if (opAction) {
@@ -964,25 +1229,13 @@ export async function handleSlotEditorClick(event) {
     }
     return;
   }
-  // defect 3 -- checkout verification's own "Check again": the button lives
-  // inside the `.op-state` element verifyBroadcast() last wrote into, so that element's
-  // CHECKOUT_VERIFY_TARGETS entry is the same {chunk, review, txId} verifyBroadcast()
-  // needs to re-run the check -- never a fresh Keychain broadcast.
-  if (noticeAction?.dataset.noticeAction === 'retry-verification') {
-    const stateEl = noticeAction.closest('.op-state');
-    const target = stateEl ? CHECKOUT_VERIFY_TARGETS.get(stateEl) : null;
-    if (target?.txId) {
-      clearOperationPollTimer(target.entryId);
-      verifyBroadcast(target.chunk, stateEl, target.txId, target.review).catch(() => {});
-    }
-    return;
-  }
+  // there is no manual "retry-verification" action any more (the shared confirmer reads on by itself).
   if (checkoutAction) {
     const checkoutType = checkoutAction.dataset.checkoutAction;
-    // a signed deed lock the game has no record of is dismissed; one with no answer is checked again.
-    if (checkoutType === 'lock-dismiss' || checkoutType === 'lock-recheck') {
+    // a signed deed lock that was never sent is dismissed; there is no manual re-check.
+    if (checkoutType === 'lock-dismiss') {
       const uid = checkoutAction.dataset.deedUid;
-      if (checkoutType === 'lock-dismiss' ? dismissPlotLock(uid) : recheckPlotLock(uid)) { updateMountedRow(uid); renderCheckoutSurface(); }
+      if (dismissPlotLock(uid)) { updateMountedRow(uid); renderCheckoutSurface(); }
       return;
     }
     if (checkoutType === 'lock-undo') {
@@ -1033,6 +1286,7 @@ export async function handleSlotEditorClick(event) {
     }
     if (checkoutType === 'undo-worksite') {
       const undone = await unstageWorksiteBuild(checkoutAction.dataset.deedUid);
+      if (undone) updateMountedRow(checkoutAction.dataset.deedUid);
       stageToast(undone
         ? 'Undone: the staged worksite build was removed.'
         : 'This change could not be undone because a previous wallet request is still being checked.', !undone);
@@ -1177,9 +1431,10 @@ export async function handleSlotEditorClick(event) {
       const rarity = pickerAction.dataset.pickerRarity;
       const groupCandidate = rarity ? picker.rarityGroups?.[rarity]?.candidate : null;
       const sameTier = (item) => String(item?.rarity || item?.name?.split(' ')[0] || '').toLowerCase() === rarity;
-      const available = (item) => item?.asset_ref && !CERES_STAGE.some((entry) => entry.action !== 'unstake'
-        && String(entry.asset_ref) === String(item.asset_ref))
-        && (typeof pendingIncomingRefElsewhere !== 'function' || !pendingIncomingRefElsewhere(item.asset_ref, picker.deedUid, picker.groupId, picker.slotIndex));
+      const planningMode = planningBoardActive();
+      const available = (item) => item?.asset_ref && (planningMode || !CERES_STAGE.some((entry) => entry.action !== 'unstake'
+        && String(entry.asset_ref) === String(item.asset_ref)))
+        && (planningMode || typeof pendingIncomingRefElsewhere !== 'function' || !pendingIncomingRefElsewhere(item.asset_ref, picker.deedUid, picker.groupId, picker.slotIndex));
       let candidate = rarity
         ? [groupCandidate, ...(picker.candidates || [])].find((item) => sameTier(item) && available(item))
         : picker.candidates[Number(pickerAction.dataset.candidateIndex)];
@@ -1205,6 +1460,21 @@ export async function handleSlotEditorClick(event) {
       const delta = candidateDelta(candidate, picker);
       const incoming = editorOccupant(candidate, group?.id || picker.groupId);
       if (group) {
+        if (planningMode) {
+          // IN-0267: the choice goes into the saved plan only -- never CERES_STAGE, never a wallet.
+          try {
+            await boardPlanningStore().setPlacement({ deed_uid: row.deed_uid, group_id: group.id, slot_index: picker.slotIndex,
+              asset_ref: incoming.asset_ref, name: incoming.name, asset: incoming });
+            if (picker.mobileBuildingDock) clearCompletedPickerDetail(row, picker);
+            stageToast(`${incoming.name} planned in ${editorSlotLabel(group, picker.slotIndex)}. Live changes were left alone.`);
+          } catch (error) { stageToast(`Not planned: ${error?.message || error}`, true); return; }
+          if (picker.buildingDock || picker.mobileBuildingDock) closePickerRestoringScroll(row, picker);
+          else {
+            releaseFillRunHeight(); unbindCountdowns(); abortWorkerUpgradeOptions(row.deed_uid); S.CERES_PICKER = null;
+            updateMountedRow(row.deed_uid);
+          }
+          return;
+        }
         if (['totem', 'title'].includes(group.id) && !available(candidate)) { updateMountedRow(picker.deedUid); return; }
         const elsewhere = CERES_STAGE.find((entry) => entry.action !== 'unstake' && String(entry.asset_ref) === String(incoming.asset_ref)
           && (entry.deed_uid !== row.deed_uid || entry.group_id !== group.id || String(entry.slot_index) !== String(picker.slotIndex)));
@@ -1213,8 +1483,15 @@ export async function handleSlotEditorClick(event) {
           await removeCheckoutStage(elsewhere);
           if (CERES_STAGE.includes(elsewhere)) return;
         }
+        const impactRevisionBefore = picker.mobileBuildingDock ? stageImpactRevisionForRow(row.deed_uid) : null;
         if (stageForSlot(row.deed_uid, group.id, picker.slotIndex, picker.mode, incoming.asset_ref, delta, outgoing?.asset_ref || null, incoming.name, candidate.source_deed_uid, candidate.base_pp_delta, candidate.cooldown, { ...incoming, plot_impact: candidate.plot_impact }) === false) return;
+        if (impactRevisionBefore !== null) {
+          const impactRevisionAfter = stageImpactRevisionForRow(row.deed_uid);
+          if (impactRevisionAfter > impactRevisionBefore) picker.restoreImpactRevision = impactRevisionAfter;
+        }
         mutateEditorSlot(row, group, picker.slotIndex, incoming);
+        // Consume this slot's detail before Fill retargets the picker.
+        if (picker.mobileBuildingDock) clearCompletedPickerDetail(row, picker);
         const back = candidate.planned && chainReturn(chainPlans()[candidate.chain_id], row.deed_uid, picker.slotIndex);
         stageToast(candidate.planned
           ? `Staged: ${incoming.name} (level ${incoming.level}) ${back ? 'goes back to' : 'on'} Plot ${formatPlotLabel(row.plot)}, slot ${picker.slotIndex + 1} after the combine.`
@@ -1227,6 +1504,7 @@ export async function handleSlotEditorClick(event) {
         return;
       }
       if (picker.viewMode === 'grid') { closeGridPickerAfterChoice(row, picker); return; }
+      if (picker.buildingDock || picker.mobileBuildingDock) { closePickerRestoringScroll(row, picker); return; }
       releaseFillRunHeight();
       unbindCountdowns();
       abortWorkerUpgradeOptions(row.deed_uid);
@@ -1240,8 +1518,20 @@ export async function handleSlotEditorClick(event) {
   const deedUid = action.dataset.deedUid;
   const row = BOARD?.plots.find((plot) => plot.deed_uid === deedUid);
   if (!row) return;
+  if (action.dataset.slotAction === 'undo-worksite-stage') {
+    if (planningBoardActive()) { stageToast(PLANNING_REFUSAL, true); return; } // live staging is never changed from planning
+    if (row.planned_building) clearBuildingPick(row);
+    else if (!await unstageWorksiteBuild(deedUid)) return;
+    updateMountedRow(deedUid);
+    return;
+  }
+  if (planningBoardActive() && ['cancel-construction', 'combine-plot', 'combine-tile'].includes(action.dataset.slotAction)) {
+    stageToast(PLANNING_REFUSAL, true); // IN-0267: building and combining are live actions
+    return;
+  }
   if (action.dataset.slotAction === 'cancel-construction') { openWorksiteCancelDialog(row); return; }
   if (action.dataset.slotAction === 'open-worksite-modal') { openWorksiteModal(row); return; }
+  if (action.dataset.slotAction === 'open-building-orders') { openBuildingOrdersModal(row); return; }
   if (action.dataset.slotAction === 'mobile-details-close') {
     releaseFillRunHeight();
     unbindCountdowns();
@@ -1254,7 +1544,13 @@ export async function handleSlotEditorClick(event) {
   const group = editorGroups(row).find((item) => item.id === action.dataset.groupId);
   const index = Number(action.dataset.slotIndex);
   if (!group) return;
+  if (planningBoardActive() && await handlePlanningSlotAction(action, row, group, index)) return;
   if (action.dataset.slotAction === 'mobile-details') {
+    const open = S.CERES_PICKER;
+    if (open?.deedUid === deedUid && open.groupId === group.id && open.slotIndex === index) {
+      closePickerRestoringScroll(row, open);
+      return;
+    }
     S.MOBILE_SLOT_DETAIL = { deedUid, groupId: group.id, slotIndex: index };
     const pending = CERES_STAGE.find((entry) => entry.deed_uid === deedUid && entry.group_id === group.id && entry.slot_index === index);
     const runi = group.id === 'power_core' ? editorGroups(row).find((item) => item.id === 'runi') : null;
@@ -1397,10 +1693,77 @@ export async function handleSlotEditorClick(event) {
   }
 }
 
+// IN-0267: in planning, a slot action edits the saved plan or does nothing. Choosing opens the existing picker
+// removing takes the planned card out of the plan. Every action that would stage, sign, combine or build on
+// the live board is refused here, so the live stage and Changes stay exactly as they were.
+// Tolerant of sliced-source test contexts that load handleSlotEditorClick without the planning module.
+function planningBoardActive() { return typeof boardPlanningActive === 'function' && boardPlanningActive(); }
+const PLANNING_PICK_ACTIONS = new Set(['add', 'replace', 'add-runi', 'add-power-core', 'mobile-details']);
+const PLANNING_REFUSAL = 'Not available while planning. Switch back to Live in the Menu to change the live board.';
+async function handlePlanningSlotAction(action, row, liveGroup, index) {
+  const kind = action.dataset.slotAction;
+  if (kind === 'mobile-details-close' || kind === 'retry-detail') return false;
+  const plan = boardPlanningPlan();
+  // The plan's own sheet decides which slot is empty or holds a planned card, not the live roster.
+  const planGroups = plan ? editorGroups(planningEditorRow(row, plan)) : editorGroups(row);
+  if (kind === 'fill_plot' || kind === 'fill') { openFillPlotModal(row, { planningGroup: kind === 'fill' ? liveGroup.id : null }); return true; }
+  if (PLANNING_PICK_ACTIONS.has(kind)) {
+    const wanted = kind === 'add-runi' ? 'runi' : liveGroup.id;
+    const target = planGroups.find((item) => item.id === wanted) || liveGroup;
+    let slot = kind === 'add-runi' ? 0 : index;
+    const open = S.CERES_PICKER;
+    if (open && open.deedUid === row.deed_uid && open.groupId === target.id && open.slotIndex === slot) { closePickerRestoringScroll(row, open); return true; }
+    openPicker(row, target, slot, target.slots?.[slot] ? 'replace' : 'stake');
+    return true;
+  }
+  if (kind === 'remove' || kind === 'restore' || kind === 'undo-move') {
+    try {
+      const removed = await boardPlanningStore().removePlacement({ deed_uid: row.deed_uid, group_id: liveGroup.id, slot_index: index });
+      if (removed) stageToast('Removed from the plan. Live changes were left alone.');
+    } catch (error) { stageToast(`The plan could not be saved: ${error?.message || error}`, true); }
+    updateMountedRow(row.deed_uid);
+    return true;
+  }
+  stageToast(PLANNING_REFUSAL, true);
+  return true;
+}
+
+const planningFillNextPending = new Set();
+async function fillNextPlanningSlot(picker) {
+  const pendingKey = `${picker.deedUid}|${picker.groupId}`;
+  if (planningFillNextPending.has(pendingKey)) return;
+  planningFillNextPending.add(pendingKey);
+  const plan = boardPlanningPlan();
+  const stamp = BOARD?.generated_at;
+  if (!plan || !stamp) { planningFillNextPending.delete(pendingKey); stageToast('The setup or board is unavailable.', true); return; }
+  const row = BOARD.plots.find((item) => item.deed_uid === picker.deedUid);
+  if (!row) { planningFillNextPending.delete(pendingKey); return; }
+  try {
+    const proposal = await requestPlanningFill({ deedUid: row.deed_uid, stamp, plan,
+      settings: planningFillSettings(picker.groupId), fetcher: fetch,
+      url: playerQueryAppend(`/api/plots/${encodeURIComponent(row.deed_uid)}/fill-proposal`) });
+    if (S.CERES_PICKER !== picker) return;
+    const group = editorGroups(planningEditorRow(row, plan)).find((item) => item.id === picker.groupId);
+    const next = planningNextEmptySlot(group?.slots, picker.slotIndex);
+    const move = proposal.moves?.find((item) => item.group_id === picker.groupId && item.slot_index === next);
+    if (!move) { stageToast('No eligible card fits the next empty slot.'); return; }
+    const placed = await placePlanningFill({ moves: [move], plan, currentPlan: boardPlanningPlan,
+      store: boardPlanningStore(), stamp, currentStamp: () => BOARD?.generated_at, limit: 1 });
+    if (placed) { stageToast(`${move.candidate?.name || move.name || 'Card'} planned.`); updateMountedRow(row.deed_uid); }
+  } catch (error) { stageToast(`Fill: ${error?.message || error}`, true); }
+  finally { planningFillNextPending.delete(pendingKey); }
+}
+
 export function handlePickerFilter(event) {
   const input = event.target.closest('[data-picker-filter]');
   if (!input || !S.CERES_PICKER) return;
   event.stopPropagation();
+  if (input.dataset.pickerFilter === 'keep_open' && planningBoardActive()) {
+    event.preventDefault();
+    input.checked = false;
+    void fillNextPlanningSlot(S.CERES_PICKER);
+    return;
+  }
   const wasPairs = Boolean(S.CERES_PICKER.filters.bloodline_pairs);
   S.CERES_PICKER.filters[input.dataset.pickerFilter] = input.multiple ? selectValues(input) : input.type === 'checkbox' ? input.checked : input.value;
   if (input.dataset.pickerFilter === 'ability') {

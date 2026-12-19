@@ -218,12 +218,12 @@ def test_list_branch_remains_frozen_while_item_grids_use_rarity_buttons() -> Non
     # itemMoveSourceHtml (, commit 9e66c7ce, linked item unstake/restake), multi
     # splinter cardSplinters() (//, commit 8e962b96), the shared
     # `ceres-btn ceres-btn--secondary` classes on "Stake here"/"Replace" (), and
-    # bloodlinePairBadgeHtml (commit d748157b), and 's Ability filter markup. The hash is re-pinned to that legitimate
-    # content.
+    # bloodlinePairBadgeHtml (commit d748157b), 's Ability filter markup
+    # and 's building-only PP display. The hash is re-pinned to that content.
     list_start = CANDIDATES.index("function renderCandidateRow")
     grid_start = CANDIDATES.index("function candidateReadinessOverlayHtml")
     list_branch = CANDIDATES[list_start:grid_start]
-    assert hashlib.sha256(list_branch.encode()).hexdigest() == "18df695bec143d537d782ca321dae2fb2964ecdbb4924beb54a825581ce3702b"
+    assert hashlib.sha256(list_branch.encode()).hexdigest() == "950a661844f93e9d45bfe863f6625d384e0c71ac00fcfd20e02a232fac5b09d6"
     assert 'class="candidate-row candidate-card ${candidate.planned ? \'is-planned \' : \'\'}${classification}' in list_branch
     assert 'candidate-status">${status.html}' in list_branch
     assert 'candidate-plot-change' in list_branch
@@ -310,7 +310,7 @@ def test_totem_rarity_groups_use_full_pool_when_candidates_are_paged() -> None:
         },
     }
     body = rank_candidates(
-        report, "totem-page-test", "totem", player="player0005", now=now,
+        report, "totem-page-test", "totem", player="player0006", now=now,
         sort="boost", limit=25, details_by_id={},
     )
 
@@ -362,7 +362,7 @@ def test_title_rarity_groups_use_catalogue_boost_not_names() -> None:
         },
     }
     body = rank_candidates(
-        report, "title-rarity-test", "title", player="player0005", now=now,
+        report, "title-rarity-test", "title", player="player0006", now=now,
         sort="boost", limit=1, details_by_id={},
     )
 
@@ -375,7 +375,7 @@ def test_title_rarity_groups_use_catalogue_boost_not_names() -> None:
     assert body["rarity_groups"]["rare"]["candidate"]["rarity"] == "rare"
     assert body["rarity_groups"]["legendary"]["candidate"] is None
     rare_body = rank_candidates(
-        report, "title-rarity-test", "title", player="player0005", now=now,
+        report, "title-rarity-test", "title", player="player0006", now=now,
         rarity="rare", sort="boost", limit=25, details_by_id={},
     )
     assert rare_body["total"] == 2

@@ -80,18 +80,23 @@ def test_every_mobile_plot_rule_is_doubly_scoped_and_uses_palette_tokens() -> No
     assert not re.search(r"(?:^|[;{])\s*(?:color|background(?:-color)?|border(?:-color)?)\s*:\s*(?:white|black|red|blue|green|orange)\b", CSS, re.I)
 
 
-def test_worker_row_has_five_workers_and_assets_are_separated() -> None:
-    # (2026-09-18, commit eed5c4ed) folded the Runi tile into the same worker
-    # `.slot-grid` (matching the 2026-09-16 maintainer amendment putting Runi/Core alongside
-    # workers 4-5), so decorateMobileWorkerTiles() now derives groupId per cell instead
-    # of hard-filtering on `[data-group-id="worker"]`, and only tags an EMPTY worker
-    # slot with its label -- occupied tiles retain no such label (maintainer amendment).
+def test_ordinary_worker_grid_and_scrollable_building_roster() -> None:
+    # Keep the ordinary grid while buildings use a single scrolling row.
+    editor = (STATIC / "editor.js").read_text(encoding="utf-8")
     assert "grid-template-columns: repeat(5, minmax(0, 1fr));" in CSS
+    assert "for (let start = 0; start < group.capacity; start += 5)" in editor
+    assert 'Power &amp; items</div>${gridCells.slice(group.capacity).join(\'\')}' in editor
+    assert 'Power &amp; items</div>${cells.slice(group.capacity).join(\'\')}' in editor
+    assert ".slot-editor.is-expanded-capacity:not(.is-building) .slot-batch {" in CSS
+    assert "grid-template-columns: repeat(6, minmax(0, 1fr));" in CSS
+    assert "grid-column: span 2; inline-size: 100%;" in CSS
     assert "const tile = cell.querySelector?.('.slot-tile');" in ROWS
     assert "cell.querySelector('.slot-power') ? 'runi' : tile.dataset.groupId" in ROWS
-    assert "if (groupId === 'worker' && tile.classList.contains('is-empty'))" in ROWS
+    assert "if (!groupedCells.length && groupId === 'worker' && tile.classList.contains('is-empty'))" in ROWS
     assert "Boostable PP" in ROWS
     assert "Worker slot ${Number(slotIndex) + 1}" in ROWS
+    building = CSS.split('.slot-editor.is-building .editor-band .slot-group[data-group-id="worker"] > .slot-grid {', 1)[1].split("}", 1)[0]
+    assert "display: flex;" in building and "flex-wrap: nowrap;" in building
 
 
 def test_back_button_uses_shared_contract() -> None:
@@ -121,11 +126,12 @@ def test_touch_tooltips_require_a_real_long_press_and_never_use_pointer_coordina
     assert "data-mobile-long-press-hint" not in TOOLTIP
 
 
-def test_focused_picker_moves_under_header_and_collapses_other_tiles() -> None:
-    assert "worksite.after(region);" in ROWS
+def test_docked_picker_keeps_the_mobile_plot_accessible() -> None:
+    assert "anchor.after(region);" in ROWS
     assert "body.scrollTop = 0;" in ROWS
     assert "sheet.classList.toggle('is-picker-focused', focused)" in ROWS
-    assert ".mobile-plot-sheet.is-picker-focused .slot-editor" in CSS
+    assert ".mobile-plot-sheet.is-picker-focused:not(.is-picker-docked) .slot-editor" in CSS
+    assert "editor.inert = focused && !buildingPicker;" in ROWS
     assert "transition: max-block-size 180ms ease-in" in CSS
 
 

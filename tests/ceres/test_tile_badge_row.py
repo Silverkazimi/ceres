@@ -1,4 +1,4 @@
-""" / : worker-tile tags sit in one top-left row; a tile wears at most one full-width band, by priority."""
+"""Worker tiles use one name-strip tag row and at most one full-width band."""
 
 from __future__ import annotations
 
@@ -45,7 +45,8 @@ def test_tile_markup_has_one_band_slot_and_the_tag_row() -> None:
     assert "slot-flag-unpowered" not in editor  # unpowered is the "Not powered" band now (Echo's .tc-badge--unpowered)
     assert 'class="slot-wait-badge is-unpowered"' in editor and "Not powered" in editor
     assert "tileBand({ removal:" in editor and "tileBand({ moving:" in editor
-    assert "const tags = tileTagsHtml(kinBadges, coolingFlag);" in editor
+    assert "const tags = tileTagsHtml(foremanBadge, kinBadges, coolingFlag);" in editor
+    assert 'class="slot-kin-badge is-foreman building-foreman-badge"' in editor
 
 
 def test_tag_row_css_uses_name_tail_without_satellite_offset() -> None:

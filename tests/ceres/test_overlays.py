@@ -59,7 +59,7 @@ def test_each_named_state_edits_the_recorded_body(tmp_path):
     root = _set(tmp_path, OVERLAYS)
     now = datetime.now(timezone.utc)
     fixtures = fixture_upstream.FixtureSet(root, overlays=list(OVERLAYS))
-    deeds = _body(fixtures, "vapi.splinterlands.com", "/land/deeds", f"player={SAMPLE}")["data"]
+    deeds = _body(fixtures, "vapi.splinterlands.com", "/land/deeds", f"status=collection&player={SAMPLE}")["data"]
     ws = deeds["worksite_details"][0]
     assert ws["is_construction"] is True
     assert datetime.fromisoformat(ws["projected_end"].replace("Z", "+00:00")) < now

@@ -90,8 +90,9 @@ def test_picker_tooltip_copy_is_rendered(live_browser: tuple[Browser, str]) -> N
             actions = page.locator(selector)
             for index in range(actions.count()):
                 action = actions.nth(index)
-                assert action.get_attribute("data-tip-key") is not None
-                assert action.get_attribute("data-tip-foot") is None
+                assert re.match(r"Combine \d+ idle cop(?:y|ies) into ", action.get_attribute("data-tip") or "")
+                assert "used up" in (action.get_attribute("data-tip-items") or "")
+                assert "preview first" in (action.get_attribute("data-tip-foot") or "")
         # INJECTION: reverting the Terrain title/body rewrite would change this rendered nested span.
         # The terrain metric's tooltip now names the pairing ("<splinter> on <terrain>", with
         # inline icons) and states the effect in one short line (candidates.js item 11).

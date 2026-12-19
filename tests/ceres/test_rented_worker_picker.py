@@ -35,7 +35,7 @@ def test_delegated_in_card_remains_available_in_worker_picker(report, details_by
             "card_detail_id": 2,
             "land_base_pp": 1000,
             "level": 1,
-            "delegated_to": "player0005",
+            "delegated_to": "player0006",
             "player": "owner",
         },
     })
@@ -43,7 +43,7 @@ def test_delegated_in_card_remains_available_in_worker_picker(report, details_by
         report,
         report["plots"][0]["deed_uid"],
         "worker",
-        player="player0005",
+        player="player0006",
         details_by_id=details_by_id,
     )
     assert "delegated-in-worker-picker" in {row["asset_ref"] for row in body["candidates"]}

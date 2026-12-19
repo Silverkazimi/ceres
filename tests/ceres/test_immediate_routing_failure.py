@@ -20,7 +20,7 @@ from ceres import harvest_routing_validator as routing_validator
 
 def _record(*, root: Path, steps: list[dict], state: str = "failed", group_review=None, phase: str = "after") -> dict:
     record = {
-        "run_id": "a" * 32, "player": "player0005", "created": 1.0,
+        "run_id": "a" * 32, "player": "player0006", "created": 1.0,
         "updated": 1.0, "phase": phase, "state": state,
         "scope": {"kind": "regions", "region_uids": ["PR-BRL-41"]},
         "steps": steps, "rules": [], "reserves": [], "slippage": "2.5",
@@ -28,18 +28,18 @@ def _record(*, root: Path, steps: list[dict], state: str = "failed", group_revie
     }
     if group_review is not None:
         record["group_review"] = group_review
-    with runs.locked(root, "player0005") as folder:
+    with runs.locked(root, "player0006") as folder:
         runs.write(folder, record)
     return record
 
 
 def _read(root: Path) -> dict:
-    with runs.locked(root, "player0005") as folder:
-        return runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(root, "player0006") as folder:
+        return runs.read(folder, "a" * 32, "player0006")
 
 
 def _client(tmp_path: Path) -> TestClient:
-    return TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0005")))
+    return TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0006")))
 
 
 def test_failed_run_is_closed_with_recorded_failure_and_preserved_evidence(tmp_path: Path, caplog):
@@ -72,7 +72,7 @@ def test_closed_run_refuses_every_later_routing_action(tmp_path: Path, path: str
               "tx_id": "c" * 40, "error": "Game refused"}
     _record(root=tmp_path / ".ceres", steps=[failed, {"step_id": "d" * 32, "state": "planned", "kind": "sell"}])
 
-    response = _client(tmp_path).post(f"/api/harvest/routing/{path}?player=player0005", json=body)
+    response = _client(tmp_path).post(f"/api/harvest/routing/{path}?player=player0006", json=body)
 
     # handoff is refused by the broadcast-authority gate (403) before the run check.
     assert response.status_code in {403, 409}, response.text
@@ -86,7 +86,7 @@ def test_stop_closes_an_active_run_and_is_idempotent(tmp_path: Path):
             group_review={"member_ids": ["d" * 32], "digest": "digest"})
     client = _client(tmp_path)
 
-    response = client.post("/api/harvest/routing/stop?player=player0005", json={"run_id": "a" * 32})
+    response = client.post("/api/harvest/routing/stop?player=player0006", json={"run_id": "a" * 32})
 
     assert response.status_code == 200, response.text
     result = response.json()
@@ -95,13 +95,13 @@ def test_stop_closes_an_active_run_and_is_idempotent(tmp_path: Path):
     assert result["failure"]["code"] == "CERES_ROUTING_INTERRUPTED"
     assert result["group_review"]["digest"] == "digest"  # evidence of the reviewed group is kept
     assert result["steps"][0]["tx_id"] == "c" * 40
-    again = client.post("/api/harvest/routing/stop?player=player0005", json={"run_id": "a" * 32})
+    again = client.post("/api/harvest/routing/stop?player=player0006", json={"run_id": "a" * 32})
     assert again.status_code == 200 and again.json()["state"] == "stopped"
 
 
 def test_stop_never_reopens_or_alters_a_finished_run(tmp_path: Path):
     _record(root=tmp_path / ".ceres", steps=[{"step_id": "b" * 32, "state": "confirmed", "kind": "sell"}], state="complete")
-    result = _client(tmp_path).post("/api/harvest/routing/stop?player=player0005", json={"run_id": "a" * 32}).json()
+    result = _client(tmp_path).post("/api/harvest/routing/stop?player=player0006", json={"run_id": "a" * 32}).json()
     assert result["state"] == "complete"
     assert "failure" not in result
 
@@ -112,7 +112,7 @@ def test_expired_dependent_release_retains_identity_and_cannot_retry(tmp_path: P
     _record(root=tmp_path / ".ceres", steps=[step], state="pending")
     client = _client(tmp_path)
 
-    released = client.post("/api/harvest/routing/release-unsent?player=player0005", json={
+    released = client.post("/api/harvest/routing/release-unsent?player=player0006", json={
         "run_id": "a" * 32, "step_id": "b" * 32, "tx_id": "c" * 40,
         "depends_on": "d" * 40, "queue_state": "expired",
     })
@@ -122,7 +122,7 @@ def test_expired_dependent_release_retains_identity_and_cannot_retry(tmp_path: P
     assert saved["state"] == "failed" and saved["wallet_outcome"] == "expired"
     assert saved["tx_id"] == "c" * 40
     assert saved["unsent_reviews"][-1]["released_tx_id"] == "c" * 40
-    retried = client.post("/api/harvest/routing/retry-unsent?player=player0005",
+    retried = client.post("/api/harvest/routing/retry-unsent?player=player0006",
                           json={"run_id": "a" * 32})
     assert retried.status_code == 409, retried.text
 
@@ -138,10 +138,10 @@ def test_funding_handoff_accepts_a_61_second_review_when_exact_details_match(tmp
     monkeypatch.setattr(routing_routes, "_funding_effects", lambda player, item: {"pending_swap_id": 1})
     monkeypatch.setattr(routing_routes, "build_sps_funding", lambda player, effects, kind: built)
     monkeypatch.setattr(routing_routes, "_funding_balance", lambda request, player, record, item: None)
-    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0005",
+    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0006",
                                                harvest_routing_signing_enabled=True)))
 
-    response = client.post("/api/harvest/routing/funding?player=player0005", json={
+    response = client.post("/api/harvest/routing/funding?player=player0006", json={
         "action": "handoff", "run_id": "a" * 32, "step_id": "b" * 32,
         "review_digest": "funding-digest",
     })
@@ -156,7 +156,7 @@ def test_funding_handoff_accepts_a_61_second_review_when_exact_details_match(tmp
 ])
 def test_stop_never_closes_a_run_with_a_transaction_in_flight(tmp_path: Path, state: str, steps: list):
     _record(root=tmp_path / ".ceres", steps=steps, state=state)
-    result = _client(tmp_path).post("/api/harvest/routing/stop?player=player0005", json={"run_id": "a" * 32}).json()
+    result = _client(tmp_path).post("/api/harvest/routing/stop?player=player0006", json={"run_id": "a" * 32}).json()
     assert result["state"] == state
     assert not result.get("routing_closed") and "failure" not in result
 
@@ -174,7 +174,7 @@ def test_before_harvest_failure_accepts_skip_failed(tmp_path: Path):
     planned = {"step_id": "d" * 32, "state": "planned", "kind": "sell"}
     _record(root=tmp_path / ".ceres", steps=[failed, planned], state="failed", phase="harvest")
 
-    response = _client(tmp_path).post("/api/harvest/routing/skip-failed?player=player0005",
+    response = _client(tmp_path).post("/api/harvest/routing/skip-failed?player=player0006",
                                       json={"run_id": "a" * 32, "step_id": "b" * 32})
 
     assert response.status_code == 200, response.text
@@ -185,16 +185,16 @@ def test_before_harvest_failure_accepts_skip_failed(tmp_path: Path):
 
 def test_stop_closes_a_harvest_phase_run_without_routing_steps_in_flight(tmp_path: Path):
     root = tmp_path / ".ceres"
-    with runs.locked(root, "player0005") as folder:
+    with runs.locked(root, "player0006") as folder:
         record = {
-            "run_id": "a" * 32, "player": "player0005", "created": 1.0,
+            "run_id": "a" * 32, "player": "player0006", "created": 1.0,
             "updated": 1.0, "phase": "harvest", "state": "harvesting",
             "scope": {"kind": "regions", "region_uids": ["PR-BRL-41"]},
             "steps": [], "rules": [], "reserves": [], "slippage": "2.5",
             "harvest_attempt_ids": [], "harvest_attempts": ["x"],
         }
         runs.write(folder, record)
-    result = _client(tmp_path).post("/api/harvest/routing/stop?player=player0005", json={"run_id": "a" * 32}).json()
+    result = _client(tmp_path).post("/api/harvest/routing/stop?player=player0006", json={"run_id": "a" * 32}).json()
     assert result["state"] == "stopped"
     assert result.get("routing_closed") is True
 
@@ -203,12 +203,12 @@ def test_not_sent_releases_an_abandoned_wallet_prompt(tmp_path: Path):
     root = tmp_path / ".ceres"
     record = _record(root=root, steps=[{"step_id": "b" * 32, "state": "awaiting_wallet", "kind": "sell"}],
                       state="awaiting_wallet", phase="after")
-    response = _client(tmp_path).post("/api/harvest/routing/not-sent?player=player0005",
+    response = _client(tmp_path).post("/api/harvest/routing/not-sent?player=player0006",
                                       json={"run_id": "a" * 32, "step_id": "b" * 32, "broadcasted": False})
     assert response.status_code == 200
     saved = _read(root)
     assert runs.in_flight(saved) is False
-    stopped = _client(tmp_path).post("/api/harvest/routing/stop?player=player0005", json={"run_id": "a" * 32}).json()
+    stopped = _client(tmp_path).post("/api/harvest/routing/stop?player=player0006", json={"run_id": "a" * 32}).json()
     assert stopped.get("routing_closed") is True
 
 
@@ -216,8 +216,8 @@ def test_create_refuses_a_new_run_while_another_scope_is_in_flight(tmp_path: Pat
     _record(root=tmp_path / ".ceres", steps=[{"step_id": "b" * 32, "state": "pending", "kind": "sell", "tx_id": "c" * 40}],
             state="pending")
     with pytest.raises(Exception) as excinfo:
-        runs.create(tmp_path / ".ceres", "player0005",
-                    {"preview_id": "z" * 32, "preview_digest": "digest", "player": "player0005",
+        runs.create(tmp_path / ".ceres", "player0006",
+                    {"preview_id": "z" * 32, "preview_digest": "digest", "player": "player0006",
                      "phase": "before", "scope": {"kind": "regions", "region_uids": ["PR-BRL-99"]},
                      "slippage": "2.5", "rules": [], "reserves": [], "harvest_attempt_ids": [], "steps": []})
     message = str(excinfo.value)
@@ -226,11 +226,11 @@ def test_create_refuses_a_new_run_while_another_scope_is_in_flight(tmp_path: Pat
 
 def test_failure_endpoint_logs_a_single_line_reason(tmp_path: Path, caplog):
     with caplog.at_level("ERROR"):
-        response = _client(tmp_path).post("/api/harvest/routing/failure?player=player0005",
+        response = _client(tmp_path).post("/api/harvest/routing/failure?player=player0006",
                                           json={"reason": "quote\nexpired\r" + "x" * 2000})
     assert response.status_code == 200 and response.json() == {"logged": True}
     line = next(m for m in caplog.messages if "CERES_ROUTING_FAILED" in m)
-    assert "player=player0005" in line and "\n" not in line and "quote expired" in line
+    assert "player=player0006" in line and "\n" not in line and "quote expired" in line
     assert len(line) < 1200
 
 
@@ -241,11 +241,11 @@ def test_verify_expires_a_never_included_transaction(tmp_path: Path, monkeypatch
     _record(root=tmp_path / ".ceres", steps=[step], state="pending", phase="after")
     client = _client(tmp_path)
 
-    first = client.post("/api/harvest/routing/verify?player=player0005", json={"run_id": "a" * 32})
+    first = client.post("/api/harvest/routing/verify?player=player0006", json={"run_id": "a" * 32})
     assert first.status_code == 200, first.text
     assert first.json()["steps"][0]["state"] == "pending"  # one unseen sample is not enough
 
-    second = client.post("/api/harvest/routing/verify?player=player0005", json={"run_id": "a" * 32})
+    second = client.post("/api/harvest/routing/verify?player=player0006", json={"run_id": "a" * 32})
 
     assert second.status_code == 200, second.text
     result = second.json()
@@ -263,8 +263,8 @@ def test_verify_never_expires_a_settling_or_confirmed_step(tmp_path: Path, monke
     _record(root=tmp_path / ".ceres", steps=[settling], state="pending", phase="after")
     client = _client(tmp_path)
 
-    client.post("/api/harvest/routing/verify?player=player0005", json={"run_id": "a" * 32})
-    second = client.post("/api/harvest/routing/verify?player=player0005", json={"run_id": "a" * 32})
+    client.post("/api/harvest/routing/verify?player=player0006", json={"run_id": "a" * 32})
+    second = client.post("/api/harvest/routing/verify?player=player0006", json={"run_id": "a" * 32})
 
     assert second.status_code == 200, second.text
     assert second.json()["steps"][0]["state"] != "failed"
@@ -273,7 +273,7 @@ def test_verify_never_expires_a_settling_or_confirmed_step(tmp_path: Path, monke
                  "operation_index": 0, "submitted_at": time.time() - 5000,
                  "game_result": {"state": "confirmed"}, "review": {"payload": {}, "step": {}}}
     _record(root=tmp_path / ".ceres", steps=[submitted], state="pending", phase="after")
-    result = client.post("/api/harvest/routing/verify?player=player0005", json={"run_id": "a" * 32}).json()
+    result = client.post("/api/harvest/routing/verify?player=player0006", json={"run_id": "a" * 32}).json()
     assert result["steps"][0]["state"] != "failed"
 
 
@@ -285,8 +285,8 @@ def test_verify_uses_submitted_at_not_handoff_at(tmp_path: Path, monkeypatch):
     _record(root=tmp_path / ".ceres", steps=[step], state="pending", phase="after")
     client = _client(tmp_path)
 
-    client.post("/api/harvest/routing/verify?player=player0005", json={"run_id": "a" * 32})
-    result = client.post("/api/harvest/routing/verify?player=player0005", json={"run_id": "a" * 32}).json()
+    client.post("/api/harvest/routing/verify?player=player0006", json={"run_id": "a" * 32})
+    result = client.post("/api/harvest/routing/verify?player=player0006", json={"run_id": "a" * 32}).json()
 
     assert result["steps"][0]["state"] == "pending"
     assert not result.get("routing_closed")
@@ -309,11 +309,11 @@ def test_game_result_reports_seen_from_the_real_lookup(tmp_path: Path, monkeypat
             return _NoTrxInfoResponse()
 
     monkeypatch.setattr(routing_routes, "FixedGetTransport", _NoTrxInfoTransport)
-    unseen = routing_routes._game_result("player0005", step)
+    unseen = routing_routes._game_result("player0006", step)
     assert unseen == {"state": "pending", "seen": False}
 
     class _PendingTrxInfoResponse:
-        data = {"trx_info": {"id": tx, "player": "player0005", "type": "land_operation",
+        data = {"trx_info": {"id": tx, "player": "player0006", "type": "land_operation",
                               "data": payload, "success": None}}
 
     class _PendingTrxInfoTransport:
@@ -324,7 +324,7 @@ def test_game_result_reports_seen_from_the_real_lookup(tmp_path: Path, monkeypat
             return _PendingTrxInfoResponse()
 
     monkeypatch.setattr(routing_routes, "FixedGetTransport", _PendingTrxInfoTransport)
-    seen = routing_routes._game_result("player0005", step)
+    seen = routing_routes._game_result("player0006", step)
     assert seen == {"state": "pending", "seen": True}
 
 
@@ -333,17 +333,17 @@ def test_funding_verify_expires_a_never_seen_transfer(tmp_path: Path, monkeypatc
     step = {"step_id": "b" * 32, "state": "settling", "kind": "sell", "tx_id": "c" * 40,
             "operation_index": 0, "review": {"payload": {}, "step": {}}, "game_result": {"x": 1},
             "funding": {"state": "submitted", "tx_id": "d" * 40, "submitted_at": time.time() - 5000,
-                        "review": {"payload": {"params": {}}, "amount": "1", "recipient": "player0016",
+                        "review": {"payload": {"params": {}}, "amount": "1", "recipient": "player0021",
                                    "operations": [], "authority": "Active"}}}
     _record(root=tmp_path / ".ceres", steps=[step], state="settling", phase="after")
     client = _client(tmp_path)
     body = {"run_id": "a" * 32, "step_id": "b" * 32, "action": "verify"}
 
-    first = client.post("/api/harvest/routing/funding?player=player0005", json=body)
+    first = client.post("/api/harvest/routing/funding?player=player0006", json=body)
     assert first.status_code == 200, first.text
     assert first.json()["steps"][0]["funding"]["state"] == "pending"  # one unseen sample is not enough
 
-    second = client.post("/api/harvest/routing/funding?player=player0005", json=body)
+    second = client.post("/api/harvest/routing/funding?player=player0006", json=body)
 
     assert second.status_code == 200, second.text
     result = second.json()
@@ -359,8 +359,8 @@ def test_funding_verify_expires_a_never_seen_transfer(tmp_path: Path, monkeypatc
     monkeypatch.setattr(routing_routes, "build_sps_funding",
                         lambda player, effects, kind: {"payload": {"params": {}}, "operations": [],
                                                         "authority": "Active", "amount": "1",
-                                                        "recipient": "player0016"})
-    review = client.post("/api/harvest/routing/funding?player=player0005",
+                                                        "recipient": "player0021"})
+    review = client.post("/api/harvest/routing/funding?player=player0006",
                          json={"run_id": "a" * 32, "step_id": "b" * 32, "action": "review"})
 
     assert review.status_code == 200, review.text
@@ -375,25 +375,25 @@ def test_funding_verify_never_expires_a_seen_or_recent_transfer(tmp_path: Path, 
     step = {"step_id": "b" * 32, "state": "settling", "kind": "sell", "tx_id": "c" * 40,
             "operation_index": 0, "review": {"payload": {}, "step": {}}, "game_result": {"x": 1},
             "funding": {"state": "submitted", "tx_id": "d" * 40, "submitted_at": time.time() - 5000,
-                        "review": {"payload": {"params": {}}, "amount": "1", "recipient": "player0016",
+                        "review": {"payload": {"params": {}}, "amount": "1", "recipient": "player0021",
                                    "operations": [], "authority": "Active"}}}
     _record(root=tmp_path / ".ceres", steps=[step], state="settling", phase="after")
     client = _client(tmp_path)
     body = {"run_id": "a" * 32, "step_id": "b" * 32, "action": "verify"}
 
-    client.post("/api/harvest/routing/funding?player=player0005", json=body)
-    result = client.post("/api/harvest/routing/funding?player=player0005", json=body).json()
+    client.post("/api/harvest/routing/funding?player=player0006", json=body)
+    result = client.post("/api/harvest/routing/funding?player=player0006", json=body).json()
     assert result["steps"][0]["funding"]["state"] in {"submitted", "pending"}
 
     monkeypatch.setattr(routing_routes, "funding_receipt", lambda player, tx, review: {"state": "pending", "seen": False})
     recent_step = {"step_id": "b" * 32, "state": "settling", "kind": "sell", "tx_id": "c" * 40,
                    "operation_index": 0, "review": {"payload": {}, "step": {}}, "game_result": {"x": 1},
                    "funding": {"state": "submitted", "tx_id": "d" * 40, "submitted_at": time.time() - 60,
-                               "review": {"payload": {"params": {}}, "amount": "1", "recipient": "player0016",
+                               "review": {"payload": {"params": {}}, "amount": "1", "recipient": "player0021",
                                           "operations": [], "authority": "Active"}}}
     _record(root=tmp_path / ".ceres", steps=[recent_step], state="settling", phase="after")
-    client.post("/api/harvest/routing/funding?player=player0005", json=body)
-    result = client.post("/api/harvest/routing/funding?player=player0005", json=body).json()
+    client.post("/api/harvest/routing/funding?player=player0006", json=body)
+    result = client.post("/api/harvest/routing/funding?player=player0006", json=body).json()
     assert result["steps"][0]["funding"]["state"] == "pending"
 
     # unseen, then seen (resets the counter), then unseen again must not expire — the
@@ -408,12 +408,12 @@ def test_funding_verify_never_expires_a_seen_or_recent_transfer(tmp_path: Path, 
     old_step = {"step_id": "b" * 32, "state": "settling", "kind": "sell", "tx_id": "c" * 40,
                 "operation_index": 0, "review": {"payload": {}, "step": {}}, "game_result": {"x": 1},
                 "funding": {"state": "submitted", "tx_id": "d" * 40, "submitted_at": time.time() - 5000,
-                            "review": {"payload": {"params": {}}, "amount": "1", "recipient": "player0016",
+                            "review": {"payload": {"params": {}}, "amount": "1", "recipient": "player0021",
                                        "operations": [], "authority": "Active"}}}
     _record(root=tmp_path / ".ceres", steps=[old_step], state="settling", phase="after")
-    client.post("/api/harvest/routing/funding?player=player0005", json=body)  # unseen: counter -> 1
-    client.post("/api/harvest/routing/funding?player=player0005", json=body)  # seen: counter -> 0
-    result = client.post("/api/harvest/routing/funding?player=player0005", json=body).json()  # unseen: counter -> 1
+    client.post("/api/harvest/routing/funding?player=player0006", json=body)  # unseen: counter -> 1
+    client.post("/api/harvest/routing/funding?player=player0006", json=body)  # seen: counter -> 0
+    result = client.post("/api/harvest/routing/funding?player=player0006", json=body).json()  # unseen: counter -> 1
     assert result["steps"][0]["funding"]["state"] == "pending"
 
 
@@ -429,18 +429,18 @@ def test_funding_verify_on_already_expired_record_returns_200_and_stays_expired(
                         "error": "The SPS funding transfer has not been seen by the validator within an "
                                  "hour and is treated as expired; if it did go through, attach its "
                                  "transaction ID below.",
-                        "review": {"payload": {"params": {}}, "amount": "1", "recipient": "player0016",
+                        "review": {"payload": {"params": {}}, "amount": "1", "recipient": "player0021",
                                    "operations": [], "authority": "Active"}}}
     _record(root=tmp_path / ".ceres", steps=[step], state="settling", phase="after")
     client = _client(tmp_path)
-    response = client.post("/api/harvest/routing/funding?player=player0005",
+    response = client.post("/api/harvest/routing/funding?player=player0006",
                            json={"run_id": "a" * 32, "step_id": "b" * 32, "action": "verify"})
     assert response.status_code == 200, response.text
     assert response.json()["steps"][0]["funding"]["state"] == "expired"
 
 
 def test_expired_funding_can_adopt_a_late_confirmed_transfer(tmp_path: Path, monkeypatch):
-    review = {"payload": {"params": {}}, "amount": "1", "recipient": "player0016",
+    review = {"payload": {"params": {}}, "amount": "1", "recipient": "player0021",
               "operations": [], "authority": "Active"}
     step = {"step_id": "b" * 32, "state": "settling", "kind": "sell", "tx_id": "c" * 40,
             "operation_index": 0, "review": {"payload": {}, "step": {}}, "game_result": {"x": 1},
@@ -457,7 +457,7 @@ def test_expired_funding_can_adopt_a_late_confirmed_transfer(tmp_path: Path, mon
                                                      "block_num": 1, "confirmed_at": time.time(),
                                                      "amount": review["amount"], "recipient": review["recipient"]})
 
-    response = client.post("/api/harvest/routing/funding?player=player0005",
+    response = client.post("/api/harvest/routing/funding?player=player0006",
                            json={"run_id": "a" * 32, "step_id": "b" * 32,
                                  "action": "recover-confirmed", "tx_id": "e" * 40})
 
@@ -472,15 +472,15 @@ def test_expired_funding_can_adopt_a_late_confirmed_transfer(tmp_path: Path, mon
 
 def test_funding_receipt_reports_seen(monkeypatch):
     tx = "c" * 40
-    review = {"payload": {"params": {"n": 1}}, "amount": "1", "recipient": "player0016"}
+    review = {"payload": {"params": {"n": 1}}, "amount": "1", "recipient": "player0021"}
 
     monkeypatch.setattr(routing_validator, "_read", lambda url, missing_ok=False: None)
-    assert routing_validator.funding_receipt("player0005", tx, review) == {"state": "pending", "seen": False}
+    assert routing_validator.funding_receipt("player0006", tx, review) == {"state": "pending", "seen": False}
 
-    record = {"id": tx, "player": "player0005", "type": "token_transfer",
+    record = {"id": tx, "player": "player0006", "type": "token_transfer",
               "data": review["payload"]["params"], "success": None}
     monkeypatch.setattr(routing_validator, "_read", lambda url, missing_ok=False: record)
-    assert routing_validator.funding_receipt("player0005", tx, review) == {"state": "pending", "seen": True}
+    assert routing_validator.funding_receipt("player0006", tx, review) == {"state": "pending", "seen": True}
 
 
 def test_ui_has_no_deferred_run_recovery_and_shows_failure_panel():
@@ -550,12 +550,12 @@ def test_two_step_second_leg_refuses_review_before_the_first_leg_is_confirmed():
                         "output": "0.440", "minimum": "0.400", "intermediate_dec": "0",
                         "external": True, "estimate": True},
               "two_step": {"role": "second"}}
-    record = {"player": "player0005", "phase": "after", "reserves": [], "slippage": "2.5",
+    record = {"player": "player0006", "phase": "after", "reserves": [], "slippage": "2.5",
               "harvest_attempt_ids": [], "steps": [first, second]}
     context = {"public": {"blocked": False}, "ledger": routing_routes.routing.Ledger({}), "pools": _two_step_pools()}
 
     with pytest.raises(routing_routes.routing.RoutingError, match="Confirm the sale to DEC first"):
-        routing_routes._fresh_step(None, "player0005", record, second, context)
+        routing_routes._fresh_step(None, "player0006", record, second, context)
 
 
 def test_two_step_second_leg_uses_the_exact_confirmed_dec_receipt():
@@ -576,12 +576,12 @@ def test_two_step_second_leg_uses_the_exact_confirmed_dec_receipt():
                         "output": "0.440", "minimum": "0.400", "intermediate_dec": "0",
                         "external": True, "estimate": True},
               "two_step": {"role": "second"}}
-    record = {"player": "player0005", "phase": "after", "reserves": [], "slippage": "2.5",
+    record = {"player": "player0006", "phase": "after", "reserves": [], "slippage": "2.5",
               "harvest_attempt_ids": [], "steps": [first, second]}
     ledger = routing.Ledger({("PR-BRL-41", "GRAIN"): D(1000), (routing.INVENTORY, "DEC"): D(100000)})
     context = {"public": {"blocked": False}, "ledger": ledger, "pools": _two_step_pools()}
 
-    fresh, _public = routing_routes._fresh_step(None, "player0005", record, second, context)
+    fresh, _public = routing_routes._fresh_step(None, "player0006", record, second, context)
 
     assert fresh["quote"]["input"] == "123.456"
     assert "estimate" not in fresh["quote"]
@@ -620,11 +620,11 @@ def test_two_step_second_leg_floors_the_confirmed_amount_to_pool_precision():
     from decimal import Decimal as D
     first = _two_step_first(receipt_received=[{"symbol": "DEC", "amount": "123.4567", "region_uid": "inventory"}])
     second = _two_step_second()
-    record = {"player": "player0005", "phase": "after", "reserves": [], "slippage": "2.5",
+    record = {"player": "player0006", "phase": "after", "reserves": [], "slippage": "2.5",
               "harvest_attempt_ids": [], "steps": [first, second]}
     context = {"public": {"blocked": False}, "ledger": _two_step_ledger(D), "pools": _two_step_pools()}
 
-    fresh, _public = routing_routes._fresh_step(None, "player0005", record, second, context)
+    fresh, _public = routing_routes._fresh_step(None, "player0006", record, second, context)
 
     assert fresh["quote"]["input"] == "123.456"
 
@@ -633,12 +633,12 @@ def test_two_step_second_leg_becomes_unfundable_below_pool_precision():
     from decimal import Decimal as D
     first = _two_step_first(receipt_received=[{"symbol": "DEC", "amount": "0.00001", "region_uid": "inventory"}])
     second = _two_step_second()
-    record = {"player": "player0005", "phase": "after", "reserves": [], "slippage": "2.5",
+    record = {"player": "player0006", "phase": "after", "reserves": [], "slippage": "2.5",
               "harvest_attempt_ids": [], "steps": [first, second]}
     context = {"public": {"blocked": False}, "ledger": _two_step_ledger(D), "pools": _two_step_pools()}
 
     with pytest.raises(routing_routes.routing.ProceedsTooSmall):
-        routing_routes._fresh_step(None, "player0005", record, second, context)
+        routing_routes._fresh_step(None, "player0006", record, second, context)
 
 
 def test_review_auto_skips_a_dependent_leg_whose_proceeds_are_too_small(tmp_path: Path, monkeypatch):
@@ -652,7 +652,7 @@ def test_review_auto_skips_a_dependent_leg_whose_proceeds_are_too_small(tmp_path
     monkeypatch.setattr(routing_routes, "_require_posting_contract", lambda: None)
     client = _client(tmp_path)
 
-    response = client.post("/api/harvest/routing/review?player=player0005", json={"run_id": "a" * 32})
+    response = client.post("/api/harvest/routing/review?player=player0006", json={"run_id": "a" * 32})
 
     assert response.status_code == 200, response.text
     result = response.json()
@@ -667,11 +667,11 @@ def test_two_step_second_leg_falls_back_to_the_raw_game_result_dec_amount():
     from decimal import Decimal as D
     first = _two_step_first(receipt_received=[], game_result_dec_amount=77.259)
     second = _two_step_second()
-    record = {"player": "player0005", "phase": "after", "reserves": [], "slippage": "2.5",
+    record = {"player": "player0006", "phase": "after", "reserves": [], "slippage": "2.5",
               "harvest_attempt_ids": [], "steps": [first, second]}
     context = {"public": {"blocked": False}, "ledger": _two_step_ledger(D), "pools": _two_step_pools()}
 
-    fresh, _public = routing_routes._fresh_step(None, "player0005", record, second, context)
+    fresh, _public = routing_routes._fresh_step(None, "player0006", record, second, context)
 
     assert fresh["quote"]["input"] == "77.259"
 
@@ -680,13 +680,13 @@ def test_two_step_second_leg_refuses_when_confirmed_but_proceeds_are_unknown():
     from decimal import Decimal as D
     first = _two_step_first(receipt_received=[], game_result_dec_amount=None)
     second = _two_step_second()
-    record = {"player": "player0005", "phase": "after", "reserves": [], "slippage": "2.5",
+    record = {"player": "player0006", "phase": "after", "reserves": [], "slippage": "2.5",
               "harvest_attempt_ids": [], "steps": [first, second]}
     context = {"public": {"blocked": False}, "ledger": _two_step_ledger(D), "pools": _two_step_pools()}
 
     with pytest.raises(routing_routes.routing.RoutingError,
                        match="Step 1 confirmed but its DEC proceeds are unknown"):
-        routing_routes._fresh_step(None, "player0005", record, second, context)
+        routing_routes._fresh_step(None, "player0006", record, second, context)
 
 
 def test_skip_failed_accepts_a_planned_dependent_step_with_unknown_parent_proceeds(tmp_path: Path):
@@ -696,7 +696,7 @@ def test_skip_failed_accepts_a_planned_dependent_step_with_unknown_parent_procee
     _record(root=root, steps=[first, second], state="ready", phase="after")
     client = _client(tmp_path)
 
-    response = client.post("/api/harvest/routing/skip-failed?player=player0005",
+    response = client.post("/api/harvest/routing/skip-failed?player=player0006",
                            json={"run_id": "a" * 32, "step_id": "d" * 32})
 
     assert response.status_code == 200, response.text
@@ -738,12 +738,12 @@ def test_fresh_step_refuses_to_size_from_the_estimate_when_depends_on_never_reso
     second = _two_step_second(quantity="44.000")
     second.pop("depends_on_step_id")
     second["depends_on"] = "one:dec"
-    record = {"player": "player0005", "phase": "after", "reserves": [], "slippage": "2.5",
+    record = {"player": "player0006", "phase": "after", "reserves": [], "slippage": "2.5",
               "harvest_attempt_ids": [], "steps": [second]}
     context = {"public": {"blocked": False}, "ledger": _two_step_ledger(D), "pools": _two_step_pools()}
 
     with pytest.raises(routing_routes.routing.RoutingError, match="Confirm the sale to DEC first"):
-        routing_routes._fresh_step(None, "player0005", record, second, context)
+        routing_routes._fresh_step(None, "player0006", record, second, context)
 
 
 def test_review_members_never_bundles_either_leg_of_a_two_step_sale():

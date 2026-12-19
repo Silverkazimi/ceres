@@ -11,7 +11,7 @@ from .vm_context import read_entry_source, run_in_module_context
 
 _HANDOFF_BODY = r"""
 BOARD_GENERATION = 11;
-CURRENT_PLAYER = 'player0005';
+CURRENT_PLAYER = 'player0006';
 EXPANDED_ROWS.clear();
 EXPANDED_DATA_LOADED.clear();
 EXPAND_ERRORS.clear();
@@ -20,7 +20,7 @@ const deedUid = 'I-handoff';
 const rowA = {deed_uid: deedUid, workers: [{asset_ref: 'worker-on-A'}], assets_loaded: true};
 const rowB = {deed_uid: deedUid, workers: [], assets_loaded: true, board_revision: 'N+1'};
 const detail = {deed_uid: deedUid, workers: [{asset_ref: 'worker-on-B'}], board_revision: 'detail', assets_loaded: true};
-BOARD = {player: 'player0005', plots: [rowA]};
+BOARD = {player: 'player0006', plots: [rowA]};
 CURRENT_ROWS = [rowA];
 EXPANDED_ROWS.add(deedUid);
 const mountedUpdates = [];
@@ -60,7 +60,7 @@ def test_deferred_detail_hands_off_to_successor_row_and_snapshot() -> None:
 
 _SAME_GENERATION_BODY = r"""
 BOARD_GENERATION = 21;
-CURRENT_PLAYER = 'player0005';
+CURRENT_PLAYER = 'player0006';
 EXPANDED_ROWS.clear();
 EXPANDED_DATA_LOADED.clear();
 EXPAND_ERRORS.clear();
@@ -69,7 +69,7 @@ const deedUid = 'I-same-generation';
 const rowA = {deed_uid: deedUid, workers: [{asset_ref: 'worker-on-A'}], assets_loaded: true};
 const rowB = {deed_uid: deedUid, workers: [], assets_loaded: true, board_revision: 'same-generation-B'};
 const detail = {deed_uid: deedUid, workers: [{asset_ref: 'worker-on-B'}], board_revision: 'detail', assets_loaded: true};
-BOARD = {player: 'player0005', plots: [rowA]};
+BOARD = {player: 'player0006', plots: [rowA]};
 CURRENT_ROWS = [rowA];
 const mountedUpdates = [];
 updateMountedRow = (uid, options = {}) => mountedUpdates.push({uid, options});

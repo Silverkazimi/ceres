@@ -9,10 +9,17 @@ import { netAfterCosts } from './harvest-net.js';
 import { ASSET_BASE } from './state.js';
 import { tipAttrs } from './tooltip.js';
 import { formatCountdown } from './countdown.js';
+import { resourceFieldMap } from './resources.js';
+import { stagedWorksiteForecast } from './staged-worksite-view.js';
+import { buildingItemLabel } from './building-preview.js';
+import { refreshWorkOrderQueue, workOrderProgress, workOrderQueue } from './work-order-queue.js';
+
+const RESOURCE_LABELS = resourceFieldMap('label');
 
 export const CAP_HOURS = 168;
 const FRESH_AFTER_MS = 60000;
 const PLOTS = new Map(); // `${player}|${deed}` -> {data, fetchedAt, inFlight}
+const POST_CONFIRMATION_READS = new Set(); // affected deeds whose next read must bypass the server display cache
 const SUBSCRIBERS = new Set();
 let TIMER = null;
 let SKEW_MS = 0; // server_now - client now
@@ -21,6 +28,14 @@ let SKEW_MS = 0; // server_now - client now
 export function fmt2(value) {
   if (value == null || !Number.isFinite(Number(value))) return '—';
   return Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+export function fmtOreRange(range) {
+  return `${fmt2(range.min)}–${fmt2(range.max)}`;
+}
+
+export function orePreviewText(amounts) {
+  return 'Expected ore ranges · after tax: ' + Object.entries(amounts.ore_ranges || {}).map(([symbol, range]) => `${tokenLabel(symbol)} ${fmtOreRange(range)}`).join(' · ');
 }
 
 export function fmtPct(fraction) {
@@ -38,13 +53,19 @@ export function capacityLevel(pct) {
 export function tokenLabel(token) {
   const raw = String(token || '');
   const key = raw.toLowerCase();
-  const known = { dec: 'DEC', grain: 'Grain', wood: 'Wood', stone: 'Stone', iron: 'Iron', aura: 'Aura', sps: 'SPS', research: 'Research', voucher: 'Voucher' };
+  const known = RESOURCE_LABELS; // registry: dec DEC, grain Grain, wood Wood, stone Stone, iron Iron, aura Aura, sps SPS, research Research, voucher Voucher
   return known[key] || raw;
 }
 
 export function tokenIcon(token) {
   const path = tooltipIconPath('resource', String(token || '').toLowerCase());
   return path ? `${ASSET_BASE}/${path}` : '';
+}
+
+export function workOrderIconHtml(symbol, className = 'l199-ing-icon') {
+  if (symbol === 'TC') return `<svg class="${className}" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path fill="#8153bd" stroke="#dac6ff" d="M12 1 21 9 12 23 3 9Z"/><path fill="#a5ecff" d="M12 2 8 9h8ZM4 9l8 13-4-13Z"/><path stroke="white" fill="none" stroke-width="1.6" d="M12 9v4l3 2"/></svg>`;
+  const path = tokenIcon(symbol);
+  return path ? `<img class="${className}" src="${esc(path)}" alt="">` : '';
 }
 
 // centre the harvest box by what is visible, not by boxes -- resource icons carry uneven transparent
@@ -113,6 +134,8 @@ export function advanceProjection(p, nowMs = serverNowMs()) {
   const producing = Number(p.gross_per_hour || 0) > 0 || Number(p.net_at_anchor || 0) > 0;
   return {
     known: true, hours: h, cappedHours: hc, net, gross, tax: gross - net, costs, producing,
+    ...(p.ore_split ? { ore_ranges: Object.fromEntries(Object.entries(p.ore_split).map(([symbol, share]) =>
+      [symbol, { min: net * share.min / 100, max: net * share.max / 100 }])) } : {}),
     pct: producing ? Math.min(100, (h / CAP_HOURS) * 100) : 0, full: producing && h >= CAP_HOURS,
     hoursToFull: Math.max(0, CAP_HOURS - h),
     fragment: finds.fragment_rate_per_hour != null ? Math.min(1, finds.fragment_rate_per_hour * hc) : null,
@@ -143,6 +166,25 @@ export function currentProjection(row) {
   return plotHarvest(row.deed_uid)?.projection || row.harvest || null;
 }
 
+export function refreshHarvestedPlots(members, plots = []) {
+  const affected = new Set();
+  for (const member of members || []) {
+    if (member.outcome !== 'success') continue;
+    const deeds = member.deed_uids?.length ? member.deed_uids
+      : plots.filter(plot => plot.region === member.region_uid).map(plot => plot.deed_uid);
+    deeds.forEach(deed => affected.add(deed));
+  }
+  // Mounted plots refresh immediately. Offscreen plots lose their cached anchor
+  // and use the existing on-open read, avoiding a region-wide request burst.
+  for (const deed of affected) {
+    const entry = PLOTS.get(key(deed));
+    if (entry) entry.fetchedAt = 0;
+    if (document.querySelector(`.harvest-bar[data-deed-uid="${CSS.escape(deed)}"]`)) {
+      refreshPlotHarvest(deed, { force: true });
+    } else if (entry && !entry.inFlight) PLOTS.delete(key(deed));
+  }
+}
+
 // One narrow fresh read per plot per minute (server: /land/projects/deed/{deed}/active +
 // one shared balances read, both cached 10 s); never the board bundle.
 export async function refreshPlotHarvest(deedUid, { force = false } = {}) {
@@ -163,7 +205,7 @@ export async function refreshPlotHarvest(deedUid, { force = false } = {}) {
       const resp = await fetch(url);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
-      if (player !== CURRENT_PLAYER) return null;
+      if (player !== CURRENT_PLAYER || PLOTS.get(k) !== entry) return null;
       noteServerNow(data.server_now);
       entry.data = data;
       entry.error = null;
@@ -171,6 +213,7 @@ export async function refreshPlotHarvest(deedUid, { force = false } = {}) {
       // Paint the fresh value at once rather than on the next tick ().
       document.querySelectorAll(`.harvest-bar[data-deed-uid="${CSS.escape(deedUid)}"]`).forEach((bar) => patchSlot(bar, serverNowMs()));
     } catch (error) {
+      if (PLOTS.get(k) !== entry) return null;
       entry.error = String(error);
       // never leave the box blank -- show a dash with the reason and retry in 20 s.
       document.querySelectorAll(`.harvest-bar[data-deed-uid="${CSS.escape(deedUid)}"]`).forEach((bar) => markUnavailable(bar));
@@ -292,9 +335,43 @@ function tick() {
   healTaxBars();
   const now = serverNowMs();
   const chips = document.querySelectorAll('.harvest-bar[data-deed-uid]');
-  chips.forEach((chip) => { if (chip.classList.contains('is-building') && !plotHarvest(chip.dataset.deedUid)) tickBuildBar(chip, now); else patchSlot(chip, now); });
+  chips.forEach((chip) => {
+    if (chip.hasAttribute('data-work-order-bar')) patchWorkOrderBar(chip, now);
+    else if (chip.classList.contains('is-building') && !plotHarvest(chip.dataset.deedUid)) tickBuildBar(chip, now);
+    else patchSlot(chip, now);
+  });
   SUBSCRIBERS.forEach((fn) => { try { fn(now); } catch (error) { console.warn('harvest tick', error); } });
   if (!chips.length && !SUBSCRIBERS.size && !document.querySelector('.harvest-bar.is-tax')) { clearInterval(TIMER); TIMER = null; }
+}
+
+function patchWorkOrderBar(bar, now) {
+  if (bar.getClientRects().length && now >= Number(bar.dataset.nextQueueRead || 0)) {
+    bar.dataset.nextQueueRead = String(now + 60_000);
+    setTimeout(() => refreshWorkOrderQueue(bar.dataset.deedUid).catch(() => {}), 0);
+  }
+  const orders = workOrderQueue(bar.dataset.deedUid);
+  const order = orders?.find(item => item.status === 2) || orders?.find(item => item.status === 1);
+  const label = bar.querySelector('.harvest-bar-lbl');
+  const amount = bar.querySelector('.harvest-bar-amt');
+  const icon = bar.querySelector('[data-work-order-icon]');
+  const edge = bar.querySelector('.harvest-bar-edge');
+  const title = order ? buildingItemLabel(order.item_symbol || '') : bar.dataset.buildingLabel;
+  const value = order ? `${Number(order.total_quantity).toLocaleString()} ${order.status === 1 ? 'ready' : 'producing'}` : bar.dataset.buildingRate;
+  if (label.textContent !== title) label.textContent = title;
+  if (amount.textContent !== value) amount.textContent = value;
+  const symbol = order?.item_symbol || '';
+  if (icon.dataset.symbol !== symbol) {
+    icon.dataset.symbol = symbol;
+    icon.innerHTML = symbol ? workOrderIconHtml(symbol, 'harvest-bar-res') : '';
+    icon.hidden = !icon.firstElementChild;
+  }
+  const pct = order ? workOrderProgress(order, now) : null;
+  edge.hidden = pct === null;
+  bar.classList.toggle('has-work-order', !!order);
+  if (pct !== null) {
+    bar.style.setProperty('--pct', `${pct}%`);
+    edge.setAttribute('aria-valuenow', pct.toFixed(0));
+  }
 }
 
 export function ensureTicker() {
@@ -310,6 +387,7 @@ function markUnavailable(bar) {
 }
 
 function patchSlot(bar, now) {
+  if (bar.classList.contains('is-staged-build')) return;
   const deed = bar.dataset.deedUid;
   const data = plotHarvest(deed);
   const projection = data?.projection || null;
@@ -333,11 +411,16 @@ function patchSlot(bar, now) {
   // the first number painted is the fresh one; after that it never steps back unless
   // the plot was harvested (a new last_action_time).
   const anchorKey = projection.last_action_time || '';
-  let shown = netAfterCosts({ token: projection.token, net: a.net, costs: a.costs })[0]?.amount;
+  let shown = projection.ore_split ? a.net : netAfterCosts({ token: projection.token, net: a.net, costs: a.costs })[0]?.amount;
   if (!a.costs?.[projection.token] && bar.dataset.anchor === anchorKey && Number(bar.dataset.shown) > shown) shown = Number(bar.dataset.shown);
   bar.dataset.anchor = anchorKey;
   bar.dataset.shown = String(shown);
   bar.classList.remove('is-pending');
+  if (a.ore_ranges) {
+    const mid = bar.querySelector('.harvest-bar-mid');
+    mid?.setAttribute('data-tip', orePreviewText(a));
+    mid?.setAttribute('aria-label', orePreviewText(a));
+  }
   const text = fmt2(shown);
   const amt = bar.querySelector('[data-hb-amt]');
   if (amt && amt.firstChild?.nodeValue !== text) { if (amt.firstChild) amt.firstChild.nodeValue = text; else amt.textContent = text; }
@@ -471,16 +554,48 @@ function tickBuildBar(bar, now) {
 // old "Change worksite" button), resource icon + "You receive" + two-decimal net in the middle
 // sickle Harvest RIGHT; only as wide as its content, centred under the worksite. The bottom
 // edge is capacity (ok < 70%, warn 70-99%, danger at 100%); a red dot on the sickle when short.
-export function harvestBarHtml(row, { cog = false } = {}) {
+export function harvestBarHtml(row, { cog = false, planning = false, workOrders = false } = {}) {
   const worksiteName = String(row.worksite_type || '').trim();
   const cogLabel = worksiteName ? `Change ${worksiteName}` : 'Choose worksite';
   const cogHtml = cog ? `<button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-cog" data-slot-action="open-worksite-modal" data-deed-uid="${esc(row.deed_uid)}" aria-label="${esc(cogLabel)}"${tipAttrs({ title: cogLabel })}>${COG_SVG}</button>` : '';
+  // round 3: a plan has no accrued harvest -- the existing quiet bar with the board's "—", no live amount
+  // no build countdown, no Harvest button, and not registered for the live ticker or the per-plot game read.
+  if (planning) return `<div class="harvest-bar is-quiet" data-level="ok" data-reveal-group="controls">${cogHtml}<span class="harvest-bar-state">—</span></div>`;
+  const stage = stagedWorksiteForecast(row);
+  if (stage) {
+    const ore = stage.resource === 'iron';
+    const name = ore ? 'Ores' : tokenLabel(stage.resource);
+    const icon = tokenIcon(stage.resource);
+    const rate = fmt2(stage.value);
+    const title = `Expected ${name} production: ${rate}/hr. Staged, unsigned${stage.blocked ? '; blocked' : ''}. Nothing is ready to harvest.`;
+    return `<div class="harvest-bar is-quiet is-staged-build${stage.blocked ? ' is-stage-blocked' : ''}" data-level="ok" data-reveal-group="controls">${cogHtml}<span class="harvest-bar-mid"${tipAttrs({ title })}>${icon ? `<img class="harvest-bar-res" src="${icon}" alt="${esc(name)}"${inkShiftStyle(icon)}>` : ''}<span class="harvest-bar-stack"><span class="harvest-bar-lbl">Expected ${esc(name)}</span><span class="harvest-bar-amt">${rate}/hr</span></span></span></div>`;
+  }
+  // a building has no harvest; it works through paid work orders. The bar keeps the structure cog.
+  const building = row.planned_building || row.building;
+  if (building && !row.is_construction) {
+    const cog2 = cogHtml || `<button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-cog" data-slot-action="open-worksite-modal" data-deed-uid="${esc(row.deed_uid)}" aria-label="${esc(`Change ${building.name}`)}"${tipAttrs({ title: `Change ${building.name}` })}>${COG_SVG}</button>`;
+    const pp = building.pp_per_hour == null ? 'PP loading' : `${Math.round(building.pp_per_hour).toLocaleString()} PP/hr`;
+    const orders = workOrders ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-slot-action="open-building-orders" data-deed-uid="${esc(row.deed_uid)}">Work orders</button>` : '';
+    const label = `${building.name} · L${building.level}`;
+    if (workOrders && row.building && !row.planned_building) {
+      ensureTicker();
+    }
+    return `<div class="harvest-bar is-quiet is-building" data-level="ok" data-reveal-group="controls"${workOrders && row.building && !row.planned_building ? ` data-work-order-bar data-deed-uid="${esc(row.deed_uid)}" data-building-label="${esc(label)}" data-building-rate="${esc(pp)}"` : ''}>${cog2}<span data-work-order-icon hidden></span><span class="harvest-bar-stack"><span class="harvest-bar-lbl">${esc(label)}</span><span class="harvest-bar-amt">${esc(pp)}</span></span>${orders}<span class="harvest-bar-edge" hidden role="meter" aria-label="Work order progress" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
+  }
+  // A confirmed row may introduce a new game-sourced build while this plot's minute cache
+  // still holds its prior harvest. Drop only that deed's cache when the build identity changes.
+  const priorChange = BAR_ROWS.get(row.deed_uid)?.row?.pending_change;
+  const changeKey = (change) => change?.project_id || change?.started_at || change?.ready_at || change?.to;
+  if (row.pending_change && changeKey(row.pending_change) !== changeKey(priorChange)) {
+    PLOTS.delete(key(row.deed_uid));
+    POST_CONFIRMATION_READS.add(key(row.deed_uid));
+  }
   const fresh = plotHarvest(row.deed_uid);
   BAR_ROWS.set(row.deed_uid, { row, cog });
   // a worksite under construction (a 24 h change included) shows the build countdown, never the
   // old resource and amount; the per-plot game read (below) confirms or overturns it on landing.
   const build = buildInfo(row, fresh);
-  if (build) { if (row.harvest || !fresh) setTimeout(() => refreshPlotHarvest(row.deed_uid), 0); ensureTicker(); return buildBarHtml(row, cogHtml, build); }
+  if (build) { if (row.harvest || !fresh) setTimeout(() => refreshPlotHarvest(row.deed_uid, { force: POST_CONFIRMATION_READS.delete(key(row.deed_uid)) }), 0); ensureTicker(); return buildBarHtml(row, cogHtml, build); }
   // the board snapshot's anchor is stale after any harvest since the capture, so it only
   // decides layout (token icon, reserved width); every number comes from the fresh plot read.
   // the plot detail's projection is live from THIS page load's capture ( fixed the
@@ -504,8 +619,12 @@ export function harvestBarHtml(row, { cog = false } = {}) {
     // staging logic here, just the button. Staging power then lets Build queue the worksite
     // as a staged change (worksite.js worksiteStageOnly) instead of the dead-end H1 refusal.
     const needsPower = p?.state === 'no_project' && row.is_powered === false && !plotPoweredAfterStage(row);
+    // the count comes through the editor's accessor (no import; editor.js imports this file). Zero/unknown stay clickable here: the click already refuses with a toast.
+    const coresLeft = needsPower ? globalThis.ceresPowerCoresLeft?.(row.deed_uid) : null;
+    const powerCoreCountTip = tipAttrs(coresLeft > 0 ? { title: 'Stage a Power Core -- unlocks Build, nothing signs yet', key: `${coresLeft}`, body: 'Power Cores available to stake.' }
+      : { title: coresLeft === 0 ? '0 Power Cores left to stake' : 'Power Core availability could not be loaded', body: 'Unlocks Build, nothing signs yet.' });
     const powerBtnHtml = needsPower
-      ? `<button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-power" data-slot-action="add-power-core" data-deed-uid="${esc(row.deed_uid)}" data-group-id="power_core" data-slot-index="0" aria-label="Stage a Power Core"${tipAttrs({ title: 'Stage a Power Core -- unlocks Build, nothing signs yet' })}><img src="${POWER_CORE_IMAGE}" alt="" aria-hidden="true"></button>`
+      ? `<button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-power" data-slot-action="add-power-core" data-deed-uid="${esc(row.deed_uid)}" data-group-id="power_core" data-slot-index="0" aria-label="Stage a Power Core"${powerCoreCountTip}><img src="${POWER_CORE_IMAGE}" alt="" aria-hidden="true"></button>`
       : '';
     if (!cogHtml && !powerBtnHtml && !text) return '';
     // the
@@ -513,9 +632,9 @@ export function harvestBarHtml(row, { cog = false } = {}) {
     return `<div class="harvest-bar is-quiet${p?.state === 'no_project' && !stagedBuild ? ' is-no-worksite' : ''}${stagedBuild ? ' is-staged-build' : ''}" data-level="ok" data-reveal-group="controls">${cogHtml}${powerBtnHtml}${text ? `<span class="harvest-bar-state">${esc(text)}</span>` : ''}</div>`;
   }
   ensureTicker();
-  const token = tokenLabel(p.token);
+  const token = p.ore_split ? 'Ores' : tokenLabel(p.token);
   const icon = tokenIcon(p.token);
-  const gain = netAfterCosts({ token: p.token, net: a.net, costs: a.costs })[0]?.amount;
+  const gain = p.ore_split ? a.net : netAfterCosts({ token: p.token, net: a.net, costs: a.costs })[0]?.amount;
   const level = pending ? 'ok' : capacityLevel(a.pct);
   const short = !pending && fresh?.affordability?.status === 'short';
   const shownPct = pending ? 0 : a.pct;
@@ -525,5 +644,5 @@ export function harvestBarHtml(row, { cog = false } = {}) {
   const capNet = Math.max(capOf(p), capOf(row.harvest), pending ? 0 : a.net);
   const amtCh = Math.max(4, fmt2(capNet).length + 0.5, 'You receive'.length * 0.62);
   const stateAttrs = pending ? '' : ` data-anchor="${esc(p.last_action_time || '')}" data-shown="${gain}"`;
-  return `<div class="harvest-bar${pending ? ' is-pending' : ''}${shownPct > 0 ? ' has-cap' : ''}" data-deed-uid="${esc(row.deed_uid)}" data-level="${level}" data-reveal-group="controls"${stateAttrs} style="--pct:${shownPct.toFixed(2)}%">${cogHtml}<span class="harvest-bar-mid" style="--amt-ch:${amtCh.toFixed(1)}ch"${tipAttrs({ title: pending ? 'Reading this plot…' : `You receive ${fmt2(gain)} ${token.toLowerCase()} after tax and same-resource costs` })}>${icon ? `<img class="harvest-bar-res" src="${icon}" alt="${esc(token)}"${inkShiftStyle(icon)}>` : ''}<span class="harvest-bar-stack"><span class="harvest-bar-lbl">You receive</span><span class="harvest-bar-amt" data-hb-amt>${pending ? '' : fmt2(gain)}</span></span></span><button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-go${short ? ' is-short' : ''}" data-harvest-action="open-plot" data-deed-uid="${esc(row.deed_uid)}" aria-label="Harvest"${tipAttrs({ title: 'Harvest' })}>${SICKLE_SVG}</button><span class="harvest-bar-edge" role="meter" aria-label="Worksite capacity ${pending ? 'loading' : `${fmt2(a.pct)}% full`}" aria-valuenow="${shownPct.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
+  return `<div class="harvest-bar${pending ? ' is-pending' : ''}${shownPct > 0 ? ' has-cap' : ''}" data-deed-uid="${esc(row.deed_uid)}" data-level="${level}" data-reveal-group="controls"${stateAttrs} style="--pct:${shownPct.toFixed(2)}%">${cogHtml}<span class="harvest-bar-mid" style="--amt-ch:${amtCh.toFixed(1)}ch"${tipAttrs({ title: pending ? 'Reading this plot…' : a.ore_ranges ? orePreviewText(a) : `You receive ${fmt2(gain)} ${token.toLowerCase()} after tax and same-resource costs` })}>${icon ? `<img class="harvest-bar-res" src="${icon}" alt="${esc(token)}"${inkShiftStyle(icon)}>` : ''}<span class="harvest-bar-stack"><span class="harvest-bar-lbl">${p.ore_split ? 'Expected ores' : 'You receive'}</span><span class="harvest-bar-amt" data-hb-amt>${pending ? '' : fmt2(gain)}</span></span></span><button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-go${short ? ' is-short' : ''}" data-harvest-action="open-plot" data-deed-uid="${esc(row.deed_uid)}" aria-label="Harvest"${tipAttrs({ title: 'Harvest' })}>${SICKLE_SVG}</button><span class="harvest-bar-edge" role="meter" aria-label="Worksite capacity ${pending ? 'loading' : `${fmt2(a.pct)}% full`}" aria-valuenow="${shownPct.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
 }

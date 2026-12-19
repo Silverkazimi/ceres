@@ -7,7 +7,7 @@ def test_client_hydrates_retries_and_preserves_failures():
     fn = source[source.index("async function checkPlans(plans) {"):source.index("// phase 4")]
     script = """
 const assert = require('node:assert/strict');
-let CURRENT_PLAYER='player0005', BOARD={player:'player0005',generated_at:'old'};
+let CURRENT_PLAYER='player0006', BOARD={player:'player0006',generated_at:'old'};
 let calls=[], mode='ok', checked=0;
 function playerQueryAppend(url){return url+'?player='+CURRENT_PLAYER;}
 async function adoptLatestCapture(){calls.push('adopt');BOARD.generated_at='new';}
@@ -30,7 +30,7 @@ async function fetch(url, options){
  assert.equal(calls.filter(x=>x.includes('/expand')).length,1);
  assert.equal(checked,2);assert.ok(calls.includes('adopt'));
  for(const scenario of ['failed','switch','incomplete']){
-  mode=scenario;checked=0;calls=[];CURRENT_PLAYER='player0005';
+  mode=scenario;checked=0;calls=[];CURRENT_PLAYER='player0006';
   await assert.rejects(checkPlans([]));
   if(scenario==='failed' || scenario==='switch') assert.equal(checked,1);
   if(scenario==='incomplete') assert.equal(checked,3);

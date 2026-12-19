@@ -830,6 +830,18 @@
       "approval": "A8"
     },
     {
+      "id": "setup-delete-undo",
+      "selector": ".stage-toast-undo",
+      "action": "undo-setup-delete",
+      "renderer": "staging.js",
+      "surface": "confirmation-toast",
+      "group": "confirmation-actions",
+      "treatment": "S",
+      "density": "compact",
+      "status": "approved",
+      "approval": ": reuse the existing notice surface for setup deletion undo"
+    },
+    {
       "id": "table-sort",
       "selector": "#plot-table th[data-sort]",
       "action": "sort",
@@ -1337,9 +1349,9 @@
       "variant": "glass"
     },
     {
-      "id": "account-menu-player0014",
-      "selector": "#account-menu [data-account=\"player0014\"]",
-      "action": "data-account=player0014",
+      "id": "account-menu-player0018",
+      "selector": "#account-menu [data-account=\"player0018\"]",
+      "action": "data-account=player0018",
       "renderer": "account-menu.js",
       "surface": "account-menu",
       "group": "account-menu-actions",
@@ -1510,7 +1522,7 @@
     {
       "id": "account-wallet-choice",
       "selector": "[data-account-wallet]",
-      "action": "choose-player0014-wallet",
+      "action": "choose-player0018-wallet",
       "renderer": "account-menu.js",
       "surface": "account-menu",
       "group": "account-menu-actions",
@@ -1912,6 +1924,106 @@
       "density": "dense",
       "status": "approved",
       "approval": "  DQ-11 maintainer verdict: Improve as proposed"
+    },
+    {
+      "id": "header-menu",
+      "selector": "#hdr-menu-btn",
+      "action": "open-header-menu",
+      "renderer": "index.html|cards.html",
+      "surface": "header",
+      "group": "header-actions",
+      "treatment": "S",
+      "density": "header",
+      "status": "approved",
+      "approval": " design 4 (maintainer go ): desktop header Menu, one list in three columns; header buttons are glass ( /  D-2)",
+      "variant": "glass"
+    },
+    {
+      "id": "header-menu-entry",
+      "selector": ".hdr-menu-entry",
+      "action": "data-menu-entry",
+      "renderer": "header-menu.js",
+      "surface": "header-menu",
+      "group": "header-menu-entries",
+      "treatment": "S",
+      "density": "comfortable",
+      "status": "approved",
+      "approval": " design 4 (maintainer go ): desktop header Menu, one list in three columns; header buttons are glass ( /  D-2)",
+      "variant": "glass"
+    },
+    {
+      "id": "header-menu-setup-actions",
+      "selector": ".hdr-menu-setup-action",
+      "action": "data-setup-rename|data-setup-delete",
+      "renderer": "header-menu.js",
+      "surface": "header-menu",
+      "group": "setup-row-actions",
+      "treatment": "S",
+      "density": "compact",
+      "status": "approved",
+      "approval": " maintainer submenu pilot: compact inline setup actions",
+      "variant": "glass"
+    },
+    {
+      "id": "header-menu-close",
+      "selector": ".hdr-menu-close",
+      "action": "close-header-menu",
+      "renderer": "header-menu.js",
+      "surface": "header-menu",
+      "group": "header-menu-entries",
+      "treatment": "S",
+      "density": "compact",
+      "status": "approved",
+      "approval": " design 4 (maintainer go ): desktop header Menu, one list in three columns; header buttons are glass ( /  D-2)"
+    },
+    {
+      "id": "cards-header-harvest",
+      "selector": "#cb-harvest-btn",
+      "action": "open-board-harvest",
+      "renderer": "cards.html",
+      "surface": "header",
+      "group": "header-actions",
+      "treatment": "P",
+      "density": "header",
+      "status": "approved",
+      "approval": " design 4 (maintainer go ): desktop header Menu, one list in three columns; header buttons are glass ( /  D-2); Harvest shows on Cards too and opens the board's Harvest for this player",
+      "variant": "glass"
+    },
+    {
+      "id": "worksite-building-calculation-disclosure",
+      "selector": ".ws-building-calculation summary",
+      "action": "disclose-building-calculation",
+      "renderer": "building-preview.js",
+      "surface": "worksite-modal",
+      "group": "worksite-calculation",
+      "treatment": "S",
+      "density": "compact",
+      "status": "protected",
+      "approval": ""
+    },
+    {
+      "id": "plot-building-production-disclosure",
+      "selector": ".building-detail-disclosure > summary",
+      "action": "disclose-building-production",
+      "renderer": "editor.js",
+      "surface": "plot-editor",
+      "group": "building-details",
+      "treatment": "S",
+      "density": "compact",
+      "status": "protected",
+      "approval": "Building production details use the native disclosure after the plot roster."
+    },
+    {
+      "id": "harvest-region-checkbox",
+      "selector": ".hm-rcheck",
+      "action": "select-harvest-region",
+      "renderer": "harvest-modal.js",
+      "surface": "harvest-modal",
+      "group": "harvest-scope",
+      "treatment": "C",
+      "density": "touch",
+      "status": "approved",
+      "approval": ""
     }
   ],
   "legacy_allowlist": [
@@ -3007,6 +3119,27 @@
       "properties": [
         "cursor",
         "padding"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2"
+    },
+    {
+      "selector": "button.power-satellite[aria-disabled=\"true\"]",
+      "properties": [
+        "cursor",
+        "opacity"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2"
+    },
+    {
+      "selector": "button.power-satellite[aria-disabled=\"true\"]:hover",
+      "properties": [
+        "border-color"
       ],
       "context": [],
       "source": "ceres.css",
@@ -4179,6 +4312,18 @@
       "expiry_phase": "E2"
     },
     {
+      "selector": ".hm-rcheck",
+      "properties": [
+        "block-size",
+        "inline-size"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2",
+      "reason": "Compact harvest region checkbox dimensions"
+    },
+    {
       "selector": ".hm-rhead.is-pick:has(.hm-rcheck:disabled)",
       "properties": [
         "cursor",
@@ -4717,6 +4862,41 @@
       "kind": "temporary",
       "expiry_phase": 6,
       "placeholder": true
+    },
+    {
+      "selector": ".edge-tray .edge-opt:not(.edge-tray-chevron), .wallet-tabs--icons .wallet-tab--icon:not([disabled])",
+      "properties": [
+        "opacity"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "IN-1177: maintainer-approved on the review page in-session 17 Nov 2026 (resource icons fully visible at rest, siblings fade to .55 on hover/focus/touch); opacity only"
+    },
+    {
+      "selector": ".edge-tray:has(.edge-opt:not(.edge-tray-chevron):is(:hover, :focus-visible, :active)) .edge-opt:not(.edge-tray-chevron):not(:is(:hover, :focus-visible, :active)), .wallet-tabs--icons:has(.wallet-tab--icon:not([disabled]):is(:hover, :focus-visible, :active)) .wallet-tab--icon:not([disabled]):not(:is(:hover, :focus-visible, :active))",
+      "properties": [
+        "opacity"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "IN-1177: maintainer-approved on the review page in-session 17 Nov 2026 (resource icons fully visible at rest, siblings fade to .55 on hover/focus/touch); opacity only"
+    },
+    {
+      "selector": ".edge-opt, .wallet-tab--icon",
+      "properties": [
+        "transition"
+      ],
+      "context": [
+        "@media (prefers-reduced-motion: reduce)"
+      ],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "IN-1177: maintainer-approved on the review page in-session 17 Nov 2026 (resource icons fully visible at rest, siblings fade to .55 on hover/focus/touch); opacity only"
     },
     {
       "selector": ".dec-region, .dec-review",
@@ -5495,6 +5675,104 @@
       "kind": "exception",
       "expiry_phase": "E3",
       "reason": ": existing reduced-motion static staged glow."
+    },
+    {
+      "selector": ".slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-batch > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame)",
+      "properties": [
+        "block-size",
+        "inline-size",
+        "min-block-size",
+        "min-inline-size"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2",
+      "reason": "Expanded worksite slots follow the roster grid dimensions"
+    },
+    {
+      "selector": ".slot-editor.is-building .slot-group[data-group-id=\"worker\"] .slot-grid :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame[data-reveal-group=\"power\"])",
+      "properties": [
+        "inline-size"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2",
+      "reason": "Building worker tiles keep their width in the scrollable roster"
+    },
+    {
+      "selector": ".building-detail-disclosure > summary",
+      "properties": [
+        "color",
+        "cursor",
+        "font-weight",
+        "padding"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2",
+      "reason": "Native building production disclosure preserves the plot layout"
+    },
+    {
+      "selector": "#worksite-modal-overlay :is(.ws-building-calculation, .ws-construction, .ws-orders)",
+      "properties": [
+        "font-size",
+        "line-height"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2",
+      "reason": "Shared worksite section typography inherited by native disclosure"
+    },
+    {
+      "selector": "#worksite-modal-overlay .ws-building-calculation summary",
+      "properties": [
+        "color",
+        "cursor"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2",
+      "reviewed": " worksite modal layout; scoped to its overlay"
+    },
+    {
+      "selector": "#worksite-modal-overlay .ch-plot-badge",
+      "properties": [
+        "cursor"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2",
+      "reviewed": " worksite modal layout; scoped to its overlay"
+    },
+    {
+      "selector": "#worksite-modal-overlay .ws-fields .csel-trigger",
+      "properties": [
+        "inline-size",
+        "max-inline-size",
+        "min-inline-size"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2",
+      "reviewed": " worksite modal layout; scoped to its overlay"
+    },
+    {
+      "selector": "#worksite-modal-overlay .ws-fields .csel-value",
+      "properties": [
+        "min-inline-size"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E2",
+      "reviewed": " worksite modal layout; scoped to its overlay"
     },
     {
       "selector": ".theme-picker",

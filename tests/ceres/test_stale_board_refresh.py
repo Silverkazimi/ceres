@@ -72,8 +72,8 @@ from ceres.routes_op_preview import op_verify
 from praetoria.transport import ResponseData
 from fides import verify as fides_verify
 
-# Real deed + real worker set from the player0005 snapshot (~/.ceres/snapshots
-# land-player0005-latest.json), matching the exact reported plot: I-294-99ed4b7a4d170e
+# Real deed + real worker set from the player0006 snapshot (~/.ceres/snapshots
+# land-player0006-latest.json), matching the exact reported plot: I-294-99ed4b7a4d170e
 # staking_facts.worker_count 6, six real workers including "Lyanna Natura" in slot 1
 # (asset_ref d6b2cf51f5db22b08388d0dd, uid G-TESTCARD01). Copied verbatim to anchor the
 # fixtures below in the real shape of the bug; the report-level plumbing (the surrounding
@@ -108,7 +108,7 @@ def test_domain_confirmed_refreshes_and_persists_the_touched_deed(monkeypatch, t
     the targeted-refresh contract regresses to the account-wide collection sweep. Everything
     downstream of that (`expand_plots`, `merge_reports`,
     `_save_snapshot_and_refresh_cache`) runs for real against a tmp_path snapshot store."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     config.ensure_dirs()
 
     stale_report = {
@@ -117,7 +117,7 @@ def test_domain_confirmed_refreshes_and_persists_the_touched_deed(monkeypatch, t
         "workers": list(REAL_WORKERS),
         "cards": [], "bonus_assets": [], "unassigned_items": {}, "coverage": {},
     }
-    capture_mod._save_snapshot_and_refresh_cache(stale_report, capture_mod._latest_path(config, "player0005"))
+    capture_mod._save_snapshot_and_refresh_cache(stale_report, capture_mod._latest_path(config, "player0006"))
 
     def fake_expand_deeds(self, deed_uids, player, **kwargs):
         assert set(kwargs) == {"evidence", "include_collection"}
@@ -125,7 +125,7 @@ def test_domain_confirmed_refreshes_and_persists_the_touched_deed(monkeypatch, t
         assert kwargs["evidence"].capture is self
         assert kwargs["include_collection"] is False
         assert deed_uids == [REAL_DEED_UID]
-        assert player == "player0005"
+        assert player == "player0006"
         # The real post-unstake state: five workers, Lyanna gone, worker_count now 5.
         return {
             "generated_at": "2026-08-24T00:05:00Z",
@@ -145,10 +145,10 @@ def test_domain_confirmed_refreshes_and_persists_the_touched_deed(monkeypatch, t
     payload = {"unstake": {"cards": [{"card_uid": "G-TESTCARD01"}], "items": []}, "stake": {"cards": [], "items": []}, "deed_uid": REAL_DEED_UID}
     body = {
         "tx_id": "fake-tx-id",
-        "operations": [["custom_json", {"id": "sm_stake_change", "json": __import__("json").dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}]],
+        "operations": [["custom_json", {"id": "sm_stake_change", "json": __import__("json").dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}]],
     }
 
-    response = op_verify(body, request, player="player0005")
+    response = op_verify(body, request, player="player0006")
     content = __import__("json").loads(response.body)
     assert content["state"] == "domain-confirmed"
     assert content["refreshed_deeds"] == [REAL_DEED_UID]
@@ -156,7 +156,7 @@ def test_domain_confirmed_refreshes_and_persists_the_touched_deed(monkeypatch, t
 
     # The snapshot ON DISK -- what /api/board actually serves -- no longer carries Lyanna
     # and worker_count reflects the removal, with no extra capture round-trip needed.
-    persisted, _ref = capture_mod.latest_snapshot(config, "player0005")
+    persisted, _ref = capture_mod.latest_snapshot(config, "player0006")
     names = {w["name"] for w in persisted["workers"]}
     assert "Lyanna Natura" not in names
     plot = next(p for p in persisted["plots"] if p["deed_uid"] == REAL_DEED_UID)
@@ -167,7 +167,7 @@ def test_domain_mismatch_does_not_trigger_a_refresh(monkeypatch, tmp_path):
     """A domain-mismatch (the hazard-class outcome the internal rules warns about -- chain-confirmed
     but domain-rejected) must not call `expand_plots` at all: there is nothing to refresh
     because the mutation the user staged never actually applied."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     config.ensure_dirs()
     calls: list[str] = []
     monkeypatch.setattr(capture_mod, "expand_plots", lambda cfg, player, deed_uids, **kwargs: calls.extend(deed_uids) or {"capture": {"refreshed_deeds": list(deed_uids), "refresh_errors": []}})
@@ -180,9 +180,9 @@ def test_domain_mismatch_does_not_trigger_a_refresh(monkeypatch, tmp_path):
     payload = {"unstake": {"cards": [{"card_uid": "G-TESTCARD01"}], "items": []}, "stake": {"cards": [], "items": []}, "deed_uid": REAL_DEED_UID}
     body = {
         "tx_id": "fake-tx-id",
-        "operations": [["custom_json", {"id": "sm_stake_change", "json": __import__("json").dumps(payload), "required_auths": [], "required_posting_auths": ["player0005"]}]],
+        "operations": [["custom_json", {"id": "sm_stake_change", "json": __import__("json").dumps(payload), "required_auths": [], "required_posting_auths": ["player0006"]}]],
     }
-    response = op_verify(body, request, player="player0005")
+    response = op_verify(body, request, player="player0006")
     content = __import__("json").loads(response.body)
     assert content["state"] == "domain-mismatch"
     assert calls == []
@@ -264,7 +264,7 @@ def _real_unstake_operation(deed_uid: str, card_uid: str) -> list:
         "id": "sm_stake_change",
         "json": json_mod.dumps(payload),
         "required_auths": [],
-        "required_posting_auths": ["player0005"],
+        "required_posting_auths": ["player0006"],
     }]
 
 
@@ -292,9 +292,9 @@ def test_domain_confirmed_reachable_with_the_real_verification_stack(monkeypatch
     only the two actual network boundaries (the Hive RPC transport, and
     `MnemosyneEvidence.assets`) are. This is precisely what the earlier tests in this
     file did NOT do, and precisely how the shape mismatch shipped without a failing test."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     config.ensure_dirs()
-    unstaked_uid = "G-TESTCARD01"  # Lyanna Natura, real uid from the player0005 snapshot
+    unstaked_uid = "G-TESTCARD01"  # Lyanna Natura, real uid from the player0006 snapshot
     operation = _real_unstake_operation(REAL_DEED_UID, unstaked_uid)
 
     stale_report = {
@@ -303,7 +303,7 @@ def test_domain_confirmed_reachable_with_the_real_verification_stack(monkeypatch
         "workers": list(REAL_WORKERS),
         "cards": [], "bonus_assets": [], "unassigned_items": {}, "coverage": {},
     }
-    capture_mod._save_snapshot_and_refresh_cache(stale_report, capture_mod._latest_path(config, "player0005"))
+    capture_mod._save_snapshot_and_refresh_cache(stale_report, capture_mod._latest_path(config, "player0006"))
 
     monkeypatch.setattr(fides_verify, "_http_rpc_call", lambda node, method, params: _real_chain_tx(operation))
     monkeypatch.setattr(
@@ -327,7 +327,7 @@ def test_domain_confirmed_reachable_with_the_real_verification_stack(monkeypatch
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
     body = {"tx_id": "real-shape-tx", "operations": [operation]}
 
-    response = op_verify(body, request, player="player0005")  # must not raise / 500
+    response = op_verify(body, request, player="player0006")  # must not raise / 500
     content = json_mod.loads(response.body)
     assert content["state"] == "domain-confirmed"
     assert content["refreshed_deeds"] == [REAL_DEED_UID]
@@ -335,7 +335,7 @@ def test_domain_confirmed_reachable_with_the_real_verification_stack(monkeypatch
 
 def test_domain_check_survives_a_real_chain_lookup_failure_and_still_confirms(monkeypatch, tmp_path):
     """A real chain transport failure must not prevent authoritative domain confirmation."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     config.ensure_dirs()
     unstaked_uid = "G-TESTCARD01"
     operation = _real_unstake_operation(REAL_DEED_UID, unstaked_uid)
@@ -346,7 +346,7 @@ def test_domain_check_survives_a_real_chain_lookup_failure_and_still_confirms(mo
         "workers": list(REAL_WORKERS),
         "cards": [], "bonus_assets": [], "unassigned_items": {}, "coverage": {},
     }
-    capture_mod._save_snapshot_and_refresh_cache(stale_report, capture_mod._latest_path(config, "player0005"))
+    capture_mod._save_snapshot_and_refresh_cache(stale_report, capture_mod._latest_path(config, "player0006"))
 
     # The chain lookup fails at the transport seam, reported as `lookup_failed` rather than
     # evidence that the transaction is absent.
@@ -377,7 +377,7 @@ def test_domain_check_survives_a_real_chain_lookup_failure_and_still_confirms(mo
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
     body = {"tx_id": "flaky-chain-tx", "operations": [operation]}
 
-    response = op_verify(body, request, player="player0005")
+    response = op_verify(body, request, player="player0006")
     content = json_mod.loads(response.body)
     # Current master performs one direct chain lookup; the domain check still runs after its
     # transport failure and remains authoritative.
@@ -392,7 +392,7 @@ def test_domain_check_survives_a_real_chain_lookup_failure_and_still_confirms(mo
 def test_chain_confirmed_unpropagated_unstake_is_terminal_not_applied(monkeypatch, tmp_path):
     """Mutation evidence: leave the pending-to-terminal family guard blanket across all ops;
     expected red: the chain-confirmed stake/unstake remains `domain-pending` and no refresh runs."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     config.ensure_dirs()
     unstaked_uid = "G-TESTCARD01"
     operation = _real_unstake_operation(REAL_DEED_UID, unstaked_uid)
@@ -407,7 +407,7 @@ def test_chain_confirmed_unpropagated_unstake_is_terminal_not_applied(monkeypatc
 
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
     body = {"tx_id": "mismatch-tx", "operations": [operation], "verification_attempt": 2}
-    response = op_verify(body, request, player="player0005")
+    response = op_verify(body, request, player="player0006")
     content = json_mod.loads(response.body)
     assert content["state"] == "domain-not-applied"
     assert content["domain"]["status"] == "domain_pending"
@@ -416,7 +416,7 @@ def test_chain_confirmed_unpropagated_unstake_is_terminal_not_applied(monkeypatc
     assert content["domain"]["evidence"]["age_blocks"] == 20
     assert content["domain"]["evidence"]["age_seconds"] == 60
     assert content["domain"]["evidence"]["attempt"] == 2
-    assert expand_calls == [(REAL_DEED_UID, False, "player0005")]
+    assert expand_calls == [(REAL_DEED_UID, False, "player0006")]
     assert content["refreshed_deeds"] == [REAL_DEED_UID]
 
 
@@ -428,11 +428,11 @@ def test_chain_mismatch_is_reported_by_verify_chain(monkeypatch):
     """
     from fides.op import Op
 
-    op = Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=["player0005"], json_payload={"deed_uid": "I-1", "n": "abc"})
+    op = Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=["player0006"], json_payload={"deed_uid": "I-1", "n": "abc"})
     # A real transaction whose actual op payload differs from what's expected.
     mismatched_tx = {"operations": [["custom_json", {
         "id": "sm_stake_change", "json": json_mod.dumps({"deed_uid": "I-1", "n": "different"}),
-        "required_auths": [], "required_posting_auths": ["player0005"],
+        "required_auths": [], "required_posting_auths": ["player0006"],
     }]]}
     call_count = {"n": 0}
 

@@ -501,7 +501,7 @@ def test_g4b_neutral_candidate_is_zero_terrain_point_at_ceres_boundary() -> None
         "unassigned_items": {},
     }
     body = rank_candidates(
-        report, RUNI_DEED_UID, "worker", player="player0005", now=datetime(2026, 9, 3, tzinfo=timezone.utc),
+        report, RUNI_DEED_UID, "worker", player="player0006", now=datetime(2026, 9, 3, tzinfo=timezone.utc),
         bucket="idle", details_by_id={40001: {"id": 40001, "name": "Neutral Display Worker", "color": "Gray"}},
     )
     row = next(row for row in body["candidates"] if row["asset_ref"] == "neutral-display-worker")
@@ -531,8 +531,8 @@ def test_g6_operation_review_uses_ops_disclosure_and_keeps_json(live_browser: tu
         lambda route: route.fulfill(
             status=200,
             content_type="application/json",
-            body=json.dumps({"account": "player0005", "chunks": [{"operations": [["custom_json", {
-                "required_auths": [], "required_posting_auths": ["player0005"], "id": "ceres",
+            body=json.dumps({"account": "player0006", "chunks": [{"operations": [["custom_json", {
+                "required_auths": [], "required_posting_auths": ["player0006"], "id": "ceres",
                 "json": json.dumps({"stake": {"cards": ["display-truth-worker"]}}),
             }]]}]}),
         ),

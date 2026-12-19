@@ -27,9 +27,11 @@ CUSTOM_JSON_ID = "sm_stake_change"
 # every stake/unstake op above: `sm_land_operation`, not `sm_stake_change`. The target
 # worksite lives in the op NAME (`worksite_<target>_construction`), never in a body field
 # confirmed from a real captured op (a captured op)
-# {"op":"worksite_aura_construction","region_uid":"PR-BRL-41"
-# "deed_uids":["I-298-2dd53d9ac60331"],"time_crystals":0,"app":"splinterlands/0.7.60","n":"..."}
+# {"op":"worksite_aura_construction","region_uid":"PR-PNW-7"
+# "deed_uids":["I-298-1f637fecac4065"],"time_crystals":0,"app":"splinterlands/0.7.60","n":"..."}
 WORKSITE_CHANGE_OP_ID = "sm_land_operation"
+PLACE_WORK_ORDER_OP_ID = "sm_place_work_order"
+CLAIM_WORK_ORDERS_OP_ID = "sm_claim_work_orders"
 
 # Every terrain supports exactly one natural resource; the three higher-tier worksites are
 # terrain-free (support.splinterlands.com's per-resource FAQs, 2026-08-26). Duplicated here
@@ -49,6 +51,8 @@ WORKSITE_SWAP_TARGETS = frozenset(_NATURAL_WORKSITE_TARGETS | {"research", "sps"
 # Flat 50 TC to convert an EXISTING worksite; PP-scaled fresh-build pricing is out of scope
 # (plan §1) and must never reach this builder.
 _WORKSITE_TC_COSTS = frozenset({0, 50})
+# Site bundle lists the Land 1.99 worksite op names; they share the observed worksite payload.
+LAND199_WORKSITES = frozenset({"virtulium", "seed", "sparkstone", "storm", "soul", "helio", "essence"})
 
 
 class LandOpError(Exception):
@@ -265,7 +269,7 @@ def intents_to_ops(
     return result
 
 
-def worksite_legal_targets(terrain: Any, current_resource: Any = None) -> frozenset[str] | None:
+def worksite_legal_targets(terrain: Any, current_resource: Any = None, status: Any = None, magic_type: Any = None, *, land199: bool = False) -> frozenset[str] | None:
     """The four legal worksite targets for `terrain`: its native resource plus research/
     sps/aura. Returns None for an unrecognised terrain -- never a partial or guessed set.
 
@@ -279,7 +283,15 @@ def worksite_legal_targets(terrain: Any, current_resource: Any = None) -> frozen
         return None
     current = str(current_resource or "").strip().lower()
     natural_slot = current if current in _NATURAL_WORKSITE_TARGETS else native
-    return frozenset({natural_slot, "research", "sps", "aura"})
+    if not land199:
+        return frozenset({natural_slot, "research", "sps", "aura"})
+    legal = {native, "sps"}
+    magic_target = {"life":"virtulium", "earth":"seed", "fire":"sparkstone", "water":"storm", "death":"soul", "dragon":"helio"}.get(str(magic_type or "").strip().lower())
+    if str(status or "").strip().lower() == "magical" and magic_target:
+        legal.add(magic_target)
+    if str(status or "").strip().lower() == "occupied":
+        legal.add("essence")
+    return frozenset(legal)
 
 
 def worksite_change_op(
@@ -291,6 +303,9 @@ def worksite_change_op(
     eligible: bool,
     terrain: Any,
     current_resource: Any = None,
+    plot_status: Any = None,
+    magic_type: Any = None,
+    land199: bool = False,
     time_crystals: int = 0,
     app: str,
 ) -> Op:
@@ -309,8 +324,8 @@ def worksite_change_op(
       illegal target produces a silently-ignored broadcast, which is indistinguishable from
       H3 (a malformed op landing on-chain and proving nothing). `terrain` is required, not
       optional, so this guard can never be silently skipped by omission.
-    - `time_crystals` outside {0, 50} -- the flat existing-worksite conversion cost; a
-      fresh-build PP-scaled cost is out of scope and must never reach this builder (H6).
+    - Legacy `time_crystals` outside {0, 50}. Land 1.99 accepts bounded integer costs;
+      the caller validates the exact amount against required PP and the deed's TC value.
     """
     if not eligible:
         raise LandOpError(
@@ -326,15 +341,16 @@ def worksite_change_op(
         raise LandOpError(f"account must be a non-empty string, got {account!r}")
     app = _validate_app(app)
     target_key = str(target or "").strip().lower()
-    if target_key not in WORKSITE_SWAP_TARGETS:
+    if target_key not in WORKSITE_SWAP_TARGETS and target_key not in LAND199_WORKSITES:
         raise LandOpError(f"unknown worksite swap target {target!r}; expected one of {sorted(WORKSITE_SWAP_TARGETS)}")
-    legal = worksite_legal_targets(terrain, current_resource)
+    legal = worksite_legal_targets(terrain, current_resource, plot_status, magic_type, land199=land199)
     if legal is None:
         raise LandOpError(f"unrecognised terrain {terrain!r}; refusing to emit (cannot derive the legal-target table)")
     if target_key not in legal:
         raise LandOpError(f"{target_key!r} is not one of this plot's legal worksites for terrain {terrain!r} (legal: {sorted(legal)})")
-    if time_crystals not in _WORKSITE_TC_COSTS:
-        raise LandOpError(f"time_crystals must be 0 (free, 24h wait) or 50 (flat instant-conversion cost), got {time_crystals!r}")
+    if type(time_crystals) is not int or (not 0 <= time_crystals <= 1000000000 if land199 else time_crystals not in _WORKSITE_TC_COSTS):
+        constraint = "an integer from 0 through 1000000000" if land199 else "0 (free, 24h wait) or 50 (flat instant-conversion cost)"
+        raise LandOpError(f"time_crystals must be {constraint}, got {time_crystals!r}")
 
     payload = {
         "op": f"worksite_{target_key}_construction",
@@ -344,6 +360,41 @@ def worksite_change_op(
         "app": app,
         "n": _nonce(),
     }
+    return Op(operation_id=WORKSITE_CHANGE_OP_ID, required_auths=[], required_posting_auths=[account], json_payload=payload)
+
+
+def building_construction_op(
+    deed_uid: str, region_uid: str, bldg_type: str, target_level: int, *,
+    account: str, time_crystals: int = 0, bib: str | None = None,
+    specialization: str | None = None, app: str,
+) -> Op:
+    """Build a validated Land 1.99 building construction/upgrade operation."""
+    import json
+    from pathlib import Path
+    config_path = Path(__file__).resolve().parents[1] / "ceres" / "land199_buildings_static.json"
+    config = json.loads(config_path.read_text())
+    building = next((b for b in config if b.get("shorthand") == bldg_type), None)
+    if building is None:
+        raise LandOpError(f"unknown building shorthand {bldg_type!r}")
+    if isinstance(target_level, bool) or target_level not in {1, 2, 3, 4, 5}:
+        raise LandOpError("target_level must be an integer from 1 through 5")
+    if not any(row.get("level") == target_level for row in building.get("levels", [])):
+        raise LandOpError("target level is absent from the static building config")
+    if not isinstance(time_crystals, int) or isinstance(time_crystals, bool) or time_crystals < 0:
+        raise LandOpError("time_crystals must be a non-negative integer")
+    if not deed_uid or not region_uid or not account:
+        raise LandOpError("deed_uid, region_uid and account are required")
+    if specialization is not None and not building.get("can_specialize"):
+        raise LandOpError("this building cannot be specialized")
+    app = _validate_app(app)
+    payload = {"op": "building_construction", "bldg_type": bldg_type,
+               "target_level": target_level, "region_uid": region_uid,
+               "deed_uids": [deed_uid], "time_crystals": time_crystals}
+    if bib is not None:
+        payload["bib"] = bib
+    if specialization is not None:
+        payload["specialization"] = specialization
+    payload.update({"app": app, "n": _nonce()})
     return Op(operation_id=WORKSITE_CHANGE_OP_ID, required_auths=[], required_posting_auths=[account], json_payload=payload)
 
 
@@ -391,6 +442,55 @@ def worksite_cancel_op(
         "app": app, "n": _nonce(),
     }
     return Op(operation_id=WORKSITE_CHANGE_OP_ID, required_auths=[], required_posting_auths=[account], json_payload=payload)
+
+
+def place_work_order_op(
+    *, account: str, app: str, plot_id: int, symbol: str, qty: int,
+    time_crystals: int = 0, source_region_uid: str | None = None,
+    dest_region_uid: str | None = None, max_rent_int: int | None = None,
+    max_end_date: str | None = None,
+) -> Op:
+    """Build the game's observed `sm_place_work_order` custom_json payload."""
+    if not isinstance(account, str) or not account:
+        raise LandOpError("account must be a non-empty string")
+    app = _validate_app(app)
+    if not isinstance(plot_id, int) or isinstance(plot_id, bool) or plot_id <= 0:
+        raise LandOpError("plot_id must be a positive integer")
+    if not isinstance(symbol, str) or not symbol:
+        raise LandOpError("symbol must be a non-empty string")
+    if not isinstance(qty, int) or isinstance(qty, bool) or not 1 <= qty <= 100000:
+        raise LandOpError("qty must be an integer from 1 through 100000")
+    if not isinstance(time_crystals, int) or isinstance(time_crystals, bool) or not 0 <= time_crystals <= 1000000000:
+        raise LandOpError("time_crystals must be an integer from 0 through 1000000000")
+    for field, value in (("source_region_uid", source_region_uid), ("dest_region_uid", dest_region_uid)):
+        if value is not None and (not isinstance(value, str) or not value):
+            raise LandOpError(f"{field} must be a non-empty string when supplied")
+    if max_rent_int is not None and (not isinstance(max_rent_int, int) or isinstance(max_rent_int, bool) or max_rent_int < 0):
+        raise LandOpError("max_rent_int must be a non-negative integer when supplied")
+    if max_end_date is not None and (not isinstance(max_end_date, str) or not max_end_date):
+        raise LandOpError("max_end_date must be a non-empty string when supplied")
+    payload = {
+        "plot_id": plot_id, "time_crystals": time_crystals, "symbol": symbol, "qty": qty,
+        "source_region_uid": source_region_uid, "dest_region_uid": dest_region_uid,
+        "max_rent_int": max_rent_int, "max_end_date": max_end_date,
+        "app": app, "n": _nonce(),
+    }
+    # The game's JSON.stringify omits undefined optional properties; preserve that wire shape.
+    payload = {key: value for key, value in payload.items() if value is not None}
+    return Op(operation_id=PLACE_WORK_ORDER_OP_ID, required_auths=[account], required_posting_auths=[], json_payload=payload)
+
+
+def claim_work_orders_op(*, account: str, app: str, bldg_mode: str) -> Op:
+    """Build the game's observed `sm_claim_work_orders` custom_json payload."""
+    if not isinstance(account, str) or not account:
+        raise LandOpError("account must be a non-empty string")
+    app = _validate_app(app)
+    if not isinstance(bldg_mode, str) or not bldg_mode:
+        raise LandOpError("bldg_mode must be a non-empty string")
+    return Op(
+        operation_id=CLAIM_WORK_ORDERS_OP_ID, required_auths=[], required_posting_auths=[account],
+        json_payload={"bldg_mode": bldg_mode, "app": app, "n": _nonce()},
+    )
 
 
 def plan_to_ops(

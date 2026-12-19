@@ -60,7 +60,7 @@ def test_l3_02_fill_counts_workers_already_staged_against_the_cap():
     assert fill_plot._incoming_base({"group_id": "worker", "action": "unstake", "base_pp": 80000}) == 0.0
     assert fill_plot._incoming_base({"group_id": "totem", "action": "stake", "base_pp": 80000}) == 0.0
     source = open(fill_plot.__file__, encoding="utf-8").read()
-    assert "total += sum(_incoming_base(move, report) for move in planned)" in source
+    assert "total += sum(_incoming_base(move, report) for move in planned" in source
     assert "for move in planned + chosen:" in source
 
 

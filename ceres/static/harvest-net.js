@@ -1,6 +1,19 @@
-export const HARVEST_COST_ORDER = ['GRAIN', 'WOOD', 'STONE', 'IRON', 'AURA', 'SPS', 'RESEARCH'];
+import { resourceOrder } from './resources.js';
+
+export const ORE_SYMBOLS = ['IRON', 'TIN', 'COPPER', 'RHODIUM', 'VANADIUM'];
+
+export const HARVEST_COST_ORDER = resourceOrder('harvest'); // registry: GRAIN WOOD STONE IRON AURA SPS RESEARCH
 
 export function netAfterCosts(projection) {
+  if (projection?.ore_ranges) {
+    const costs = projection.costs || {};
+    const gains = Object.entries(projection.ore_ranges).map(([symbol, range]) => ({
+      symbol, kind: 'gain', amount: range.min - Number(costs[symbol] || 0),
+      range: { min: range.min - Number(costs[symbol] || 0), max: range.max - Number(costs[symbol] || 0) },
+    }));
+    const debits = netAfterCosts({ token: 'IRON', net: 0, costs }).filter(row => row.kind === 'cost' && !Object.hasOwn(projection.ore_ranges, row.symbol));
+    return [...gains, ...debits];
+  }
   const symbol = String(projection?.token || '').toUpperCase();
   if (!symbol) return [];
   const costs = projection?.costs || {};

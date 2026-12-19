@@ -134,9 +134,16 @@ def test_candidate_panel_stays_in_visible_slice_and_reflows(live_browser: tuple[
 
     # Text-size reflow inside the desktop tier (larger root sizes shrink the rem layout width
     # every pair stays above the 1279 card-board threshold, whose picker is the mobile sheet).
+    current_root = 16
     for width, root_size in ((1300, 16), (1536, 18), (1920, 22), (1300, 16)):
+        set_root = "size => { document.documentElement.style.fontSize = `${size}px`; }"
+        # Stay in the desktop tier during each intermediate resize too.
+        if root_size < current_root:
+            page.evaluate(set_root, root_size)
         page.set_viewport_size({"width": width, "height": 900})
-        page.evaluate("size => { document.documentElement.style.fontSize = `${size}px`; }", root_size)
+        if root_size >= current_root:
+            page.evaluate(set_root, root_size)
+        current_root = root_size
         settle(page)
         geometry = _geometry(page)
         assert geometry["panelLeft"] >= geometry["scrollLeftEdge"] - 1

@@ -517,7 +517,7 @@ def test_thead_sticks_below_the_now_sticky_filter_row():
     """ review-caught regression (own investigation, real-account run):
     once `.controls-row` also stuck at `--ceres-header-height` (the same offset
     the real thead already used), the two collided once both were stuck
-    simultaneously -- MEASURED at a deep scroll on the real board (player=player0005,
+    simultaneously -- MEASURED at a deep scroll on the real board (player=player0006,
     scrollY 5000): the filter row (z-index 30) painted OVER the sticky thead's own
     column-label row (z-index 9), hiding "Plot/Rarity/Type/..." entirely.
     `thead.table-head-sticky` must stick to the COMBINED header+filter-row height

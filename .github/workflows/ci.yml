@@ -9,8 +9,29 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  node:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Standalone JavaScript tests
+        run: |
+          mapfile -t files < <(git ls-files 'tests/ceres/*.test.mjs' 'tests/ceres/test_*.mjs' 'tests/ceres/test_*.cjs')
+          test "${#files[@]}" -gt 0
+          node --experimental-vm-modules --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=node.xml "${files[@]}"
+      - name: JavaScript test report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: node
+          path: node.xml
+          if-no-files-found: error
+          retention-days: 14
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pinned: ubuntu-latest moved to 26.04, where the pinned Playwright has no Chromium
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -32,12 +53,31 @@ jobs:
       - name: tests (no browser, no network)
         env:
           CERES_CI_NO_NETWORK: "1"
-        run: python -m pytest -m "not browser and not live" -q
+        run: python -m pytest -p ci_report -m "not browser and not live" -q --junitxml=unit.xml
+      # The suite's broad live marker also matches this entirely offline memory test.
+      - name: Offline memory recovery
+        if: "${{ !cancelled() && matrix.python-version == '3.12' }}"
+        env:
+          CERES_CI_NO_NETWORK: "1"
+          CERES_RUN_SLOW: "1"
+        run: python -m pytest -p ci_report tests/ceres/test_oom_parse_never_overwrites.py -q --junitxml=memory.xml
+      - name: Unit test report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: unit-${{ matrix.python-version }}
+          path: |
+            unit.xml
+            memory.xml
+          if-no-files-found: error
+          retention-days: 14
       - name: pip-audit
+        if: "!cancelled()"
         # PYSEC-2026-1325 (ecdsa timing leak when signing/keygen/ECDH) does not apply: Ceres only verifies
         # login signatures with public keys. See SECURITY.md "Dependencies". Ignore nothing else.
         run: python -m pip_audit -r requirements-ceres.txt --desc off --ignore-vuln PYSEC-2026-1325
       - name: start and health
+        if: "!cancelled()"
         run: |
           python -m ceres --port 27390 --no-reload-watch & echo $! > ceres.pid
           for i in $(seq 1 60); do curl -fs http://127.0.0.1:27390/api/health && break; sleep 0.5; done
@@ -48,7 +88,7 @@ jobs:
     # The browser tests (`-m browser`) against the synthetic fixture recording, split into parallel shards balanced by
     # measured file durations (tests/conftest.py, CERES_TEST_SHARD; tests/ceres/browser_durations.json). No test reaches the network: CERES_CI_NO_NETWORK=1, the
     # fixture server refuses outbound sockets and the pages' upstream calls are answered from the recording.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pinned: ubuntu-latest moved to 26.04, where the pinned Playwright has no Chromium
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -85,7 +125,24 @@ jobs:
           CERES_CI_NO_NETWORK: "1"
           CERES_TEST_SHARD: ${{ matrix.shard }}/20
           CERES_BROWSER_SET: core
-        run: python -m pytest -m browser -q --junitxml=browser-shard.xml
+          CERES_CI_CAPTURES: ${{ github.workspace }}/ci-captures
+        run: python -m pytest -p ci_report -m "browser and not live" -q --junitxml=browser-shard.xml
+      - name: Core browser test report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: browser-core-${{ matrix.shard }}
+          path: browser-shard.xml
+          if-no-files-found: error
+          retention-days: 14
+      - name: upload CI captures (shard ${{ matrix.shard }})
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-captures-${{ matrix.shard }}
+          path: ci-captures/
+          if-no-files-found: ignore
+          retention-days: 14
       # Seconds per test file in this shard, for refreshing tests/ceres/browser_durations.json.
       - name: browser test durations (shard ${{ matrix.shard }} of 20)
         if: always()
@@ -110,7 +167,7 @@ jobs:
     # Shown on every run, not required: the older review guards listed in tests/ceres/browser_extended.txt that do
     # not match the current screens yet. An id leaves the list once it passes here; the job ends when the list is empty.
     continue-on-error: true
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pinned: ubuntu-latest moved to 26.04, where the pinned Playwright has no Chromium
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -147,7 +204,7 @@ jobs:
           CERES_CI_NO_NETWORK: "1"
           CERES_TEST_SHARD: ${{ matrix.shard }}/8
           CERES_BROWSER_SET: extended
-        run: python -m pytest -m browser -q --junitxml=browser-shard.xml -rfE
+        run: python -m pytest -p ci_report -m "browser and not live" -q --junitxml=browser-shard.xml -rfE
       # Seconds per test file in this shard, for refreshing tests/ceres/browser_durations.json.
       - name: browser test durations (shard ${{ matrix.shard }} of 8)
         if: always()
@@ -165,3 +222,38 @@ jobs:
           for path, total in seconds.most_common():
               print(f"DURATION {path} {total:.0f}")
           PY
+      # One line per test case, with the exact node id as written in tests/ceres/browser_extended.txt, so the list can be
+      # shortened from the logs (tools/extended_burndown.py in the private repo). Built from the JUnit file, never from -rf text.
+      - name: browser test results (shard ${{ matrix.shard }} of 8)
+        if: always()
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          report = Path("browser-shard.xml")
+          if not report.is_file():
+              raise SystemExit("no JUnit report: the test step did not finish")
+          print("RESULTS-BEGIN")
+          for case in ET.parse(report).getroot().iter("testcase"):
+              parts = case.get("classname", "").split(".")
+              # classname is the dotted module path plus any test class; the file is the longest prefix that exists.
+              for cut in range(len(parts), 0, -1):
+                  path = "/".join(parts[:cut]) + ".py"
+                  if Path(path).is_file():
+                      node = "::".join([path, *parts[cut:], case.get("name", "")])
+                      break
+              else:
+                  node = "::".join(["/".join(parts) + ".py", case.get("name", "")])
+              kinds = {child.tag for child in case}
+              state = "error" if "error" in kinds else "failed" if "failure" in kinds else "skipped" if "skipped" in kinds else "passed"
+              print(f"RESULT {state} {node}")
+          print("RESULTS-END")
+          PY
+      - name: browser test report (shard ${{ matrix.shard }} of 8)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: browser-extended-${{ matrix.shard }}
+          path: browser-shard.xml
+          if-no-files-found: error
+          retention-days: 14

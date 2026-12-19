@@ -248,13 +248,17 @@ def test_pending_removal_tile_has_no_restore_caption() -> None:
 # gradient -- and leans on each name's own text-shadow for legibility instead.
 def _assert_band_and_hover_contract(eos_source: str, css_source: str) -> None:
     assert "const bandRem = narrow ? 22.5125 : 18.5125;" in eos_source
-    assert "text-shadow: 0 1px 2px rgba(0,0,0,.9);" in css_source
+    name_rule = re.search(r"(?ms)^\.slot-name \{(?P<body>[^{}]*)\}", css_source)
+    assert name_rule is not None
+    assert "text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 90%, transparent);" in name_rule.group("body")
     band_rules = re.finditer(r"(?ms)^\.editor-band \{(?P<body>[^{}]*)\}", css_source)
     expected_geometry = (
         "block-size: var(--eos-band-height, 18.5125rem); "
         "min-block-size: var(--eos-band-height, 18.5125rem);"
     )
-    assert sum(expected_geometry in match.group("body") for match in band_rules) == 1
+    geometry = [match.group("body") for match in band_rules if expected_geometry in match.group("body")]
+    assert len(geometry) == 1
+    assert "color-mix(in srgb, var(--accent) 13%, var(--bg2)), var(--bg2) 65%" in geometry[0]
     icon_rule = re.search(r"(?ms)^\.slot-ability-item \.ability-icon \{(?P<body>[^{}]*)\}", css_source)
     assert icon_rule is not None
     assert all(token not in icon_rule.group("body") for token in ("transform:", "will-change:", "contain:"))
@@ -273,17 +277,15 @@ def test_band_geometry_gradient_and_fixed_ability_icons_are_mutation_guarded() -
     band_geometry_needle = (
         ".editor-band {\n"
         "  box-sizing: border-box; inline-size: 100%; max-inline-size: 100%;\n"
-        "  block-size: var(--eos-band-height, 18.5125rem); min-block-size: var(--eos-band-height, 18.5125rem);\n"
-        "  --eos-facts: .45rem; --eos-controls: 1.6rem; --eos-cards: 12.45rem; --eos-footer: 2.7rem; /* flipped: the +1.25rem sits at the top */\n"
-        "  background: radial-gradient(ellipse at 16% 75%, color-mix(in srgb, var(--accent) 13%, #13111d), #13111d 65%);\n"
-        "}"
+        "  block-size: var(--eos-band-height, 18.5125rem); "
+        "min-block-size: var(--eos-band-height, 18.5125rem);"
     )
     assert css_source.count(band_geometry_needle) == 1
 
     mutations = [
         (eos_source, "22.5125", "22.5"),
         (eos_source, "18.5125", "18.5"),
-        (css_source, "text-shadow: 0 1px 2px rgba(0,0,0,.9);", "text-shadow: 0 1px 2px rgba(0,0,0,.3);"),
+        (css_source, "text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 90%, transparent);", "text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 30%, transparent);"),
         (css_source, band_geometry_needle, band_geometry_needle.replace("18.5125rem", "17.5rem")),
         (
             css_source,
@@ -303,7 +305,7 @@ def test_band_geometry_gradient_and_fixed_ability_icons_are_mutation_guarded() -
     ]
     for original, needle, replacement in mutations:
         assert original.count(needle) >= 1
-        mutated = original.replace(needle, replacement, 1)
+        mutated = original.replace(needle, replacement)
         with pytest.raises(AssertionError):
             _assert_band_and_hover_contract(
                 mutated if original == eos_source and needle in eos_source else eos_source,

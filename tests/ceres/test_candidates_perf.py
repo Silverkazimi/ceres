@@ -15,7 +15,7 @@ from ceres.candidates import rank_candidates
 from praetoria.land_reallocate import build_plots
 
 
-SNAPSHOT = Path.home() / ".ceres" / "snapshots" / "land-player0005-latest.json"
+SNAPSHOT = Path.home() / ".ceres" / "snapshots" / "land-player0006-latest.json"
 
 
 @pytest.mark.skipif(not SNAPSHOT.exists(), reason="largest live snapshot is absent")
@@ -38,12 +38,12 @@ deed_uids = [uid for uid, plot in plots.items() if plot.card_capacity > 0 and le
 deed_uids = deed_uids[:8] or list(plots)[:8]
 for deed_uid in deed_uids:
     for _ in range(2):
-        rank_candidates(report, deed_uid, "worker", player="player0005", now=datetime.now(timezone.utc), bucket="idle", limit=100, slot=0, details_by_id=details)
+        rank_candidates(report, deed_uid, "worker", player="player0006", now=datetime.now(timezone.utc), bucket="idle", limit=100, slot=0, details_by_id=details)
 timings = []
 for deed_uid in deed_uids:
     for _ in range(3):
         started = time.perf_counter()
-        body = rank_candidates(report, deed_uid, "worker", player="player0005", now=datetime.now(timezone.utc), bucket="idle", limit=100, slot=0, details_by_id=details)
+        body = rank_candidates(report, deed_uid, "worker", player="player0006", now=datetime.now(timezone.utc), bucket="idle", limit=100, slot=0, details_by_id=details)
         timings.append((time.perf_counter() - started) * 1000)
         assert body["returned"] <= 100
 print(json.dumps(timings))

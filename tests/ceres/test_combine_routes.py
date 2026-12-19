@@ -38,7 +38,7 @@ def report(cards):
 
 @pytest.fixture
 def client(tmp_path):
-    config = CeresConfig(root=tmp_path, player="player0005")
+    config = CeresConfig(root=tmp_path, player="player0006")
     return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
 
 
@@ -161,7 +161,7 @@ def test_build_returns_explicit_posting_operation(client, monkeypatch):
     assert body["operation"][0] == "custom_json"
     assert body["operation"][1]["id"] == "sm_combine_cards"
     assert body["operation"][1]["required_auths"] == []
-    assert body["operation"][1]["required_posting_auths"] == ["player0005"]
+    assert body["operation"][1]["required_posting_auths"] == ["player0006"]
 
 
 def test_combine_build_rejects_live_missing_card_despite_stored_preview(client, monkeypatch):
@@ -187,5 +187,5 @@ def test_live_collection_failure_never_falls_back_to_snapshot(monkeypatch):
         raise RuntimeError("offline")
     monkeypatch.setattr(capture_mod, "MnemosyneEvidence", fail)
     with pytest.raises(HTTPException) as exc:
-        routes_combine._live_collection("player0005")
+        routes_combine._live_collection("player0006")
     assert exc.value.status_code == 503

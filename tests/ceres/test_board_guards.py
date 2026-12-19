@@ -73,7 +73,7 @@ fetch = async (url) => {
     return {ok: true, json: async () => ({state: 'running', board_ready: true, phase: 'gaps'})};
   }
   if (path === '/api/board') return {ok: true, status: 200, json: async () => ({
-    player: 'player0005', sortable: ['harvest_pp', 'base_pp'], notices: [], notice_catalog: {},
+    player: 'player0006', sortable: ['harvest_pp', 'base_pp'], notices: [], notice_catalog: {},
     plots: [
       {deed_uid: 'A', harvest_pp: 20, base_pp: 1, badges: []},
       {deed_uid: 'B', harvest_pp: 10, base_pp: 2, badges: []},
@@ -123,7 +123,7 @@ def _early_sort_body() -> str:
 # guard exercises. The sandbox's default location.search is '', so every run here needs a
 # player in it.
 _WITH_PLAYER_IN_URL = (
-    "window.location.search = '?player=player0005';"
+    "window.location.search = '?player=player0006';"
     " context.history = {replaceState() {}};"  # syncPlayerInUrl() calls history.replaceState (/)
     " document.documentElement.classList = {add() {}, remove() {}, toggle() {}, contains() { return false; }};"
 )

@@ -11,7 +11,7 @@ from fides.op import Op
 
 from fides_cards.render import allowlist_family as combine_allowlist_family
 
-from .ops import WORKSITE_SWAP_TARGETS
+from .ops import WORKSITE_SWAP_TARGETS, LAND199_WORKSITES
 
 
 def _fmt_pp(value: Any) -> str:
@@ -42,7 +42,7 @@ def build_uid_index(plan_dict: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def build_deed_labels(plots: dict[str, Any]) -> dict[str, str]:
-    """deed_uid -> a pre-formatted label, e.g. "41-8-13 (common, x1.10)". `plots` is
+    """deed_uid -> a pre-formatted label, e.g. "7-77-98 (common, x1.10)". `plots` is
     Praetoria's own `land_reallocate.Plot` objects (or any object/dict exposing the same
     `.plot`/`.rarity`/`.mult` attributes) -- kept generic so this module doesn't hard-depend
     on Praetoria's exact dataclass shape beyond duck typing three fields."""
@@ -78,8 +78,8 @@ def _render_worksite_feed(payload: dict[str, Any], deed_labels: dict[str, str]) 
 def build_renderer(uid_index: dict[str, dict[str, Any]], deed_labels: dict[str, str]):
     """Returns a `fides.bundle.RowRenderer`: `Op -> {"text": "..."}` producing rows shaped
     like plan §8's worked example:
-    `UNSTAKE   Tireless Farmhand    9,400 PP   from 41-8-13  (common, x1.10)`
-    `STAKE     Sacred Unicorn      40,000 PP   into 65-9-83  (legendary + totem, x2.35)  slot 3`
+    `UNSTAKE   Tireless Farmhand    9,400 PP   from 7-77-98  (common, x1.10)`
+    `STAKE     Sacred Unicorn      40,000 PP   into 39-90-20  (legendary + totem, x2.35)  slot 3`
 
     A worksite-change op (`payload["op"]` ending `_construction`) is a different family
     entirely and is rendered by `_render_worksite_change` instead.
@@ -111,7 +111,7 @@ def wave_summarizer(wave_name: str, ops: list[Op]) -> dict[str, Any]:
     return {"deeds": len(deeds), "cards": cards}
 
 
-def allowlist_rules(account: str, *, app: str, allow_feed_worker: bool = False, allow_cancel_construction: bool = False) -> dict[str, Any]:
+def allowlist_rules(account: str, *, app: str, allow_feed_worker: bool = False, allow_cancel_construction: bool = False, land199: bool = False) -> dict[str, Any]:
     """Per-family land allowlist (plan §8, restructured for ). Rather than one flat rule
     list assumed to cover every op, each op FAMILY -- keyed by its custom_json `id` -- declares
     its own auth tier and its own field-shape rules; an op is validated only against the rules
@@ -139,11 +139,13 @@ def allowlist_rules(account: str, *, app: str, allow_feed_worker: bool = False, 
     Auth tier is declared PER FAMILY; the family's custom_json id selects the expected tier,
     and the op's own `required_auths`/`required_posting_auths` must match it. A known id carrying
     a different tier is therefore refused rather than silently accepted."""
-    worksite_op_names = sorted(f"worksite_{target}_construction" for target in WORKSITE_SWAP_TARGETS)
+    worksite_op_names = sorted(f"worksite_{target}_construction" for target in WORKSITE_SWAP_TARGETS | LAND199_WORKSITES)
     if allow_feed_worker:
         worksite_op_names.append("update_worksite")
     if allow_cancel_construction:
         worksite_op_names = ["cancel_construction"]
+    else:
+        worksite_op_names.append("building_construction")
     return {
         "common_rules": [
             {"label": "every operation must be custom_json", "scope": "op", "path": "name", "check": "eq", "value": "custom_json"},
@@ -162,10 +164,29 @@ def allowlist_rules(account: str, *, app: str, allow_feed_worker: bool = False, 
             "sm_land_operation": {
                 "auth_tier": "Posting",
                 "rules": [
-                    {"label": "op must be cancel_construction" if allow_cancel_construction else "op must be a known worksite construction or Feed Worker operation" if allow_feed_worker else "op must be one of the seven known worksite_<target>_construction targets", "path": "body.json.op", "check": "in", "value": worksite_op_names},
+                    {"label": "op must be cancel_construction" if allow_cancel_construction else "op must be a known worksite construction or Feed Worker operation" if allow_feed_worker else "op must be one of the known worksite_<target>_construction targets or building_construction", "path": "body.json.op", "check": "in", "value": worksite_op_names},
                     {"label": "deed_uids must contain at least one deed", "path": "body.json.deed_uids", "check": "array_nonempty"},
-                    {"label": "time_crystals must match the worksite operation", "path": "body.json.time_crystals", "check": "in", "value": [0] if allow_cancel_construction else [0, 50]},
+                    {"label": "building shorthand must be known when present", "path": "body.json.bldg_type", "check": "in", "required": False, "value": ["dispensary", "assembly", "aura", "sawmill", "furnace", "tower", "foundry", "mill"]},
+                    {"label": "building level must be 1 through 5 when present", "path": "body.json.target_level", "check": "in", "required": False, "value": [1, 2, 3, 4, 5]},
+                    {"label": "time_crystals must match the operation type", "path": "body.json", "check": "operation_time_crystals", "value": [0, 50], "land199": land199},
                     *([{"label": "worksite operation must carry its project id", "path": "body.json.project_id", "check": "present"}, {"label": "worksite operation must not auto-buy Grain", "path": "body.json.auto_buy_grain", "check": "eq", "value": False}] if allow_feed_worker or allow_cancel_construction else []),
+                    {"label": "the signing account must match the bundle header", "path": "body.required_posting_auths", "check": "array_equals_header_account"},
+                ],
+            },
+            "sm_place_work_order": {
+                "auth_tier": "Active",
+                "rules": [
+                    {"label": "work order must name its plot", "path": "body.json.plot_id", "check": "present"},
+                    {"label": "work order must name its item symbol", "path": "body.json.symbol", "check": "present"},
+                    {"label": "work order quantity must be an integer from 1 through 100000", "path": "body.json.qty", "check": "integer_between", "value": [1, 100000]},
+                    {"label": "work order time crystals must be non-negative", "path": "body.json.time_crystals", "check": "number_between", "required": False, "value": [0, 1000000000]},
+                    {"label": "the signing account must match the bundle header", "path": "body.required_auths", "check": "array_equals_header_account"},
+                ],
+            },
+            "sm_claim_work_orders": {
+                "auth_tier": "Posting",
+                "rules": [
+                    {"label": "claim must name its building mode", "path": "body.json.bldg_mode", "check": "present"},
                     {"label": "the signing account must match the bundle header", "path": "body.required_posting_auths", "check": "array_equals_header_account"},
                 ],
             },
@@ -359,6 +380,22 @@ def _check(rule: dict[str, Any], values: list[Any], account: str) -> bool:
         return len(values) > 0 and all(isinstance(v, list) and v == [account] for v in values)
     if check == "present":
         return len(values) > 0 and all(v is not None for v in values)
+    if check == "number_between":
+        low, high = rule["value"]
+        return len(values) > 0 and all(isinstance(v, (int, float)) and not isinstance(v, bool) and low <= v <= high for v in values)
+    if check == "integer_between":
+        low, high = rule["value"]
+        return len(values) > 0 and all(isinstance(v, int) and not isinstance(v, bool) and low <= v <= high for v in values)
+    if check == "operation_time_crystals":
+        return bool(values) and all(
+            isinstance(v, dict) and isinstance(v.get("time_crystals"), int)
+            and not isinstance(v.get("time_crystals"), bool)
+            and (0 <= v["time_crystals"] <= 1000000000 if v.get("op") == "building_construction"
+                 else v["time_crystals"] == 0 if v.get("op") == "cancel_construction"
+                 else 0 <= v["time_crystals"] <= 1000000000 if rule.get("land199")
+                 else v["time_crystals"] in rule["value"])
+            for v in values
+        )
     if check == "array_strings_nonempty":
         return len(values) > 0 and all(isinstance(v, list) and len(v) > 0 and all(isinstance(item, str) and item for item in v) for v in values)
     return False

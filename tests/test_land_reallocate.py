@@ -46,7 +46,7 @@ def build_report(include_asset_ids: bool):
         if data["cards"]:
             assets[data["cards"][0]["stake_ref_uid"]] = data
     return analyze_bundle(
-        "player0005", fixture("deeds_multi.json"), assets,
+        "player0006", fixture("deeds_multi.json"), assets,
         collection_payload=collection_with_asset_roster(), as_of=AS_OF, include_asset_ids=include_asset_ids,
     )
 

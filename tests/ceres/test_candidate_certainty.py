@@ -86,7 +86,7 @@ def test_ranked_cap_candidate_is_point_visible_and_not_an_exclusion() -> None:
         1: {"name": "Point", "color": "Red"},
         2: {"name": "Unknown", "color": "Green"},
     }
-    body = rank_candidates(report, "deed", "worker", player="player0005", now=NOW, details_by_id=details, limit=10)
+    body = rank_candidates(report, "deed", "worker", player="player0006", now=NOW, details_by_id=details, limit=10)
 
     # CORRECTED 2026-08-27: the unknown card's own base PP (2,000, terrain-neutral) is a
     # genuinely bigger magnitude than the point card's terrain-adjusted value (990), so under
@@ -107,12 +107,12 @@ def test_signed_terrain_and_card_set_are_serialized_with_stage_one_pp() -> None:
     }])
     # Black is a -50 % terrain here; terrain-penalised cards are hidden until requested.
     hidden = rank_candidates(
-        report, "deed", "worker", player="player0005", now=NOW,
+        report, "deed", "worker", player="player0006", now=NOW,
         details_by_id={3: {"name": "Zintar Mortalis", "color": "Black"}},
     )
     assert hidden["candidates"] == [] and hidden["excluded_counts"]["terrain_penalty"] == 1
     body = rank_candidates(
-        report, "deed", "worker", player="player0005", now=NOW, include_terrain_penalised=True,
+        report, "deed", "worker", player="player0006", now=NOW, include_terrain_penalised=True,
         details_by_id={3: {"name": "Zintar Mortalis", "color": "Black"}},
     )
     row = body["candidates"][0]
@@ -131,7 +131,7 @@ def test_missing_card_metadata_uses_neutral_default_but_keeps_impact_unknown() -
         "facts": {"card_detail_id": 404, "land_base_pp": 1_000, "level": 1, "edition": 3, "card_set": "chaos"},
     }])
     row = rank_candidates(
-        report, "deed", "worker", player="player0005", now=NOW, details_by_id={},
+        report, "deed", "worker", player="player0006", now=NOW, details_by_id={},
     )["candidates"][0]
 
     # An absent colour is normalized to Gray, whose stage-one terrain effect is a known neutral
@@ -167,7 +167,7 @@ def test_construction_sort_orders_by_magnitude_with_status_as_tiebreak_only() ->
 
 
 def test_item_estimates_are_not_applicable_instead_of_zero() -> None:
-    body = rank_candidates(_report(), "deed", "totem", player="player0005", now=NOW, details_by_id={})
+    body = rank_candidates(_report(), "deed", "totem", player="player0006", now=NOW, details_by_id={})
     row = body["candidates"][0]
 
     assert row["construction_pp"]["status"] == "not_applicable"

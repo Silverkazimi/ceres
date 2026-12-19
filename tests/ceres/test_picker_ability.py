@@ -25,7 +25,7 @@ def test_ability_filter_reaches_matches_beyond_first_unfiltered_page(report, det
             "facts": {"card_detail_id": 999, "land_base_pp": 10 - index, "level": 1, "edition": 0},
         })
     deed = report["plots"][0]["deed_uid"]
-    kw = dict(player="player0005", now=NOW, limit=1, details_by_id=details)
+    kw = dict(player="player0006", now=NOW, limit=1, details_by_id=details)
     first = rank_candidates(report, deed, "worker", ability_filter=frozenset({"GRAIN"}), **kw)
     second = rank_candidates(report, deed, "worker", ability_filter=frozenset({"GRAIN"}), offset=1, **kw)
     assert first["total"] == second["total"] == 2

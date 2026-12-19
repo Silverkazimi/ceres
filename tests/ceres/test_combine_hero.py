@@ -76,7 +76,7 @@ def _open_combine_dialog(page, base_url: str) -> tuple[str, dict]:
 
     def fulfill_preview(route) -> None:
         route.fulfill(status=200, content_type="application/json", body=json.dumps({
-            "account": "player0005",
+            "account": "player0006",
             "uids": [duplicate_one["uid"], duplicate_two["uid"]],
             "predicted_survivor_uid": duplicate_one["uid"],
             "resulting_bcx": duplicate_one["bcx"] + duplicate_two["bcx"],

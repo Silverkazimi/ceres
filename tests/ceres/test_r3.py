@@ -11,13 +11,13 @@ def run_settle(statuses, loads):
     return run_in_module_context(
         r"""
 (async () => {
-CURRENT_PLAYER = 'player0005'; let polls = 0, loadCalls = 0, after = 0; const timers = []; const notices = [];
+CURRENT_PLAYER = 'player0006'; let polls = 0, loadCalls = 0, after = 0; const timers = []; const notices = [];
 const statuses = __STATUSES; const results = __LOADS;
 fetch = async () => ({ json: async () => ({ state: statuses[Math.min(polls++, statuses.length - 1)] }) });
 loadBoard = async (opts) => { if (!opts.fromCompletedCapture) throw Error('extra capture'); return results[Math.min(loadCalls++, results.length - 1)]; };
 stageToast = (message, bad) => notices.push([message, Boolean(bad)]);
 setTimeout = (fn) => { timers.push(fn); };
-await settleCombineRefresh({ triggered: true }, { player: 'player0005', after: () => after++ });
+await settleCombineRefresh({ triggered: true }, { player: 'player0006', after: () => after++ });
 let guard = 0; while (timers.length && guard++ < 20) await timers.shift()();
 console.log(JSON.stringify({ polls, loadCalls, after, notices }));
 })().catch(e => { console.error(e); process.exitCode = 1; });

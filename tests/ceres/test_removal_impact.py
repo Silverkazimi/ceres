@@ -169,7 +169,7 @@ def test_removal_impact_route_returns_the_same_server_authoritative_delta(monkey
     report, details = _kinbound_fixture()
     monkeypatch.setattr(routes_candidates.capture_mod, "latest_snapshot", lambda config, player: (report, "fixture"))
     monkeypatch.setattr(routes_candidates, "load_details_by_id", lambda: details)
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=SimpleNamespace(player="player0005"))))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=SimpleNamespace(player="player0006"))))
 
     response = routes_candidates.post_removal_impact(DEED, {"asset_refs": [KINBOUND_REF]}, request)
     body = json.loads(response.body)

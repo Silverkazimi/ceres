@@ -44,6 +44,10 @@ rare plots", "allow negative terrain", "only consider cards >= 15000 PP", "don't
 
 from __future__ import annotations
 
+from .land199_switch import active as _land199_active
+
+land199_active = _land199_active
+
 from dataclasses import dataclass, field, replace
 import math
 from typing import Any, Callable
@@ -287,9 +291,18 @@ def _level_by_asset_ref(report: dict[str, Any]) -> dict[str, int | None]:
     return out
 
 
+def _status_adjusted_harvest(value: Any, construction: Any, status_boost: Any) -> float | None:
+    harvest = _num(value) if value not in (None, "") else None
+    if harvest is None or not _land199_active():
+        return harvest
+    construction_pp = _num(construction) if construction not in (None, "") else None
+    return harvest - construction_pp * _num(status_boost) if construction_pp is not None else harvest
+
+
 def build_plots(report: dict[str, Any], criteria: "ReallocationCriteria | None" = None) -> dict[str, Plot]:
     """Build the plot index from a Praetoria land-analysis report (live capture OR a loaded snapshot)."""
     plots: dict[str, Plot] = {}
+    report_plot_by_uid = {row.get("deed_uid"): row for row in report.get("plots", [])}
     level_by_asset = _level_by_asset_ref(report)
     for row in report.get("plots", []):
         for key in ("facts", "staking_facts"):
@@ -305,7 +318,7 @@ def build_plots(report: dict[str, Any], criteria: "ReallocationCriteria | None" 
             + _num(sf.get("totem_boost"))
             + _num(sf.get("title_boost"))
             + _num(sf.get("runi_boost"))
-            + _num(sf.get("deed_status_token_boost"))
+            + (0.0 if _land199_active() else _num(sf.get("deed_status_token_boost")))
         )
         capacity = int(max(_num(sf.get("max_workers_allowed")), 0))
         if criteria is not None and criteria.assume_capacity_for_unpowered is not None and capacity == 0 \
@@ -336,7 +349,8 @@ def build_plots(report: dict[str, Any], criteria: "ReallocationCriteria | None" 
                 "card_detail_id": worker.get("card_detail_id"),
                 "level": level_by_asset.get(worker.get("asset_ref")),
                 "base": _num(worker.get("land_base_pp")),
-                "cur": _num(worker.get("total_harvest_pp")),
+                "cur": _status_adjusted_harvest(worker.get("total_harvest_pp"), worker.get("total_construction_pp"),
+                                                 (report_plot_by_uid.get(uid) or {}).get("staking_facts", {}).get("deed_status_token_boost")),
                 "cur_known": worker.get("total_harvest_pp") not in (None, ""),
                 # Stage-one (construction) PP, observed from the snapshot -- distinct from
                 # `cur` (stage-two harvest PP). Needed so a removal/swap can report its own
@@ -494,12 +508,14 @@ def card_abilities_boost(card_detail_id: int | None, level: int | None, resource
         if _cache is not None:
             _cache[cache_key] = 0.0
         return 0.0
-    for entry in row:
-        if entry[0] == resource:
-            value = _num(entry[1])
-            if _cache is not None:
-                _cache[cache_key] = value
-            return value
+    resource = str(resource).upper()
+    resource_codes = ({"IRON", "ORE"} if resource in {"IRON", "TIN", "COPPER", "RHODIUM", "VANADIUM", "ORE"}
+                      else {"AURA", "ESSENCE"} if resource in {"AURA", "ESSENCE"} else {resource})
+    best = max((_num(entry[1]) for entry in row if len(entry) > 1 and entry[0] in resource_codes), default=0.0)
+    if best:
+        if _cache is not None:
+            _cache[cache_key] = best
+        return best
     if _cache is not None:
         _cache[cache_key] = 0.0
     return 0.0
@@ -509,7 +525,7 @@ def plot_abilities_boost(roster: list[dict[str, Any]], resource: str | None, det
     """The plot-wide resource-match ("Bountiful ...") boost actually applied to every card's
     harvest on the plot. **Correction to the original per-card model** (docs/land-worker-abilities.md
     §1/§2, and the internal rules's Land/Verico hard rule, both describe this as a private per-card
-    contribution) -- re-verified live against `player0005`'s full account on 2026-08-19 during this fix:
+    contribution) -- re-verified live against `player0006`'s full account on 2026-08-19 during this fix:
     EVERY worker on a given plot shows the IDENTICAL `card_abilities_boost` value with zero
     exceptions across all 107 currently-staked plots, and that value always equals the MAX
     resource-matching table rate among the plot's ability-holders (the same "same ability never
@@ -568,6 +584,11 @@ def plot_bloodline_boost(roster: list[dict[str, Any]], details_by_id: dict[int, 
         if any(j != i and sub_types[j] == sub_type for j in range(len(roster))):
             triggered[sub_type] = max(triggered.get(sub_type, 0.0), rate)
     return max(triggered.values(), default=0.0)
+
+
+def _candidate_bloodline_total(triggered: dict[str, float]) -> float:
+    """Fast candidate scorer's bloodline total under the selected ruleset."""
+    return max(triggered.values(), default=0.0) if land199_active() else sum(triggered.values())
 
 
 def _harvest(base: float, terrain: float, mult: float, abilities_boost: float, bloodline_boost: float) -> float:
@@ -673,7 +694,8 @@ def _score_candidate_points_for_plot(
             subtype: max((rate for rate, own_matches in entries if subtype_counts.get(subtype, 0) - int(own_matches) >= 1), default=0.0)
             for subtype, entries in holders.items()
         }
-        return {"subtype_counts": subtype_counts, "holders": holders, "triggered": triggered, "total": sum(triggered.values())}
+        return {"subtype_counts": subtype_counts, "holders": holders, "triggered": triggered,
+                "total": _candidate_bloodline_total(triggered)}
 
     def candidate_bloodline(target: dict[str, Any], candidate: MovableCard) -> float:
         if candidate.base <= 0:
@@ -687,14 +709,14 @@ def _score_candidate_points_for_plot(
             affected.add(candidate_subtype)
         if candidate_holder is not None:
             affected.add(str(candidate_holder[1]))
-        total = state["total"] - sum(state["triggered"].get(subtype, 0.0) for subtype in affected)
+        updated = dict(state["triggered"])
         for subtype in affected:
             count = state["subtype_counts"].get(subtype, 0) + int(candidate_subtype == subtype)
             entries = state["holders"].get(subtype, [])
             if candidate_holder is not None and str(candidate_holder[1]) == subtype:
                 entries = [*entries, (candidate_holder[0], candidate_subtype == subtype)]
-            total += max((rate for rate, own_matches in entries if count - int(own_matches) >= 1), default=0.0)
-        return total
+            updated[subtype] = max((rate for rate, own_matches in entries if count - int(own_matches) >= 1), default=0.0)
+        return _candidate_bloodline_total(updated)
 
     def context(occupant: MovableCard | None) -> dict[str, Any] | None:
         removed_index = None

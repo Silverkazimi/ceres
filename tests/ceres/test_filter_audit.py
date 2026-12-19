@@ -104,9 +104,9 @@ def _truth(filters: dict, sort: str, maxed: bool) -> list[tuple]:
     for p in items:
         rows = LISTINGS[(p["card_detail_id"], p["foil"], p["edition"])]
         if maxed:
-            mine = [o for o in maxed_offers(p, rows, 0.0005, "player0005") if pp_in_range(o["land_base_pp"], f)]
+            mine = [o for o in maxed_offers(p, rows, 0.0005, "player0006") if pp_in_range(o["land_base_pp"], f)]
         else:
-            mine = print_offers(p, rows, sort, f, 0.0005, "player0005")
+            mine = print_offers(p, rows, sort, f, 0.0005, "player0006")
         out.extend((offer_key(o, sort, seq), _id(o)) for seq, o in enumerate(mine) if offer_key(o, sort, seq) is not None)
     return sorted(out)
 
@@ -118,7 +118,7 @@ def _id(o: dict) -> tuple:
 def _pages(filters: dict, sort: str, maxed: bool, cache: MarketCache, limit: int = 40):
     pages, start = [], None
     for page in range(1, limit):
-        body = read_market(DETAILS, filters, sort=sort, player="player0005", getter=_getter([]), cache=cache, maxed=maxed, page=page, start=start)
+        body = read_market(DETAILS, filters, sort=sort, player="player0006", getter=_getter([]), cache=cache, maxed=maxed, page=page, start=start)
         pages.append(body)
         if not body["has_more"]:
             return pages
@@ -156,7 +156,15 @@ def test_deep_reads_of_one_market_read_are_bounded(monkeypatch):
     deep = [u for u in calls if "/market/market_query_by_card" in u]
     assert len(deep) <= 5 and body["deep_reads"] <= 5
     assert body["uncertain"] > 0  # the prints past the budget are counted, never hidden
-    assert len(calls) <= card_market.PAGE_CALL_BUDGET + 2 * card_market.IDS_PER_CALL
+    # IN-1447-F3 (review F2REV finding 4): the honest bound is what this read can need, not the ceiling (290 at F2, looser than
+    # the 150 + 40 = 190 before): the two catalogue reads, each read block's grouped URLs once, and the 5 deep reads the
+    # budget allows; at most as many as before (190) and under the ceiling
+    f = {"max_pp": "200", "maxed": False}
+    ranked = card_market.rank_prints([p for p in (card_market.normalise_print(r, DETAILS) for r in GROUPED) if p], f, "pp")
+    grouped = sum(len(card_market._block_urls(ranked[i:i + card_market.MAX_PRINTS], f, "pp", False)[3])
+                  for i in range(0, body["prints_read"], card_market.MAX_PRINTS))
+    assert len(calls) <= 2 + grouped + 5
+    assert len(calls) <= min(150 + 2 * card_market.IDS_PER_CALL, card_market.PAGE_CALL_CEILING)
 
 
 def test_rank_key_bounds_every_qualifying_offer():
@@ -208,7 +216,7 @@ eq(cmSort([r('A', 100, 1), r('B', 300, 1)], 'price').map((x) => x.name), ['B', '
 eq(cmSort([r('A', 200, 2), r('B', 100, 1)], 'cost_per_pp').map((x) => x.name), ['B', 'A'], 'equal rate: cheaper first');
 eq(cmPpBounds({ min_pp: '0', max_pp: '-5' }), { min: null, max: null }, 'Min PP 0 and a negative Max PP are no bound (the server rule)');
 eq(cmView([r('No PP', null, 1)], { min_pp: '0' }).tiles.length, 1, 'Min PP 0 keeps a listing without PP');
-eq(cmQuery('player0005', { min_pp: '0', max_pp: '-1' }, 'price'), '/api/market?player=player0005&sort=price', 'no bound sent');
+eq(cmQuery('player0006', { min_pp: '0', max_pp: '-1' }, 'price'), '/api/market?player=player0006&sort=price', 'no bound sent');
 eq(CM_SORTS.pp, 'PP', ': the Market sort says PP, as My cards does');
 """, entry=STATIC / "card-market-model.js")
     js = (STATIC / "card-market.js").read_text(encoding="utf-8")

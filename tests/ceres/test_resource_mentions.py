@@ -10,7 +10,7 @@ def test_helper_exists_and_is_applied_at_the_three_owner_sites():
     assert "Grain|Wood|Stone|Iron|Research|Aura|SPS|DEC|Vouchers?" in icons
     worksite = (STATIC / "worksite.js").read_text()
     assert "decorateResourceMentions(esc(noticeMessage(notice)))" in worksite
-    assert "note.innerHTML = decorateResourceMentions(esc(worksiteFooterNote(row, review)))" in worksite
+    assert "note.innerHTML = selectedBuilding(row) ? 'Review the costs before signing with your wallet.' : decorateResourceMentions(esc(worksiteFooterNote(row, review)))" in worksite
     assert "note.textContent = worksiteFooterNote" not in worksite
     wallet = (STATIC / "wallet.js").read_text()
     assert "decorateResourceMentions(esc(prefix))" in wallet

@@ -8,10 +8,12 @@ horizontal footprint is the bounded surface now covered by this retired-plaque g
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from playwright.sync_api import Browser, Page
 
-from .conftest import settle, spawn_live_ceres
+from .conftest import LIVE_PLAYER, settle, spawn_live_ceres
 from . import board_basic_recording as recording
 
 
@@ -35,10 +37,22 @@ def live_browser() -> tuple[Browser, str]:
         yield value
 
 
-def _page(live_browser: tuple[Browser, str], width: int = 1920) -> Page:
+def _page(live_browser: tuple[Browser, str], width: int = 1920, *, pending: bool = False) -> Page:
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": width, "height": 1080})
-    page.goto(base_url)
+    if pending:
+        def serve_pending_board(route):
+            response = route.fetch()
+            payload = response.json()
+            plot = next(row for row in payload["plots"] if row["deed_uid"] == PENDING)
+            plot["pending_change"] = {
+                "to_label": "Logging Camp", "ready_at": (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(),
+                "progress_pct": .3, "stalled": False,
+            }
+            route.fulfill(response=response, json=payload)
+
+        page.route("**/api/board?*", serve_pending_board)
+    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
     page.wait_for_function("document.querySelector('#plot-tbody > tr.plot-row') !== null", timeout=30_000)
     return page
 
@@ -118,7 +132,8 @@ def _pending_chips(page: Page):
     rail handle is opened; open the pending plot's row and return its chips."""
     handle = page.locator(f'#badge-bar .badge-bar-row[data-deed-uid="{PENDING}"]')
     handle.wait_for(timeout=15_000)
-    assert handle.get_attribute("data-pending") == "true"
+    assert handle.locator(".badge-status-glyph.is-pending.is-static").count() == 1
+    assert handle.get_attribute("data-pending") == "false"  # signed construction is waiting, not an unsigned action
     handle.click()
     chips = page.locator(f'.badge-overlay-row[data-deed-uid="{PENDING}"] .badge-pending_change')
     chips.first.wait_for(timeout=15_000)
@@ -297,7 +312,7 @@ def test_t8g_badge_tooltip_matches_plaque(live_browser: tuple[Browser, str]) -> 
 
 def test_h1_pending_chip_face_and_tooltip(live_browser: tuple[Browser, str]) -> None:
     """Injection: restoring the Changing prefix and ready suffix must fail the measured face guard."""
-    page = _page(live_browser, 1745)
+    page = _page(live_browser, 1745, pending=True)
     chip = _pending_chips(page).first
     assert chip.count() == 1
     face = chip.inner_text().strip()
@@ -315,7 +330,7 @@ def test_h1_pending_chip_face_and_tooltip(live_browser: tuple[Browser, str]) -> 
 
 def test_h3_pending_chip_preserves_absolute_and_relative_time(live_browser: tuple[Browser, str]) -> None:
     """Injection: dropping when.absolute from the tooltip must fail this ready-state guard."""
-    page = _page(live_browser)
+    page = _page(live_browser, pending=True)
     chips = _pending_chips(page)
     assert chips.count() >= 1
     tip = chips.first.get_attribute("data-tip-body") or ""

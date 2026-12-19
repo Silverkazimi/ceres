@@ -41,11 +41,11 @@ def _row(n, bcx, price, seller="x", **over):
             "currency": "USD", "seller": seller, "land_base_pp": None, "type": "SELL", "card_detail_id": 349, "edition": 3, "foil": 0, **over}
 
 
-ROWS = [_row(1, 338, 1.0), _row(2, 60, 0.3), _row(3, 1, 0.01), _row(4, 1, 0.01), _row(5, 420, 1.9), _row(6, 300, 0.1, seller="player0005"),
+ROWS = [_row(1, 338, 1.0), _row(2, 60, 0.3), _row(3, 1, 0.01), _row(4, 1, 0.01), _row(5, 420, 1.9), _row(6, 300, 0.1, seller="player0006"),
         _row(7, 20, 0.5)]
 
 
-def _listings(rows=ROWS, player="player0005"):
+def _listings(rows=ROWS, player="player0006"):
     out = [normalise_listing(r, ITEM, 0.0005, player) for r in rows]
     card_market.over_cheapest(out)
     return out
@@ -133,7 +133,7 @@ def _getter(calls, rows=ROWS):
 def test_read_print_menu_body():
     calls: list[str] = []
     cache = MarketCache()
-    body = read_print(DETAILS, 349, 3, 0, player="player0005", getter=_getter(calls), cache=cache)
+    body = read_print(DETAILS, 349, 3, 0, player="player0006", getter=_getter(calls), cache=cache)
     assert body["print"]["id"] == "349-3-0" and body["print"]["name"] == "Gargoya Lion" and body["print"]["max_level"] == 10
     assert body["count"] == len(ROWS) and body["on_sale"] == 639 and body["truncated"]  # upstream gives at most 60 per print
     assert all(r["lkey"] for r in body["listings"]) and sum(r["own"] for r in body["listings"]) == 1
@@ -142,13 +142,13 @@ def test_read_print_menu_body():
     # the deep read is the Maxed deep read's own URL: one cache entry for both
     assert card_market.deep_url({"card_detail_id": 349, "foil": 0, "edition": 3}) in calls
     again: list[str] = []
-    read_print(DETAILS, 349, 3, 0, player="player0005", getter=_getter(again), cache=cache)
+    read_print(DETAILS, 349, 3, 0, player="player0006", getter=_getter(again), cache=cache)
     assert again == []
     assert read_print(DETAILS, 999, 3, 0, getter=_getter([]), cache=MarketCache()) is None
 
 
 def test_check_listings_reports_live_keys():
-    body = check_listings(DETAILS, [(349, 3, 0), (456, 3, 0)], player="player0005", getter=_getter([], rows=ROWS[1:]), cache=MarketCache())
+    body = check_listings(DETAILS, [(349, 3, 0), (456, 3, 0)], player="player0006", getter=_getter([], rows=ROWS[1:]), cache=MarketCache())
     live = body["prints"]["349-3-0"]["listings"]
     assert listing_key(ROWS[0]) not in live and listing_key(ROWS[1]) in live and live[listing_key(ROWS[1])]["price_usd"] == 0.3
     assert body["prints"]["349-3-0"]["complete"] is False  # 639 on sale, 6 read
@@ -162,22 +162,22 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(card_market, "_default_get", _getter([]))
     monkeypatch.setattr(card_market, "CACHE", MarketCache())
     monkeypatch.setattr(routes_market, "load_details_by_id", lambda: DETAILS)
-    return TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0005")))
+    return TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0006")))
 
 
 def test_routes_print_and_check(client):
-    response = client.get("/api/market/print?card_detail_id=349&edition=3&foil=0&player=player0005")
+    response = client.get("/api/market/print?card_detail_id=349&edition=3&foil=0&player=player0006")
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     body = response.json()
     assert body["print"]["id"] == "349-3-0" and body["bundles"] and not MENU_IDISH.search(response.text)
     assert client.get("/api/market/print?card_detail_id=349&edition=3&foil=9").status_code == 400
     assert client.get("/api/market/print?card_detail_id=999&edition=3&foil=0").status_code == 404
-    check = client.get("/api/market/check?prints=349-3-0&player=player0005")
+    check = client.get("/api/market/check?prints=349-3-0&player=player0006")
     assert check.status_code == 200 and "349-3-0" in check.json()["prints"]
     assert client.get("/api/market/check?prints=nonsense").status_code == 400
     # the same "market" bucket as /api/market (30 a minute per client)
     statuses = [client.get("/api/market/print?card_detail_id=349&edition=3&foil=0").status_code for _ in range(30)]
-    assert statuses[-1] == 429 and client.get("/api/market?player=player0005").status_code == 429
+    assert statuses[-1] == 429 and client.get("/api/market?player=player0006").status_code == 429
 
 
 # client: the cart model (vm)
@@ -208,14 +208,14 @@ eq([t.count, Math.round(t.usd * 100), Math.round(t.dec)], [2, 130, 2600], 'total
 eq(cartGroups(cart).map((g) => [g.pid, g.items.length, g.cc]), [['349-3-0', 2, 398]], 'grouped by card');
 // per player, wrapped storage
 const store = {}; const storage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
-eq(cartStore(storage, 'player0005', cart), true, 'stored');
-eq(Object.keys(store), ['ceres:cards:cart:player0005'], 'per-player key');
-eq(cartLoad(storage, 'player0005').items.map((i) => i.lkey), ['aaaaaaaaaaaaaaa1', 'aaaaaaaaaaaaaaa2'], 'reloaded');
+eq(cartStore(storage, 'player0006', cart), true, 'stored');
+eq(Object.keys(store), ['ceres:cards:cart:player0006'], 'per-player key');
+eq(cartLoad(storage, 'player0006').items.map((i) => i.lkey), ['aaaaaaaaaaaaaaa1', 'aaaaaaaaaaaaaaa2'], 'reloaded');
 eq(cartLoad(storage, 'someone').items, [], 'another player has their own cart');
 const broken = { getItem() { throw Error('blocked'); }, setItem() { throw Error('full'); } };
-eq([cartLoad(broken, 'player0005').items.length, cartStore(broken, 'player0005', cart)], [0, false], 'a blocked storage never throws');
+eq([cartLoad(broken, 'player0006').items.length, cartStore(broken, 'player0006', cart)], [0, false], 'a blocked storage never throws');
 eq(cartParse('{"v":1,"items":[{"lkey":"C3-334-F8PTJ387HC","pid":"1-1-1"}]}').items, [], 'a uid-shaped key is refused');
-const stored = JSON.parse(store['ceres:cards:cart:player0005']);
+const stored = JSON.parse(store['ceres:cards:cart:player0006']);
 if (/uid|seller|market_id|C-TESTUID/.test(JSON.stringify(stored))) throw Error('uid in storage');
 eq(stored.items[0].seen_usd, 1.0, 'the price seen is kept');
 eq(cartRemove(cart, 'aaaaaaaaaaaaaaa1'), 1, 'remove');
@@ -350,7 +350,7 @@ RELOAD_JS = r"""
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const filters = { q: '', set: '', rarity: 'common', foil: '', splinter: '', min_pp: '', max_pp: '', maxed: false };
   initMarket({ tileHtml: (tile) => `<article class="cb-tile${tile.extra.className ? ' ' + tile.extra.className : ''}"></article>`, filters: () => filters,
-    player: () => 'player0005', renderCards() {} });
+    player: () => 'player0006', renderCards() {} });
   __state.hold = true;
   await __els['cb-mode-market'].fire('click');
   await wait(10);
@@ -448,8 +448,8 @@ def test_min_pp_read_returns_only_listings_in_range():
 def test_route_takes_the_pp_range(client, monkeypatch):
     from tests.ceres.test_card_market import _getter as grouped_getter
     monkeypatch.setattr(card_market, "_default_get", grouped_getter())
-    assert client.get("/api/market?player=player0005&min_pp=abc").status_code == 400
-    body = client.get("/api/market?player=player0005&min_pp=3,000").json()
+    assert client.get("/api/market?player=player0006&min_pp=abc").status_code == 400
+    body = client.get("/api/market?player=player0006&min_pp=3,000").json()
     assert body["filters"]["min_pp"] == "3000"
 
 
@@ -512,7 +512,7 @@ def test_own_listings_badge_never_in_bundles_maxed_or_cart():
     own = [r for r in rows if r["own"]]
     assert len(own) == 1 and own[0]["lkey"]
     assert all(own[0]["lkey"] not in (b.get("keys") or []) for b in level_bundles(ITEM, rows, 0.0005))
-    offers = card_market.maxed_offers(ITEM, ROWS, 0.0005, "player0005")
+    offers = card_market.maxed_offers(ITEM, ROWS, 0.0005, "player0006")
     assert all(own[0]["lkey"] not in (o.get("parts_keys") or [o.get("lkey")]) for o in offers if o["maxed_seq"])
     out = run_in_module_context(r"""
 const own = { lkey: 'aaaaaaaaaaaaaaa6', name: 'Gargoya Lion', card_detail_id: 349, edition: 3, foil: 0, level: 9, bcx: 300, price_usd: 0.1, price_dec: 200, own: true };
@@ -545,7 +545,7 @@ def test_load_more_offset_after_ranking():
     from tests.ceres.test_card_market import _read
     page1 = _read()
     assert page1["page"] == 1 and page1["has_more"] is False
-    page2 = read_market_page = card_market.read_market(DETAILS, {}, player="player0005", getter=__import__("tests.ceres.test_card_market", fromlist=["_getter"])._getter(),
+    page2 = read_market_page = card_market.read_market(DETAILS, {}, player="player0006", getter=__import__("tests.ceres.test_card_market", fromlist=["_getter"])._getter(),
                                                        cache=MarketCache(), page=2)
     assert page2["listings"] == [] and page2["page"] == 2 and page2["has_more"] is False
 
@@ -564,7 +564,7 @@ LOAD_MORE_JS = r"""
                             : { listings: [listing(1, 10), listing(2, 5)], prints_read: 100, prints_matching: 250, has_more: true, page: 1 };
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ read_at: '2026-10-15T09:00:00Z', dec_usd: 0.0005, ...body }) });
   };
-  initMarket({ tileHtml: (tile) => `<article class="cb-tile">${tile.listing ? tile.listing.name : ''}</article>`, filters: () => filters, player: () => 'player0005', renderCards() {} });
+  initMarket({ tileHtml: (tile) => `<article class="cb-tile">${tile.listing ? tile.listing.name : ''}</article>`, filters: () => filters, player: () => 'player0006', renderCards() {} });
   await __els['cb-mode-market'].fire('click');
   await wait(30);
   if (__els['cm-more'].hidden) throw Error('no Load more while more prints are left');
@@ -615,7 +615,7 @@ def test_maxed_price_is_the_same_under_every_sort():
     prices = {}
     for sort in ("cost_per_pp", "price", "pp"):
         calls: list[str] = []
-        body = card_market.read_market(DETAILS, {}, sort=sort, player="player0005", getter=maxed_getter(calls, full_ids={349}), cache=MarketCache(), maxed=True)
+        body = card_market.read_market(DETAILS, {}, sort=sort, player="player0006", getter=maxed_getter(calls, full_ids={349}), cache=MarketCache(), maxed=True)
         prices[sort] = sorted((r["card_detail_id"], r["edition"], r["foil"], r.get("maxed_seq"), round(r["price_usd"], 6)) for r in body["listings"])
         assert body["deep_reads"] >= 1
     assert prices["cost_per_pp"] == prices["price"] == prices["pp"]
@@ -676,7 +676,7 @@ eq(cbList(['a', '']), ['a'], 'list'); eq(cbList(''), [], 'empty');
 """, entry=STATIC / "card-browser-model.js")
     run_in_module_context(r"""
 const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(what + ': ' + JSON.stringify(a) + ' != ' + JSON.stringify(b)); };
-eq(cmQuery('player0005', { set: ['rebellion', 'chaos'], foil: ['0', '1'], rarity: [] }, 'price'), '/api/market?player=player0005&set=chaos%2Crebellion&foil=0%2C1&sort=price', 'comma lists');
+eq(cmQuery('player0006', { set: ['rebellion', 'chaos'], foil: ['0', '1'], rarity: [] }, 'price'), '/api/market?player=player0006&set=chaos%2Crebellion&foil=0%2C1&sort=price', 'comma lists');
 eq(cmMatches({ card_set: 'chaos', foil: 1, splinters: ['Fire'] }, { set: ['chaos', 'alpha'], foil: ['1'], splinter: ['fire', 'water'] }), true, 'any of');
 eq(cmFiltersChanged({ set: ['a', 'b'] }, { set: ['b', 'a'] }), false, 'order does not matter');
 """, entry=STATIC / "card-market-model.js")

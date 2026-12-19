@@ -22,6 +22,9 @@ def _strip_asset_coverage(report: dict) -> dict:
     quick["bonus_assets"] = []
     quick["coverage"] = dict(quick.get("coverage", {}))
     quick["coverage"]["assets"] = {"retrieved": 0, "expected": len(quick["plots"]), "complete": False}
+    # Simulate the missing collection as well as missing per-deed assets. A complete
+    # collection now supplies idle-card classification even in a quick capture.
+    quick["coverage"]["collection"] = {"complete": False}
     return quick
 
 
@@ -58,7 +61,7 @@ def test_quick_board_unassigned_runi_and_land_card_not_capturable(report, detail
     unassigned = board["unassigned_bonus"]
     assert unassigned["runi"]["capturable"] is False
     assert unassigned["land_card"]["capturable"] is False
-    assert "full capture" in unassigned["runi"]["reason"]
+    assert "card collection" in unassigned["runi"]["reason"]
 
 
 def test_quick_board_totem_title_power_core_still_capturable(report, details_by_id):

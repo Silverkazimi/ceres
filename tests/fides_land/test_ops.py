@@ -31,7 +31,7 @@ def _capacity():
 class OpsWorkedExampleTests(unittest.TestCase):
     def test_worked_example_produces_expected_op_shape(self):
         plan = _worked_example_plan()
-        ops = land_ops.plan_to_ops(plan, account="player0005", app=TEST_APP, assignments=_assignments(), capacity_by_deed=_capacity())
+        ops = land_ops.plan_to_ops(plan, account="player0006", app=TEST_APP, assignments=_assignments(), capacity_by_deed=_capacity())
         by_deed = {op.json_payload["deed_uid"]: op for op in ops}
         # deed S: unstake X, stake Y (per §3.2's worked example: two separate ops)
         s_ops = [op for op in ops if op.json_payload["deed_uid"] == "deed-S"]
@@ -56,11 +56,11 @@ class OpsAttemptedViolationTests(unittest.TestCase):
 
     def test_to_ops_rejects_third_party_app_identifier(self):
         with self.assertRaisesRegex(land_ops.LandOpError, "third-party app identifier"):
-            land_ops.to_ops({"deed-S": [{"card_uid": "UID-X", "slot": 1}]}, {}, account="player0005", app="peakmonsters")
+            land_ops.to_ops({"deed-S": [{"card_uid": "UID-X", "slot": 1}]}, {}, account="player0006", app="peakmonsters")
 
     def test_no_op_has_both_sides_populated(self):
         plan = _worked_example_plan()
-        ops = land_ops.plan_to_ops(plan, account="player0005", app=TEST_APP, assignments=_assignments(), capacity_by_deed=_capacity())
+        ops = land_ops.plan_to_ops(plan, account="player0006", app=TEST_APP, assignments=_assignments(), capacity_by_deed=_capacity())
         for op in ops:
             has_stake = bool(op.json_payload["stake"]["cards"])
             has_unstake = bool(op.json_payload["unstake"]["cards"])
@@ -68,7 +68,7 @@ class OpsAttemptedViolationTests(unittest.TestCase):
 
     def test_no_operation_id_other_than_sm_stake_change(self):
         plan = _worked_example_plan()
-        ops = land_ops.plan_to_ops(plan, account="player0005", app=TEST_APP, assignments=_assignments(), capacity_by_deed=_capacity())
+        ops = land_ops.plan_to_ops(plan, account="player0006", app=TEST_APP, assignments=_assignments(), capacity_by_deed=_capacity())
         for op in ops:
             self.assertEqual(op.operation_id, "sm_stake_change")
 
@@ -81,18 +81,18 @@ class OpsAttemptedViolationTests(unittest.TestCase):
                 cards[0]["stake_type_uid"] = "STK-LND-TOT"
                 break
         with self.assertRaises(land_ops.LandOpError):
-            land_ops.to_ops(stake, unstake, account="player0005", app=TEST_APP)
+            land_ops.to_ops(stake, unstake, account="player0006", app=TEST_APP)
 
     def test_no_items_entry_ever(self):
         plan = _worked_example_plan()
-        ops = land_ops.plan_to_ops(plan, account="player0005", app=TEST_APP, assignments=_assignments(), capacity_by_deed=_capacity())
+        ops = land_ops.plan_to_ops(plan, account="player0006", app=TEST_APP, assignments=_assignments(), capacity_by_deed=_capacity())
         for op in ops:
             self.assertEqual(op.json_payload["stake"]["items"], [])
             self.assertEqual(op.json_payload["unstake"]["items"], [])
 
     def test_every_card_uid_in_every_op_traceable_to_source_plan(self):
         plan = _worked_example_plan()
-        ops = land_ops.plan_to_ops(plan, account="player0005", app=TEST_APP, assignments=_assignments(), capacity_by_deed=_capacity())
+        ops = land_ops.plan_to_ops(plan, account="player0006", app=TEST_APP, assignments=_assignments(), capacity_by_deed=_capacity())
         source_uids = {"UID-X", "UID-E", "UID-Y"}
         emitted_uids = set()
         for op in ops:
@@ -105,7 +105,7 @@ class OpsAttemptedViolationTests(unittest.TestCase):
         moves = [move(card(f"C{i}", origin="idle", bucket="unstaked_apparent", asset_ref=f"ref-{i}", card_uid=f"UID-{i}"), destination_uid=f"deed-{i}") for i in range(20)]
         plan = plan_dict(moves=moves)
         capacity = {f"deed-{i}": 5 for i in range(20)}
-        ops = land_ops.plan_to_ops(plan, account="player0005", app=TEST_APP, assignments=[], capacity_by_deed=capacity)
+        ops = land_ops.plan_to_ops(plan, account="player0006", app=TEST_APP, assignments=[], capacity_by_deed=capacity)
         chunks = chunk_ops(ops, max_ops_per_tx=8, max_bytes_per_tx=6 * 1024)
         for chunk in chunks:
             self.assertLessEqual(len(chunk), 8)
@@ -117,14 +117,14 @@ class OpsAttemptedViolationTests(unittest.TestCase):
         x = card("X", origin="idle", bucket="unstaked_apparent", asset_ref="ref-x", card_uid=None)
         plan = plan_dict(moves=[move(x, destination_uid="deed-D")])
         with self.assertRaises(land_ops.LandOpError):
-            land_ops.plan_to_ops(plan, account="player0005", app=TEST_APP, assignments=[], capacity_by_deed={"deed-D": 5})
+            land_ops.plan_to_ops(plan, account="player0006", app=TEST_APP, assignments=[], capacity_by_deed={"deed-D": 5})
 
     def test_missing_card_uid_on_eviction_raises(self):
         x = card("X", origin="idle", bucket="unstaked_apparent", asset_ref="ref-x", card_uid="UID-X")
         e = evicted("E", asset_ref="ref-e", card_uid=None)
         plan = plan_dict(moves=[move(x, destination_uid="deed-D", evicted_row=e)])
         with self.assertRaises(land_ops.LandOpError):
-            land_ops.plan_to_ops(plan, account="player0005", app=TEST_APP, assignments=[], capacity_by_deed={"deed-D": 5})
+            land_ops.plan_to_ops(plan, account="player0006", app=TEST_APP, assignments=[], capacity_by_deed={"deed-D": 5})
 
     def test_ops_sorted_by_deed_uid_for_determinism(self):
         moves = [
@@ -132,7 +132,7 @@ class OpsAttemptedViolationTests(unittest.TestCase):
             move(card("B", origin="idle", bucket="unstaked_apparent", asset_ref="rb", card_uid="UB"), destination_uid="deed-A"),
         ]
         plan = plan_dict(moves=moves)
-        ops = land_ops.plan_to_ops(plan, account="player0005", app=TEST_APP, assignments=[], capacity_by_deed={"deed-Z": 5, "deed-A": 5})
+        ops = land_ops.plan_to_ops(plan, account="player0006", app=TEST_APP, assignments=[], capacity_by_deed={"deed-Z": 5, "deed-A": 5})
         deeds_in_order = [op.json_payload["deed_uid"] for op in ops]
         self.assertEqual(deeds_in_order, sorted(deeds_in_order))
 

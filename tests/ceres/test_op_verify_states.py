@@ -35,7 +35,7 @@ def _worksite_op(deed_uid: str, target: str) -> list:
     }
     return ["custom_json", {
         "id": "sm_land_operation", "json": json.dumps(payload),
-        "required_auths": [], "required_posting_auths": ["player0005"],
+        "required_auths": [], "required_posting_auths": ["player0006"],
     }]
 
 
@@ -47,7 +47,7 @@ def _stake_op(deed_uid: str, card_uid: str) -> list:
     }
     return ["custom_json", {
         "id": "sm_stake_change", "json": json.dumps(payload),
-        "required_auths": [], "required_posting_auths": ["player0005"],
+        "required_auths": [], "required_posting_auths": ["player0006"],
     }]
 
 
@@ -81,11 +81,31 @@ def _settled_head(monkeypatch, head_block: int = 120):
     )
 
 
+@pytest.mark.parametrize(("game_status", "expected"), [
+    ("game_accepted", "domain-confirmed"),
+    ("game_unknown", "domain-pending"),
+    ("game_rejected", "game-refused"),
+])
+def test_work_order_uses_game_result_without_deed_uid(monkeypatch, tmp_path, game_status, expected):
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
+    monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
+    monkeypatch.setattr(routes_op_preview_mod, "game_verdict", lambda *args, **kwargs: {
+        "status": game_status, "evidence": {},
+    })
+    monkeypatch.setattr(capture_mod, "MnemosyneEvidence", _Evidence)
+    operation = ["custom_json", {"id": "sm_place_work_order",
+        "required_auths": ["player0006"], "required_posting_auths": [],
+        "json": json.dumps({"plot_id": 123, "qty": 100, "symbol": "DREIDAK",
+                            "app": "ceres/1.5.18", "n": "abcdefghij"})}]
+    response = op_verify({"tx_id": "1" * 40, "operations": [operation]}, _request(config))
+    assert json.loads(response.body)["state"] == expected
+
+
 def test_stale_worksite_read_is_pending_not_mismatch(monkeypatch, tmp_path):
     """Mutation evidence: apply the stake/unstake terminal rule to `sm_land_operation` too;
     expected red: a chain-confirmed worksite whose `project_type` remains the prior value becomes
     `domain-not-applied` instead of retaining propagation-lag `domain-pending`."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     _settled_head(monkeypatch)
     # The read is stale -- still the pre-broadcast settled state, not yet the
@@ -109,11 +129,11 @@ def test_stale_worksite_read_is_pending_not_mismatch(monkeypatch, tmp_path):
     # `pending_metadata` was computed and never read by anything.
     assert notice["code"] == "verification_pending_escalated"
     assert notice["severity"] != "danger"  # escalation is not a failure verdict
-    assert notice["action"] == {"id": "retry_verification", "label": "Check again"}
+    assert "action" not in notice or notice["action"] is None   # no manual Check again; the client reads on by itself
 
 
 def test_worksite_facts_none_is_could_not_verify(monkeypatch, tmp_path):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     # A missing worksite fact means no evidence was obtainable at
     # all (e.g. the deed dropped out of the fresh bundle) -- genuinely unknown.
@@ -132,7 +152,7 @@ def test_worksite_facts_none_is_could_not_verify(monkeypatch, tmp_path):
 def test_chain_verified_stake_without_live_effect_is_terminal_not_applied(monkeypatch, tmp_path):
     """Guard 7. Mutation evidence: omit terminal age evidence; expected red: a terminal receipt
     loses the server-measured inclusion block, head, age, or attempt that justifies re-signing."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     _settled_head(monkeypatch)
     # A live read that lacks the requested stake is the maintainer's terminal case.
@@ -160,7 +180,7 @@ def test_chain_verified_stake_without_live_effect_is_terminal_not_applied(monkey
 def test_chain_verified_stake_below_settle_floor_remains_pending(monkeypatch, tmp_path):
     """Guard 1 server half. Mutation evidence: remove the age comparison; expected red: a
     second live read below the 20-block floor becomes re-signable too early."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     _settled_head(monkeypatch, head_block=119)
     monkeypatch.setattr(
@@ -181,7 +201,7 @@ def test_chain_verified_stake_below_settle_floor_remains_pending(monkeypatch, tm
 def test_chain_verified_stake_first_read_is_pending_even_after_settle(monkeypatch, tmp_path):
     """Guard 2. Mutation evidence: remove the minimum-attempt clause; expected red: one live
     domain read can produce a terminal verdict."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     _settled_head(monkeypatch)
     monkeypatch.setattr(
@@ -201,7 +221,7 @@ def test_chain_verified_stake_first_read_is_pending_even_after_settle(monkeypatc
 def test_chain_verified_stake_settle_floor_is_inclusive(monkeypatch, tmp_path, head_block, expected_state):
     """Guard 3. Mutation evidence: change `>=` to `>` or lower the constant; one boundary row
     must turn red while the other remains correct."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     _settled_head(monkeypatch, head_block=head_block)
     monkeypatch.setattr(
@@ -228,7 +248,7 @@ def test_chain_verified_stake_settle_floor_is_inclusive(monkeypatch, tmp_path, h
 def test_chain_verified_stake_age_lookup_is_fail_safe(monkeypatch, tmp_path, chain_evidence, head_block, rpc_error):
     """Guard 4. Mutation evidence: return a large default age or let the head RPC exception
     escape; missing inclusion evidence and RPC failure must both stay pending without a 500."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(
         routes_op_preview_mod,
         "verify_chain",
@@ -258,7 +278,7 @@ def test_stake_without_chain_inclusion_remains_pending(monkeypatch, tmp_path):
     """Mutation evidence: remove the `chain_verified` condition from the terminal branch;
     expected red: a live domain absence with no observed inclusion is incorrectly declared a
     failed game application."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(
         routes_op_preview_mod,
         "verify_chain",
@@ -283,7 +303,7 @@ def test_stake_without_chain_inclusion_remains_pending(monkeypatch, tmp_path):
 
 
 def test_raising_card_fetcher_is_could_not_verify_and_surfaces_explanatory_notice(monkeypatch, tmp_path):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
 
     def fetch_assets(deed_uid):
@@ -304,7 +324,7 @@ def test_raising_card_fetcher_is_could_not_verify_and_surfaces_explanatory_notic
 
 
 def test_structurally_malformed_card_op_still_reports_mismatch(monkeypatch, tmp_path):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     payload = json.loads(_stake_op("deed-1", "CARD-1")[1]["json"])
     payload.pop("deed_uid")
@@ -320,7 +340,7 @@ def test_structurally_malformed_card_op_still_reports_mismatch(monkeypatch, tmp_
 
 def test_domain_mismatch_is_not_lost_when_chain_read_is_inconclusive(monkeypatch, tmp_path):
     """Injected defect: gated domain-mismatch on chain_verified; this test went red with chain_absent before restoration."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(
         routes_op_preview_mod,
         "verify_chain",
@@ -347,7 +367,7 @@ def test_domain_mismatch_is_not_lost_when_chain_read_is_inconclusive(monkeypatch
 
 
 def test_correct_worksite_readback_is_confirmed_and_refreshes_the_deed(monkeypatch, tmp_path):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     monkeypatch.setattr(capture_mod, "MnemosyneEvidence", lambda account, **kwargs: _Evidence(account, worksite=lambda _uid: {"project_type": "worksite_aura_construction"}))
     refreshed = []
@@ -366,7 +386,7 @@ def test_correct_worksite_readback_is_confirmed_and_refreshes_the_deed(monkeypat
 
 def test_confirmed_refresh_is_persisted_before_response(monkeypatch, tmp_path):
     """A confirmed response must not expose a deed until its fresh state is persisted."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", _chain_verified_stub)
     monkeypatch.setattr(capture_mod, "MnemosyneEvidence", lambda account, **kwargs: _Evidence(account, worksite=lambda _uid: {"project_type": "worksite_aura_construction"}))
     calls = []

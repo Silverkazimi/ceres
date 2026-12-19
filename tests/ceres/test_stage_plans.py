@@ -26,7 +26,7 @@ def _report(*, workers=(), cards=()):
         "workers": list(workers),
         "cards": list(cards),
         "bonus_assets": [],
-        "query": {"player": "player0005"},
+        "query": {"player": "player0006"},
     }
 
 
@@ -44,7 +44,7 @@ def _plan(key, action, ref, deed=PLOT_A, slot=0, evict=None):
 
 
 def _one(report, plan):
-    return check_plans(report, [plan], account="player0005", now=NOW)[0]
+    return check_plans(report, [plan], account="player0006", now=NOW)[0]
 
 
 def test_unknown_card_and_plot_are_dropped_with_a_reason():
@@ -93,11 +93,11 @@ def test_route_requires_the_boards_own_capture(tmp_path, monkeypatch):
     client = TestClient(app)
     body = {"plans": [_plan("a", "stake", "idle")]}
     headers = {"Origin": "http://testserver"}
-    missing = client.post("/api/stage-plans/check?player=player0005", json=body, headers=headers)
+    missing = client.post("/api/stage-plans/check?player=player0006", json=body, headers=headers)
     assert missing.status_code == 409 and missing.json()["detail"]["code"] == "capture_unknown"
-    older = client.post("/api/stage-plans/check?player=player0005", json={**body, "capture_generated_at": "2026-09-01T00:00:00Z"}, headers=headers)
+    older = client.post("/api/stage-plans/check?player=player0006", json={**body, "capture_generated_at": "2026-09-01T00:00:00Z"}, headers=headers)
     assert older.status_code == 409 and older.json()["detail"]["code"] == "capture_superseded"
-    ok = client.post("/api/stage-plans/check?player=player0005", json={**body, "capture_generated_at": report["generated_at"]}, headers=headers)
+    ok = client.post("/api/stage-plans/check?player=player0006", json={**body, "capture_generated_at": report["generated_at"]}, headers=headers)
     assert ok.status_code == 200 and ok.json()["verdicts"][0]["verdict"] == "ok"
 
 

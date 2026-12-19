@@ -25,9 +25,15 @@ STATE_NAMES = (
     "header_filters",
 )
 BOARD_TOOLTIP_KINDS = frozenset(
-    {"rarity", "splinter", "terrain", "set", "type", "totem", "title", "resource", "ability"}
+    {"rarity", "splinter", "set", "type", "totem", "title", "resource", "ability"}
 )
-HONEST_GAP_KINDS = frozenset({"set", "title"})
+# icons.js tooltipIconPath(): a title always carries an icon (an unknown title uses the approved fallback) and a set
+# carries one for the eight main sets. Only the generic set image (class `set-icon-generic`, an unrecognised set) is an
+# honest gap.
+
+
+def _is_honest_gap(element: dict) -> bool:
+    return element["identity_kind"] == "set" and bool(element.get("generic_set"))
 
 
 def _pointer_onto(page, target) -> None:
@@ -50,6 +56,22 @@ def _asset_root() -> Path:
     match = re.search(r"export const ASSET_BASE = ['\"]([^'\"]+)['\"]", source)
     assert match, "state.js must define the renderer asset base"
     return STATIC / Path(match.group(1)).relative_to("/static")
+
+
+def _icon_asset_present(asset_root: Path, icon: str) -> bool:
+    """The icon file is in the tree, or (public tree) the tree ships no artwork and the icon is a reviewed one.
+
+    The public export carries no game artwork. There `assets/sources.json`
+    lists what Ceres may download on first use, and a file is on disk only if a page happened to request it. So in that
+    tree an icon passes only when sources.json lists it. The ability icons are not in the manifest yet (), so this
+    test keeps failing in the public tree until they are; that gap is real and stays visible."""
+    if (asset_root / icon).is_file():
+        return True
+    sources = asset_root / "sources.json"
+    if not sources.is_file():
+        return False
+    rows = json.loads(sources.read_text(encoding="utf-8"))
+    return icon in {row.get("path") for row in rows if isinstance(row, dict)}
 
 _HARVEST_SCRIPT = """
 state => {
@@ -87,13 +109,12 @@ state => {
   const identityKind = element => {
     const classes = element.classList;
     if (classes.contains('rarity-gem')) return 'rarity';
-    if (classes.contains('terrain-emblem')) return 'terrain';
     if (classes.contains('resource-icon')) return 'resource';
     if (classes.contains('type-mark')) return 'type';
     if (classes.contains('splinter-icon') || classes.contains('terrain-affinity-badge')) return 'splinter';
     if (classes.contains('set-icon')) return 'set';
     if (classes.contains('totem-icon')) return 'totem';
-    if (classes.contains('title-icon')) return 'title';
+    if (classes.contains('title-icon') || classes.contains('title-cell')) return 'title';
     if (classes.contains('ability-icon') && element.tagName === 'IMG') return 'ability';
     return null;
   };
@@ -107,6 +128,7 @@ state => {
     data_tip_severity: element.getAttribute('data-tip-severity'),
     data_tip_icon: element.getAttribute('data-tip-icon'),
     identity_kind: identityKind(element),
+    generic_set: element.classList.contains('set-icon-generic'),
     data_tip_key: element.getAttribute('data-tip-key'),
     data_ability_tip: element.getAttribute('data-ability-tip'),
     aria_label: element.getAttribute('aria-label'),
@@ -454,14 +476,14 @@ def test_board_identity_tooltip_icons_are_present_and_local(tooltip_harvest: dic
         {"state": state_name, "selector": element["selector"], "kind": element["identity_kind"]}
         for state_name, element in sites
         if not (element["data_tip_icon"] or "").strip()
-        and element["identity_kind"] not in HONEST_GAP_KINDS
+        and not _is_honest_gap(element)
     ]
     assert not missing, f"board identity tooltip icons missing: {missing}"
 
     invalid = []
     asset_root = _asset_root()
     for state_name, element in sites:
-        if element["identity_kind"] in HONEST_GAP_KINDS:
+        if _is_honest_gap(element):
             if (element["data_tip_icon"] or "").strip():
                 invalid.append({"state": state_name, "kind": element["identity_kind"], "icon": element["data_tip_icon"]})
             continue
@@ -469,7 +491,7 @@ def test_board_identity_tooltip_icons_are_present_and_local(tooltip_harvest: dic
         if not re.fullmatch(r"[a-z0-9/_-]+\.(?:svg|png|webp)", icon or "", re.IGNORECASE):
             invalid.append({"state": state_name, "icon": icon})
             continue
-        if not (asset_root / icon).is_file():
+        if not _icon_asset_present(asset_root, icon):
             invalid.append({"state": state_name, "icon": icon})
     assert not invalid, f"board identity tooltip icon assets missing or gaps misclassified: {invalid}"
 

@@ -11,6 +11,7 @@ payload shape (a captured op):
 import unittest
 
 from fides.bundle import build_bundle
+from fides.op import Op, requests_for_broadcast
 from fides_land import ops as land_ops
 from fides_land.render import allowlist_rules, build_deed_labels, build_renderer, build_uid_index, evaluate_allowlist, wave_summarizer
 
@@ -18,14 +19,15 @@ TEST_APP = "ceres/0.0.0"
 
 DEED = "I-298-2dd53d9ac60331"
 REGION = "PR-BRL-41"
-ACCOUNT = "player0005"
+ACCOUNT = "player0006"
 
 
-def _build(target, *, terrain="mountain", current_resource=None, eligible=True, time_crystals=0):
+def _build(target, *, terrain="mountain", current_resource=None, eligible=True, time_crystals=0, plot_status=None, magic_type=None, land199=False):
     return land_ops.worksite_change_op(
         DEED, REGION, target,
         account=ACCOUNT, app=TEST_APP, eligible=eligible, terrain=terrain, current_resource=current_resource,
         time_crystals=time_crystals,
+        plot_status=plot_status, magic_type=magic_type, land199=land199,
     )
 
 
@@ -73,6 +75,27 @@ class WorksiteChangeOpPayloadTests(unittest.TestCase):
     def test_aura_payload(self):
         op = _build("aura", terrain="mountain")
         self.assertEqual(op.json_payload["op"], "worksite_aura_construction")
+
+    def test_land199_worksite_names_use_the_observed_payload(self):
+        for target in ("virtulium", "seed", "sparkstone", "storm", "soul", "helio", "essence"):
+            with self.subTest(target=target):
+                kwargs = {"plot_status": "magical", "magic_type": {"virtulium":"life", "seed":"earth", "sparkstone":"fire", "storm":"water", "soul":"death", "helio":"dragon"}.get(target)} if target != "essence" else {"plot_status":"occupied"}
+                op = _build(target, terrain="mountain", land199=True, **kwargs)
+                self.assertEqual(op.json_payload["op"], f"worksite_{target}_construction")
+                self.assertEqual(set(op.json_payload), {"op", "region_uid", "deed_uids", "time_crystals", "app", "n"})
+
+    def test_magical_worksite_requires_matching_magical_plot_and_is_allowlisted(self):
+        op = _build("essence", terrain="plains", land199=True, plot_status="occupied")
+        card_move = Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=[ACCOUNT], json_payload={
+            "stake":{"cards":[{"card_uid":"synthetic-card","stake_type_uid":"STK-LND-WKR","slot":1}],"items":[]},
+            "unstake":{"cards":[],"items":[]},"deed_uid":"synthetic-deed","auto_buy_grain":False,"app":TEST_APP,"n":"synthetic"})
+        check = evaluate_allowlist({"header":{"allowlist":allowlist_rules(ACCOUNT, app=TEST_APP),"account":ACCOUNT},
+            "waves":[{"chunks":[{"keychain_operations":requests_for_broadcast([card_move, op])}]}]})
+        self.assertTrue(check["ok"], check["violations"])
+        with self.assertRaisesRegex(land_ops.LandOpError, "not one of this plot's legal worksites"):
+            _build("essence", terrain="plains", land199=True, plot_status="natural")
+        with self.assertRaisesRegex(land_ops.LandOpError, "not one of this plot's legal worksites"):
+            _build("virtulium", terrain="plains", land199=True, plot_status="magical", magic_type="earth")
 
     def test_target_lives_in_op_name_no_body_field_carries_it(self):
         op = _build("aura", terrain="mountain")

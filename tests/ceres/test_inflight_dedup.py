@@ -122,16 +122,29 @@ def test_harvest_cached_inflight_keeps_display_cache(monkeypatch):
 
 
 def test_harvest_fresh_inflight_never_reads_or_writes_cache(monkeypatch):
+    key = ("s16764-fresh", "player")
+
     class ForbiddenCache:
+        def __init__(self):
+            self.entries = {key: (0.0, "stale")}
+
         def get(self, key):
+            raise AssertionError("fresh reads must not read the display cache")
+
+        def __getitem__(self, key):
             raise AssertionError("fresh reads must not read the display cache")
 
         def __setitem__(self, key, value):
             raise AssertionError("fresh reads must not write the display cache")
 
-    monkeypatch.setattr(routes_harvest, "_cache", ForbiddenCache())
-    assert routes_harvest._cached(("s16764-fresh", "player"), lambda: SimpleNamespace(data="fresh"),
+        def pop(self, key, default=None):
+            return self.entries.pop(key, default)
+
+    cache = ForbiddenCache()
+    monkeypatch.setattr(routes_harvest, "_cache", cache)
+    assert routes_harvest._cached(key, lambda: SimpleNamespace(data="fresh"),
                                   fresh=True, inflight=True) == "fresh"
+    assert key not in cache.entries
 
 
 def test_preflight_fresh_rebuild_does_not_enable_inflight(monkeypatch):

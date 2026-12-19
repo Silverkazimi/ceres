@@ -30,7 +30,7 @@ def combine_bundle(op, collection=None):
         [("combine", [op])],
         consumer="fides_cards",
         renderer=build_renderer(op.json_payload["cards"], collection, observed_at="2026-08-26T23:00:00Z"),
-        allowlist=allowlist_rules("player0005", app=TEST_APP),
+        allowlist=allowlist_rules("player0006", app=TEST_APP),
     )
 
 
@@ -47,7 +47,7 @@ def test_survivor_uses_highest_bcx_not_payload_position_and_tie_is_alphabetical(
         {"uid": "C-M", "card_detail_id": 301, "edition": 6, "gold": False, "bcx": 3, "level": 1},
         {"uid": "C-A", "card_detail_id": 301, "edition": 6, "gold": False, "bcx": 3, "level": 1},
     ]
-    assert build_combine_op([row["uid"] for row in tied], tied, account="player0005", app=TEST_APP).json_payload["cards"] == [
+    assert build_combine_op([row["uid"] for row in tied], tied, account="player0006", app=TEST_APP).json_payload["cards"] == [
         "C-Z", "C-M", "C-A"
     ]
     assert {survivor_rule(list(order)) for order in permutations(tied)} == {"C-A"}
@@ -60,9 +60,9 @@ def test_survivor_rule_is_total_on_real_collection_groups():
     sort key. The guard must then go red on the first tied group whose input order is
     not its alphabetical order.
     """
-    if not Path("work/combine-survivor-rule/player0005_collection.json").exists():
+    if not Path("work/combine-survivor-rule/player0006_collection.json").exists():
         pytest.skip("private work/ evidence file not included in this export")
-    report = json.loads(Path("work/combine-survivor-rule/player0005_collection.json").read_text())
+    report = json.loads(Path("work/combine-survivor-rule/player0006_collection.json").read_text())
     groups = {}
     for row in report["cards"]:
         if row.get("market_listing_status") is not None or row.get("delegated_to") is not None:
@@ -82,9 +82,9 @@ def test_survivor_rule_matches_independent_reference_for_seeded_real_sets():
     Mutation injection for independent observation: change the reference tie direction
     from ``min`` to ``max``. The guard must go red on the first tied sampled set.
     """
-    if not Path("work/combine-survivor-rule/player0005_collection.json").exists():
+    if not Path("work/combine-survivor-rule/player0006_collection.json").exists():
         pytest.skip("private work/ evidence file not included in this export")
-    report = json.loads(Path("work/combine-survivor-rule/player0005_collection.json").read_text())
+    report = json.loads(Path("work/combine-survivor-rule/player0006_collection.json").read_text())
     groups = {}
     for row in report["cards"]:
         if row.get("market_listing_status") is not None or row.get("delegated_to") is not None:
@@ -112,18 +112,18 @@ def test_combine_intent_has_only_uids_and_cannot_nominate_survivor():
 
 def test_builder_requires_live_records_and_matching_identity():
     with pytest.raises(CombineError, match="does not contain every selected"):
-        build_combine_op(["C-LOW", "MISSING"], records(), account="player0005", app=TEST_APP)
+        build_combine_op(["C-LOW", "MISSING"], records(), account="player0006", app=TEST_APP)
     wrong = records()
     wrong[1]["edition"] = 7
     with pytest.raises(CombineError, match="same edition"):
-        build_combine_op(["C-LOW", "C-HIGH"], wrong, account="player0005", app=TEST_APP)
+        build_combine_op(["C-LOW", "C-HIGH"], wrong, account="player0006", app=TEST_APP)
     with pytest.raises(CombineError, match="sm_combine_all"):
         CombineIntent([{"id": 301, "gold": False, "edition": "6"}, {"id": 301, "gold": False, "edition": "6"}])
 
 
 def test_builder_rejects_third_party_app_identifier():
     with pytest.raises(CombineError, match="third-party app identifier"):
-        build_combine_op(["C-LOW", "C-HIGH"], records(), account="player0005", app="peakmonsters")
+        build_combine_op(["C-LOW", "C-HIGH"], records(), account="player0006", app="peakmonsters")
 
 
 def test_ended_land_stake_does_not_block_a_combine():
@@ -136,7 +136,7 @@ def test_ended_land_stake_does_not_block_a_combine():
     ended = records()
     ended[0]["stake_ref_uid"] = "I-294-a2b30476977796"
     ended[0]["stake_end_date"] = "2026-02-25T00:00:00Z"
-    op = build_combine_op(["C-LOW", "C-HIGH"], ended, account="player0005", app=TEST_APP)
+    op = build_combine_op(["C-LOW", "C-HIGH"], ended, account="player0006", app=TEST_APP)
     assert op.operation_id == "sm_combine_cards"
 
 
@@ -151,7 +151,7 @@ def test_live_land_stake_with_no_end_date_still_blocks():
     staked[0]["stake_ref_uid"] = "I-294-5d33fb0c6734d1"
     staked[0]["stake_end_date"] = None
     with pytest.raises(CombineError, match="Staked on Land"):
-        build_combine_op(["C-LOW", "C-HIGH"], staked, account="player0005", app=TEST_APP)
+        build_combine_op(["C-LOW", "C-HIGH"], staked, account="player0006", app=TEST_APP)
 
 
 def test_future_stake_end_date_blocks_as_unstaking():
@@ -159,12 +159,12 @@ def test_future_stake_end_date_blocks_as_unstaking():
     staked[0]["stake_ref_uid"] = "I-294-5d33fb0c6734d1"
     staked[0]["stake_end_date"] = "2999-08-27T12:00:00Z"
     with pytest.raises(CombineError, match="Unstaking from Land"):
-        build_combine_op(["C-LOW", "C-HIGH"], staked, account="player0005", app=TEST_APP)
+        build_combine_op(["C-LOW", "C-HIGH"], staked, account="player0006", app=TEST_APP)
 
 
 def test_gold_foil_uses_the_same_flat_payload():
     gold = [dict(row, gold=True, uid="G" + row["uid"]) for row in records()]
-    op = build_combine_op([row["uid"] for row in gold], gold, account="player0005", app=TEST_APP)
+    op = build_combine_op([row["uid"] for row in gold], gold, account="player0006", app=TEST_APP)
     assert op.operation_id == "sm_combine_cards"
     assert op.json_payload["cards"] == ["GC-LOW", "GC-HIGH"]
     assert op.json_payload["app"] == TEST_APP
@@ -231,7 +231,7 @@ def test_hazard_does_not_name_a_survivor_when_bcx_is_unavailable():
 
 
 def test_allowlist_requires_combine_fields_and_rejects_wrong_family_or_tier():
-    op = build_combine_op(["C-LOW", "C-HIGH"], records(), account="player0005", app=TEST_APP)
+    op = build_combine_op(["C-LOW", "C-HIGH"], records(), account="player0006", app=TEST_APP)
     result = evaluate_allowlist(combine_bundle(op))
     assert result["ok"], result["violations"]
     for field in ("cards", "app", "n"):
@@ -246,13 +246,13 @@ def test_allowlist_requires_combine_fields_and_rejects_wrong_family_or_tier():
     assert not evaluate_allowlist(malformed)["ok"]
     wrong_tier = combine_bundle(op)
     body = wrong_tier["waves"][0]["chunks"][0]["keychain_operations"][0][1]
-    body["required_auths"] = ["player0005"]
+    body["required_auths"] = ["player0006"]
     body["required_posting_auths"] = []
     assert not evaluate_allowlist(wrong_tier)["ok"]
 
 
 def test_allowlist_rejects_third_party_app_identifier():
-    op = build_combine_op(["C-LOW", "C-HIGH"], records(), account="player0005", app=TEST_APP)
+    op = build_combine_op(["C-LOW", "C-HIGH"], records(), account="player0006", app=TEST_APP)
     bundle = combine_bundle(op)
     operation = bundle["waves"][0]["chunks"][0]["keychain_operations"][0][1]
     parsed = json.loads(operation["json"])
@@ -265,7 +265,7 @@ def test_allowlist_rejects_third_party_app_identifier():
 
 def test_unpropagated_collection_read_is_pending_not_failure():
     before = records()
-    op = build_combine_op(["C-LOW", "C-HIGH"], before, account="player0005", app=TEST_APP)
+    op = build_combine_op(["C-LOW", "C-HIGH"], before, account="player0006", app=TEST_APP)
     result = CardVerificationSpec(lambda: before, expected_records=before).check_domain("combine", [op])
     assert result["status"] == "domain_pending"
     after = [dict(before[1], bcx=6)]

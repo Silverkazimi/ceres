@@ -10,5 +10,5 @@ def test_a_failed_board_read_is_retried_once_before_the_player_is_asked_to_reloa
     assert "let read = opts.fromCompletedCapture === true ? { ok: true } : await readOnce();" in block
     assert "!read.ok && opts.fromCompletedCapture !== true && read.error?.name !== 'AbortError' && !signal.aborted && generation === BOARD_GENERATION" in block   # never after an abort or a newer load
     assert "await abortableDelay(3000, signal)" in block and "read = await readOnce();" in block
-    assert block.count("await readOnce()") == 2                                                         # exactly one retry, never a loop
+    assert block.count("await readOnce()") == 3                                                         # first read plus the bounded re-read loop
     assert "The board read did not finish. Reload to try again." in BOARD                              # the second failure is still shown

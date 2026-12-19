@@ -22,7 +22,7 @@ DETAILS = {DETAIL_ID: {"id": DETAIL_ID, "color": "Red"}}
 
 
 def _request() -> SimpleNamespace:
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=SimpleNamespace(player="player0005"))))
+    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=SimpleNamespace(player="player0006"))))
 
 
 def _report_with_name_less_worker() -> dict:
@@ -31,7 +31,7 @@ def _report_with_name_less_worker() -> dict:
             "uid": WORKER_UID,
             "name": "Collection label that the producer omitted",
             "card_detail_id": DETAIL_ID,
-            "player": "player0005",
+            "player": "player0006",
             "stake_ref_uid": DEED_UID,
             "stake_type_uid": "STK-LND-WKR",
             "delegated_to": None,

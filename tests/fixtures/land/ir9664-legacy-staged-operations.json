@@ -1,0 +1,106 @@
+{
+  "grain:0": [
+    [
+      "custom_json",
+      {
+        "id": "sm_stake_change",
+        "json": "{\"app\":\"ceres/1.3.20\",\"auto_buy_grain\":false,\"deed_uid\":\"deed-1\",\"n\":\"synthetic-nonce\",\"stake\":{\"cards\":[],\"items\":[]},\"unstake\":{\"cards\":[{\"card_uid\":\"CARD-OLD\"}],\"items\":[]}}",
+        "required_auths": [],
+        "required_posting_auths": [
+          "sample"
+        ]
+      }
+    ]
+  ],
+  "grain:50": [
+    [
+      "custom_json",
+      {
+        "id": "sm_stake_change",
+        "json": "{\"app\":\"ceres/1.3.20\",\"auto_buy_grain\":false,\"deed_uid\":\"deed-1\",\"n\":\"synthetic-nonce\",\"stake\":{\"cards\":[],\"items\":[]},\"unstake\":{\"cards\":[{\"card_uid\":\"CARD-OLD\"}],\"items\":[]}}",
+        "required_auths": [],
+        "required_posting_auths": [
+          "sample"
+        ]
+      }
+    ]
+  ],
+  "research:0": [
+    [
+      "custom_json",
+      {
+        "id": "sm_stake_change",
+        "json": "{\"app\":\"ceres/1.3.20\",\"auto_buy_grain\":false,\"deed_uid\":\"deed-1\",\"n\":\"synthetic-nonce\",\"stake\":{\"cards\":[],\"items\":[]},\"unstake\":{\"cards\":[{\"card_uid\":\"CARD-OLD\"}],\"items\":[]}}",
+        "required_auths": [],
+        "required_posting_auths": [
+          "sample"
+        ]
+      }
+    ]
+  ],
+  "research:50": [
+    [
+      "custom_json",
+      {
+        "id": "sm_stake_change",
+        "json": "{\"app\":\"ceres/1.3.20\",\"auto_buy_grain\":false,\"deed_uid\":\"deed-1\",\"n\":\"synthetic-nonce\",\"stake\":{\"cards\":[],\"items\":[]},\"unstake\":{\"cards\":[{\"card_uid\":\"CARD-OLD\"}],\"items\":[]}}",
+        "required_auths": [],
+        "required_posting_auths": [
+          "sample"
+        ]
+      }
+    ]
+  ],
+  "sps:0": [
+    [
+      "custom_json",
+      {
+        "id": "sm_stake_change",
+        "json": "{\"app\":\"ceres/1.3.20\",\"auto_buy_grain\":false,\"deed_uid\":\"deed-1\",\"n\":\"synthetic-nonce\",\"stake\":{\"cards\":[],\"items\":[]},\"unstake\":{\"cards\":[{\"card_uid\":\"CARD-OLD\"}],\"items\":[]}}",
+        "required_auths": [],
+        "required_posting_auths": [
+          "sample"
+        ]
+      }
+    ]
+  ],
+  "sps:50": [
+    [
+      "custom_json",
+      {
+        "id": "sm_stake_change",
+        "json": "{\"app\":\"ceres/1.3.20\",\"auto_buy_grain\":false,\"deed_uid\":\"deed-1\",\"n\":\"synthetic-nonce\",\"stake\":{\"cards\":[],\"items\":[]},\"unstake\":{\"cards\":[{\"card_uid\":\"CARD-OLD\"}],\"items\":[]}}",
+        "required_auths": [],
+        "required_posting_auths": [
+          "sample"
+        ]
+      }
+    ]
+  ],
+  "aura:0": [
+    [
+      "custom_json",
+      {
+        "id": "sm_stake_change",
+        "json": "{\"app\":\"ceres/1.3.20\",\"auto_buy_grain\":false,\"deed_uid\":\"deed-1\",\"n\":\"synthetic-nonce\",\"stake\":{\"cards\":[],\"items\":[]},\"unstake\":{\"cards\":[{\"card_uid\":\"CARD-OLD\"}],\"items\":[]}}",
+        "required_auths": [],
+        "required_posting_auths": [
+          "sample"
+        ]
+      }
+    ]
+  ],
+  "aura:50": [
+    [
+      "custom_json",
+      {
+        "id": "sm_stake_change",
+        "json": "{\"app\":\"ceres/1.3.20\",\"auto_buy_grain\":false,\"deed_uid\":\"deed-1\",\"n\":\"synthetic-nonce\",\"stake\":{\"cards\":[],\"items\":[]},\"unstake\":{\"cards\":[{\"card_uid\":\"CARD-OLD\"}],\"items\":[]}}",
+        "required_auths": [],
+        "required_posting_auths": [
+          "sample"
+        ]
+      }
+    ]
+  ]
+}

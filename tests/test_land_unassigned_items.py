@@ -30,7 +30,7 @@ ROOT = Path(__file__).parent / "fixtures" / "land"
 # verifying Ceres's preflight/estimate feature (2026-08-21): `make_capture()` never
 # passed a `cache=`, so LandCapture fell back to its real default
 # (`~/.praetoria/cache`) and every test run here overwrote the SHARED, real
-# `land_deeds_player0005` cache entry with this file's one-fake-deed fixture -- corrupting
+# `land_deeds_player0006` cache entry with this file's one-fake-deed fixture -- corrupting
 # it for anything that reads that cache with a positive ttl (Ceres's new
 # `preflight_deed_count`), even though no test here performs actual network I/O.
 _CACHE_DIR = tempfile.mkdtemp(prefix="ceres-test-unassigned-cache-")
@@ -104,7 +104,7 @@ class UnassignedItemsTests(unittest.TestCase):
         # which reads .get("status")/.get("data") off the whole payload -- wrap back.
         wrapped = {k: [{"status": "success", "data": p} for p in v] for k, v in pages.items()}
         capture = make_capture(["I-1-aaaa"], wrapped)
-        report = capture.capture("player0005", as_of=AS_OF)
+        report = capture.capture("player0006", as_of=AS_OF)
         unassigned = report["unassigned_items"]
 
         self.assertTrue(unassigned["totem"]["capturable"])
@@ -139,7 +139,7 @@ class UnassignedItemsTests(unittest.TestCase):
             "STK-LND-RUNI": [fixture("available_runi_body_error_p0001.json")],
         }
         capture = make_capture(["I-1-aaaa"], pages)
-        report = capture.capture("player0005", as_of=AS_OF)
+        report = capture.capture("player0006", as_of=AS_OF)
         unassigned = report["unassigned_items"]
         self.assertEqual(unassigned["totem"]["count"], AVAILABLE_PAGE_SIZE + 1)
         offsets = [c[2] for c in capture.land_client.available_calls if c[0] == "STK-LND-TOT"]
@@ -147,7 +147,7 @@ class UnassignedItemsTests(unittest.TestCase):
 
     def test_no_owned_deed_marks_every_family_uncapturable(self):
         capture = make_capture([], {})
-        report = capture.capture("player0005", as_of=AS_OF)
+        report = capture.capture("player0006", as_of=AS_OF)
         unassigned = report["unassigned_items"]
         for family in UNASSIGNED_ITEM_FAMILY.values():
             self.assertFalse(unassigned[family]["capturable"])
@@ -169,7 +169,7 @@ class UnassignedItemsTests(unittest.TestCase):
             "STK-LND-RUNI": [fixture("available_runi_body_error_p0001.json")],
         }
         capture = make_capture(["I-1-aaaa"], pages)
-        report = capture.capture("player0005", as_of=AS_OF)
+        report = capture.capture("player0006", as_of=AS_OF)
         item = report["unassigned_items"]["totem"]["items"][0]
         self.assertEqual(item["item_detail_id"], 999)
         self.assertEqual(item["name"], "Totem item 999")

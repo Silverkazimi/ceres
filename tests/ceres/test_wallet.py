@@ -7,7 +7,7 @@ from .vm_context import STATIC, run_in_module_context
 
 
 def rows(*items):
-    return [{"player": "player0005", "token": t, "balance": b} for t, b in items]
+    return [{"player": "player0006", "token": t, "balance": b} for t, b in items]
 
 
 def pools():
@@ -22,39 +22,41 @@ def regions_payload():
 
 
 def test_all_sections_present_and_swap_lists_only_internal_resource_pools():
-    data = wallet.build_wallet("player0005", lambda p: rows(("DEC", 10), ("SPS", 1.5), ("SPSP", 400), ("VOUCHER", 2), ("DEC-GRAIN", 25)),
+    data = wallet.build_wallet("player0006", lambda p: rows(("DEC", 10), ("SPS", 1.5), ("SPSP", 400), ("VOUCHER", 2), ("DEC-GRAIN", 25)),
                                lambda p: regions_payload(), pools)
     assert data["issues"] == []
     assert data["account"] == {"DEC": 10, "SPS": 1.5, "SPSP": 400, "VOUCHER": 2}
     assert [r["region_uid"] for r in data["regions"]] == ["PR-PNW-1", "PR-CEF-65"]
-    assert data["regions"][1]["balances"] == {"GRAIN": 5.5, "WOOD": 0, "STONE": 1, "IRON": 2, "RESEARCH": 3, "AURA": 4}
+    balances = data["regions"][1]["balances"]
+    assert {key: balances[key] for key in ("GRAIN", "WOOD", "STONE", "IRON", "RESEARCH", "AURA")} == {"GRAIN": 5.5, "WOOD": 0, "STONE": 1, "IRON": 2, "RESEARCH": 3, "AURA": 4}
+    assert all(value == 0 for key, value in balances.items() if key not in ("GRAIN", "WOOD", "STONE", "IRON", "RESEARCH", "AURA"))
     # no LP position/reward data any more; every non-soulbound token with a DEC pool swaps both
     # ways (SPS too, its pool is external), fixed 2.5 % tolerance, signing off by default.
     assert "positions" not in data and "liquidity" not in data and "lp_fees" not in data
     swap = data["swap"]
     assert {k: swap[k] for k in ("symbols", "directions", "slippage", "signing_enabled")} == \
         {"symbols": ["GRAIN", "SPS"], "directions": ["swap_sell", "swap_buy"], "slippage": "2.5", "signing_enabled": False}
-    # The game's per-unit lines from the same pool: 1,000 GRAIN / 500 DEC, 10 % fee.
-    assert swap["rates"]["GRAIN"]["swap_sell"] == {"unit": "0.450", "inverse": "2.224"}
-    assert swap["rates"]["GRAIN"]["swap_buy"] == {"unit": "1.797", "inverse": "0.557"}
-    assert wallet.build_wallet("player0005", lambda p: rows(("DEC", 1)), lambda p: regions_payload(), pools,
+    # The game's per-unit lines from the same pool: 1,000 GRAIN / 500 DEC, 5% Land 1.99 fee (announced; maintainer ).
+    assert swap["rates"]["GRAIN"]["swap_sell"] == {"unit": "0.475", "inverse": "2.107"}
+    assert swap["rates"]["GRAIN"]["swap_buy"] == {"unit": "1.896", "inverse": "0.527"}
+    assert wallet.build_wallet("player0006", lambda p: rows(("DEC", 1)), lambda p: regions_payload(), pools,
                                signing_enabled=True)["swap"]["signing_enabled"] is True
 
 def test_failed_sections_are_null_never_zero():
     def boom(*_):
         raise RuntimeError("upstream down")
-    data = wallet.build_wallet("player0005", boom, lambda p: regions_payload(), pools)
+    data = wallet.build_wallet("player0006", boom, lambda p: regions_payload(), pools)
     assert data["account"] is None and data["swap"] is not None
     assert data["regions"] is not None
     assert "Account balances are unavailable." in data["issues"]
-    data = wallet.build_wallet("player0005", lambda p: rows(("DEC", 1)), boom, boom)
+    data = wallet.build_wallet("player0006", lambda p: rows(("DEC", 1)), boom, boom)
     assert data["regions"] is None and data["swap"] is None and data["account"]["DEC"] == 1
     # an unreadable pools read only hides the swap card -- it adds no issue text.
     assert data["issues"] == ["Regional land resources are unavailable."]
 
 def test_malformed_regional_row_invalidates_only_regions():
     bad = {"status": "success", "data": [{"uid": "PR-CEF-65", "grain": "many"}]}
-    data = wallet.build_wallet("player0005", lambda p: rows(("DEC", 1)), lambda p: bad, pools)
+    data = wallet.build_wallet("player0006", lambda p: rows(("DEC", 1)), lambda p: bad, pools)
     assert data["regions"] is None and data["account"] is not None and data["swap"] is not None
     assert any("unavailable" in issue for issue in data["issues"])
 
@@ -114,7 +116,7 @@ if (claimControlsDisabled({ claim: { busy: false }, busy: false }) !== false) th
 if (claimControlsDisabled({ claim: { busy: true }, busy: false }) !== true) throw new Error('claim.busy should disable');
 if (claimControlsDisabled({ claim: { busy: false }, busy: true }) !== true) throw new Error('D.busy should disable too');
 
-const D = { claim: { busy: false }, busy: true, player: 'player0005', rewards: { total: 5 } };
+const D = { claim: { busy: false }, busy: true, player: 'player0006', rewards: { total: 5 } };
 const html = claimHtml(D);
 const reviewButton = html.match(/data-dec="claim:review"[^>]*>/)[0];
 if (!reviewButton.includes('disabled')) throw new Error('claim review button must be disabled while D.busy: ' + reviewButton);
@@ -124,12 +126,12 @@ if (!reviewButton.includes('disabled')) throw new Error('claim review button mus
 
 def test_claim_action_clears_busy_when_drawer_generation_changes():
     body_js = """
-const D = { player: 'player0005', generation: 0, error: '', signing: false,
+const D = { player: 'player0006', generation: 0, error: '', signing: false,
   claim: { busy: false, review: null, pending: null, checking: false } };
 let renders = 0;
 const render = () => { renders += 1; if (renders === 1) D.generation += 1; };
 (async () => {
-  await claimAction(D, 'review', render, () => 'player0005', async () => {});
+  await claimAction(D, 'review', render, () => 'player0006', async () => {});
   if (D.claim.busy) throw new Error('claim.busy must clear after a stale-generation exit');
   if (D.signing) throw new Error('D.signing must clear after a stale-generation exit');
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
@@ -143,10 +145,10 @@ context.window.fetch = context.fetch;
 
 def test_reward_rows_sort_largest_first_and_label_sources():
     payload = {"unclaimed_balances": [
-        {"player": "player0005", "token": "SPS", "type": "wild", "balance": "0.003"},
-        {"player": "player0005", "token": "SPS", "type": "land_mining", "balance": "516.968"},
-        {"player": "player0005", "token": "SPS", "type": "brawl", "balance": "0.000"}], "last_claim_date": "2026-09-19T07:59:40.042Z"}
-    data = wallet.reward_rows(payload, "player0005")
+        {"player": "player0006", "token": "SPS", "type": "wild", "balance": "0.003"},
+        {"player": "player0006", "token": "SPS", "type": "land_mining", "balance": "516.968"},
+        {"player": "player0006", "token": "SPS", "type": "brawl", "balance": "0.000"}], "last_claim_date": "2026-09-19T07:59:40.042Z"}
+    data = wallet.reward_rows(payload, "player0006")
     assert [r["type"] for r in data["rows"]] == ["land_mining", "wild", "brawl"]
     assert data["rows"][0]["source"] == "land" and data["rows"][1]["source"] == "battle"
     assert data["total"] == "516.971" and data["last_claim_date"].startswith("2026-09-19")
@@ -155,21 +157,21 @@ def test_reward_rows_sort_largest_first_and_label_sources():
 def test_reward_rows_refuse_foreign_or_malformed_rows():
     import pytest
     with pytest.raises(ValueError):
-        wallet.reward_rows({"unclaimed_balances": [{"player": "other", "token": "SPS", "type": "wild", "balance": "1"}]}, "player0005")
+        wallet.reward_rows({"unclaimed_balances": [{"player": "other", "token": "SPS", "type": "wild", "balance": "1"}]}, "player0006")
     with pytest.raises(ValueError):
-        wallet.reward_rows({"unclaimed_balances": [{"player": "player0005", "token": "SPS", "type": "wild", "balance": "many"}]}, "player0005")
+        wallet.reward_rows({"unclaimed_balances": [{"player": "player0006", "token": "SPS", "type": "wild", "balance": "many"}]}, "player0006")
     with pytest.raises(ValueError):
-        wallet.reward_rows({"error": "player and token are required"}, "player0005")
+        wallet.reward_rows({"error": "player and token are required"}, "player0006")
 
 
 def test_claim_operation_is_one_posting_custom_json():
     import json
     import re
-    operation, nonce = wallet.claim_operation("player0005")
+    operation, nonce = wallet.claim_operation("player0006")
     op_id, body = operation
     assert op_id == "custom_json"
     assert body["id"] == "sm_claim_rewards"
-    assert body["required_posting_auths"] == ["player0005"]
+    assert body["required_posting_auths"] == ["player0006"]
     assert body["required_auths"] == []
     payload = json.loads(body["json"])
     assert set(payload.keys()) == {"app", "n"}
@@ -196,28 +198,28 @@ def test_claim_result_matrix():
     nonce = "b" * 16
 
     def info(**overrides):
-        base = {"id": tx, "player": "player0005", "type": "claim_rewards", "data": json.dumps({"app": "x", "n": nonce}),
+        base = {"id": tx, "player": "player0006", "type": "claim_rewards", "data": json.dumps({"app": "x", "n": nonce}),
                 "success": True, "result": json.dumps({"balances": [
                     {"type": "land_mining", "token": "SPS", "balance": "516.968"},
                     {"type": "wild", "token": "SPS", "balance": "0.003"}]})}
         base.update(overrides)
         return base
 
-    verdict = wallet.claim_result(info(), "player0005", nonce, tx)
+    verdict = wallet.claim_result(info(), "player0006", nonce, tx)
     assert verdict["status"] == "confirmed"
     assert verdict["total"] == "516.971"
     labels = {row["label"] for row in verdict["claimed"]}
     assert labels == {"Land mining", "Wild battles"}
 
-    assert wallet.claim_result(None, "player0005", nonce, tx) == {"status": "not_found"}
+    assert wallet.claim_result(None, "player0006", nonce, tx) == {"status": "not_found"}
 
-    failed = wallet.claim_result(info(success=False, error="nope"), "player0005", nonce, tx)
-    assert failed == {"status": "failed", "message": "nope"}
+    failed = wallet.claim_result(info(success=False, error="nope"), "player0006", nonce, tx)
+    assert failed == {"status": "failed", "error": "nope", "message": "The game rejected this claim: nope."}  # IN-1284: the game's reason
 
     with pytest.raises(ValueError):
-        wallet.claim_result(info(data=json.dumps({"app": "x", "n": "c" * 16})), "player0005", nonce, tx)
+        wallet.claim_result(info(data=json.dumps({"app": "x", "n": "c" * 16})), "player0006", nonce, tx)
 
-    pending = wallet.claim_result(info(result=json.dumps({"no_balances": True})), "player0005", nonce, tx)
+    pending = wallet.claim_result(info(result=json.dumps({"no_balances": True})), "player0006", nonce, tx)
     assert pending == {"status": "pending"}
 
 
@@ -234,22 +236,22 @@ def test_claim_ui_is_wired():
 def test_claim_result_rejects_other_player_or_type():
     import json, pytest
     nonce = "a" * 16; tx = "b" * 40
-    base = {"id": tx, "player": "player0005", "type": "claim_rewards", "data": json.dumps({"app": "x", "n": nonce}), "success": True,
+    base = {"id": tx, "player": "player0006", "type": "claim_rewards", "data": json.dumps({"app": "x", "n": nonce}), "success": True,
             "result": json.dumps({"balances": [{"type": "wild", "token": "SPS", "balance": "1.000"}]})}
-    assert wallet.claim_result(base, "player0005", nonce, tx)["status"] == "confirmed"
+    assert wallet.claim_result(base, "player0006", nonce, tx)["status"] == "confirmed"
     with pytest.raises(ValueError):
-        wallet.claim_result({**base, "player": "someone"}, "player0005", nonce, tx)
+        wallet.claim_result({**base, "player": "someone"}, "player0006", nonce, tx)
     with pytest.raises(ValueError):
-        wallet.claim_result({**base, "type": "claim_staking_rewards"}, "player0005", nonce, tx)
+        wallet.claim_result({**base, "type": "claim_staking_rewards"}, "player0006", nonce, tx)
     with pytest.raises(ValueError):
-        wallet.claim_result({**base, "id": "c" * 40}, "player0005", nonce, tx)
+        wallet.claim_result({**base, "id": "c" * 40}, "player0006", nonce, tx)
 
 
 def test_claim_pending_checks_automatically_and_keeps_queue_tx_id():
     from pathlib import Path
     js = (Path(__file__).parents[2] / "ceres" / "static" / "wallet-claim.js").read_text()
     assert "Discard this claim" not in js and "Change transaction ID" not in js
-    assert "claim.retryTimer = setTimeout" in js
+    assert "retryTimer" not in js and "confirmAction({" in js   # the shared confirmer retries, no own timer
     assert "error.txId" in js and "tx_id: error.txId" in js
     dec = (Path(__file__).parents[2] / "ceres" / "static" / "regional-dec.js").read_text()
     assert dec.index("if (D.busy || D.closing) return;") < dec.index("if (action.startsWith('claim:'))")
@@ -263,7 +265,7 @@ def test_tab_guard_allows_dec_and_sps_while_only_pending_blocks():
     js = (Path(__file__).parents[2] / "ceres" / "static" / "regional-dec.js").read_text()
     assert "export function tabSwitchAllowed(D, tab) {" in js
     assert "if (!WALLET_TABS.includes(tab) || D.review || D.claim.review || D.busy) return false;" in js
-    assert "if ((D.pending || D.claim.pending) && !['DEC', 'SPS'].includes(tab)) return false;" in js
+    assert "if (((D.pending && !decUnprovable(D.pending)) || D.claim.pending) && !['DEC', 'SPS'].includes(tab)) return false;" in js
     assert "if (!tabSwitchAllowed(D, tab) || swapLocked(D.player)) return;" in js  # a swap in flight keeps its tab
 
 
@@ -276,9 +278,9 @@ def dec_staked_payload():
     # PR-BRL-3 (review fix ): a zero-stake row the upstream still lists for an account
     # that has touched the region before -- must not appear in the per-region output/tooltip.
     return {"status": "success", "data": [
-        {"region_uid": "PR-CEF-65", "player": "player0005", "amount": 200},
-        {"region_uid": "PR-BRL-3", "player": "player0005", "amount": 0},
-        {"region_uid": "PR-PNW-1", "player": "player0005", "amount": 50.5}]}
+        {"region_uid": "PR-CEF-65", "player": "player0006", "amount": 200},
+        {"region_uid": "PR-BRL-3", "player": "player0006", "amount": 0},
+        {"region_uid": "PR-PNW-1", "player": "player0006", "amount": 50.5}]}
 
 
 def test_staked_dec_sections_and_wallet_open_makes_five_reads():
@@ -288,7 +290,7 @@ def test_staked_dec_sections_and_wallet_open_makes_five_reads():
             calls.append(name)
             return value() if callable(value) else value
         return read
-    data = wallet.build_wallet("player0005", track("balances", rows(("DEC", 10))), track("regions", regions_payload()), track("pools", pools),
+    data = wallet.build_wallet("player0006", track("balances", rows(("DEC", 10))), track("regions", regions_payload()), track("pools", pools),
                                dec_overall_read=track("dec_overall", dec_overall_payload()), dec_staked_read=track("dec_staked", dec_staked_payload()),
                                signing_enabled=True)
     assert data["staked_dec"] == {"overall": "250.500", "by_region": [
@@ -300,7 +302,7 @@ def test_staked_dec_sections_and_wallet_open_makes_five_reads():
 def test_staked_dec_sections_degrade_independently_never_zero():
     def boom(*_):
         raise RuntimeError("upstream down")
-    data = wallet.build_wallet("player0005", lambda p: rows(("DEC", 10)), lambda p: regions_payload(), pools,
+    data = wallet.build_wallet("player0006", lambda p: rows(("DEC", 10)), lambda p: regions_payload(), pools,
                                dec_overall_read=boom, dec_staked_read=lambda p: dec_staked_payload())
     assert data["staked_dec"]["overall"] is None
     assert data["staked_dec"]["by_region"] == [{"region_uid": "PR-PNW-1", "amount": "50.500"}, {"region_uid": "PR-CEF-65", "amount": "200.000"}]
@@ -343,7 +345,7 @@ def test_staked_dec_line_source_guard_and_removed_evp_call():
     route = (Path(__file__).parents[2] / "ceres" / "routes_wallet.py").read_text()
     assert "stake_evp_pending" not in route
     assert "evp_pending" not in route
-    data = wallet.build_wallet("player0005", lambda p: rows(("DEC", 10)), lambda p: regions_payload(), pools)
+    data = wallet.build_wallet("player0006", lambda p: rows(("DEC", 10)), lambda p: regions_payload(), pools)
     assert "evp_pending" not in data
 
 
@@ -373,3 +375,14 @@ if (tabSwitchAllowed(busy, 'SPS') !== false) throw new Error('SPS should be refu
 if (tabSwitchAllowed(busy, 'GRAIN') !== false) throw new Error('GRAIN should be refused while busy');
 """
     run_in_module_context(body_js)
+
+
+def test_null_or_missing_balance_stays_unavailable():
+    import pytest
+    from ceres import routes_wallet as w
+    account = w.account_section([{"token": "DEC", "balance": 5}, {"token": "SPS", "balance": None},
+                                 {"token": "FUTURE_DUST", "balance": 7}])
+    assert account["DEC"] == 5 and account["SPS"] is None and "FUTURE_DUST" not in account
+    assert w._number(None) is None and w.account_section([])["DEC"] is None
+    with pytest.raises(ValueError, match="Wallet figure is unavailable"):
+        w._number(-1)

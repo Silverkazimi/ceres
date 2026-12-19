@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -21,8 +22,10 @@ from fides_land.ops import (
 from fides_land.render import allowlist_rules, evaluate_allowlist
 from fides_land.waves import stake_type_is_cooling
 
+from . import aura_lab_state
 from . import capture as capture_mod
 from .board import RUNI_CARD_DETAIL_ID
+from .card_browser import plot_label
 from .candidates import (
     _plots_cached,
     _project_staged_plot_state,
@@ -35,6 +38,8 @@ from .metrics import ability_codes, classify_idle_availability, land_ability_row
 from .notices import format_notice, notice_catalog
 from .worksite_broadcast import build_worksite_change
 from .worksite_swap import legal_targets
+from .land199 import active as land199_active
+from fides_land.ops import LAND199_WORKSITES
 
 GROUP_STAKE_TYPES = {
     "worker": STAKE_TYPE_WORKER,
@@ -397,7 +402,7 @@ def _normalise_staged_worksites(raw: Any) -> dict[str, str]:
     The portfolio checkout sends a list; accepting one object as well keeps the
     plot-scoped preview useful to callers that do not have a portfolio checkout.
     First-clear intent is combined with its staged power/workers by . Existing
-    worksite changes retain the separate post-stake signing sequence.
+    worksite changes join the batch only with Land 1.99 enabled.
     """
     if raw in (None, [], {}):
         return {}
@@ -448,6 +453,8 @@ def build_preview(
         app = app_identity()
     now = now or datetime.now(timezone.utc)
     staged_worksite_by_deed = _normalise_staged_worksites(staged_worksites)
+    if not land199_active() and any(target.strip().lower() in LAND199_WORKSITES for target in staged_worksite_by_deed.values()):
+        raise ValueError("Land 1.99 staged worksite batching requires CERES_LAND199")
     errors: list[dict[str, Any]] = []
     intents: list[StakeIntent] = []
     unstaked_refs: set[str] = set()
@@ -463,7 +470,29 @@ def build_preview(
     asset_move_indexes: dict[str, int] = {}
     capacity_worksite_deeds: set[str] = set()
     first_clear_worksites: dict[str, str] = {}
+    existing_worksites: dict[str, str] = {}
     intent_records: dict[int, dict[str, Any]] = {}
+    intent_move_indexes: dict[int, int] = {}
+
+    def display_plot(deed_uid: str) -> str:
+        plot = plots.get(deed_uid) or {}
+        return plot_label(plot.get("plot") or (plot.get("facts") or {}).get("plot")) or "this plot"
+
+    def public_reason(error: Exception, deed_uid: str) -> str:
+        return re.sub(rf"(?<![A-Za-z0-9_-]){re.escape(deed_uid)}(?![A-Za-z0-9_-])",
+                      display_plot(deed_uid), str(error))
+
+    staged_entries = [staged_worksites] if isinstance(staged_worksites, dict) else (staged_worksites or [])
+    staged_tc = {}
+    if land199_active():
+        for entry in staged_entries:
+            tc = entry.get("time_crystals", 0)
+            if type(tc) is not int or tc < 0:
+                raise ValueError("staged worksite time_crystals must be a non-negative integer")
+            deed = entry["deed_uid"]
+            if deed in staged_tc and staged_tc[deed] != tc:
+                raise ValueError("staged worksite Time Crystals disagree")
+            staged_tc[deed] = tc
 
     for deed_uid, target in staged_worksite_by_deed.items():
         plot = plots.get(deed_uid)
@@ -473,15 +502,24 @@ def build_preview(
         allowed_targets = legal_targets(
             (plot.get("facts") or {}).get("terrain"),
             (plot.get("facts") or {}).get("resource"),
+            (plot.get("facts") or {}).get("status"),
+            (plot.get("facts") or {}).get("magic_type"),
         )
         if allowed_targets is None:
             continue
         if canonical_target not in allowed_targets:
             raise ValueError(f"staged worksite target {canonical_target!r} is not legal for deed {deed_uid!r}")
+        if aura_lab_state.reread_pending(deed_uid):  # L20-1-7: no staging on the type before the harvest
+            raise ValueError(f"deed {deed_uid!r} changed type at its harvest and has not been read again")
         diagnostics = {item.get("type") for item in plot.get("diagnostics", []) if isinstance(item, dict)}
         if "no_worksite" in diagnostics:
             capacity_worksite_deeds.add(deed_uid)
             first_clear_worksites[deed_uid] = canonical_target
+        elif land199_active() or not moves:
+            # Standalone existing-worksite changes also work before Land 1.99.
+            # Only 1.99 combines them with worker moves; preserve legacy mixed
+            # request bytes ( when the switch is off.
+            existing_worksites[deed_uid] = canonical_target
 
     energized_details = details_by_id
     if energized_details is None:
@@ -525,6 +563,7 @@ def build_preview(
         intent = StakeIntent(deed_uid=deed_uid, stake_type_uid=stake_type, direction=direction, asset_uid=uid, asset_ref=record.get("asset_ref"), slot=slot)
         intents.append(intent)
         intent_records[id(intent)] = record
+        intent_move_indexes[id(intent)] = index
         if stake_type == STAKE_TYPE_WORKER and direction == "stake":
             worker_stake_intents.setdefault(deed_uid, []).append((intent, move, index))
         if stake_type == STAKE_TYPE_WORKER:
@@ -977,7 +1016,7 @@ def build_preview(
 
     if errors:
         raise PreviewValidationError(errors)
-    if not intents and (not first_clear_worksites or capacity_notices):
+    if not intents and (not first_clear_worksites and not existing_worksites or capacity_notices):
         if capacity_notices:
             raise PreviewValidationError([{
                 "index": item["context"].get("index", -1),
@@ -992,11 +1031,52 @@ def build_preview(
             "asset_ref": None,
             "reason": "no signable staged moves remain",
         }])
-    normal_intents = list(intents)
-    combined_chunks: list[tuple[list[Any], dict[str, Any]]] = []
-    worksite_notices: list[dict[str, Any]] = []
-    combined_worksite_deeds: list[str] = []
-    parked_worksites: list[dict[str, str]] = []
+    active_intents = list(intents)
+    active_first_clear_worksites = dict(first_clear_worksites)
+    parked_worksites: list[dict[str, object]] = []
+
+    def park_first_clear(deed_uid: str, reason: str) -> None:
+        nonlocal active_intents
+        parked_worksites.append({"deed_uid": deed_uid, "reason": reason})
+        del active_first_clear_worksites[deed_uid]
+        # A plain removal can unblock a first build. A move into or out of this
+        # plot is different: both of its intents must leave the signing batch.
+        moving_assets = {intent.asset_uid for intent in active_intents if intent.direction == "stake"}
+        excluded_indexes = {
+            intent_move_indexes[id(intent)] for intent in active_intents
+            if intent.deed_uid == deed_uid and (
+                intent.direction == "stake" or intent.asset_uid in moving_assets
+            )
+        }
+        # Explicit unstake + stake entries can share one asset across two move
+        # indexes. Close over that link before rebuilding earlier worksite chunks.
+        while True:
+            linked_assets = {intent.asset_uid for intent in active_intents
+                             if intent_move_indexes[id(intent)] in excluded_indexes}
+            linked_indexes = {intent_move_indexes[id(intent)] for intent in active_intents
+                              if intent.asset_uid in linked_assets}
+            # An explicit item unstake can share its ref with a separate stake
+            # entry, while intent deduplication records only one unstake.
+            linked_refs = {str(ref) for index in excluded_indexes
+                           for ref in (moves[index].get("asset_ref"), moves[index].get("evict_asset_ref")) if ref}
+            linked_indexes.update(index for index, move in enumerate(moves)
+                                  if any(str(move.get(key)) in linked_refs
+                                         for key in ("asset_ref", "evict_asset_ref") if move.get(key)))
+            if linked_indexes <= excluded_indexes:
+                break
+            excluded_indexes.update(linked_indexes)
+        active_intents = [intent for intent in active_intents
+                          if intent_move_indexes[id(intent)] not in excluded_indexes]
+        for index in sorted(excluded_indexes):
+            excluded_moves.append({**moves[index], "index": index, "reason": reason})
+
+    def other_groups_ready(deed_uid: str) -> bool:
+        moving_assets = {intent.asset_uid for intent in active_intents if intent.direction == "stake"}
+        plain_removal = any(intent.deed_uid == deed_uid and intent.direction == "unstake"
+                            and intent.asset_uid not in moving_assets for intent in normal_intents)
+        return any(intent.deed_uid != deed_uid for intent in normal_intents) or any(
+            other != deed_uid for other in (*active_first_clear_worksites, *existing_worksites)
+        ) or plain_removal
 
     def _intent_move_label(intent: StakeIntent) -> str:
         record = intent_records.get(id(intent), {})
@@ -1017,148 +1097,277 @@ def build_preview(
                 if item is not None:
                     name = item.get("name")
                     break
-        asset = str(name or intent.asset_ref or intent.asset_uid)
-        if name and intent.asset_ref:
-            asset = f"{name} ({intent.asset_ref})"
         stake_type = STAKE_TYPE_LABELS.get(intent.stake_type_uid, intent.stake_type_uid)
+        asset = str(name or stake_type)
         return f"{asset} as {stake_type}"
 
-    for deed_uid, target in first_clear_worksites.items():
-        plot = plots[deed_uid]
-        power_stakes = [
-            intent for intent in intents
-            if intent.deed_uid == deed_uid and intent.direction == "stake"
-            and intent.stake_type_uid == STAKE_TYPE_POWER_CORE
-        ]
-        worker_stakes = [
-            intent for intent in intents
-            if intent.deed_uid == deed_uid and intent.direction == "stake"
-            and intent.stake_type_uid == STAKE_TYPE_WORKER
-        ]
-        first_clear_runi_stakes = [
-            intent for intent in intents
-            if intent.deed_uid == deed_uid and intent.direction == "stake"
-            and intent.stake_type_uid == STAKE_TYPE_RUNI
-        ]
-        first_clear_totem_stakes = [
-            intent for intent in intents
-            if intent.deed_uid == deed_uid and intent.direction == "stake"
-            # STK-LND-TOT is allowed by official tx 6e7121a95b509e144ab21ac451de8254b7c8eb00.
-            and intent.stake_type_uid == STAKE_TYPE_TOTEM
-        ]
-        first_clear_title_stakes = [
-            intent for intent in intents
-            if intent.deed_uid == deed_uid and intent.direction == "stake"
-            and intent.stake_type_uid == STAKE_TYPE_TITLE
-        ]
-        # the maintainer's accepted first clear proves the five named stake classes.
-        # Unknown future stake classes remain refused until their first-clear shape is known.
-        other_target_stakes = [
-            intent for intent in intents
-            if intent.deed_uid == deed_uid and intent.direction == "stake"
-            and intent.stake_type_uid not in {
-                STAKE_TYPE_POWER_CORE, STAKE_TYPE_WORKER, STAKE_TYPE_RUNI,
-                STAKE_TYPE_TOTEM, STAKE_TYPE_TITLE,
-            }
-        ]
-        same_deed_unstakes = [
-            intent for intent in intents
-            if intent.deed_uid == deed_uid and intent.direction == "unstake"
-        ]
-        if other_target_stakes:
-            offending = _intent_move_label(other_target_stakes[0])
-            raise LandOpError(
-                f"First-clear transaction for {deed_uid} cannot include {offending}. "
-                "Undo that move; sign the items after the build."
+    # Parking can retract an intent from a chunk assembled for an earlier plot.
+    # Rebuild every first-clear chunk from the remaining complete moves.
+    while True:
+        normal_intents = list(active_intents)
+        combined_chunks: list[tuple[list[Any], dict[str, Any]]] = []
+        worksite_notices: list[dict[str, Any]] = []
+        combined_worksite_deeds: list[str] = []
+        active_count = len(active_first_clear_worksites)
+        for deed_uid, target in tuple(active_first_clear_worksites.items()):
+            plot = plots[deed_uid]
+            power_stakes = [
+                intent for intent in normal_intents
+                if intent.deed_uid == deed_uid and intent.direction == "stake"
+                and intent.stake_type_uid == STAKE_TYPE_POWER_CORE
+            ]
+            worker_stakes = [
+                intent for intent in normal_intents
+                if intent.deed_uid == deed_uid and intent.direction == "stake"
+                and intent.stake_type_uid == STAKE_TYPE_WORKER
+            ]
+            first_clear_runi_stakes = [
+                intent for intent in normal_intents
+                if intent.deed_uid == deed_uid and intent.direction == "stake"
+                and intent.stake_type_uid == STAKE_TYPE_RUNI
+            ]
+            first_clear_totem_stakes = [
+                intent for intent in normal_intents
+                if intent.deed_uid == deed_uid and intent.direction == "stake"
+                # STK-LND-TOT is allowed by official tx 6e7121a95b509e144ab21ac451de8254b7c8eb00.
+                and intent.stake_type_uid == STAKE_TYPE_TOTEM
+            ]
+            first_clear_title_stakes = [
+                intent for intent in normal_intents
+                if intent.deed_uid == deed_uid and intent.direction == "stake"
+                and intent.stake_type_uid == STAKE_TYPE_TITLE
+            ]
+            # the maintainer's accepted first clear proves the five named stake classes.
+            # Unknown future stake classes remain refused until their first-clear shape is known.
+            other_target_stakes = [
+                intent for intent in normal_intents
+                if intent.deed_uid == deed_uid and intent.direction == "stake"
+                and intent.stake_type_uid not in {
+                    STAKE_TYPE_POWER_CORE, STAKE_TYPE_WORKER, STAKE_TYPE_RUNI,
+                    STAKE_TYPE_TOTEM, STAKE_TYPE_TITLE,
+                }
+            ]
+            same_deed_unstakes = [
+                intent for intent in normal_intents
+                if intent.deed_uid == deed_uid and intent.direction == "unstake"
+            ]
+            if other_target_stakes:
+                offending = _intent_move_label(other_target_stakes[0])
+                reason = (
+                    f"First-clear transaction for {display_plot(deed_uid)} cannot include {offending}. "
+                    "Undo that move; sign the items after the build."
+                )
+                if other_groups_ready(deed_uid):
+                    park_first_clear(deed_uid, reason)
+                    break
+                raise LandOpError(reason)
+            if same_deed_unstakes:
+                park_first_clear(deed_uid, "Finish removing assets from this plot before its first build. Other ready changes can still be signed.")
+                break
+            staking_facts = plot.get("staking_facts") or {}
+            live_powered = power_satisfied(staking_facts) or staking_facts.get("is_powered") is True
+            staged_energized = any(
+                _is_energized(_asset_record(report, str(intent.asset_ref or ""), "worker"))
+                for intent in worker_stakes
             )
-        if same_deed_unstakes:
-            parked_worksites.append({"deed_uid": deed_uid, "reason": "Parked — finish removing assets from this plot before its first build. Other ready changes can still be signed."})
-            continue
-        staking_facts = plot.get("staking_facts") or {}
-        live_powered = power_satisfied(staking_facts) or staking_facts.get("is_powered") is True
-        staged_energized = any(
-            _is_energized(_asset_record(report, str(intent.asset_ref or ""), "worker"))
-            for intent in worker_stakes
-        )
-        staged_power = bool(power_stakes) or bool(first_clear_runi_stakes) or staged_energized
-        worker_count = int(float(staking_facts.get("worker_count") or 0)) + len(worker_stakes) + len(first_clear_runi_stakes)
-        missing = []
-        if not live_powered and not staged_power:
-            missing.append("a Power Core, Runi, or Energized worker")
-        if worker_count == 0:
-            missing.append("at least one worker")
-        if missing:
-            reason = "Parked — add " + " and ".join(missing) + " to this plot. Other ready changes can still be signed."
-            parked_worksites.append({"deed_uid": deed_uid, "reason": reason})
-            normal_intents = [intent for intent in normal_intents if intent.deed_uid != deed_uid]
-            for index, move in enumerate(moves):
-                if move.get("deed_uid") == deed_uid:
-                    excluded_moves.append({**move, "index": index, "reason": reason})
-            continue
-        combined_intents = [
-            *power_stakes, *worker_stakes, *first_clear_runi_stakes,
-            *first_clear_totem_stakes, *first_clear_title_stakes,
-        ]
-        normal_intents = [intent for intent in normal_intents if intent not in combined_intents]
-        worksite_op, _first_clear, built_notices = build_worksite_change(
-            report,
-            deed_uid,
-            target,
-            account=account,
-            app=app,
-            staged_power=staged_power,
-            staged_worker_count=int(float((plot.get("staking_facts") or {}).get("worker_count") or 0)) + len(worker_stakes),
-        )
-        power_ops = intents_to_ops(power_stakes, account=account, app=app)
-        worker_runi_ops = intents_to_ops(
-            [*worker_stakes, *first_clear_runi_stakes], account=account, app=app,
-        )
-        item_ops = intents_to_ops(
-            [*first_clear_totem_stakes, *first_clear_title_stakes], account=account, app=app,
-        )
-        first_clear_ops = [*power_ops, *worker_runi_ops, *item_ops, worksite_op]
-        first_clear_op_limit = _first_clear_op_limit(max_ops_per_tx)
-        packed = chunk_ops(
-            first_clear_ops, max_ops_per_tx=first_clear_op_limit, max_bytes_per_tx=max_bytes_per_tx,
-        )
-        operations = requests_for_broadcast(first_clear_ops)
-        if len(first_clear_ops) > fides_op.DEFAULT_MAX_OPS_PER_TX or len(packed) != 1 or _serialized_bytes(operations) > max_bytes_per_tx:
-            raise LandOpError(
-                f"Power source, workers, Runi, items, and first worksite for {deed_uid} do not fit in one Hive "
-                "transaction. Nothing was split or signed; reduce the staged changes and try again."
+            staged_power = bool(power_stakes) or bool(first_clear_runi_stakes) or staged_energized
+            worker_count = int(float(staking_facts.get("worker_count") or 0)) + len(worker_stakes) + len(first_clear_runi_stakes)
+            missing = []
+            if not live_powered and not staged_power:
+                missing.append("a Power Core, Runi, or Energized worker")
+            if worker_count == 0:
+                missing.append("at least one worker")
+            if missing:
+                reason = "Parked — add " + " and ".join(missing) + " to this plot. Other ready changes can still be signed."
+                park_first_clear(deed_uid, reason)
+                break
+            combined_intents = [
+                *power_stakes, *worker_stakes, *first_clear_runi_stakes,
+                *first_clear_totem_stakes, *first_clear_title_stakes,
+            ]
+            try:
+                worksite_op, _first_clear, built_notices = build_worksite_change(
+                    report,
+                    deed_uid,
+                    target,
+                    account=account,
+                    app=app,
+                    staged_power=staged_power,
+                    time_crystals=staged_tc.get(deed_uid, 0),
+                    staged_worker_count=worker_count,
+                    staged_runi=bool(staking_facts.get("is_runi_staked")) or bool(first_clear_runi_stakes),
+                    staged_workers_changed=bool(worker_stakes or first_clear_runi_stakes),
+                )
+            except (LandOpError, ValueError) as exc:
+                if not other_groups_ready(deed_uid):
+                    raise
+                park_first_clear(deed_uid, public_reason(exc, deed_uid))
+                break
+            power_ops = intents_to_ops(power_stakes, account=account, app=app)
+            worker_runi_ops = intents_to_ops(
+                [*worker_stakes, *first_clear_runi_stakes], account=account, app=app,
             )
-        worker_runi_groups = [
-            group for group, stakes in (
-                ("worker", worker_stakes), ("runi", first_clear_runi_stakes),
-            ) if stakes
-        ]
-        item_groups = [
-            group for group, stakes in (
-                ("totem", first_clear_totem_stakes), ("title", first_clear_title_stakes),
-            ) if stakes
-        ]
-        combined_chunks.append((first_clear_ops, {
-            "purpose": "first_clear_build",
-            "stage_groups": [
+            item_ops = intents_to_ops(
+                [*first_clear_totem_stakes, *first_clear_title_stakes], account=account, app=app,
+            )
+            first_clear_ops = [*power_ops, *worker_runi_ops, *item_ops, worksite_op]
+            first_clear_op_limit = _first_clear_op_limit(max_ops_per_tx)
+            packed = chunk_ops(
+                first_clear_ops, max_ops_per_tx=first_clear_op_limit, max_bytes_per_tx=max_bytes_per_tx,
+            )
+            operations = requests_for_broadcast(first_clear_ops)
+            if len(first_clear_ops) > fides_op.DEFAULT_MAX_OPS_PER_TX or len(packed) != 1 or _serialized_bytes(operations) > max_bytes_per_tx:
+                reason = (
+                    f"Power source, workers, Runi, items, and first worksite for {display_plot(deed_uid)} do not fit in one Hive "
+                    "transaction. Nothing was split or signed; reduce the staged changes and try again."
+                )
+                if other_groups_ready(deed_uid):
+                    park_first_clear(deed_uid, reason)
+                    break
+                raise LandOpError(reason)
+            normal_intents = [intent for intent in normal_intents if intent not in combined_intents]
+            worker_runi_groups = [
                 group for group, stakes in (
-                    ("power_core", power_stakes),
-                    ("worker", worker_stakes),
-                    ("runi", first_clear_runi_stakes),
-                    ("totem", first_clear_totem_stakes),
-                    ("title", first_clear_title_stakes),
+                    ("worker", worker_stakes), ("runi", first_clear_runi_stakes),
                 ) if stakes
-            ],
-            "op_groups": [
-                *(["power_core"] * len(power_ops)),
-                *([worker_runi_groups] * len(worker_runi_ops)),
-                *([item_groups] * len(item_ops)),
-                "worksite",
-            ],
-        }))
+            ]
+            item_groups = [
+                group for group, stakes in (
+                    ("totem", first_clear_totem_stakes), ("title", first_clear_title_stakes),
+                ) if stakes
+            ]
+            combined_chunks.append((first_clear_ops, {
+                "purpose": "first_clear_build",
+                "stage_groups": [
+                    group for group, stakes in (
+                        ("power_core", power_stakes),
+                        ("worker", worker_stakes),
+                        ("runi", first_clear_runi_stakes),
+                        ("totem", first_clear_totem_stakes),
+                        ("title", first_clear_title_stakes),
+                    ) if stakes
+                ],
+                "op_groups": [
+                    *(["power_core"] * len(power_ops)),
+                    *([worker_runi_groups] * len(worker_runi_ops)),
+                    *([item_groups] * len(item_ops)),
+                    "worksite",
+                ],
+            }))
+            combined_worksite_deeds.append(deed_uid)
+            worksite_notices.extend(built_notices)
+
+        if len(active_first_clear_worksites) == active_count:
+            break
+
+    # Keep the full post-first-clear intent set while projecting every plot.
+    # Consuming one side of a cross-plot move must not erase the other plot's
+    # final roster or let its construction precede that move.
+    full_normal_intents = tuple(normal_intents)
+    normal_worksite_ops = []
+    ready_existing: list[tuple[str, Any, set[int]]] = []
+    for deed_uid, target in existing_worksites.items():
+        plot = plots[deed_uid]
+        sf = plot.get("staking_facts") or {}
+        worker_count = int(float(sf.get("worker_count") or 0))
+        deed_intents = [intent for intent in full_normal_intents if intent.deed_uid == deed_uid]
+        def signed_delta(stake_type):
+            return sum(1 if intent.direction == "stake" else -1 for intent in deed_intents
+                       if intent.stake_type_uid == stake_type)
+        # An existing worksite can use power and workers staged in this batch.
+        # Project the final power state, including removals and ENERGIZED swaps.
+        removed_energized = {
+            str(intent.asset_uid) for intent in deed_intents
+            if intent.deed_uid == deed_uid and intent.direction == "unstake"
+            and intent.stake_type_uid == STAKE_TYPE_WORKER
+        }
+        energized_after = (bool(sf.get("is_energized")) and not removed_energized) or any(
+            _is_energized(worker) and str(worker.get("uid")) not in removed_energized
+            for worker in workers_by_deed.get(deed_uid, [])
+        ) or any(
+            _is_energized(_asset_record(report, str(intent.asset_ref or ""), "worker"))
+            for intent in deed_intents if intent.direction == "stake"
+            and intent.stake_type_uid == STAKE_TYPE_WORKER
+        )
+        projected_power = (
+            (1 if sf.get("is_power_core_staked") else 0) + signed_delta(STAKE_TYPE_POWER_CORE) > 0
+            or (1 if sf.get("is_runi_staked") else 0) + signed_delta(STAKE_TYPE_RUNI) > 0
+            or energized_after
+        )
+        try:
+            worksite_op, _first_clear, built_notices = build_worksite_change(
+                report, deed_uid, target, account=account, app=app,
+                staged_power=projected_power,
+                staged_worker_count=worker_count + signed_delta(STAKE_TYPE_WORKER) + signed_delta(STAKE_TYPE_RUNI),
+                staged_runi=(1 if sf.get("is_runi_staked") else 0) + signed_delta(STAKE_TYPE_RUNI) > 0,
+                staged_workers_changed=any(intent.stake_type_uid in (STAKE_TYPE_WORKER, STAKE_TYPE_RUNI) for intent in deed_intents),
+                time_crystals=staged_tc.get(deed_uid, 0),
+            )
+        except (LandOpError, ValueError) as exc:
+            parked_worksites.append({"deed_uid": deed_uid, "reason": public_reason(exc, deed_uid)})
+            continue
+        ready_existing.append((deed_uid, worksite_op, {intent_move_indexes[id(intent)] for intent in deed_intents}))
         combined_worksite_deeds.append(deed_uid)
         worksite_notices.extend(built_notices)
+    # A linked item's explicit removal and placement can have separate move
+    # indexes: the synthetic unstake is deduplicated against the explicit one.
+    # Close over both indexes and asset identity before grouping constructions.
+    index_keys: dict[int, set[tuple[str, str]]] = {}
+    for intent in full_normal_intents:
+        keys = index_keys.setdefault(intent_move_indexes[id(intent)], set())
+        keys.add(("uid", str(intent.asset_uid)))
+        if intent.asset_ref:
+            keys.add(("ref", str(intent.asset_ref)))
+    for index, move in enumerate(moves):
+        if not isinstance(move, dict):
+            continue
+        keys = index_keys.setdefault(index, set())
+        for field in ("asset_ref", "evict_asset_ref"):
+            if move.get(field):
+                keys.add(("ref", str(move[field])))
 
-    normal_ops = intents_to_ops(normal_intents, account=account, app=app)
+    def connected_indexes(seed: set[int]) -> set[int]:
+        indexes = set(seed)
+        while True:
+            keys = set().union(*(index_keys.get(index, set()) for index in indexes)) if indexes else set()
+            linked = {index for index, candidate in index_keys.items() if candidate & keys}
+            if linked <= indexes:
+                return indexes
+            indexes.update(linked)
+
+    # Pack every connected move and construction once, or leave moves signable
+    # and park all constructions in the group.
+    remaining = list(ready_existing)
+    while remaining:
+        component = [remaining.pop(0)]
+        indexes = connected_indexes(component[0][2])
+        while True:
+            connected = [item for item in remaining if indexes and item[2] & indexes]
+            if not connected:
+                break
+            for item in connected:
+                remaining.remove(item)
+                component.append(item)
+                indexes = connected_indexes(indexes | item[2])
+        if not indexes:
+            normal_worksite_ops.extend(item[1] for item in component)
+            continue
+        dependency_intents = [intent for intent in full_normal_intents
+                              if intent_move_indexes[id(intent)] in indexes]
+        dependency_ops = intents_to_ops(dependency_intents, account=account, app=app)
+        together = [*dependency_ops, *(item[1] for item in component)]
+        packed = chunk_ops(together, max_ops_per_tx=max_ops_per_tx, max_bytes_per_tx=max_bytes_per_tx)
+        if (not dependency_ops or len(together) > fides_op.DEFAULT_MAX_OPS_PER_TX
+                or len(packed) != 1
+                or _serialized_bytes(requests_for_broadcast(together)) > max_bytes_per_tx):
+            for deed_uid, _op, _indexes in component:
+                parked_worksites.append({"deed_uid": deed_uid, "reason": f"The moves and construction on {display_plot(deed_uid)} do not fit in one transaction. Sign the moves first; construction follows once the moves are confirmed.",
+                                         "reason_kind": "after-moves", "governing_move_indexes": sorted(indexes)})
+                combined_worksite_deeds.remove(deed_uid)
+            continue
+        normal_intents = [intent for intent in normal_intents if intent_move_indexes[id(intent)] not in indexes]
+        combined_chunks.append((together, {"purpose": "existing_worksite_power"}))
+    normal_ops = [*intents_to_ops(normal_intents, account=account, app=app), *normal_worksite_ops]
     ops = list(normal_ops)
     for first_clear_ops, _metadata in combined_chunks:
         ops.extend(first_clear_ops)
@@ -1189,7 +1398,7 @@ def build_preview(
     # `evaluate_allowlist` (rather than a second rule set) is deliberate: two allowlists
     # can drift, and a drifted one is what let a payload-lie bug through earlier today.
     allowlist_check = evaluate_allowlist({
-        "header": {"allowlist": allowlist_rules(account, app=app), "account": account},
+        "header": {"allowlist": allowlist_rules(account, app=app, land199=land199_active()), "account": account},
         "waves": [{"chunks": [{"keychain_operations": chunk["operations"]} for chunk in chunks]}],
     })
     if ops and not allowlist_check["ok"]:

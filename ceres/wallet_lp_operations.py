@@ -7,11 +7,13 @@ import secrets
 from decimal import Decimal
 
 from . import harvest_routing as routing
+from . import resources as _res
 from .security import validate_player
 from .transaction_identity import app_identity
 
 OP_ID = "sm_land_operation"
-RESOURCE_SYMBOLS = frozenset({"GRAIN", "WOOD", "STONE", "IRON"})
+RESOURCE_SYMBOLS = frozenset(_res.symbols_all("regional", "transferable"))  # wallet transfer operations stay on the four proven transferable resources
+POOL_RESOURCE_SYMBOLS = frozenset(_res.symbols_all("regional", "poolable"))  # a pool swap is distinct from a player transfer
 # the two DEC pools whose token lives in the account wallet, not in a region. The game swaps them with
 # `region_uid: ""` (maintainer txs 2026-09-28: DEC->SPS <tx id>, DEC->VOUCHER <tx id>, VOUCHER->DEC <tx id>
 # SPS->DEC <tx id> + the Active `sm_sps` transfer <tx id>).
@@ -28,7 +30,7 @@ def _region(value: str) -> str:
 
 
 def _swap_symbol(value: str) -> str:
-    if value not in RESOURCE_SYMBOLS | ACCOUNT_SYMBOLS:
+    if value not in POOL_RESOURCE_SYMBOLS | ACCOUNT_SYMBOLS:
         raise routing.RoutingError("Unsupported wallet LP resource")
     return value
 
@@ -108,7 +110,7 @@ def resource_swap(player: str, from_region_uid: str, to_region_uid: str, from_sy
 
 def transfer(player: str, from_region_uid: str, to_player: str, to_region_uid: str, symbol: str,
              in_amount, out_amount_1, out_amount_2, slippage, *, nonce: str | None = None) -> dict:
-    """: a land resource sent to ANOTHER player's region. The game's own transaction (maintainer player0005 -> player0004,
+    """: a land resource sent to ANOTHER player's region. The game's own transaction (maintainer player0006 -> player0005,
     <tx id>, 2026-10-13, Posting) is the region-to-region swap through the resource's pool -- two legs, 5 % each -- with
     from_symbol = to_symbol and `to_player`. The fields come from the routing builder (`region_swap_fields`)."""
     from .harvest_routing_operations import region_swap_fields
@@ -133,7 +135,7 @@ def remove(player: str, region_uid: str, symbol: str, fraction, *, nonce: str | 
 
 def buy(player: str, region_uid: str, symbol: str, dec_amount, expected_resource, slippage,
         *, nonce: str | None = None) -> dict:
-    """DEC -> resource. Matches the game's own swap transaction shape (Posting, sm_land_operation): {"op":"swap_tokens","region_uid":"PR-BRL-41","dec_amount":1,"shares_out":104.201,
+    """DEC -> resource. Matches the game's own swap transaction shape (Posting, sm_land_operation): {"op":"swap_tokens","region_uid":"PR-PNW-7","dec_amount":1,"shares_out":104.201,
     "max_slippage":2.5,"resource_symbol":"GRAIN",...}: region_uid is where the resource lands, shares_out the expected
     resource out."""
     return _build(player, {"op": "swap_tokens", "region_uid": _swap_region(region_uid, symbol),

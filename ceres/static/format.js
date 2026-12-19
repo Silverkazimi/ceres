@@ -325,17 +325,26 @@ export function fmtSpsPerPp(rate) {
   return Number(rate).toPrecision(3);
 }
 
-// "PR-BRL-41" -> "Region 41" (the game's region number; the name is not in the board payload).
+// "PR-PNW-7" -> "Region 7" (the game's region number; the name is not in the board payload).
 export function regionLabel(regionUid) {
   const m = /(\d+)\s*$/.exec(String(regionUid || ''));
   return m ? `Region ${m[1]}` : 'This region';
 }
 
 export function fmtWorkPerHour(row) {
-  if (row.work_per_hour === null || row.work_per_hour === undefined) return '—';
+  if (row.planning_view && row.planned_building) {
+    const pp = row.planned_building.pp_per_hour;
+    return pp == null ? 'Not available for this building' : `${num(pp, 0)} PP/hour`;
+  }
+  const staged = row.staged_work_per_hour && !row.planning_view ? row.staged_work_per_hour : null;
+  if (staged) row = { ...row, resource: staged.resource, work_per_hour: staged.value, work_per_hour_unscaled: null };
+  const future = !staged && row.future_work_per_hour && !row.planning_view ? row.future_work_per_hour : null;
+  if (future) row = { ...row, resource: future.resource, work_per_hour: future.value, work_per_hour_unscaled: future.unscaled };
+  if (row.work_per_hour === null || row.work_per_hour === undefined)
+    return staged ? `Expected — ${resourceIconHtml(row.resource)}` : '—';
   if (!row.resource) return '—';
-  const digits = Math.abs(row.work_per_hour) < 10 ? 3 : 0;
-  const n = num(row.work_per_hour, digits);
+  const digits = staged ? 2 : Math.abs(row.work_per_hour) < 10 ? 3 : 0;
+  const n = staged ? Number(row.work_per_hour).toFixed(2) : num(row.work_per_hour, digits);
   // (maintainer: "tax is dynamic and depends on other peoples harvest in that tract or region. Show the tax percentage
   // there instead"): a Keep/Castle's work_per_hour is its PP, not a production rate -- show its tax rate.
   if (String(row.resource).toUpperCase() === 'TAX') {
@@ -348,7 +357,7 @@ export function fmtWorkPerHour(row) {
   // the figure is the GROSS production (it equals the
   // game's rewards_per_hour); the game keeps 10% as tax at harvest. The tooltip shows both.
   const resource = String(row.resource).toLowerCase();
-  const name = resource === 'sps' ? 'SPS' : resource.charAt(0).toUpperCase() + resource.slice(1);
+  const name = staged && resource === 'iron' ? 'Ores' : resource === 'sps' ? 'SPS' : resource.charAt(0).toUpperCase() + resource.slice(1);
   const icon = tooltipIconPath('resource', resource);
   const gross = Number(row.work_per_hour);
   const tax = gross * 0.1;
@@ -367,12 +376,12 @@ export function fmtWorkPerHour(row) {
     const pct = `${(eff * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}%`;
     items.push({ icon: null, name: `Region DEC efficiency ${pct}`, effect: `${fmt(unscaled)} ${name}/h at 100%`, group: 'Per hour' });
   }
-  const effNote = shortRegion ? ` ${regionLabel(row.region)} has too little DEC staked, so this plot produces at ${(eff * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}% (a Runi plot is exempt).` : '';
+  const effNote = shortRegion ? ` ${regionLabel(row.region)} has too little DEC staked, so this plot ${future ? 'would produce' : 'produces'} at ${(eff * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}% (a Runi plot is exempt).` : '';
   // an SPS plot's own rate per PP -- the shared pool's rate as the game paid it.
   const spsNote = resource === 'sps' && gross > 0 && row.harvest_pp > 0
     ? ` ${fmtSpsPerPp(gross / row.harvest_pp)} SPS per PP per hour on this plot now; the shared pool's rate changes during the day.` : '';
-  const tip = { title: `${tipIcon(icon)}${name} per hour — before tax`, items, foot: `What this plot produces per hour. The game keeps 10% as tax when you harvest.${effNote}${spsNote}`, peer: 'harvest_per_hour' };
-  return `<span${shortRegion ? ' class="is-region-short"' : ''}${tipAttrs(tip)}>${n}</span> ${resourceIconHtml(row.resource)}`;
+  const tip = { title: `${tipIcon(icon)}${staged ? 'Expected ' : future ? 'Future ' : ''}${name} per hour — before tax`, items, foot: `${staged ? 'Projected for the unsigned staged worksite and staged workers. Nothing is being harvested yet.' : future ? 'Expected after this worksite finishes construction. It is not being harvested yet.' : 'What this plot produces per hour.'} The game keeps 10% as tax when you harvest.${effNote}${spsNote}`, peer: 'harvest_per_hour' };
+  return `${staged ? 'Expected ' : future ? 'Future ' : ''}<span${shortRegion ? ' class="is-region-short"' : ''}${tipAttrs(tip)}>${n}</span> ${resourceIconHtml(row.resource)}`;
 }
 
 // Exact-value DOM attribute for the three PP columns (the owner, 2026-08-21
@@ -643,9 +652,9 @@ export function multiplierPartsHtml(parts) {
 // `candidate.cooldown.state` now names the real condition directly, so no
 // heuristics live in the renderer.
 // Follow-up (the owner, same session): "'staked on I-294', which is an internal ID
-// that I cannot read. It should say the actual Plot number, i.e. 65-10-88."
+// that I cannot read. It should say the actual Plot number, i.e. 39-10-88."
 // `I-294` is the `deed_uid` prefix, an internal key. Only `candidate.source_plot`
-// (the source plot's real `facts.plot` number, e.g. "65-10-88", added server-side
+// (the source plot's real `facts.plot` number, e.g. "39-10-88", added server-side
 // in `ceres.candidates.serialize_candidate`) is shown; `source_deed_uid` stays
 // internal (staging/lookup only, never rendered as text).
 // Also: "the cooldown badge should be cleaned up, as it uses a technical time

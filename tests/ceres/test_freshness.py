@@ -23,13 +23,13 @@ def _write_snapshot(config: CeresConfig, player: str, generated_at: str, plots: 
 
 @pytest.fixture
 def config(tmp_path) -> CeresConfig:
-    return CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    return CeresConfig(root=tmp_path / ".ceres", player="player0006")
 
 
 def test_age_seconds_and_stale_computed_from_generated_at(config):
     generated = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat().replace("+00:00", "Z")
-    _write_snapshot(config, "player0005", generated)
-    status = capture.freshness(config, "player0005")
+    _write_snapshot(config, "player0006", generated)
+    status = capture.freshness(config, "player0006")
     assert status.age_seconds is not None
     assert 25 <= status.age_seconds <= 40
     assert status.stale is False
@@ -38,13 +38,13 @@ def test_age_seconds_and_stale_computed_from_generated_at(config):
 def test_stale_flag_flips_past_the_configured_threshold(config):
     config.stale_after_seconds = 60
     generated = (datetime.now(timezone.utc) - timedelta(seconds=300)).isoformat().replace("+00:00", "Z")
-    _write_snapshot(config, "player0005", generated)
-    status = capture.freshness(config, "player0005")
+    _write_snapshot(config, "player0006", generated)
+    status = capture.freshness(config, "player0006")
     assert status.stale is True
 
 
 def test_no_snapshot_reports_none(config):
-    status = capture.freshness(config, "player0005")
+    status = capture.freshness(config, "player0006")
     assert status.latest_snapshot is None
     assert status.age_seconds is None
     assert status.stale is False
@@ -52,13 +52,13 @@ def test_no_snapshot_reports_none(config):
 
 def test_expand_plot_raises_when_no_snapshot_yet(config):
     with pytest.raises(LookupError):
-        capture.expand_plot(config, "player0005", "I-1-a")
+        capture.expand_plot(config, "player0006", "I-1-a")
 
 
 def test_expand_plot_merges_one_deed_and_saves(config, monkeypatch):
     generated = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat().replace("+00:00", "Z")
     # the board row carries the numeric plot_id the narrow live path needs.
-    _write_snapshot(config, "player0005", generated, plots=[{"deed_uid": "I-1-a", "facts": {"plot_id": 101}}])
+    _write_snapshot(config, "player0006", generated, plots=[{"deed_uid": "I-1-a", "facts": {"plot_id": 101}}])
 
     class FakeExpandCapture:
         def __init__(self, *a, **kw):
@@ -84,18 +84,18 @@ def test_expand_plot_merges_one_deed_and_saves(config, monkeypatch):
             }
 
     monkeypatch.setattr(capture, "LandCapture", FakeExpandCapture)
-    merged = capture.expand_plot(config, "player0005", "I-1-a")
+    merged = capture.expand_plot(config, "player0006", "I-1-a")
     assert merged["plots"][0]["asset_fetch"]["status"] == "retrieved"
     assert merged["workers"][0]["name"] == "Some Worker"
 
     # persisted -- a fresh read agrees
-    report, ref = capture.latest_snapshot(config, "player0005")
+    report, ref = capture.latest_snapshot(config, "player0006")
     assert report["plots"][0]["asset_fetch"]["status"] == "retrieved"
 
 
 def test_failed_refresh_keeps_serving_old_snapshot(config, monkeypatch):
     generated = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat().replace("+00:00", "Z")
-    _write_snapshot(config, "player0005", generated)
+    _write_snapshot(config, "player0006", generated)
 
     def boom(*args, **kwargs):
         raise RuntimeError("simulated capture failure")
@@ -111,16 +111,16 @@ def test_failed_refresh_keeps_serving_old_snapshot(config, monkeypatch):
     # This file's own docstring promises no real network access -- `_refresh_card_details`
     # (added alongside `LandCapture` in `_run_capture_quick`) would otherwise make one.
     monkeypatch.setattr(capture, "_refresh_card_details", lambda: None)
-    started = capture.start_refresh(config, "player0005")
+    started = capture.start_refresh(config, "player0006")
     assert started is True
 
     import time
     for _ in range(50):
-        if not capture.is_running("player0005"):
+        if not capture.is_running("player0006"):
             break
         time.sleep(0.05)
 
-    status = capture.freshness(config, "player0005")
+    status = capture.freshness(config, "player0006")
     assert status.state == "failed"
     assert status.error is not None
     # the old snapshot is still the one served

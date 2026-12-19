@@ -6,10 +6,17 @@ Praetoria plot record; no network I/O, no state, nothing broadcast.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any
 
-TC_COST = 50  # flat cost to convert an EXISTING worksite; a fresh build is PP-scaled and out of scope
+from . import aura_lab_state
+from . import resources as _res
+from . import land199
+from .notices import format_notice
+from praetoria.ore_split import ore_split_expectation
+
+TC_COST = 50  # Legacy conversion; Land 1.99 uses the deed's Time Crystal value.
 CHANGE_HOURS = 24
 
 # a FIRST clear (a never-cleared plot getting its first worksite) is a construction project gated on
@@ -26,6 +33,20 @@ def clearing_pp_required(rarity: Any, status: Any) -> int | None:
     """Required base PP to clear a plot for its first worksite; None when rarity/land type is unknown."""
     return CLEARING_PP.get(str(rarity or "").strip().lower(), {}).get(str(status or "").strip().lower())
 
+def worksite_tc_cost(facts: dict, *, first_clear: bool = False) -> int | None:
+    """Site ConfirmBuildOverlay: ceil((clearing PP or 50000) / deed TC value)."""
+    if not land199.active():
+        return None if first_clear else 50
+    pp = clearing_pp_required(facts.get("rarity"), facts.get("status")) if first_clear else 50000
+    try:
+        value = float(facts.get("time_crystal_value"))
+        if pp is None or not math.isfinite(value) or value <= 0:
+            return None
+        return math.ceil(pp / value)
+    except (TypeError, ValueError):
+        return None
+
+
 # Every terrain supports exactly one natural resource; the three higher-tier
 # worksites are terrain-free. Source: support.splinterlands.com's per-resource FAQs
 # (2026-08-26). The four natural-resource rows partition all 14 live terrains
@@ -33,24 +54,34 @@ def clearing_pp_required(rarity: Any, status: Any) -> int | None:
 # legitimate source of legality: a grain farm observed on a non-grain terrain is
 # pre-1.75 legacy state the game auto-migrates after the first harvest, not a
 # second legal grain terrain.
-_NATURAL_TERRAIN_RESOURCE = {
-    "plains": "grain", "river": "grain", "bog": "grain", "lake": "grain",
-    "swamp": "wood", "forest": "wood", "tundra": "wood", "jungle": "wood",
-    "desert": "stone", "canyon": "stone", "hills": "stone",
-    "mountain": "iron", "badlands": "iron", "caldera": "iron",
+# the four tables below are views of the resource registry (ceres/resources.py), same values as before.
+# plains/river/bog/lake -> grain; swamp/forest/tundra/jungle -> wood; desert/canyon/hills -> stone
+# mountain/badlands/caldera -> iron.
+_NATURAL_TERRAIN_RESOURCE = _res.natural_terrain_resource()
+
+# Land 1.99 elemental affinity table (whitepaper Elemental Affinities). It names a BUILDING's food/stone/magical
+# inputs by terrain; it never decides which magical worksite a plot may build (that is the plot's magical infusion
+# see `_MAGIC_TYPE_RESOURCE` / `legal_targets`). Used here only as the set of magical worksite keys.
+_MAGICAL_TERRAIN_RESOURCE = {
+    "plains": "virtulium", "hills": "virtulium",
+    "forest": "seed", "jungle": "seed",
+    "mountain": "sparkstone", "badlands": "sparkstone",
+    "river": "storm", "lake": "storm",
+    "swamp": "soul", "bog": "soul",
+    "desert": "helio", "caldera": "helio",
+    "tundra": "essence", "canyon": "essence",
 }
 
 # Per-PP-per-hour rate, primary-sourced from support.splinterlands.com's per-resource
 # FAQs (2026-08-26). SPS deliberately has no entry -- it is a pool-share model with no
 # fixed divisor (see `projected_rate` below), never a fixed rate.
-_RATE_PER_PP = {"grain": 0.02, "wood": 0.005, "stone": 0.002, "iron": 0.0005, "aura": 0.0005, "research": 0.0001}
+# grain 0.02, wood 0.005, stone 0.002, iron 0.0005, aura 0.0005, research 0.0001.
+_RATE_PER_PP = _res.rates_per_pp()
 
-WORKSITE_NAME = {
-    "grain": "Grain Farm", "wood": "Logging Camp", "stone": "Quarry", "iron": "Ore Mine",
-    "research": "Research Hut", "sps": "Shard Mine", "aura": "Aura Lab",
-}
+# grain Grain Farm, wood Logging Camp, stone Quarry, iron Ore Mine, research Research Hut, sps Shard Mine, aura Aura Lab.
+WORKSITE_NAME = _res.worksite_names()
 
-ALL_TARGETS = frozenset({"grain", "wood", "stone", "iron", "research", "sps", "aura"})
+ALL_TARGETS = frozenset(WORKSITE_NAME)
 
 _KINGDOM_PROJECT_TYPES = {"castle_operation", "keep_operation"}
 
@@ -62,6 +93,19 @@ def _num(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def construction_target(project_type: Any) -> str | None:
+    """The worksite target named by a `worksite_<x>_construction` project type, else None.
+
+     (Land 2.0 readiness): only that exact shape names a worksite. Any other project type ending in
+    `_construction` -- a Land 2.0 building such as `building_sawmill_construction` -- used to be sliced into a
+    fake target ("ng_sawmill"); now it yields None, and the screens show their generic text ("the worksite",
+    "a new worksite") exactly as they already do for a construction with no named target."""
+    text = str(project_type or "")
+    if not (text.startswith("worksite_") and text.endswith("_construction")):
+        return None
+    return text[len("worksite_"):-len("_construction")] or None
 
 
 def resource_key(raw: Any) -> str | None:
@@ -99,7 +143,12 @@ def _elapsed_progress(worksite_facts: dict[str, Any]) -> float | None:
     return max(0.0, min(1.0, progress))
 
 
-def legal_targets(terrain: Any, current_resource: Any = None) -> list[str] | None:
+_MAGIC_TYPE_RESOURCE = {
+    "life": "virtulium", "earth": "seed", "fire": "sparkstone", "water": "storm", "death": "soul", "dragon": "helio",
+}
+
+
+def legal_targets(terrain: Any, current_resource: Any = None, status: Any = None, magic_type: Any = None) -> list[str] | None:
     """The four legal worksite targets for `terrain`: its native resource plus
     Research Hut, Shard Mine and Aura Lab. Returns None for an unrecognised
     terrain -- never a partial or guessed list.
@@ -112,6 +161,21 @@ def legal_targets(terrain: Any, current_resource: Any = None) -> list[str] | Non
     native = _NATURAL_TERRAIN_RESOURCE.get(str(terrain or "").strip().lower())
     if native is None:
         return None
+    # L20-1-4: once the game-rules record says the Aura Lab worksite has ended (the buildings
+    # release was seen), it is no longer a target: not offered, not staged, not built.
+    if land199.active():
+        # Whitepaper Resource Production: Farm/Logging Camp/Quarry/Ore Mine by terrain; a magical worksite only on
+        # a Magical plot whose infusion is that element (Sky Nimbus on Magical - Life, ...); an Outpost only on an
+        # Occupied plot; Shard Mines stay (temporary). Research Hut and Aura Lab worksites are discontinued.
+        kind = str(status or "").strip().lower()
+        extra = []
+        if kind == "magical" and _MAGIC_TYPE_RESOURCE.get(str(magic_type or "").strip().lower()):
+            extra.append(_MAGIC_TYPE_RESOURCE[str(magic_type).strip().lower()])
+        if kind == "occupied":
+            extra.append("essence")
+        return [native, *extra, "sps"]
+    if aura_lab_state.is_ended():
+        return [native, "research", "sps"]
     return [native, "research", "sps", "aura"]
 
 
@@ -123,7 +187,11 @@ def input_requirements(target: str) -> list[str]:
     only; Research Hut, Shard Mine and Aura Lab all need grain, wood, stone AND iron
     (support.splinterlands.com's Research/Mining-SPS/Aura-Lab FAQs) -- a structural
     change in what the plot costs to run, invisible in a rate number alone."""
-    return ["grain"] if target in _NATURAL_TARGETS else ["grain", "wood", "stone", "iron"]
+    if target in _NATURAL_TARGETS or target in _MAGICAL_TERRAIN_RESOURCE.values():
+        return ["grain"]
+    if land199.active() and target in {"sps", "research", "aura"}:
+        return ["grain", "wood", "stone"]
+    return ["grain", "wood", "stone", "iron"]
 
 
 def deed_status_token_boost_for(target: str, status: Any) -> float:
@@ -132,6 +200,8 @@ def deed_status_token_boost_for(target: str, status: Any) -> float:
     Lab on a `magical` OR `occupied` plot; 0 otherwise. Primary-sourced three ways
     and measured across 6,603 worksited plots with zero exceptions -- see the plan's
     §3.5. This is what makes `total_harvest_pp` NOT swap-invariant on those plots."""
+    if land199.active():
+        return 0.0
     s = str(status or "").lower()
     if target == "research" and s == "magical":
         return 1.0
@@ -186,6 +256,7 @@ def build_swap_targets(
     deed_status_token_boost: Any, total_work_per_hour: Any,
     card_abilities_boost: Any = None, resource_ability_rates: dict[str, tuple[float, str]] | None = None,
     efficiency: Any = None, first_clear: bool = False, rarity: Any = None,
+    base_pp: Any = None, food_discount: Any = None, magic_type: Any = None, time_crystal_value: Any = None,
 ) -> list[dict[str, Any]] | None:
     """Build the four legal targets plus a separate current tile when needed.
     `efficiency` (): the region's DEC efficiency; a projected rate is scaled by it (None: no scaling).
@@ -193,7 +264,7 @@ def build_swap_targets(
     selectable, with no time/TC cost, and its rate read directly from
     `staking_facts.total_work_per_hour` rather than re-projected. Returns None
     if `terrain` is unrecognised."""
-    targets = legal_targets(terrain, current_resource)
+    targets = legal_targets(terrain, current_resource, status, magic_type)
     if targets is None:
         return None
     current_key = resource_key(current_resource)
@@ -209,6 +280,16 @@ def build_swap_targets(
             "needs_inputs": input_requirements(target),
             "requires_permit": target == "aura",
         }
+        if land199.active():
+            base = _num(base_pp)
+            eff = _num(efficiency)
+            discount = _num(food_discount) or 0.0
+            tile["food_per_hour"] = max(0.0, base * (eff if eff is not None else 1.0) * max(0.0, 1.0 + discount) * 0.01) if base is not None else None
+            if target == "iron" and base is not None:
+                tile["ore_mix"] = ore_split_expectation(base)
+        # L20-1-4: while the Aura Lab worksite is live, its tile carries the one announced line.
+        if target == "aura" and aura_lab_state.is_live():
+            tile["aura_notice"] = format_notice("worksite_aura_lab_ending")
         # the +100% land-type bonus this worksite gets on THIS plot (Shard Mine on
         # occupied, Aura Lab on magical/occupied, Research Hut on magical) -- the same rule
         # projected_rate already counts; the modal shows it as a badge on the tile.
@@ -236,16 +317,18 @@ def build_swap_targets(
             if tile["rate"].get("kind") == "point" and _num(efficiency) is not None and _num(efficiency) < 1:
                 tile["rate"]["value"] = tile["rate"]["value"] * _num(efficiency)
             tile["time_hours"] = CHANGE_HOURS
-            tile["tc_cost"] = TC_COST
+            tile["tc_cost"] = worksite_tc_cost({"time_crystal_value": time_crystal_value})
             if first_clear:
                 # PP-scaled, not the 24 h change -- required PP / the workers' base PP per hour
-                # (total_construction_pp excludes production boosts); no Time Crystal shortcut.
+                # (total_construction_pp excludes production boosts). Legacy first clears have no TC shortcut.
                 required = clearing_pp_required(rarity, status)
                 base = _num(total_construction_pp) or 0.0
                 tile["first_clear"] = True
                 tile["clear_pp_required"] = required
                 tile["time_hours"] = (required / base) if required and base > 0 else None
-                tile["tc_cost"] = None
+                tile["tc_cost"] = worksite_tc_cost({"rarity": rarity, "status": status, "time_crystal_value": time_crystal_value}, first_clear=True)
+        if land199.active() and target == "iron" and isinstance(tile.get("rate"), dict):
+            tile["rate"]["unit"] = "ore/hr"  # Land 1.99: an Ore Mine's total splits across five ores
         tiles.append(tile)
     # Invariant: current tile is pinned first; selectable tiles keep legal-target order.
     tiles.sort(key=lambda t: (not t["is_current"]))
@@ -292,7 +375,7 @@ def ready_worksite_change(
     grain = _num(wf.get("grain_required"))
     if end is None or end > datetime.now(timezone.utc) or grain is None or grain < 0:
         return None
-    to_resource = project_type[len("worksite_"):-len("_construction")] or None
+    to_resource = construction_target(project_type)
     return {
         "kind": "worksite_completion",
         "project_id": wf.get("project_id", wf.get("id")),
@@ -346,7 +429,7 @@ def build_pending_change(
     project_type = str(wf.get("project_type") or "")
     if not project_type.endswith("_construction"):
         return None
-    to_resource = project_type[len("worksite_"):-len("_construction")] or None
+    to_resource = construction_target(project_type)
     rate = _num(total_work_per_hour)
     stalled = not rate or rate <= 0.0
     # A stalled plot never receives wall-clock progress because zero rate cannot complete it.

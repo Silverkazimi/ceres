@@ -1,6 +1,6 @@
 """ (2026-09-14): stream-parse `/cards/collection/<player>`.
 
-The whale response is 85 MB / 65,422 cards (player0006). The old path inflated it into one
+The whale response is 85 MB / 65,422 cards (player0007). The old path inflated it into one
 bytes object, `loads`-ed it into 65k dicts of ~60 keys, then copied every dict once more to drop
 the keys nobody reads. This module decodes the body chunk by chunk, parses one card object at a
 time and keeps only the keys a consumer reads, so neither the 85 MB body nor the 65k full dicts

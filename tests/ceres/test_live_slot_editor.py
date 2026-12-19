@@ -359,7 +359,7 @@ def test_clear_plot_includes_actionable_title_and_portfolio_preview_returns_200(
         route.fulfill(
             status=200,
             content_type="application/json",
-            body=json.dumps({"account": "player0005", "chunks": [{"operations": []}]}),
+            body=json.dumps({"account": "player0006", "chunks": [{"operations": []}]}),
         )
 
     page.route("**/api/plots/*/removal-impact*", removal_route)

@@ -1,0 +1,27 @@
+/* Round 2: modal-only corrections; shared ceres.css is owned by another queue. */
+#worksite-modal-overlay .harvest-panel.worksite-panel:has(.l199-building-choice) {
+  width: calc(var(--ceres-vw, 1vw) * 100 - 2rem);
+}
+#worksite-modal-overlay .ws-building-art img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+#worksite-modal-overlay .ws-option-group + .ws-option-group { margin-block-start: 1rem; }
+#worksite-modal-overlay .ws-option-group h4 { margin: 0; color: var(--heading); }
+#worksite-modal-overlay .ws-option-group p { margin: .2rem 0 .6rem; font-size: .8rem; }
+#worksite-modal-overlay .worksite-tile-kind { font-size: .7rem; color: var(--meta); }
+#worksite-modal-overlay .worksite-tile-makes { font-size: .75rem; line-height: 1.35; }
+#worksite-modal-overlay .worksite-tile-makes img { vertical-align: middle; }
+#worksite-modal-overlay .ws-specialization { margin-block: .7rem; font-size: .8rem; line-height: 1.5; }
+#worksite-modal-overlay .ws-specialization h4 { margin: 0; color: var(--heading); }
+#worksite-modal-overlay .ws-specialization p { margin: .3rem 0; }
+#worksite-modal-overlay .ws-specialization label { display: flex; flex-direction: column; gap: .3rem; max-inline-size: 28rem; }
+#worksite-modal-overlay .ws-specialization-summary { margin-block-start: .5rem; }
+#worksite-modal-overlay .ws-blueprint { margin-block: .6rem; }
+#worksite-modal-overlay .ws-blueprint p { margin: .2rem 0; }
+#worksite-modal-overlay .ws-materials-label { margin-block: .5rem .3rem; font-weight: 700; }
+#worksite-modal-overlay .ws-building-art img {
+  position: absolute;
+  inset: 0;
+}

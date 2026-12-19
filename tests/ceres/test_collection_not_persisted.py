@@ -23,11 +23,11 @@ def _capture(tmp_path: Path) -> LandCapture:
 
 def test_collection_is_fetched_but_not_written_while_deeds_bundle_is(tmp_path):
     capture = _capture(tmp_path)
-    report = capture.capture("player0005")
+    report = capture.capture("player0006")
     assert report["coverage"]["collection"]["complete"] is True
     names = sorted(path.name for path in tmp_path.glob("*.json"))
     assert not [name for name in names if name.startswith("collection_")], names
-    assert "land_deeds_player0005.json" in names
+    assert "land_deeds_player0006.json" in names
 
 
 def test_default_capture_still_persists_collection(tmp_path):
@@ -35,5 +35,5 @@ def test_default_capture_still_persists_collection(tmp_path):
         land_client=FakeLandClient({}), collection_client=FakeCollectionClient(),
         cache=JsonCache(tmp_path), min_delay=0.0, concurrency=1,
     )
-    capture.capture("player0005")
-    assert (tmp_path / "collection_player0005.json").exists()
+    capture.capture("player0006")
+    assert (tmp_path / "collection_player0006.json").exists()

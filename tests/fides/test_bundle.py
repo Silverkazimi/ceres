@@ -14,7 +14,7 @@ def stub_renderer(op):
 STUB_ALLOWLIST = {"rules": []}
 
 
-def make_ops(n, account="player0005"):
+def make_ops(n, account="player0006"):
     return [Op(operation_id="generic_op", required_auths=[], required_posting_auths=[account], json_payload={"i": i}) for i in range(n)]
 
 
@@ -23,7 +23,7 @@ class BundleRoundTripTests(unittest.TestCase):
         ops = make_ops(3)
         body = build_bundle([("wave-1", ops)], consumer="generic-test", renderer=stub_renderer, allowlist=STUB_ALLOWLIST)
         self.assertEqual(body["header"]["consumer"], "generic-test")
-        self.assertEqual(body["header"]["account"], "player0005")
+        self.assertEqual(body["header"]["account"], "player0006")
         self.assertEqual(body["header"]["key_tier"], "Posting")
         self.assertEqual(len(body["waves"]), 1)
         self.assertEqual(body["waves"][0]["op_count"], 3)
@@ -75,8 +75,8 @@ class BundleRoundTripTests(unittest.TestCase):
         anywhere needs it -- `fides/op.py`'s `required_key_tier`). A mixed-tier wave must
         split into tier-homogeneous chunks, and each chunk must carry its OWN `key_tier`
         alongside `header.key_tier`'s bundle-wide figure."""
-        posting_op = Op(operation_id="generic_op", required_auths=[], required_posting_auths=["player0005"], json_payload={"i": 0})
-        active_op = Op(operation_id="generic_op", required_auths=["player0005"], required_posting_auths=[], json_payload={"i": 1})
+        posting_op = Op(operation_id="generic_op", required_auths=[], required_posting_auths=["player0006"], json_payload={"i": 0})
+        active_op = Op(operation_id="generic_op", required_auths=["player0006"], required_posting_auths=[], json_payload={"i": 1})
         body = build_bundle([("wave-1", [posting_op, active_op])], consumer="generic-test", renderer=stub_renderer, allowlist=STUB_ALLOWLIST)
         chunks = body["waves"][0]["chunks"]
         self.assertEqual(body["header"]["key_tier"], "Active")  # bundle-wide: still the highest tier present

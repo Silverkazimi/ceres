@@ -8,11 +8,13 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_DOWN, ROUND_HALF_UP, localcontext
 from typing import Any, Mapping
 
+from . import resources as _res
+
 QUANTUM = Decimal("0.001")
 ZERO = Decimal(0)
 ONE = Decimal(1)
 INVENTORY = "inventory"
-COST_TOKENS = ("GRAIN", "WOOD", "STONE", "IRON")
+COST_TOKENS = _res.symbols("cost_input")  # registry view: GRAIN WOOD STONE IRON
 DEC_SOURCES = frozenset({"wallet", "swap_half"})
 
 
@@ -84,7 +86,11 @@ class Pool:
                    amount(row.get("dec_quantity"), positive=True), amount(row.get("total_shares"), positive=True), external)
 
     def factor(self, double_leg: bool) -> Decimal:
-        return Decimal("0.995") if self.symbol == "SPS" else Decimal("0.95" if double_leg else "0.9")
+        # Land 1.99 fee 5% per ordinary leg (announced; maintainer ).
+        # Wallet VOUCHER remains at 10%; SPS retains its 0.5% external-pool fee.
+        if self.symbol == "SPS":
+            return Decimal("0.995")
+        return Decimal("0.90") if self.symbol == "VOUCHER" else Decimal("0.95")
 
 
 def output_for_input(value: Decimal, input_reserve: Decimal, output_reserve: Decimal, factor: Decimal) -> Decimal:

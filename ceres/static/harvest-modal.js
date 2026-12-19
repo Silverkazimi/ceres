@@ -1,3 +1,4 @@
+import { resourceGroup } from './resources.js';
 import { balancesChanged, onBalancesChanged } from './balances-bus.js';
 import { territorySlug, territoryCellHtml } from './icons.js';
 import { RESOURCE_ORDER, resourceKeys, harvestResourceColumns, singlePlotHarvestLedger, observeHarvestResourceDividers, syncHarvestResourceDividers } from './harvest-resources.js';
@@ -5,7 +6,7 @@ import { netAfterCosts } from './harvest-net.js';
 import { initCustomSelect } from './customSelect.js';
 import { createHarvestRouting, hasSavedHarvestRouting, mintHarvestRunId, routingClientRunId } from './harvest-routing.js';
 import { createRoutingSetup, loadEnabledRoutingKinds } from './routing-setup.js';
-import { drawRoutePointers, patchRoutingWindow, scrollRouteIndexByPage, scrollRouteIndexToActive, updateRouteScrollCue } from './routing-window.js';
+import { drawRoutePointers, patchRoutingWindow, schedulePointerRedraw, scrollRouteIndexByPage, scrollRouteIndexToActive, updateRouteScrollCue } from './routing-window.js';
 import { harvestSuccessHtml, harvestSuccessHeadingHtml } from './harvest-results.js';
 import { batchBadgeHtml, batchLedgerRows, batchSlotsHtml, batchRegionPlaqueHtml, batchRegionLedgerHtml, batchTotalHtml } from './harvest-ledger.js';
 import { COMMIT_ICON } from './button-icons.js';
@@ -17,19 +18,23 @@ import { walletReady, walletKind, walletControlsHtml, walletSigningStatus, clear
 // reads "Signing not yet enabled — awaiting first on-chain test" until the maintainer's §10 test.
 import { ART_REV } from './art.js';
 import { requestSignatureThroughGate, prepareSigningBatch } from './broadcast-gate.js';
+import { createLagMonitor } from './chain-lag.js';
+import { confirmAction, confirmationState, registerReview, waitThrough } from './shared-confirmer.js';
+import { resumeSignedQueue } from './transaction-queue.js';
 import { BOARD, CURRENT_PLAYER, playerQueryAppend } from './board.js';
 import { esc, formatPlotLabel } from './format.js';
 import { ASSET_BASE } from './state.js';
 import {
   advanceProjection, capacityLevel, fmt2, fmtDuration, fmtPct, noteServerNow, plotHarvest, plotTaxes, plotTaxesError, refreshPlotTaxes,
-  refreshPlotHarvest, subscribeTick, tokenIcon, tokenLabel,
+  refreshPlotHarvest, refreshHarvestedPlots, serverNowMs, subscribeTick, tokenIcon, tokenLabel,
 } from './harvest-state.js';
 import { openWorksiteFeedModal } from './worksite.js';
 import { plaque as regionPlaque } from './wallet-resources.js';
+import { resourceSymbolsWhere } from './resources.js';
 
 const SIGNING_OFF_TEXT = 'Signing not yet enabled — awaiting first on-chain test';
 const HARVEST_ROUTING_ENABLED = false;
-const COST_ORDER = ['GRAIN', 'WOOD', 'STONE', 'IRON'];
+const COST_ORDER = resourceSymbolsWhere('cost_input'); // registry: GRAIN WOOD STONE IRON
 const TOKEN_ORDER = RESOURCE_ORDER;
 const X_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
@@ -55,12 +60,13 @@ function overlay() {
   el.hidden = true;
   el.innerHTML = '<div class="harvest-panel" role="dialog" aria-modal="true" aria-labelledby="harvest-modal-title"></div>';
   // the per-route pointers follow the list's scroll, late card art and window resizes.
-  const redrawPointers = (event) => { if (!event || event.target?.closest?.('.r3-window, .r3-setup')) { drawRoutePointers(el); if (event?.target?.classList?.contains('r3-route-index')) updateRouteScrollCue(el); } };
+  // one redraw per frame however many scroll or icon-load events arrive (each used to force a whole-page style pass).
+  const redrawPointers = (event) => { if (!event || event.target?.closest?.('.r3-window, .r3-setup')) { schedulePointerRedraw(el, { cue: !!event?.target?.classList?.contains('r3-route-index') }); } };
   el.addEventListener('click', (event) => { const more = event.target?.closest?.('[data-r3-more]'); if (more && !more.disabled) scrollRouteIndexByPage(more); });
   el.addEventListener('scroll', redrawPointers, true);
   el.addEventListener('load', redrawPointers, true);
-  window.addEventListener('resize', () => { if (!el.hidden) { updateRouteScrollCue(el); drawRoutePointers(el); } });
-  onBalancesChanged(({ assets }) => { if (M.open && !M.run?.busy && !M.routing?.busy && assets.some(a => ['DEC', 'SPS', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'RESEARCH', 'AURA'].includes(a))) { loadState(); loadPreview(); } }, { player: () => M.player });
+  window.addEventListener('resize', () => { if (!el.hidden) schedulePointerRedraw(el, { cue: true }); });
+  onBalancesChanged(({ assets }) => { if (M.open && !M.run?.busy && !M.routing?.busy && assets.some(a => ['DEC', 'SPS', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'TIN', 'COPPER', 'RHODIUM', 'VANADIUM', 'RESEARCH', 'AURA'].includes(a))) { loadState(); loadPreview(); } }, { player: () => M.player });
   el.addEventListener('click', (event) => {
     if (event.target === el && !M.run?.busy && !M.routing?.busy) { closeHarvestModal(); return; }
     const v2Action = event.target.closest('[data-r3]');
@@ -133,9 +139,13 @@ export function openHarvestModal({ deedUid = null } = {}) {
   M.gen += 1;
   M.player = CURRENT_PLAYER || BOARD?.player || null;
   M.preview = null; M.error = null; M.run = null; M.reviewing = null; M.routing = null; M.routingRunId = null; M.routingTerminal = false; M.harvestPreparing = false; M.expanded = new Set(); M.v2 = null; M.v2Kinds = []; M.v2Signing = false;
+  clearTimeout(M.waitingRefreshTimer);
+  M.waitingRefreshNextAt = 0;
   M.routeDrafts = []; // routes added in this visit only; never stored, so they cannot outlive the open window
   M.regionLayout = batchRegionLayout(); M.costsOpen = new Set();
   M.selectedTaxes = new Set(); M.taxInit = false; M.taxAsked = new Set();
+  M.lag = createLagMonitor();   // game lag behind Hive for this dialog
+  if (!deedUid) refreshGameLag();
   if (deedUid) {
     M.mode = 'plot'; M.scopeKind = 'plot'; M.deedUids = [deedUid];
     M.selectedRegions = new Set();
@@ -162,7 +172,7 @@ export function openHarvestModal({ deedUid = null } = {}) {
 }
 
 export async function closeHarvestModal() {
-  if (M.routing?.busy && M.run?.phase !== 'verification_incomplete') return;
+  if (M.routing?.busy && M.run?.phase !== 'pending') return;
   M.v2?.detach();
   M.v2 = null;
   const account = M.player;
@@ -180,6 +190,8 @@ export async function closeHarvestModal() {
   if (el) el.hidden = true;
   if (wasOpen && M.boardScrollY != null) { const y = M.boardScrollY; M.boardScrollY = null; requestAnimationFrame(() => window.scrollTo(0, y)); }
   M.open = false;
+  clearTimeout(M.waitingRefreshTimer);
+  clearTimeout(M.cooldownTimer);
   M.reviewing = null;
   M.gen += 1;
   M.unsubscribe?.();
@@ -245,10 +257,14 @@ function currentScope() {
   return { kind: 'all' };
 }
 
-async function loadPreview() {
+const chunkIntentKey = chunk => JSON.stringify((chunk?.members || []).map(member =>
+  [member.op, member.region_uid, member.deed_uid, member.deed_uids]).sort());
+
+async function loadPreview(expiryRefresh = false) {
   const scope = currentScope();
   M.gen += 1;
   const gen = M.gen;
+  const priorPreview = M.preview;
   M.preview = null;
   M.error = null;
   M.loading = !!scope;
@@ -262,9 +278,15 @@ async function loadPreview() {
     if (gen !== M.gen) return;
     if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
     noteServerNow(data.server_now);
+    data.actionIds = await Promise.all((data.chunks || []).map(async (chunk, index) =>
+      (await registerReview(M.player, chunk.operations, { actionId: priorPreview?.actionIds?.[index] || null,
+        reviewKey: `harvest:${JSON.stringify(scope)}:${index}` })).actionId));
     M.preview = data;
   } catch (error) {
-    if (gen === M.gen) M.error = `Fresh harvest review unavailable: ${error.message || error}`;
+    if (gen === M.gen) {
+      M.error = `Fresh harvest review unavailable: ${error.message || error}`;
+      if (expiryRefresh) M.preview = priorPreview;
+    }
   } finally {
     if (gen === M.gen) { M.loading = false; render(); }
   }
@@ -273,7 +295,6 @@ async function loadPreview() {
 function handleAction(el, event) {
   const action = el.dataset.hm;
   if (action === 'routing-back') { M.v2?.detach(); M.v2 = null; render(); return; }
-  if (action === 'recover-harvest') { recoverHarvest(); return; }
   if (action === 'routing') { openRouting(); return; }
   // (maintainer: "Closing the routing window closes ALL harvest screens instead of returning to the previous harvest
   // screen"): while routing is open, X (and Escape) go back to the harvest screen it came from, like "Back to harvest".
@@ -315,7 +336,6 @@ function handleAction(el, event) {
   }
   if (action === 'confirm') { event.preventDefault(); if (el.getAttribute('aria-disabled') !== 'true') confirmHarvest(); return; }
   if (action === 'stop' && M.run) { M.run.stop = true; render(); }
-  if (action === 'check-now' && M.run?.pollNow) { M.run.pollNow(); return; }
   if (action === 'refresh') { if (M.deedUids[0]) refreshPlotHarvest(M.deedUids[0], { force: true }); loadPreview(); }
 }
 
@@ -342,7 +362,7 @@ function titleHtml() {
   if (M.v2) return `<h2 id="harvest-modal-title">Harvest routing</h2><p>${esc(M.player)}</p>`;
   if (M.routing) return `<h2 id="harvest-modal-title">Harvest &amp; routing</h2><p>${esc(M.player)}</p>`;
   if (M.run?.phase === 'success') return harvestSuccessHeadingHtml(M.run, { tax: isTaxCollection(), player: M.player });
-  if (M.run?.phase === 'verification_incomplete') return `<h2 id="harvest-modal-title">${M.run.txId ? 'Harvest sent' : 'Harvest outcome unknown'} — verification incomplete</h2>`;
+  if (M.run?.phase === 'pending' && !M.run.busy) return '<h2 id="harvest-modal-title">Harvest sent — confirming</h2>';
   const player = esc(M.player || '');
   if (M.mode === 'plot') {
     const row = BOARD?.plots.find((p) => p.deed_uid === M.deedUids[0]);
@@ -453,7 +473,7 @@ function plotBodyHtml() {
   // the exact operation Keychain will be asked to sign, visible before Confirm.
   const chunk = M.preview?.chunks?.[0];
   const opsHtml = chunk ? `<details class="hm-ops"${M.preview.signing_enabled ? ' open' : ''}><summary>Exact Hive operation · 1 transaction · Posting key · ${esc(M.player || '')}</summary><pre>${esc(JSON.stringify(chunk.operations.map(([name, body]) => [name, { ...body, json: JSON.parse(body.json) }]), null, 2))}</pre></details>` : '';
-  return `${short}${cooldown}<div class="hm-card hm-resource-summary"><h3 class="hm-sec-h">You receive · after tax</h3>${singlePlotHarvestLedger({ token: p.token, net: a.net, costs: a.costs }, { pending })}${p.is_sps ? '<p class="hm-hint">SPS is an estimate from the pool share.</p>' : ''}</div><div class="hm-grid2"><div class="hm-card"><details class="hm-balance-details"><summary>Regional balances after harvest</summary><div class="hm-table-wrap"><table class="hm-table hm-plot-costs"><thead><tr><th>Resource</th><th>Available</th><th>After harvest</th></tr></thead><tbody>${costRows || '<tr><td colspan="5">No cost</td></tr>'}</tbody></table></div><p class="hm-disc">${discNote}</p></details></div>${finds}</div>${capacityCard(a, pending)}${opsHtml}${issues}`;
+  return `${short}${cooldown}<div class="hm-card hm-resource-summary"><h3 class="hm-sec-h">${p.ore_split ? 'Expected ores · after tax' : 'You receive · after tax'}</h3>${singlePlotHarvestLedger({ token: p.token, net: a.net, costs: a.costs, ore_ranges: a.ore_ranges }, { pending })}${p.is_sps ? '<p class="hm-hint">SPS is an estimate from the pool share.</p>' : ''}</div><div class="hm-grid2"><div class="hm-card"><details class="hm-balance-details"><summary>Regional balances after harvest</summary><div class="hm-table-wrap"><table class="hm-table hm-plot-costs"><thead><tr><th>Resource</th><th>Available</th><th>After harvest</th></tr></thead><tbody>${costRows || '<tr><td colspan="5">No cost</td></tr>'}</tbody></table></div><p class="hm-disc">${discNote}</p></details></div>${finds}</div>${capacityCard(a, pending)}${opsHtml}${issues}`;
 }
 
 // the region list and plot counts come from the board already in the page, so the
@@ -481,6 +501,7 @@ function batchRegionLayout() {
     const symbol = String(plot.resource || '').toUpperCase();
     if (!symbol || symbol === 'TAX') return;
     region.resources.add(symbol);
+    Object.keys(plot.harvest?.ore_split || {}).forEach(ore => region.resources.add(ore));
     ['GRAIN', 'WOOD', 'STONE', 'IRON'].forEach((input) => region.resources.add(input));
   });
   const rows = [...byUid.values()].map((region) => ({ ...region, resources: [...region.resources] }));
@@ -513,9 +534,9 @@ function nothingText(r) {
 // a cooling region's resources exist -- show them (warning colour), never as 0.
 function waitingHtml(r) {
   const w = r.waiting_net_by_token || {};
-  const keys = sortedTokens(w).filter((t) => w[t] > 0);
+  const keys = sortedTokens({ ...w, ...r.waiting_ore_ranges }).filter(t => w[t] > 0 || r.waiting_ore_ranges?.[t]);
   if (!keys.length || !coolLeft(r)) return '';
-  return `<span class="hm-wait">${keys.map((t) => tok(t, w[t])).join('')}<span class="hm-wait-note">claimable in ${fmtDuration(coolLeft(r))}</span></span>`;
+  return `<span class="hm-wait">${keys.map(t => r.waiting_ore_ranges?.[t] ? `<span class="hm-tok">${esc(tokenLabel(t))} ${fmt2(r.waiting_ore_ranges[t].min)}–${fmt2(r.waiting_ore_ranges[t].max)}</span>` : tok(t, w[t])).join('')}<span class="hm-wait-note">claimable in ${fmtDuration(coolLeft(r))}</span></span>`;
 }
 
 // the receipts panel retains its state dot; : the maintainer removed the
@@ -537,20 +558,23 @@ function regionRowHtml(r, sharedKeys = null) {
   const emptyIdle = r.idle && r.status === 'nothing' && ![...Object.values(r.net_by_token || {}), ...Object.values(r.waiting_net_by_token || {})].some(value => Number(value) > 0);
   const open = !picking && !emptyIdle && M.expanded.has(r.region_uid) && r.status !== 'checking';
   const net = r.net_by_token || {};
-  const recs = r.status === 'checking' ? '<span class="hm-skel is-line" aria-hidden="true"></span>' : (Object.values(net).some(value => Number(value) > 0) ? `<span class="hm-resource-summary hm-resource-summary--compact">${harvestResourceColumns(net, r.cost_now, { sharedKeys })}</span>` : waitingHtml(r) || `<span class="hm-dim">${esc(nothingText(r))}</span>`);
+  const recs = r.status === 'checking' ? '<span class="hm-skel is-line" aria-hidden="true"></span>' : (Object.values(net).some(value => Number(value) > 0) ? `<span class="hm-resource-summary hm-resource-summary--compact">${harvestResourceColumns({ ...net, ...Object.fromEntries(Object.entries(r.ore_ranges || {}).map(([s, b]) => [s, b.min])) }, r.cost_now, { sharedKeys, oreRanges: r.ore_ranges })}</span>` : waitingHtml(r) || `<span class="hm-dim">${esc(nothingText(r))}</span>`);
   const name = r.name ? `<small>${esc(r.name)}</small>` : '';
   const territories = { PNW: 'Pristine Northwest', BRL: 'Broken Lands', LOP: 'Land of Prosperity', CEF: 'Central Fire', WNE: 'Wild Northeast', GLL: 'Great Lowlands', SHC: 'Shimmering Coasts' };
   const slug = territorySlug(territories[String(r.region_uid).split('-')[1]]);
   let body = '';
   if (open) {
     const costs = sortedTokens(r.cost_now).filter(symbol => Number(r.cost_now[symbol]) > 0);
-    const balances = costs.map(symbol => {
+    const shown = sortedTokens(r.balances).filter(symbol => Number(r.balances[symbol]) > 0 || costs.includes(symbol));
+    const balances = shown.map((symbol, index) => {
       const have = r.balances?.[symbol];
       const affordability = affordabilityRow(r.affordability, symbol);
       const available = affordability?.available ?? have;
       const remaining = affordability?.after ?? null;
       const short = Number(affordability?.short || 0) > 0;
-      return `<div class="hm-balance-item"><strong>${esc(tokenLabel(symbol))}</strong><span>${available == null ? 'Balance unavailable' : `Available ${fmt2(available)}`}</span><b class="${short ? 'hm-need' : 'hm-okc'}">${short ? `Short ${fmt2(affordability.short)} before harvest` : remaining == null ? '—' : `${fmt2(remaining)} after harvest`}</b></div>`;
+      const group = resourceGroup(symbol);
+      const heading = index > 0 && resourceGroup(shown[index - 1]) === group || (RESOURCE_ORDER.indexOf(symbol) >= 0 && RESOURCE_ORDER.indexOf(symbol) < 7) ? '' : `<h5 class="hm-resource-group">${esc(group)}</h5>`;
+      return `${heading}<div class="hm-balance-item"><strong>${esc(tokenLabel(symbol))}</strong><span>${available == null ? 'Balance unavailable' : `Available ${fmt2(available)}`}</span><b class="${short ? 'hm-need' : 'hm-okc'}">${short ? `Short ${fmt2(affordability.short)} before harvest` : remaining == null ? '—' : `${fmt2(remaining)} after harvest`}</b></div>`;
     }).join('');
     body = `<div class="hm-rbody"><div class="hm-resource-summary">${balances ? `<section class="hm-balance-details"><h4>Regional balances after harvest</h4><div class="hm-balance-grid">${balances}</div></section>` : ''}</div>${r.reason ? `<p class="hm-hint">${esc(r.reason)}</p>` : ''}</div>`;
 
@@ -715,8 +739,32 @@ function batchStatusPill(region) {
 }
 
 function batchBodyHtml() {
-  const layout = M.regionLayout || batchRegionLayout();
+  const baseLayout = M.regionLayout || batchRegionLayout();
   const previewRows = new Map((M.preview?.regions || []).map((region) => [region.region_uid, region]));
+  const positiveKeys = (values) => Object.keys(values || {}).filter((key) => RESOURCE_ORDER.includes(key) && Number(values[key]) > 0);
+  const previewKeys = (region) => resourceKeys(Object.fromEntries([
+    ...positiveKeys(region.net_by_token), ...positiveKeys(region.cost_now),
+    ...Object.keys(region.ore_ranges || {}).filter((key) => RESOURCE_ORDER.includes(key) && Number(region.ore_ranges[key]?.max) > 0),
+    ...positiveKeys(region.waiting_net_by_token),
+    ...Object.keys(region.waiting_ore_ranges || {}).filter((key) => RESOURCE_ORDER.includes(key) && Number(region.waiting_ore_ranges[key]?.max) > 0),
+    ...(region.waiting_entries || []).map((entry) => entry.token).filter((key) => RESOURCE_ORDER.includes(key)),
+  ].map((key) => [key, true])));
+  const layoutRows = baseLayout.rows.map((row) => ({ ...row, resources: [...row.resources] }));
+  const byUid = new Map(layoutRows.map((row) => [row.region_uid, row]));
+  for (const region of M.preview?.regions || []) {
+    if (!byUid.has(region.region_uid)) {
+      const row = { ...region, resources: [] };
+      layoutRows.push(row);
+      byUid.set(region.region_uid, row);
+    }
+    const row = byUid.get(region.region_uid);
+    for (const key of previewKeys(region)) if (!row.resources.includes(key)) row.resources.push(key);
+  }
+  const layout = { rows: layoutRows, resources: [...baseLayout.resources] };
+  for (const key of resourceKeys(Object.fromEntries(layoutRows.flatMap((row) => row.resources.map((symbol) => [symbol, true]))))) {
+    if (!layout.resources.includes(key)) layout.resources.push(key);
+  }
+  const oreSymbols = Object.keys(Object.assign({}, ...(M.preview?.regions || []).map(row => row.ore_ranges || {})));
   const rows = layout.rows.map((known) => ({ ...known, preview: previewRows.get(known.region_uid) }));
   const chosen = M.scopeKind === 'regions' ? rows.filter((row) => M.selectedRegions.has(row.region_uid)) : rows;
   const fresh = !!M.preview;
@@ -735,17 +783,26 @@ function batchBodyHtml() {
     const amount = totals[symbol] || { received: 0, cost: 0 };
     amount.received += Number(row.preview?.net_by_token?.[symbol] || 0);
     amount.cost += Number(row.preview?.cost_now?.[symbol] || 0);
+    const range = row.preview?.ore_ranges?.[symbol];
+    if (range) {
+      amount.range = amount.range || { min: 0, max: 0 };
+      amount.range.min += range.min;
+      amount.range.max += range.max;
+    }
     totals[symbol] = amount;
   }));
-  const slots = (values, kind, resources, loading = false) => batchSlotsHtml(layout.resources, values, resources, kind, loading);
+  const slots = (values, kind, resources, loading = false, showZero = []) => batchSlotsHtml(layout.resources, values, resources, kind, loading, showZero);
   const totalValues = (kind) => Object.fromEntries(layout.resources.map((symbol) => {
     const amount = totals[symbol] || { received: 0, cost: 0 };
     const net = netAfterCosts({ token: symbol, net: amount.received, costs: { [symbol]: amount.cost } })[0].amount;
-    return [symbol, kind === 'received' ? amount.received : kind === 'cost' ? amount.cost : net];
+    return [symbol, amount.range && kind !== 'cost' ? { min: amount.range.min - (kind === 'net' ? amount.cost : 0), max: amount.range.max - (kind === 'net' ? amount.cost : 0) } : kind === 'received' ? amount.received : kind === 'cost' ? amount.cost : net];
   }));
   const totalOpen = M.costsOpen.has('total');
   const totalToggle = `<button type="button" class="hm-batch-costs ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="show-costs" aria-expanded="${totalOpen}"${fresh ? '' : ' disabled aria-hidden="true" tabindex="-1"'}>${totalOpen ? 'Hide costs' : 'Show costs'}</button>`;
-  const idleRows = chosen.filter((row) => !row.resources.length);
+  const isNoProduction = (row) => fresh
+    ? (!row.preview && !row.resources.length) || (row.preview?.status === 'nothing' && row.preview?.idle && !(row.preview?.waiting_entries || []).length)
+    : !row.resources.length;
+  const idleRows = chosen.filter(isNoProduction);
   const noProduction = idleRows.length ? `<div class="hm-batch-no-production"><span>No production:</span>${idleRows.map((row) => {
     return batchRegionPlaqueHtml(row.region_number, row.region_uid);
   }).join('')}</div>` : '';
@@ -760,26 +817,39 @@ function batchBodyHtml() {
     const picking = M.scopeKind === 'regions';
     // the label gives the tick box a 44 px tap area on the phone (display: contents on desktop).
     const pick = picking ? `<label class="hm-rcheck-hit"><input type="checkbox" class="hm-rcheck" value="${esc(row.region_uid)}" data-hm-region-check aria-label="Harvest region ${safeNumber}"${M.selectedRegions.has(row.region_uid) ? ' checked' : ''}${row.resources.length ? '' : ' disabled'}></label>` : '';
-    if (!row.resources.length) return '';
+    if (isNoProduction(row)) return '';
     const idle = fresh && row.preview?.status === 'nothing';
     const received = {}, costs = {}, net = {};
     row.resources.forEach((symbol) => {
       received[symbol] = Number(row.preview?.net_by_token?.[symbol] || 0);
       costs[symbol] = Number(row.preview?.cost_now?.[symbol] || 0);
       net[symbol] = netAfterCosts({ token: symbol, net: received[symbol], costs: { [symbol]: costs[symbol] } })[0].amount;
+      const range = row.preview?.ore_ranges?.[symbol];
+      if (range) { received[symbol] = range; net[symbol] = { min: range.min - costs[symbol], max: range.max - costs[symbol] }; }
     });
     const hasCosts = Object.values(costs).some((cost) => cost > 0);
     const toggle = `<button type="button" class="hm-batch-row-toggle" data-hm="show-costs" data-region="${esc(row.region_uid)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} costs for region ${safeNumber}"${fresh && hasCosts ? '' : ' disabled'}><span class="ceres-chevron" aria-hidden="true"></span></button>`;
     const state = fresh ? batchStatusPill(row.preview || { status: 'nothing', idle: true }) : { label: 'Preview pending', tone: 'is-muted' };
     const stateColumn = `<span class="hm-batch-region-actions">${state.blocking && !idle ? `<span class="hm-batch-state-label ${state.tone}">${esc(state.label)}</span>` : ''}<span class="hm-batch-state-dot ${state.tone}" data-tip="${esc(state.label)}" aria-label="${esc(state.label)}"></span>${toggle}</span>`;
-    const rowSlots = (kind, values) => slots(values, kind, row.resources, !fresh);
+    const rowSlots = (kind, values) => slots(values, kind, row.resources, !fresh, kind === 'net' ? row.resources.filter((symbol) => received[symbol] || costs[symbol]) : []);
     const leading = picking ? `<span class="hm-batch-leading">${pick}${plaque}</span>` : plaque;
-    const lines = idle
+    const lines = idle && !(row.preview?.waiting_entries || []).length
       ? `<div class="hm-batch-region-line">${leading}<span class="hm-batch-idle-status hm-batch-state-label ${state.tone}">${esc(state.label)}</span>${stateColumn}</div>`
       : batchRegionLedgerHtml({ leading, received: rowSlots('received', received), costs: rowSlots('cost', costs), net: rowSlots('net', net), actions: stateColumn, open: open && fresh });
-    return `<div class="hm-batch-region${picking ? ' is-picking' : ''}" data-region="${esc(row.region_uid)}">${lines}</div>`;
+    const waiting = (row.preview?.waiting_entries || []).map((entry) => {
+      const left = Math.max(0, (Date.parse(entry.next_op_at) - serverNowMs()) / 3.6e6);
+      const amount = entry.ore_ranges?.[entry.token] || Number(entry.net);
+      const available = new Date(entry.next_op_at);
+      const captured = new Date(entry.estimated_at || entry.captured_at);
+      const boardRead = entry.board_read_at ? new Date(entry.board_read_at) : null;
+      const when = Number.isFinite(available.getTime()) ? available.toLocaleString() : entry.next_op_at;
+      const asOf = Number.isFinite(captured.getTime()) ? captured.toLocaleString() : (entry.estimated_at || entry.captured_at);
+      const boardAt = boardRead && Number.isFinite(boardRead.getTime()) ? ` · board read ${boardRead.toLocaleString()}` : '';
+      return `<div class="hm-batch-waiting-row"><span class="hm-batch-waiting-name">${esc(entry.plot || entry.deed_uid || 'Plot')}</span>${batchBadgeHtml(entry.token, amount, 'waiting')}<span class="hm-batch-waiting-note">Estimated accrued as of ${esc(asOf)}${esc(boardAt)} · available at ${esc(when)} · ${left ? `in ${fmtDuration(left)}` : 'refreshing quote'}</span></div>`;
+    }).join('');
+    return `<div class="hm-batch-region${picking ? ' is-picking' : ''}" data-region="${esc(row.region_uid)}">${lines}${waiting}</div>`;
   }).join('');
-  return `${routingEntryHtml()}<div class="hm-batch-grid">${batchTotalHtml('Total · net after tax and costs', esc(status), totalToggle, totalLines)}<section class="hm-batch-regions"><h3 class="hm-sec-h">Regions</h3><div class="hm-batch-region-list">${regionLines}</div>${noProduction}</section></div>${(M.preview?.issues || []).length ? `<p class="hm-hint">${esc(M.preview.issues.join(' · '))}</p>` : ''}`;
+  return `${oreSymbols.length ? '<p class="hm-hint">Expected ore ranges; the game determines the split at harvest.</p>' : ''}${routingEntryHtml()}<div class="hm-batch-grid">${batchTotalHtml('Total · net after tax and costs', esc(status), totalToggle, totalLines)}<section class="hm-batch-regions"><h3 class="hm-sec-h">Regions</h3><div class="hm-batch-region-list">${regionLines}</div>${noProduction}</section></div>${(M.preview?.issues || []).length ? `<p class="hm-hint">${esc(M.preview.issues.join(' · '))}</p>` : ''}`;
 }
 
 // an empty batch says why instead of "0 Posting signatures".
@@ -837,10 +907,12 @@ function footerHtml() {
     : batchSigs === 0 && pv ? esc(batchNothingText(chosenRows))
     : batchSigs != null ? `${batchSigs} Posting signature${batchSigs === 1 ? '' : 's'} · costs calculated at harvest`
     : sigs != null ? `${sigs} Posting signature${sigs === 1 ? '' : 's'}${taxPlot ? ' · no costs' : ' · costs calculated at harvest'}` : (M.error ? esc(M.error) : '');
+  const lagText = M.mode === 'batch' ? M.lag?.text() : '';
+  const noteLine = lagText && note ? `${note} · ${esc(lagText)}` : note;   // one line, existing note style
   const primary = !signingOn
     ? `<button type="button" class="hm-btn is-primary is-off ceres-btn ceres-btn--primary" data-control-density="comfortable" disabled${pv ? ' aria-describedby="harvest-signing-note"' : ''}>${pv ? 'Signing unavailable' : 'Preparing harvest…'}</button>`
     : `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" data-hm="confirm"${confirmGateAttrs(!pv || M.run || (M.mode === 'plot' ? (pv.blocked || !pv.chunks?.length) : (chosenBlocked || !batchSigs)))} data-control-case="commit">${COMMIT_ICON}${label}</button>`;
-  return `<footer class="hm-foot">${pv && !signingOn ? `<span class="hm-note" id="harvest-signing-note">${SIGNING_OFF_TEXT}</span>` : ''}<span class="hm-note">${note}</span><span class="hm-btns"><button type="button" class="hm-btn is-ghost ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="close">Close</button>${secondary}<span class="wallet-sign-pair">${walletControlsHtml(M.player, M.walletControlId, { compactRequest: true })}${primary}</span></span></footer>`;
+  return `<footer class="hm-foot">${pv && !signingOn ? `<span class="hm-note" id="harvest-signing-note">${SIGNING_OFF_TEXT}</span>` : ''}<span class="hm-note">${noteLine}</span><span class="hm-btns"><button type="button" class="hm-btn is-ghost ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="close">Close</button>${secondary}<span class="wallet-sign-pair">${walletControlsHtml(M.player, M.walletControlId, { compactRequest: true })}${primary}</span></span></footer>`;
 }
 
 const OUTCOME_TEXT = { queued: 'Signed — queued', success: 'Harvested', failed: 'Failed', pending: 'Confirmation pending', waiting: 'Waiting', not_sent: 'Not sent' };
@@ -860,8 +932,9 @@ function runBodyHtml() {
     queued: '<div class="hm-run is-busy" role="status"><span class="hm-spin" aria-hidden="true"></span><b>Signed — queued transactions are being submitted…</b></div>',
     confirming: `<div class="hm-run is-busy" role="status" aria-live="polite"><span class="hm-spin" aria-hidden="true"></span><span><b>Broadcast — confirming…</b> ${run.txId ? `Transaction ${esc(run.txId.slice(0, 12))}… is on its way; reading the game's result.` : ''}</span></div>`,
     failed: `<div class="hm-run is-bad" role="alert"><span class="hm-run-ic" aria-hidden="true">✕</span><span><b>Harvest failed.</b> ${esc(run.message || '')}</span></div>`,
-    pending: `<div class="hm-run is-pending" role="status" aria-live="polite"><span class="hm-spin" aria-hidden="true"></span><span><b>${run.recoveryAttemptId ? 'Wallet outcome unknown.' : 'Transaction progress pending.'}</b> ${esc(run.message || 'The transaction is on its way; checking automatically.')}</span><button type="button" class="hm-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="check-now"${run.checking ? ' disabled aria-busy="true"' : ''}>${run.checking ? 'Checking…' : 'Check now'}</button></div>`,
-    verification_incomplete: `<div class="hm-run is-pending" role="status" aria-live="polite"><span><b>${run.txId ? 'Harvest sent' : 'Harvest outcome unknown'} — verification incomplete.</b> ${esc(run.message || 'The game has not supplied a complete receipt yet.')}</span><button type="button" class="hm-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="check-now"${run.checking || !run.verifyIds?.size ? ' disabled' : ''}${run.checking ? ' aria-busy="true"' : ''}>${run.checking ? 'Checking…' : 'Check now'}</button></div>`,
+    // one automatic state line; no manual control (IN-0706). The shared confirmer keeps reading.
+    pending: `<div class="hm-run is-pending" role="status" aria-live="polite"><span class="hm-spin" aria-hidden="true"></span><span><b>Sent — waiting for the game's result.</b> ${esc(run.message || 'Ceres keeps checking automatically; nothing will be sent again.')}</span></div>`,
+    never_sent: `<div class="hm-run is-bad" role="alert"><span class="hm-run-ic" aria-hidden="true">✕</span><span><b>Not sent.</b> ${esc(run.message || 'Hive has no record of this harvest. Nothing changed.')}</span></div>`,
   }[run.phase] || '';
   const rows = run.members.map((m) => {
     const where = m.deed_uids?.length ? `Plot ${esc(m.plotLabel || m.deed_uids[0])}` : `Region ${esc(m.region_uid.split('-').pop().padStart(3, '0'))}`;
@@ -873,9 +946,10 @@ function runBodyHtml() {
   // a harvest sent as several transactions lists every one, not only the last.
   const txIds = [...new Set([...(run.txIds || []), ...(run.txId ? [run.txId] : [])])];
   const tx = txIds.length ? `<p class="hm-hint">${txIds.length > 1 ? 'Transactions' : 'Transaction'} ${txIds.map((id) => `<a href="https://hivehub.dev/tx/${esc(id)}" target="_blank" rel="noopener">${esc(id)}</a>`).join(' · ')}</p>` : '';
+  const lagText = M.mode === 'batch' && run.phase !== 'success' ? M.lag?.text() : '';
+  const lag = lagText ? `<p class="hm-hint">${esc(lagText)}</p>` : '';   // refreshed while the run waits
   const stop = run.busy && run.chunks > 1 ? '<button type="button" class="hm-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="stop">Stop after this transaction</button>' : '';
-  const recovery = run.recoveryAttemptId ? `<div class="hm-card"><label class="hr-field"><span>Harvest transaction ID from wallet history</span><input id="harvest-recovery-tx" autocomplete="off" spellcheck="false"></label><button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-hm="recover-harvest"${run.busy ? ' disabled' : ''}>Recover harvest</button></div>` : '';
-  return `${banner}${recovery}<div class="hm-card">${table}${tx}${stop}</div>`;
+  return `${banner}<div class="hm-card">${table}${tx}${lag}${stop}</div>`;
 }
 
 function resultFooterHtml() {
@@ -895,8 +969,16 @@ function modalBodyHtml() {
       : '<section class="hm-run is-busy" role="status" aria-live="polite"><b>Refreshing harvest eligibility…</b></section>';
     return `${status}${M.routing?.html() || ''}`;
   }
-  if (M.run) return runBodyHtml() + (!M.run.busy && M.run.phase !== 'success' && M.mode === 'batch' && M.scopeKind !== 'taxes' && (M.routingRunId || M.run.attemptIds?.length) ? routingEntryHtml(true) : '');
-  return `${scopeHtml()}${M.mode === 'plot' ? plotBodyHtml() : M.scopeKind === 'taxes' ? taxBodyHtml() : batchBodyHtml()}`;
+  if (M.run) return runBodyHtml() + auraLabChangesHtml(M.run.auraLabChanges) + (!M.run.busy && M.run.phase !== 'success' && M.mode === 'batch' && M.scopeKind !== 'taxes' && (M.routingRunId || M.run.attemptIds?.length) ? routingEntryHtml(true) : '');
+  return `${scopeHtml()}${M.mode === 'plot' ? plotBodyHtml() : M.scopeKind === 'taxes' ? taxBodyHtml() : batchBodyHtml()}${auraLabChangesHtml(M.preview?.aura_lab_changes)}`;
+}
+
+// L20-1-7: after the buildings release the server names each Aura Lab plot whose type the game changes at this
+// harvest (`aura_lab_changes` on the preview and on the verified receipt). Absent while the Aura Lab is live: no markup.
+function auraLabChangesHtml(changes) {
+  if (!Array.isArray(changes) || !changes.length) return '';
+  const lines = changes.map((c) => `<li><b>${esc(c.plot || '')}</b> ${esc(c.message || '')}</li>`).join('');
+  return `<div class="hm-card hm-aura-lab-change" role="note"><ul class="hm-hint">${lines}</ul></div>`;
 }
 
 function renderInner() {
@@ -956,8 +1038,31 @@ function renderInner() {
   drawRoutePointers(panel);
   // a shown cooldown counts down -- one redraw a minute, only while a cooldown is on screen and nothing runs.
   clearTimeout(M.cooldownTimer);
-  if (panel.querySelector('.hm-batch-state-label.is-warn, .hm-status.is-warn')) {
+  if (panel.querySelector('.hm-batch-state-label.is-warn, .hm-status.is-warn, .hm-batch-waiting-row')) {
     M.cooldownTimer = setTimeout(() => { if (M.open && !M.run?.busy && !M.v2) render(); }, 60000);
+  }
+  scheduleWaitingRefresh();
+}
+
+function scheduleWaitingRefresh() {
+  // The server-adjusted clock schedules quote reads; elapsed time never makes a
+  // projection claimable. One in-flight refresh and a 15s floor coalesce nearby
+  // deadlines and bound stale/failed response retries.
+  clearTimeout(M.waitingRefreshTimer);
+  const previewActive = M.open && M.mode === 'batch' && !M.loading && !M.run &&
+    !M.reviewing && !M.routing && !M.v2 && !M.harvestPreparing;
+  if (previewActive) {
+    const expiries = (M.preview?.regions || []).flatMap((region) => region.waiting_entries || [])
+      .map((entry) => Date.parse(entry.next_op_at)).filter(Number.isFinite);
+    if (expiries.length) {
+      const target = Math.max(Math.min(...expiries), M.waitingRefreshNextAt || 0);
+      M.waitingRefreshTimer = setTimeout(() => {
+        if (!M.open || M.mode !== 'batch' || M.loading || M.run || M.reviewing || M.routing || M.v2 || M.harvestPreparing) return;
+        if (serverNowMs() < target) { render(); return; }
+        M.waitingRefreshNextAt = serverNowMs() + 15000;
+        loadPreview(true);
+      }, Math.max(0, target - serverNowMs()));
+    }
   }
 }
 
@@ -966,14 +1071,13 @@ function render() {
   catch (error) {
     if (!M.run || !M.open) throw error;
     const run = M.run;
-    run.phase = 'verification_incomplete';
-    run.busy = false;
     run.renderFailed = true;
-    run.message = 'The receipt could not be displayed. Check the transaction or try verification again.';
+    run.busy = false;   // closable; the shared confirmer keeps reading
+    run.message = 'The receipt could not be displayed here. Ceres keeps confirming it; nothing will be sent again.';
     const panel = document.getElementById('harvest-modal-overlay')?.querySelector('.harvest-panel');
     if (!panel) return;
     const tx = run.txId ? `<a href="https://hivehub.dev/tx/${encodeURIComponent(run.txId)}" target="_blank" rel="noopener noreferrer">View transaction</a>` : '';
-    panel.innerHTML = `<header class="hm-headr"><h2 id="harvest-modal-title">${run.txId ? 'Harvest sent' : 'Harvest outcome unknown'} — verification incomplete</h2><button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-hm="close" aria-label="Close">${X_ICON}</button></header><div class="hm-body"><p role="status">${esc(run.message)}</p>${tx}</div><footer class="hm-foot"><span class="hm-btns"><button type="button" class="hm-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="check-now"${run.verifyIds?.size ? '' : ' disabled'}>Check now</button><button type="button" class="hm-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="close">Close</button></span></footer>`;
+    panel.innerHTML = `<header class="hm-headr"><h2 id="harvest-modal-title">Harvest sent</h2><button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-hm="close" aria-label="Close">${X_ICON}</button></header><div class="hm-body"><p role="status">${esc(run.message)}</p>${tx}</div><footer class="hm-foot"><span class="hm-btns"><button type="button" class="hm-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="close">Close</button></span></footer>`;
   }
 }
 
@@ -986,7 +1090,8 @@ function onTick(now) {
   if (!a.known) return;
   const el = document.getElementById('harvest-modal-overlay');
   const set = (k, v) => { el.querySelectorAll(`[data-hl="${k}"]`).forEach(n => { if (n.textContent !== v) n.textContent = v; }); };
-  const netRow = netAfterCosts({ token: p.token, net: a.net, costs: a.costs })[0];
+  const netRow = netAfterCosts({ token: p.token, net: a.net, costs: a.costs, ore_ranges: a.ore_ranges })[0];
+  netAfterCosts({ token: p.token, ...a }).filter(row => row.range).forEach(row => set(`ore-${row.symbol}`, `${fmt2(row.range.min)}–${fmt2(row.range.max)}`));
   set('net', netRow?.amount == null ? '—' : `${netRow.amount < 0 ? '−' : '+'}${fmt2(Math.abs(netRow.amount))}`); set('net2', fmt2(a.net)); set('gross', fmt2(a.gross)); set('tax', `−${fmt2(a.tax)}`);
   el.querySelector('.hm-plot-ledger-row.is-gain')?.classList.toggle('is-loss', netRow?.amount < 0);
   if (a.fragment != null) set('frag', fmtPct(a.fragment));
@@ -997,7 +1102,7 @@ function onTick(now) {
     const cell = el.querySelector(`[data-hl="after-${s}"]`);
     if (cell && bal && bal[s] != null && v != null) {
       const perHour = (p.costs || []).filter(item => item.symbol === s).reduce((sum, item) => sum + Number(item.per_hour || 0), 0);
-      const available = bal[s] + (s === p.token && !p.is_sps ? a.net : 0);
+      const available = bal[s] + (!p.is_sps ? (a.ore_ranges?.[s]?.min ?? (s === p.token ? a.net : 0)) : 0);
       const need = v + perHour * Number(data?.affordability?.margin_hours || 0);
       const short = Math.max(0, need - available);
       const text = short > 0 ? `Short ${fmt2(short)} before harvest` : fmt2(available - need);
@@ -1015,27 +1120,42 @@ function onTick(now) {
 
 // signing (reachable only when the server's harvest_signing_enabled is on)
 
-async function postJson(url, body) {
-  const resp = await fetch(playerQueryAppend(url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function postJson(url, body, { signal = null } = {}) {
+  const resp = await fetch(playerQueryAppend(url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(signal ? { signal } : {}) });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) { const error = new Error(data.detail || `HTTP ${resp.status}`); error.status = resp.status; throw error; }
   return data;
 }
 
-function saveHarvestAttempt(attemptId, fields = {}) {
-  return postJson('/api/harvest/attempt', { attempt_id: attemptId, run_id: M.run?.runId || null, ...fields });
+function saveHarvestAttempt(attemptId, fields = {}, { signal = null } = {}) {
+  return postJson('/api/harvest/attempt', { attempt_id: attemptId, run_id: M.run?.runId || null, ...fields }, { signal });
 }
 
-// (live incident, 2026-09-29): a 5-region harvest (two transactions, one of 990 plots) was accepted by the
-// game but ended "verification incomplete": the game can take ~30 s to index a harvest and a busy server needed more
-// than 10 s per check, so every check was early or cut off before the 45 s deadline. Checks now run for 2 minutes and
-// each may take 30 s; "Check now" stays available afterwards.
-const VERIFY_SCHEDULE_S = [0, 5, 12, 25, 45, 75, 120];
-const VERIFY_MAX_WAIT_MS = 150000;
-const VERIFY_REQUEST_MS = 30000;
+// the wait itself lives in shared-confirmer.js (one schedule for every flow, no give-up, resume on
+// load/visible/pageshow). This modal supplies one read (/api/harvest/verify: per-op game result and amounts) and the
+// wording of its automatic state line.
+const VERIFY_PENDING_TEXT = 'The game has not supplied a complete receipt yet. Ceres keeps checking; nothing will be sent again.';
+const VERIFY_AMOUNTS_TEXT = 'The game accepted this harvest; its received amounts are not readable yet. Ceres keeps checking; nothing will be sent again.';
+const VERIFY_STALLED_TEXT = 'The game has not read a new Hive block for 3 min, so its receipt is not ready. Ceres keeps checking; nothing will be sent again.';
 
-// Polls the verifier until the game's verdict is final (). A transaction id never
-// reads as "not sent"; pending resolves itself on the schedule, and "Check now" re-reads.
+// two single reads (game last block, Hive head), throttled in chain-lag.js; never blocks signing.
+function refreshGameLag(force = false) {
+  const lag = M.lag;
+  if (!lag) return Promise.resolve(null);
+  return lag.refresh(force).then((value) => { if (M.lag === lag && M.open) render(); return value; }).catch(() => null);
+}
+
+// a queued transaction Hive reports as expired is shown as a status only; nothing is resent.
+window.addEventListener('ceres:queue-status', (event) => {
+  const detail = event?.detail || {};
+  const run = M.run;
+  if (!run || !M.open || detail.chainStatus !== 'dropped' || detail.account !== M.player) return;
+  if (![...(run.txIds || []), run.txId].includes(detail.txId)) return;
+  run.droppedNotice = detail.message;
+  if (!run.busy || run.phase === 'pending') { run.message = detail.message; render(); }
+});
+
+// The game's verdict is final per member (): accepted with evidence, or refused.
 function harvestMemberConfirmed(member) {
   return member.outcome === 'success' && member.game_state === 'accepted' && member.evidence?.length;
 }
@@ -1048,109 +1168,97 @@ function harvestAmountsUnreconcilable(members) {
   return members?.some((member) => member.game_state === 'accepted' && member.receipt?.gaps?.includes('game_amounts_unavailable'));
 }
 
+function notifyHarvestChanges(members, attemptId) {
+  const confirmed = members.filter(harvestMemberConfirmed);
+  balancesChanged({ player: M.player,
+    assets: [...new Set(['DEC', 'SPS', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'TIN', 'COPPER', 'RHODIUM', 'VANADIUM', 'RESEARCH', 'AURA',
+      ...confirmed.flatMap(member => [...Object.keys(member.received_by_token || {}), ...Object.keys(member.costs_by_token || {})])])],
+    regions: [...new Set(confirmed.map(member => member.region_uid).filter(Boolean))], id: `harvest:${attemptId}` });
+  refreshHarvestedPlots(confirmed, BOARD?.plots || []);
+}
+
 function applyHarvestVerification(run, result, attemptId) {
   if (!Array.isArray(result?.members)) return;
+  if (Array.isArray(result.aura_lab_changes) && result.aura_lab_changes.length) {
+    const seen = new Map((run.auraLabChanges || []).map((c) => [c.deed_uid, c]));
+    result.aura_lab_changes.forEach((c) => seen.set(c.deed_uid, c));
+    run.auraLabChanges = [...seen.values()];
+  }
   result.members.forEach((member) => {
     const target = run.members.find((row) => row.nonce === member.nonce);
     if (target) Object.assign(target, member);
   });
-  if (result.members.some(harvestMemberConfirmed) && !run.attemptIds.includes(attemptId)) { run.attemptIds.push(attemptId); balancesChanged({ player: M.player, assets: ['DEC', 'SPS', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'RESEARCH', 'AURA'], regions: [...new Set(result.members.map(m => m.region_uid).filter(Boolean))], id: `harvest:${attemptId}` }); }
+  if (result.members.some(harvestMemberConfirmed) && !run.attemptIds.includes(attemptId)) { run.attemptIds.push(attemptId); notifyHarvestChanges(result.members, attemptId); }
 }
 
-function boundedHarvestVerify(attemptId) {
-  let timer;
-  return Promise.race([
-    postJson('/api/harvest/verify', { attempt_id: attemptId }).catch(() => null),
-    new Promise((resolve) => { timer = setTimeout(() => resolve(null), VERIFY_REQUEST_MS); }),
-  ]).finally(() => clearTimeout(timer));
-}
-
-async function checkHarvestNow(run) {
-  if (run.checking || !run.verifyIds?.size) return;
-  run.checking = true;
-  render();
-  try {
-    const results = await Promise.all([...run.verifyIds].map(async (id) => ({ id, result: await boundedHarvestVerify(id) })));
-    if (M.run !== run || !M.open) return;
-    results.forEach(({ id, result }) => applyHarvestVerification(run, result, id));
-    if (harvestMembersTerminal(run.members)) {
-      run.phase = run.members.every(harvestMemberConfirmed) ? 'success' : 'failed';
-      run.renderFailed = false;
-    } else {
-      run.phase = 'verification_incomplete';
-      run.message = 'The game has not supplied a complete receipt. You can check again later.';
-    }
-  } finally {
-    run.checking = false;
-    if (M.run === run && M.open) render();
-  }
-}
-
-function verifyUntilFinal(attemptId, chunkMembers) {
-  return new Promise((resolve) => {
-    const run = M.run;
-    run.verifyIds ||= new Set();
-    run.verifyIds.add(attemptId);
-    run.pollers ||= new Map();
-    let settled = false;
-    const finish = (outcome) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      clearTimeout(deadlineTimer);
-      run.pollers.delete(attemptId);
-      if (outcome === 'pending') {
-        run.checking = false;
-        run.phase = 'verification_incomplete';
-        run.message = 'The game has not supplied a complete receipt. Nothing will be sent again; check the transaction or try verification later.';
-        render();
-      }
-      resolve(outcome);
-    };
-    let step = 0;
-    let timer = null;
-    const deadlineTimer = setTimeout(() => finish('pending'), VERIFY_MAX_WAIT_MS);
-    const once = async () => {
-      if (settled) return;
-      clearTimeout(timer);
-      const result = await boundedHarvestVerify(attemptId);
-      if (settled || M.run !== run || !M.open) return;
-      run.checking = false; // the manual re-check has its answer
-      applyHarvestVerification(run, result, attemptId);
-      if (harvestAmountsUnreconcilable(result?.members)) { finish('pending'); return; }
-      if (harvestMembersTerminal(result?.members)) {
-        finish(result.members.every(harvestMemberConfirmed) ? 'success' : 'failed'); return;
-      }
-      if (!M.routingRunId && ['success', 'failed'].includes(result?.outcome)) { finish(result.outcome); return; }
-      step += 1;
-      if (step >= 3 && run.phase === 'confirming') { run.phase = 'pending'; }
-      render();
-      if (run.renderFailed) { finish('pending'); return; }
-      if (step < VERIFY_SCHEDULE_S.length) timer = setTimeout(once, (VERIFY_SCHEDULE_S[step] - VERIFY_SCHEDULE_S[step - 1]) * 1000);
-      else finish('pending');
-    };
-    run.pollers.set(attemptId, once);
-    run.pollNow = () => { if (run.checking) return; if (run.phase === 'verification_incomplete') { checkHarvestNow(run); return; } run.checking = true; render(); run.pollers.forEach((poll) => poll()); };
-    once();
-  });
-}
-
-async function recoverHarvest() {
-  if (!M.run?.recoveryAttemptId || !M.routingRunId || M.run.busy) return;
+// One read for the shared confirmer. A transaction id never reads as "not sent" here; only the chain can say that.
+function verifyUntilFinal(attemptId, { operations = null, txId = null, chunkNonces = null } = {}) {
   const run = M.run;
-  const tx = document.getElementById('harvest-recovery-tx')?.value.trim();
-  run.busy = true;
-  render();
-  try {
-    await postJson('/api/harvest/routing/harvest-transaction', {
-      run_id: M.routingRunId, attempt_id: run.recoveryAttemptId, tx_id: tx,
+  const account = M.player;
+  run.verifyIds ||= new Set();
+  run.verifyIds.add(attemptId);
+  let reads = 0;
+  run.attachedIds ||= new Set();
+  // F5: each signed operation's own verdict, from the member with that operation's nonce. If any operation cannot be
+  // mapped, no per-op answer is given (the confirmer then never fans an aggregate refusal over all operations).
+  const perOpFor = (members) => {
+    if (!Array.isArray(operations) || !Array.isArray(members)) return undefined;
+    const rows = operations.map((op, index) => {
+      let nonce = null;
+      try { nonce = JSON.parse(op?.[1]?.json || '{}').n ?? null; } catch (_) { nonce = null; }
+      const member = members.find((item) => item.nonce === nonce);
+      if (!member) return null;
+      if (harvestMemberConfirmed(member)) return { index, state: 'confirmed', result: { received_by_token: member.received_by_token || null } };
+      if (member.outcome === 'failed' && member.game_state === 'refused') return { index, state: 'refused', error: member.error || 'The game refused this operation' };
+      return { index, state: 'pending' };
     });
+    return rows.every(Boolean) ? rows : undefined;
+  };
+  const check = async (id, { signal } = {}) => {
+    if (id && !(run.txIds || []).includes(id)) {
+      run.txId = id; (run.txIds ||= []).push(id);
+      if (run.phase === 'queued' || run.phase === 'keychain') run.phase = 'confirming';
+    }
+    // F9: the server learns the id until it acknowledges it; one failed save is retried on every later read.
+    if (id && !run.attachedIds.has(id)) {
+      // Fix round 3 (astra-review-r3 N4): the attach read carries the scheduler's signal too.
+      try { await saveHarvestAttempt(attemptId, { tx_id: id, state: 'submitted' }, { signal }); if (!signal?.aborted) run.attachedIds.add(id); }
+      catch (_) { return { state: 'pending', message: VERIFY_PENDING_TEXT }; }
+    }
+    M.lag?.refresh().catch(() => {});   // throttled; never delays a check
+    // fix round 2 (astra-r2 P1-6): the read carries the scheduler's signal; an abandoned (timed-out) read is
+    // aborted, and a late answer that still arrives is ignored instead of rewriting the receipt.
+    const result = await postJson('/api/harvest/verify', { attempt_id: attemptId }, { signal });
+    if (signal?.aborted) return { state: 'pending', stale: true };
+    if (M.run === run) applyHarvestVerification(run, result, attemptId);
+    const perOp = perOpFor(result?.members);
+    if (harvestMembersTerminal(result?.members)) return { state: result.members.every(harvestMemberConfirmed) ? 'confirmed' : 'refused', result, perOp };
+    if (!M.routingRunId && result?.outcome === 'success') return { state: 'confirmed', result, perOp };
+    if (!M.routingRunId && result?.outcome === 'failed') return { state: 'refused', result, perOp };
+    return { state: 'pending', perOp, message: harvestAmountsUnreconcilable(result?.members) ? VERIFY_AMOUNTS_TEXT
+      : M.lag?.stalled ? VERIFY_STALLED_TEXT : VERIFY_PENDING_TEXT };
+  };
+  const onUpdate = (answer) => {
     if (M.run !== run || !M.open) return;
-    M.run = null;
-    await confirmHarvest();
-  } catch (error) {
-    if (M.run === run) { run.message = error.message || String(error); run.busy = false; render(); }
-  }
+    reads += 1;
+    if (answer.state === 'pending') {
+      if (answer.txId && !(run.txIds || []).includes(answer.txId)) { run.txId = answer.txId; (run.txIds ||= []).push(answer.txId); }
+      if (reads >= 3 || !run.txId) { run.phase = 'pending'; run.message = run.droppedNotice || answer.message || VERIFY_PENDING_TEXT; }
+    }
+    render();
+  };
+  const final = operations
+    ? confirmAction({ account, operations, txId, check, onUpdate })
+    : waitThrough({ key: `harvest:${attemptId}`, account, txId, check: (options) => check(txId, options), onUpdate }).done;
+  return final.then((answer) => {
+    if (answer.state === 'never-sent') {
+      run.members.forEach((member) => { if (!chunkNonces || chunkNonces.has(member.nonce)) member.outcome = 'not_sent'; });
+      run.message = answer.error || 'Hive has no record of this harvest. Nothing changed.';
+      saveHarvestAttempt(attemptId, { state: 'failed' }).catch(() => {});
+      return 'never_sent';
+    }
+    return answer.state === 'confirmed' ? 'success' : 'failed';
+  });
 }
 
 async function confirmHarvest() {
@@ -1163,19 +1271,27 @@ async function confirmHarvest() {
   const scopeKind = M.scopeKind;
   const selection = () => JSON.stringify(scopeKind === 'taxes' ? chosenTaxDeeds().sort() : [...M.selectedRegions].sort());
   const selectionKey = selection();
+  const reviewScopeKey = JSON.stringify(currentScope());
   const taxDeeds = mode === 'batch' && scopeKind === 'taxes' ? chosenTaxDeeds() : [];
   const current = () => M.open && M.openId === openId && M.player === account && (CURRENT_PLAYER || BOARD?.player || null) === account;
   const token = {};
   let pv = M.preview;
+  const priorActionIds = pv?.actionIds || [];
+  const actionByIntent = new Map((pv?.chunks || []).map((chunk, index) => [chunkIntentKey(chunk),
+    pv?.actionIds?.[index] || confirmationState(account, chunk.operations)?.actionId || null]));
   let savedHarvestAttempts = [];
   M.reviewing = token;
   M.error = null;
+  M.lag ||= createLagMonitor();
+  refreshGameLag();   // before the run; never awaited, so signing is never delayed by it
   render();
   try {
     if (!walletReady(account)) { M.error = 'Wallet connection unavailable. Reconnect the selected wallet.'; return; }
     if (M.routingRunId) {
       const saved = await postJson('/api/harvest/routing/harvest-plan', { run_id: M.routingRunId });
       pv = saved.preview; savedHarvestAttempts = saved.attempts;
+    } else if (mode === 'plot' && M.deedUids?.length) {
+      pv = await postJson('/api/harvest/preview', { scope: { kind: 'deeds', deed_uids: [...M.deedUids] } });
     } else if (mode === 'batch' && scopeKind === 'regions') {
       pv = await postJson('/api/harvest/preview', { scope: { kind: 'regions', region_uids: [...M.selectedRegions] } });
     } else if (mode === 'batch' && scopeKind === 'taxes') {
@@ -1188,6 +1304,14 @@ async function confirmHarvest() {
       return;
     }
     if (!pv) { M.error = 'Harvest review unavailable. Refresh the review.'; return; }
+    M.preview = pv;
+    pv.actionIds = await Promise.all((pv.chunks || []).map(async (chunk, index) => {
+      const key = chunkIntentKey(chunk);
+      const registered = await registerReview(account, chunk.operations, { actionId: actionByIntent.get(key) || priorActionIds[index] || null,
+        reviewKey: `harvest:${reviewScopeKey}:${index}` });
+      actionByIntent.set(key, registered.actionId);
+      return registered.actionId;
+    }));
     if (!pv.signing_enabled) { M.error = SIGNING_OFF_TEXT; return; }
     if (pv.blocked) { M.error = (pv.issues || []).join(' · ') || 'The fresh review is blocked. Resolve the listed issues before signing.'; return; }
     if (!pv.chunks?.length) { M.error = (pv.issues || []).join(' · ') || (scopeKind === 'taxes' ? 'Nothing to collect right now.' : 'Nothing to harvest right now.'); return; }
@@ -1242,21 +1366,26 @@ async function confirmHarvest() {
       const attemptId = savedAttempt?.attempt_id || prepared.get(index).attemptId;
       if (savedAttempt && savedAttempt.evidence?.state !== 'rejected_before_send') {
         const evidence = savedAttempt.evidence;
-        if (!evidence?.tx_id) {
+        // a saved step without a transaction id is confirmed like any other: the id comes from this
+        // browser's confirmer record or the bounded own-history finder (). No paste field, no manual step.
+        const savedOps = pv.chunks[index]?.operations;
+        const known = evidence?.tx_id || (savedOps?.length ? confirmationState(account, savedOps)?.txId : null) || null;
+        if (known) { M.run.txId = known; (M.run.txIds ||= []).push(known); }
+        (evidence?.members || []).forEach((member) => { const target = M.run.members.find((row) => row.nonce === member.nonce); if (target) Object.assign(target, member); });
+        if (!known && !savedOps?.length) {
           M.run.phase = 'pending';
-          M.run.message = 'A saved harvest wallet request has no transaction ID. Recover its result before continuing; nothing will be sent again.';
-          M.run.recoveryAttemptId = attemptId;
+          M.run.message = 'An earlier harvest step was signed without a transaction id and this browser holds no record of it. Ceres will not send it again.';
           finalOutcome = 'pending';
           break;
         }
-        M.run.txId = evidence.tx_id; (M.run.txIds ||= []).push(M.run.txId);
-        (evidence.members || []).forEach((member) => { const target = M.run.members.find((row) => row.nonce === member.nonce); if (target) Object.assign(target, member); });
-        const outcome = harvestMembersTerminal(evidence.members)
+        M.run.phase = 'confirming'; render();
+        const outcome = harvestMembersTerminal(evidence?.members)
           ? (evidence.members.every(harvestMemberConfirmed) ? 'success' : 'failed')
-          : await verifyUntilFinal(attemptId);
+          : await verifyUntilFinal(attemptId, { operations: known ? null : savedOps, txId: known });
         const members = M.run.members.filter((member) => pv.chunks[index].members.some((expected) => expected.nonce === member.nonce));
+        if (outcome === 'never_sent') { finalOutcome = 'failed'; M.run.phase = 'never_sent'; break; }
         if (harvestMembersTerminal(members)) {
-          if (members.some(harvestMemberConfirmed) && !M.run.attemptIds.includes(attemptId)) { M.run.attemptIds.push(attemptId); balancesChanged({ player: M.player, assets: ['DEC', 'SPS', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'RESEARCH', 'AURA'], regions: [...new Set(members.map(m => m.region_uid).filter(Boolean))], id: `harvest:${attemptId}` }); }
+          if (members.some(harvestMemberConfirmed) && !M.run.attemptIds.includes(attemptId)) { M.run.attemptIds.push(attemptId); notifyHarvestChanges(members, attemptId); }
           if (outcome !== 'success') finalOutcome = 'failed';
           continue;
         }
@@ -1273,10 +1402,14 @@ async function confirmHarvest() {
         const result = await requestSignatureThroughGate(account, flight.chunk.operations, (response) => {
           const id = response?.result?.id || response?.result?.tx_id || response?.tx_id;
           if (response?.success && id) {
-            txId = id; M.run.txId = id; (M.run.txIds ||= []).push(M.run.txId); M.run.phase = 'confirming'; render();
-            saveHarvestAttempt(attemptId, { tx_id: id, state: 'submitted' }).catch(() => {});
+            txId = id;
+            if (!(M.run.txIds || []).includes(id)) { M.run.txId = id; (M.run.txIds ||= []).push(id); }
+            // F3: a late or repeated answer never moves a finished run back to "confirming".
+            if (['keychain', 'queued', 'pending'].includes(M.run.phase)) M.run.phase = 'confirming';
+            render();
+            saveHarvestAttempt(attemptId, { tx_id: id, state: 'submitted' }).then(() => { (M.run.attachedIds ||= new Set()).add(id); }, () => {});
           }
-        }, 'Posting', envelope);
+        }, 'Posting', envelope, { actionId: actionByIntent.get(chunkIntentKey(flight.chunk)) || null });
         txId = result.txId;
         submission = result.submitted;
         if (result.queued) {
@@ -1293,20 +1426,16 @@ async function confirmHarvest() {
           finalOutcome = 'failed';
           break;
         }
-        if (!txId) {
-          M.run.phase = 'pending';
-          M.run.message = 'The wallet did not return a transaction id. Nothing will be sent again; check your wallet history.';
-          finalOutcome = 'pending';
-          break;
-        }
-        submitted.push({ attemptId, txId, submission });
-        finalOutcome = 'pending';
-        M.run.message = 'The wallet response needs verification. Remaining transactions were not sent.';
+        // Sent, answer ambiguous or id missing: the shared confirmer finds the id and the result (). The
+        // remaining chunks are not signed while this one is unproven.
+        submitted.push({ attemptId, txId, submission: null, operations: flight.chunk.operations, chunkNonces });
+        M.run.phase = 'pending';
+        M.run.message = 'Signed — Ceres is finding the transaction on Hive. Nothing will be sent again; remaining transactions were not sent.';
         break;
       }
       if (M.run.phase === 'keychain') M.run.phase = 'queued';
       render();
-      submitted.push({ attemptId, txId, submission });
+      submitted.push({ attemptId, txId, submission, operations: flight.chunk.operations, chunkNonces });
     }
   } catch (error) {
     finalOutcome = M.run.txId ? 'pending' : 'failed';
@@ -1322,26 +1451,39 @@ async function confirmHarvest() {
   }
   try {
     if (submitted.length) {
-      M.run.phase = 'queued'; render();
-      const outcomes = await Promise.all(submitted.map(async ({ attemptId, txId, submission }) => {
+      if (M.run.phase !== 'pending') { M.run.phase = 'queued'; render(); }
+      // Signing is over: the modal can be closed while the shared confirmer keeps reading.
+      M.run.busy = false;
+      const outcomes = await Promise.all(submitted.map(async ({ attemptId, txId, submission, operations, chunkNonces }) => {
         try { if (submission) await submission; }
         catch (error) {
-          M.run.message = error.message;
           if (error.broadcasted === false) {
+            M.run.message = error.message;
+            M.run.members.forEach((m) => { if (chunkNonces?.has(m.nonce)) m.outcome = 'not_sent'; });
             await saveHarvestAttempt(attemptId, { state: 'failed' }).catch(() => {});
             return 'failed';
           }
-          return 'pending';
         }
-        M.run.txId = txId; M.run.phase = 'confirming'; (M.run.txIds ||= []).push(M.run.txId); render();
-        await saveHarvestAttempt(attemptId, { tx_id: txId, state: 'submitted' }).catch(() => {});
-        return verifyUntilFinal(attemptId);
+        if (txId) {
+          if (!(M.run.txIds || []).includes(txId)) { M.run.txId = txId; (M.run.txIds ||= []).push(txId); }
+          if (M.run.phase !== 'pending') M.run.phase = 'confirming';
+          render();
+          await saveHarvestAttempt(attemptId, { tx_id: txId, state: 'submitted' }).catch(() => {});
+        }
+        return verifyUntilFinal(attemptId, { operations, txId, chunkNonces });
       }));
-      if (outcomes.includes('failed')) finalOutcome = 'failed';
-      else if (outcomes.includes('pending') && finalOutcome !== 'failed') finalOutcome = 'pending';
+      if (outcomes.includes('failed') || outcomes.includes('never_sent')) finalOutcome = 'failed';
+      else if (finalOutcome !== 'failed' && outcomes.every((outcome) => outcome === 'success') && finalOutcome === 'pending') finalOutcome = 'success';
+      if (outcomes.length && outcomes.every((outcome) => outcome === 'never_sent') && M.run.members.every((member) => member.outcome === 'not_sent')) { M.run.phase = 'never_sent'; M.run.busy = false; render(); return; }
     }
-    if (M.run.renderFailed) finalOutcome = 'pending';
-    M.run.phase = finalOutcome === 'pending' ? 'verification_incomplete' : finalOutcome;
+    // F5: a run is a success only when every member was signed and confirmed; members that were never signed (the run
+    // stopped at an unproven chunk) make it a partial result that says so.
+    const unsent = M.run.members.filter((member) => member.outcome === 'not_sent');
+    if (finalOutcome === 'success' && unsent.length) {
+      finalOutcome = 'failed';
+      M.run.message = `${unsent.length} of ${M.run.members.length} were not sent. Nothing was sent twice; harvest them again when you are ready.`;
+    }
+    M.run.phase = finalOutcome;
     M.run.busy = false;
     if (finalOutcome === 'failed') {
       M.run.phase = 'failed';
@@ -1354,15 +1496,14 @@ async function confirmHarvest() {
       M.run.phase = 'success';
       const recv = M.run.members.flatMap((m) => sortedTokens(m.received_by_token || {}).map((t) => `${fmt2(m.received_by_token[t])} ${tokenLabel(t).toLowerCase()}`));
       M.run.message = recv.length ? `You received ${recv.join(', ')}.` : 'Confirmed by the game.';
-      M.deedUids.forEach((deed) => refreshPlotHarvest(deed, { force: true }));
       taxDeeds.forEach((deed) => refreshPlotTaxes(deed, { force: true }));
     }
     render();
   } catch (error) {
     if (M.run && M.open) {
-      M.run.phase = 'verification_incomplete';
+      M.run.phase = 'pending';
       M.run.busy = false;
-      M.run.message = 'The receipt could not be completed. Check the transaction or try verification later.';
+      M.run.message = 'The receipt could not be completed here. Ceres keeps confirming it; nothing will be sent again.';
       render();
     }
   }

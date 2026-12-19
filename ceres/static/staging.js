@@ -35,6 +35,7 @@ export function stageWorksiteBuild(deedUid, entry) {
   CERES_STAGED_WORKSITES.set(deedUid, { ...entry, blockedReason: null, stagedAt: Date.now() });
   CERES_PREVIEWS.delete(deedUid);
   CERES_PREVIEWS.delete(CERES_PORTFOLIO_KEY);
+  if (stagedEntriesForRow(deedUid).length) refreshStageImpactForRow(deedUid);
   renderCheckoutSurface();
   return true;
 }
@@ -63,6 +64,7 @@ export async function unstageWorksiteBuild(deedUid) {
   CERES_STAGED_WORKSITES.delete(deedUid);
   CERES_PREVIEWS.delete(deedUid);
   CERES_PREVIEWS.delete(CERES_PORTFOLIO_KEY);
+  if (stagedEntriesForRow(deedUid).length) refreshStageImpactForRow(deedUid);
   renderCheckoutSurface();
   return true;
 }
@@ -81,11 +83,15 @@ export function hasStagedWorksiteBuilds() {
 // still not sendable -- the reason is shown in the checkout row; nothing is undone.
 export function setWorksiteBuildBlocked(deedUid, reason) {
   const entry = CERES_STAGED_WORKSITES.get(deedUid);
-  if (entry) entry.blockedReason = reason || null;
+  if (entry && entry.blockedReason !== (reason || null)) {
+    entry.blockedReason = reason || null;
+    updateMountedRow(deedUid);
+  }
 }
 
 export const CERES_STAGE_IMPACTS = new Map();
 const CERES_STAGE_IMPACT_QUEUED = new Set();
+const CERES_STAGE_IMPACT_IN_FLIGHT = new Set();
 const CERES_STAGE_IMPACT_REVISIONS = new Map();
 let CERES_TOAST_TIMER = null;
 export const CERES_PORTFOLIO_KEY = '__portfolio__';
@@ -328,6 +334,18 @@ export function stagedEntriesForRow(deedUid) {
 export function stageImpactForRow(deedUid) {
   return CERES_STAGE_IMPACTS.get(deedUid) || null;
 }
+// A picker return waits for the exact selection revision that scheduled its
+// impact redraw. A later selection must not extend or revive that return.
+export function stageImpactRevisionForRow(deedUid) {
+  return CERES_STAGE_IMPACT_REVISIONS.get(deedUid) || 0;
+}
+export function stageImpactPendingForRow(deedUid, revision) {
+  return revision === stageImpactRevisionForRow(deedUid)
+    && (CERES_STAGE_IMPACT_QUEUED.has(deedUid) || CERES_STAGE_IMPACT_IN_FLIGHT.has(deedUid));
+}
+// harvest-state imports editor through other modules; use the same narrow accessor as worksite staging.
+globalThis.ceresStageImpactForRow = stageImpactForRow;
+globalThis.ceresStagedEntriesForRow = stagedEntriesForRow;
 
 export function stageDeltaForRow(deedUid) {
   // Every displayed PP figure is checked against the server batch result, never against another figure on this screen.
@@ -355,7 +373,13 @@ function validateStageImpact(payload, deedUid, entries) {
 export function refreshStageImpactForRow(deedUid) {
   CERES_STAGE_IMPACT_REVISIONS.set(deedUid, (CERES_STAGE_IMPACT_REVISIONS.get(deedUid) || 0) + 1);
   CERES_STAGE_IMPACTS.delete(deedUid);
-  if (CERES_STAGE_IMPACT_QUEUED.has(deedUid)) return;
+  queueStageImpactForRow(deedUid);
+}
+
+function queueStageImpactForRow(deedUid) {
+  // Only the latest state waits while a request is in flight. A stale completion
+  // never increments the revision or starts a chain of overlapping retries.
+  if (CERES_STAGE_IMPACT_QUEUED.has(deedUid) || CERES_STAGE_IMPACT_IN_FLIGHT.has(deedUid)) return;
   CERES_STAGE_IMPACT_QUEUED.add(deedUid);
   Promise.resolve().then(async () => {
     CERES_STAGE_IMPACT_QUEUED.delete(deedUid);
@@ -367,25 +391,29 @@ export function refreshStageImpactForRow(deedUid) {
     }
     const row = BOARD?.plots.find((plot) => plot.deed_uid === deedUid);
     if (!row) return;
+    CERES_STAGE_IMPACT_IN_FLIGHT.add(deedUid);
     try {
       const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}/stage-impact`), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ moves: entries.map(stageMovePayload) }),
+        body: JSON.stringify({ moves: entries.map(stageMovePayload),
+          staged_worksite: CERES_STAGED_WORKSITES.get(deedUid)?.target || null }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.detail || `Stage impact request failed: HTTP ${response.status}`);
-      if (revision !== CERES_STAGE_IMPACT_REVISIONS.get(deedUid)) {
-        refreshStageImpactForRow(deedUid);
-        return;
-      }
-      CERES_STAGE_IMPACTS.set(deedUid, validateStageImpact(payload, deedUid, entries));
+      if (revision === CERES_STAGE_IMPACT_REVISIONS.get(deedUid))
+        CERES_STAGE_IMPACTS.set(deedUid, validateStageImpact(payload, deedUid, entries));
     } catch (error) {
       if (revision === CERES_STAGE_IMPACT_REVISIONS.get(deedUid)) {
         CERES_STAGE_IMPACTS.set(deedUid, { status: 'unknown', reason: 'stage_impact_unavailable', detail: String(error) });
       }
+    } finally {
+      CERES_STAGE_IMPACT_IN_FLIGHT.delete(deedUid);
+      if (revision !== CERES_STAGE_IMPACT_REVISIONS.get(deedUid)) queueStageImpactForRow(deedUid);
+      else {
+        renderCheckoutSurface();
+        updateMountedRow(deedUid);
+      }
     }
-    renderCheckoutSurface();
-    updateMountedRow(deedUid);
   });
 }
 
@@ -418,7 +446,7 @@ export function restoreStagedMove(entry) {
   }
 }
 
-export function stageToast(message, error = false) {
+export function stageToast(message, error = false, action = null) {
   let toast = document.getElementById('ceres-stage-toast');
   if (!toast) {
     toast = document.createElement('div');
@@ -428,10 +456,20 @@ export function stageToast(message, error = false) {
     document.body.appendChild(toast);
   }
   toast.textContent = message;
+  toast.classList.toggle('has-action', Boolean(action));
+  if (action?.label && typeof action.run === 'function') {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'stage-toast-undo ceres-btn ceres-btn--secondary';
+    button.setAttribute('data-control-density', 'compact');
+    button.textContent = action.label;
+    button.addEventListener('click', () => { toast.hidden = true; action.run(); }, { once: true });
+    toast.append(button);
+  }
   toast.classList.toggle('is-error', error);
   toast.hidden = false;
   clearTimeout(CERES_TOAST_TIMER);
-  CERES_TOAST_TIMER = setTimeout(() => { toast.hidden = true; }, 4500);
+  CERES_TOAST_TIMER = setTimeout(() => { toast.hidden = true; }, action ? 10000 : 4500);
 }
 
 export function stagedPowerCoreRefs() {
@@ -573,7 +611,7 @@ export function applyRemovalImpactToStage(deedUid, impact) {
   }));
   // carry the plot's current and resulting harvest, so the production badge (/h)
   // follows the removal's PP change. Left null, the badge read it as 0 and claimed the plot's
-  // whole output lost (e.g. -11,687 /h on 065-09-083 whatever the removal cost).
+  // whole output lost (e.g. -11,687 /h on 039-90-020 whatever the removal cost).
   const plotRow = (typeof BOARD !== 'undefined' && BOARD?.plots) ? BOARD.plots.find((plot) => plot.deed_uid === deedUid) : null;
   const currentHarvest = Number(plotRow?.harvest_pp);
   const harvestDelta = Number(impact.harvest_pp_delta);

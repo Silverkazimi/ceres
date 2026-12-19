@@ -21,8 +21,8 @@ def test_cap_total_and_continuation(report, details_by_id):
             "facts": {"card_detail_id": 2, "land_base_pp": 100 + index, "level": 1, "edition": 0},
         })
     deed = report["plots"][0]["deed_uid"]
-    first = rank_candidates(report, deed, "worker", player="player0005", now=NOW, limit=25, details_by_id=details_by_id)
-    second = rank_candidates(report, deed, "worker", player="player0005", now=NOW, limit=25, offset=25, details_by_id=details_by_id)
+    first = rank_candidates(report, deed, "worker", player="player0006", now=NOW, limit=25, details_by_id=details_by_id)
+    second = rank_candidates(report, deed, "worker", player="player0006", now=NOW, limit=25, offset=25, details_by_id=details_by_id)
     assert first["returned"] == 25
     assert first["pool_size"] == first["total"]
     assert first["pool_size"] >= 50
@@ -49,7 +49,7 @@ def test_default_construction_pp_is_the_active_preset(report, details_by_id):
     confirmed green.
     """
     deed = report["plots"][0]["deed_uid"]
-    body = rank_candidates(report, deed, "worker", player="player0005", now=NOW, include_cooling=True, limit=100, details_by_id=details_by_id)
+    body = rank_candidates(report, deed, "worker", player="player0006", now=NOW, include_cooling=True, limit=100, details_by_id=details_by_id)
     assert body["preset"] == {"id": "construction_pp", "label": "Boostable", "applied": True}
 
     def magnitude(row):
@@ -74,7 +74,7 @@ def test_idle_exclusion_counts_do_not_include_staked_cooling_rows(report, detail
         "asset_kind": "worker_card", "slot": 99,
     })
     body = rank_candidates(
-        report, report["plots"][0]["deed_uid"], "worker", player="player0005", now=NOW,
+        report, report["plots"][0]["deed_uid"], "worker", player="player0006", now=NOW,
         bucket="idle", details_by_id=details_by_id,
     )
     assert body["excluded_counts"]["cooling"] == 0
@@ -85,9 +85,9 @@ def test_idle_exclusion_counts_do_not_include_staked_cooling_rows(report, detail
 
 
 def test_directional_rental_is_opt_in_and_unknown_fails_closed():
-    rented_in = {"rental_type": "fixed", "delegated_to": "player0005", "player": "owner", "expiration_date": "2026-09-01T00:00:00Z"}
-    assert rental_direction(rented_in, "player0005") == ("in", None, "2026-09-01T00:00:00Z")
-    assert rental_direction({"rental_type": "fixed"}, "player0005")[0] == "unknown"
+    rented_in = {"rental_type": "fixed", "delegated_to": "player0006", "player": "owner", "expiration_date": "2026-09-01T00:00:00Z"}
+    assert rental_direction(rented_in, "player0006") == ("in", None, "2026-09-01T00:00:00Z")
+    assert rental_direction({"rental_type": "fixed"}, "player0006")[0] == "unknown"
 
 
 def test_unknown_rental_direction_stays_out_of_the_pool(report, details_by_id):
@@ -97,7 +97,7 @@ def test_unknown_rental_direction_stays_out_of_the_pool(report, details_by_id):
         "facts": {"card_detail_id": 2, "land_base_pp": 1000, "level": 1, "rental_type": "fixed"},
     })
     deed = report["plots"][0]["deed_uid"]
-    body = rank_candidates(report, deed, "worker", player="player0005", now=NOW, limit=100, details_by_id=details_by_id)
+    body = rank_candidates(report, deed, "worker", player="player0006", now=NOW, limit=100, details_by_id=details_by_id)
     assert "unknown-rental" not in {row["asset_ref"] for row in body["candidates"]}
     assert body["excluded_counts"]["unknown_direction"] >= 1
 
@@ -115,7 +115,7 @@ def test_cooling_candidate_is_marked_when_explicitly_included(report, details_by
         "facts": {"card_detail_id": 2, "land_base_pp": 1000, "level": 1, "stake_end_date": "2026-08-25T00:00:00Z"},
     })
     deed = report["plots"][0]["deed_uid"]
-    body = rank_candidates(report, deed, "worker", player="player0005", now=NOW, include_cooling=True, limit=100, details_by_id=details_by_id)
+    body = rank_candidates(report, deed, "worker", player="player0006", now=NOW, include_cooling=True, limit=100, details_by_id=details_by_id)
     row = next(row for row in body["candidates"] if row["asset_ref"] == "cooling-card")
     assert row["cooldown"]["ready"] is False
     assert row["cooldown"]["ready_at"] is not None
@@ -135,7 +135,7 @@ def test_solo_bloodline_holder_is_offerable_as_a_staked_candidate(report, detail
     # Query a DIFFERENT plot than the holder's own (plots[0]) -- querying its own plot
     # would exclude it via the unrelated "same_plot" rule regardless of protection.
     deed = report["plots"][1]["deed_uid"]
-    body = rank_candidates(report, deed, "worker", player="player0005", now=NOW, include_cooling=True, bucket="staked", details_by_id=details_by_id)
+    body = rank_candidates(report, deed, "worker", player="player0006", now=NOW, include_cooling=True, bucket="staked", details_by_id=details_by_id)
     assert worker["asset_ref"] in {row["asset_ref"] for row in body["candidates"]}
 
 
@@ -150,7 +150,7 @@ def test_eligibility_exclusions_are_counted(report, details_by_id):
     for index, (_label, facts) in enumerate(cases):
         report["cards"].append({"asset_ref": f"blocked-{index}", "classification": {"bucket": "unstaked_apparent"}, "facts": facts})
     deed = report["plots"][0]["deed_uid"]
-    body = rank_candidates(report, deed, "worker", player="player0005", now=NOW, details_by_id=details_by_id)
+    body = rank_candidates(report, deed, "worker", player="player0006", now=NOW, details_by_id=details_by_id)
     assert body["excluded_counts"]["market_listed"] >= 1
     assert body["excluded_counts"]["delegated"] >= 1
     assert body["excluded_counts"]["unlock_locked"] >= 1
@@ -161,11 +161,11 @@ def test_rented_in_requires_flag_and_surfaces_expiry(report, details_by_id):
     report["cards"].append({
         "asset_ref": "rented-in",
         "classification": {"bucket": "unstaked_apparent"},
-        "facts": {"card_detail_id": 2, "land_base_pp": 1000, "level": 1, "rental_type": "fixed", "delegated_to": "player0005", "player": "owner", "expiration_date": "2026-09-01T00:00:00Z"},
+        "facts": {"card_detail_id": 2, "land_base_pp": 1000, "level": 1, "rental_type": "fixed", "delegated_to": "player0006", "player": "owner", "expiration_date": "2026-09-01T00:00:00Z"},
     })
     deed = report["plots"][0]["deed_uid"]
-    hidden = rank_candidates(report, deed, "worker", player="player0005", now=NOW, details_by_id=details_by_id)
-    shown = rank_candidates(report, deed, "worker", player="player0005", now=NOW, include_rented_in=True, details_by_id=details_by_id)
+    hidden = rank_candidates(report, deed, "worker", player="player0006", now=NOW, details_by_id=details_by_id)
+    shown = rank_candidates(report, deed, "worker", player="player0006", now=NOW, include_rented_in=True, details_by_id=details_by_id)
     assert "rented-in" not in {row["asset_ref"] for row in hidden["candidates"]}
     row = next(row for row in shown["candidates"] if row["asset_ref"] == "rented-in")
     assert row["rental"]["expires_at"] == "2026-09-01T00:00:00Z"
@@ -193,7 +193,7 @@ def test_get_candidates_uses_snapshot_without_capture(tmp_path, monkeypatch, rep
     deed = report["plots"][0]["deed_uid"]
     request = SimpleNamespace(
         app=SimpleNamespace(
-            state=SimpleNamespace(ceres_config=CeresConfig(root=tmp_path / ".ceres", player="player0005")),
+            state=SimpleNamespace(ceres_config=CeresConfig(root=tmp_path / ".ceres", player="player0006")),
         ),
     )
     response = candidates_routes.get_candidates(deed, request, group_id="worker", limit=1, offset=0)

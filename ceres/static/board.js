@@ -1,6 +1,7 @@
 import { adoptRowPresentations, invalidateRowPresentations, refreshBoardTotals } from './rows.js';
 import { onBalancesChanged } from './balances-bus.js';
 import { badgeFilterOptions, rowHasBadge } from './badges.js';
+import { boardPlanningActive, boardPlanningEvaluateBoard, boardPlanningViewRow } from './board-planning.js';
 import { playerAvatarLayers } from './avatar.js';
 import { WORKER_UPGRADE_OPTIONS } from './candidates.js';
 import { renderCheckoutSurface } from './checkout.js';
@@ -11,7 +12,10 @@ import { CERES_PREVIEWS, restoreInFlightRecords } from './operations.js';
 import { EXPANDED_DATA_LOADED, EXPANDED_HEIGHTS, EXPANDED_ROWS, EXPAND_ERRORS, loadPlotDetail, syncCloseAll } from './rows.js';
 import { setReady } from './ceres-ready.js';
 import { CERES_STAGE, CERES_STAGED_WORKSITES } from './staging.js';
-import { S } from './state.js';
+import { stagedWorksitePresentation } from './staged-worksite-view.js';
+import { ASSET_BASE, S } from './state.js';
+import { buildingArtPath, LAND199_BUILDINGS } from './art.js';
+import { CERES_RESOURCES } from './resources.js';
 import { render, revealPlotRow } from './table.js';
 import { closePlanStore, restoreStagePlans } from './stage-plans.js';
 import { plotLockSortState, reconcilePlotLockPlans } from './plot-lock.js';
@@ -39,7 +43,7 @@ function persistBoardLoadSession() {
     sessionStorage.setItem(BOARD_LOAD_SESSION_KEY, JSON.stringify({ id: BOARD_LOAD_SESSION_ID, generation: BOARD_GENERATION }));
   } catch (_) { /* ordering still holds for this page lifetime */ }
 }
-// Hive account names are lowercase -- "player0002" was sent as typed and the server refused it
+// Hive account names are lowercase -- "player0003" was sent as typed and the server refused it
 // ("invalid player"), which the page showed as "The latest board data could not be loaded".
 function normalizePlayer(name) {
   return String(name || '').trim().toLowerCase() || null;
@@ -76,7 +80,7 @@ onBalancesChanged(({ assets }) => {
 export const SPINNER_SHOW_DELAY_MS = 200;
 export const SPINNER_MIN_VISIBLE_MS = 300;
 // (2026-09-14): the poll used to give up after 240 × 250 ms = 60 s and read the
-// board anyway -- on a 4357-plot account (player0006) the first read took minutes, no
+// board anyway -- on a 4357-plot account (player0007) the first read took minutes, no
 // snapshot existed yet, and the page showed "could not be loaded" while the server was
 // still working. The wait is now bounded by the capture's STATE (running → idle/failed)
 // with a 30-minute safety ceiling only against a server that never settles.
@@ -93,6 +97,27 @@ export const CAPTURE_STATUS_FAST_POLL_ATTEMPTS = 10;
 export const CAPTURE_STATUS_MID_POLL_UNTIL_MS = 60000;
 export const CAPTURE_STATUS_SKIP_FAST_POLL_ABOVE_SECONDS = 10;
 export const CAPTURE_STATUS_MAX_WAIT_MS = 30 * 60 * 1000;
+// a read whose status shows no progress for this long gets one calm line in the loader text. A normal quick
+// read finishes in about 5 s (QUICK_TIMING_SEED, ceres/capture.py) and even a 4,357-plot account's whole read is about
+// a minute, so 90 s without ANY change in the progress fields is well past a healthy read. The poll and the 30-minute
+// ceiling above are unchanged; the line goes the moment a status shows progress again.
+export const CAPTURE_STATUS_STALL_NOTICE_MS = 90 * 1000;
+export const CAPTURE_STALL_NOTICE_TEXT = 'The game server is slow or not answering. Ceres keeps trying.';
+// the game's API answered 5xx (HTTP 502/503/504) to every try of a read -- the server marks that failed read
+// outcome.code 'game_unavailable'. The loader then says so in one calm sentence and Ceres re-reads quietly until the
+// game answers; no error line, no Reload. Every other failed read keeps the path.
+export const GAME_UNAVAILABLE_CODE = 'game_unavailable';
+export const GAME_UNAVAILABLE_TEXT = 'Splinterlands is not answering right now (the game may be down for repairs). Ceres will keep trying and load your board when it is back.';
+export const GAME_UNAVAILABLE_RETRY_MS = 15 * 1000;
+// the status fields that move while a read makes progress (ceres/capture.py CaptureStatus). Time passing is
+// not progress; a change in any of these is.
+export function captureProgressSignature(status) {
+  return JSON.stringify([
+    status?.state ?? null, status?.queue_position ?? null, status?.phase ?? null,
+    status?.fetched_deeds ?? null, status?.total_deeds ?? null, status?.estimated_seconds ?? null,
+    status?.board_ready === true, status?.interim === true,
+  ]);
+}
 // (2026-09-20, review of v0.9.687): defense-in-depth floor for the `wait=`
 // long-poll below -- if a status round trip comes back in under this many ms, the
 // loop sleeps out the REMAINDER of that attempt's own cadence before polling again
@@ -316,7 +341,15 @@ const CAPTURE_PHASE_TEXT = {
   gaps: 'Filling the gaps…',
 };
 
-function boardLoadingMessage(status) {
+// `stalled` (no progress for CAPTURE_STATUS_STALL_NOTICE_MS) adds one plain sentence after the usual text. It
+// names no time and no "longer than usual" ( ruling); the "about N" estimate is left out while stalled, since a
+// read that has not moved for 90 s would otherwise still promise "about 5 s".
+function boardLoadingMessage(status, stalled = false) {
+  const message = boardLoadingProgressText(status, stalled);
+  return stalled ? `${message} · ${CAPTURE_STALL_NOTICE_TEXT}` : message;
+}
+
+function boardLoadingProgressText(status, stalled) {
   // A replacement can wait briefly while the superseded worker exits and is reaped.
   if (status?.state === 'queued') return 'Replacing the previous board read…';
   const fetched = status?.fetched_deeds;
@@ -334,7 +367,7 @@ function boardLoadingMessage(status) {
   if (Number.isInteger(total) && total > 0) message += ` · ${fmtInt(total)} plots`;
   const est = status?.estimated_seconds;
   const hasEstimate = Number.isFinite(est) && est > 0;
-  if (hasEstimate) message += ` · about ${fmtDuration(est)}`;
+  if (hasEstimate && !stalled) message += ` · about ${fmtDuration(est)}`;
   return message;
 }
 
@@ -525,15 +558,8 @@ function renderNotice(notice, extraClass = '') {
   const reason = notice.reason || notice.evidence?.reason;
   const action = notice.action?.id === 'open_bloodline_pairs'
     ? `<button type="button" class="notice-action ceres-btn ceres-btn--secondary" data-control-density="compact" data-notice-action="open-bloodline-pairs" data-sub-type="${esc(notice.action.sub_type || notice.context?.sub_type || '')}">${esc(notice.action.label || 'Find a matching companion')}</button>`
-    // defect 3 -- the checkout's verification notices (verification_pending
-    // verification_pending_escalated, verification_could_not_verify, and any
-    // unrecognised-state fallback -- see ceres/notices.py::verification_notice) carry
-    // this action so "Not confirmed yet" copy is paired with something that actually
-    // re-checks, mirroring the worksite modal's own "Check again" button. The click
-    // handler looks the target chunk/review up from `CHECKOUT_VERIFY_TARGETS`, keyed by
-    // the containing `.op-state` element.
-    : notice.action?.id === 'retry_verification'
-      ? `<button type="button" class="notice-action ceres-btn ceres-btn--secondary" data-control-density="compact" data-notice-action="retry-verification">${esc(notice.action.label || 'Check again')}</button>` : '';
+    // (IN-0706): no verification notice has a manual re-check; the shared confirmer reads again by itself.
+    : '';
   return `<div class="ceres-notice ceres-notice-${esc(notice.kind || 'advisory')} ceres-notice-${esc(notice.severity || 'info')} ${extraClass}" data-notice-code="${esc(notice.code || 'unknown_notice')}" data-deed-uid="${esc(notice.context?.deed_uid || '')}" role="${role}" aria-live="${role === 'alert' ? 'assertive' : 'polite'}"><span class="notice-message">${decorateResourceMentions(esc(noticeMessage(notice)))}</span>${reason ? `<small class="notice-reason">${esc(reason)}</small>` : ''}${action}</div>`;
 }
 
@@ -602,12 +628,13 @@ export function initFilterDropdowns() {
   initCustomSelect(document.getElementById('resource-filter'), {
     ariaLabel: 'Worksite filter',
     multiple: true,
-    decorateOption: (v) => (v ? { icon: resourceIconHtml(v) } : null),
+    decorateOption: (v) => (v ? { icon: buildingArtPath(v)
+      ? `<img class="csel-opt-icon" src="${buildingArtPath(v)}" alt="">` : resourceIconHtml(v) } : null),
   });
   initCustomSelect(document.getElementById('status-filter'), {
     ariaLabel: 'Type filter',
     multiple: true,
-    decorateOption: (v) => (v ? { icon: v.startsWith('magical:') ? `${typeIconOnlyHtml('magical')}${splinterIconHtml(v.split(':')[1], false)}` : typeIconOnlyHtml(v) } : null),
+    decorateOption: (v) => (v ? { icon: v.startsWith('magical:') ? `${typeIconOnlyHtml('magical')}${splinterIconHtml(v.split(':')[1], false)}` : ['building', 'worksite'].includes(v) ? `<img class="csel-opt-icon" src="${ASSET_BASE}/land/hammer.svg" alt="">` : typeIconOnlyHtml(v) } : null),
   });
   initCustomSelect(document.getElementById('badge-filter'), {
     ariaLabel: 'Badges filter',
@@ -761,7 +788,7 @@ function populateRegionOptions() {
   sel.innerHTML = '';
   const any = document.createElement('option');
   any.value = '';
-  any.textContent = 'Any region'; // Look 2 (maintainer: category-specific "Any" for every filter, closed and as the first option)
+  any.textContent = 'All'; // K-4 (): the closed trigger shows "Region" (data-empty-label); "All" lives only in the open list
   sel.appendChild(any);
   for (const r of [...territories.keys()].sort((a, b) => Number(a) - Number(b))) {
     const opt = document.createElement('option');
@@ -807,6 +834,9 @@ function boardFilterLabel(value) {
     const element = String(value).split(':')[1];
     return `Magical ${element.charAt(0).toUpperCase()}${element.slice(1)}`;
   }
+  if (buildingArtPath(value)) return String(value);
+  const l199 = CERES_RESOURCES.find((r) => r.symbol === String(value).toUpperCase() && r.kind === 'magical');
+  if (l199) return `${l199.worksite_name} (${l199.label})`;
   const acronyms = { sps: 'SPS', dec: 'DEC', runi: 'RUNI', pp: 'PP', vov: 'VoV', dd: 'DD', bib: 'BiB' };
   return String(value).replace(/[A-Za-z]+/g, (word, offset) => acronyms[word.toLowerCase()] || (offset === 0 ? word.charAt(0).toUpperCase() + word.slice(1).toLowerCase() : word.toLowerCase()));
 }
@@ -822,13 +852,13 @@ function populateBadgeOptions() {
   select.dataset.account = account;
   select.replaceChildren();
   const any = document.createElement('option');
-  any.value = ''; any.textContent = 'Any badge'; select.appendChild(any);
+  any.value = ''; any.textContent = 'All'; select.appendChild(any);
   for (const { key, label, group } of badgeFilterOptions()) {
     const option = document.createElement('option');
     option.value = key; option.textContent = boardFilterLabel(label); option.dataset.group = group;
     select.appendChild(option);
   }
-  setSelectValues(select, wanted); // unknown keys drop out; none left -> Any badge
+  setSelectValues(select, wanted); // unknown keys drop out; none left -> All
 }
 
 function colourBadgeFilterControl() {
@@ -1018,12 +1048,23 @@ export async function loadBoard(opts = {}) {
     // already on disk. `fromCompletedCapture` is the display-only entry: same render
     // same generation guard, same failure surface, no second read. Every other caller
     // first load, player switch, the reload control -- is untouched and still live.
-    const readOnce = () => readBoard((status) => {
+    const readOnce = () => readBoard((status, progress) => {
       if (!signal.aborted && generation === BOARD_GENERATION) {
-        setBoardLoadingMessage(boardLoadingMessage(status), status);
+        // while the game is down the one calm sentence stays; the retry's own progress text must not flicker over it.
+        if (!gameDownShown) setBoardLoadingMessage(boardLoadingMessage(status, progress?.stalled === true), status);
       }
     }, signal, generation);
+    let gameDownShown = false;
     let read = opts.fromCompletedCapture === true ? { ok: true } : await readOnce();
+    // game API down (5xx on every try): say so once and keep re-reading quietly until it answers or the player moves on.
+    while (!read.ok && read.gameDown === true && !quiet && !signal.aborted && generation === BOARD_GENERATION) {
+      gameDownShown = true;
+      setBoardLoadingMessage(GAME_UNAVAILABLE_TEXT);
+      try { await abortableDelay(GAME_UNAVAILABLE_RETRY_MS, signal); } catch (_) { /* aborted: the caller moved on */ }
+      if (signal.aborted || generation !== BOARD_GENERATION) break;
+      read = await readOnce();
+    }
+    gameDownShown = false;
     // (critical: "The board read did not finish. Reload to try again."): a read that dies because the server restarted (a deploy, an auto-reload) or the
     // connection dropped is retried ONCE, automatically, instead of asking the player to reload. A read the player aborted, or a second failure, is shown as before.
     if (!read.ok && opts.fromCompletedCapture !== true && read.error?.name !== 'AbortError' && !signal.aborted && generation === BOARD_GENERATION) {
@@ -1085,7 +1126,9 @@ export async function loadBoard(opts = {}) {
       if (index !== -1) board.plots[index] = keptRow;
     }
     const anchorTop = keepUid ? plotRowTop(keepUid) : null;
+    const previousCaptureStamp = BOARD?.generated_at;
     BOARD = board;
+    clearErroredPreviewsOnCapture(previousCaptureStamp, board.generated_at);
     reconcilePlotLockPlans(BOARD);
     if (!quiet) advanceHarvestFill(0.97);
     if (generation !== BOARD_GENERATION) return false;
@@ -1099,6 +1142,7 @@ export async function loadBoard(opts = {}) {
     // set) becomes the client's notion of "current" too, so the input field and every
     // subsequent fetch agree with what actually loaded.
     CURRENT_PLAYER = BOARD.player || CURRENT_PLAYER;
+    if (boardPlanningActive()) boardPlanningEvaluateBoard();
     syncPlayerAvatar(CURRENT_PLAYER); // a board opened without ?player= learns its account only here
     syncPlayerInUrl(CURRENT_PLAYER);
     restoreInFlightRecords();
@@ -1190,6 +1234,11 @@ export async function loadBoard(opts = {}) {
   }
 }
 
+export function clearErroredPreviewsOnCapture(previousCaptureStamp, nextCaptureStamp) {
+  if (!previousCaptureStamp || !nextCaptureStamp || previousCaptureStamp === nextCaptureStamp) return;
+  for (const [key, review] of CERES_PREVIEWS) if (review?.error) CERES_PREVIEWS.delete(key);
+}
+
 // the page load's capture (and its re-read, if any) is done: the opened plot is no longer held in place.
 function settleReadySignal(settled) {
   releasePlotAnchor();
@@ -1259,6 +1308,8 @@ export async function readBoard(onStatus, signal = undefined, loadGeneration = u
   }
   const startedAt = Date.now();
   let estimatedSeconds = null; // the server's own estimate steers the poll cadence
+  let progressSignature = null; // last seen progress fields, and when they last changed
+  let progressAt = startedAt;
   for (let attempt = 0; Date.now() - startedAt < CAPTURE_STATUS_MAX_WAIT_MS; attempt += 1) {
     try {
       // `wait` makes the server long-poll for up to this attempt's cadence
@@ -1272,7 +1323,11 @@ export async function readBoard(onStatus, signal = undefined, loadGeneration = u
       if (!statusResponse.ok) return { ok: false, error: new Error(`HTTP ${statusResponse.status}`) };
       const status = await statusResponse.json();
       if (signal?.aborted) return { ok: false, error: new DOMException('The board load was aborted.', 'AbortError') };
-      onStatus?.(status);
+      const signature = captureProgressSignature(status);
+      // The first answer only records where the read stands; a read stuck from the start counts from `startedAt`.
+      if (progressSignature !== null && signature !== progressSignature) progressAt = Date.now();
+      progressSignature = signature;
+      onStatus?.(status, { stalled: Date.now() - progressAt >= CAPTURE_STATUS_STALL_NOTICE_MS });
       if (Number.isFinite(status.estimated_seconds)) estimatedSeconds = status.estimated_seconds;
       if (status.state === 'running' || status.state === 'queued') {
         // `queued` polls like `running` while the superseded worker is being reaped.
@@ -1286,7 +1341,7 @@ export async function readBoard(onStatus, signal = undefined, loadGeneration = u
         continue;
       }
       return status.state === 'failed'
-        ? { ok: false, error: status.error || 'read failed' }
+        ? { ok: false, error: status.error || 'read failed', gameDown: status.outcome?.code === GAME_UNAVAILABLE_CODE }
         : { ok: true };
     } catch (error) {
       return { ok: false, error };
@@ -1371,14 +1426,14 @@ function orderRarityOptions() {
 }
 
 function populateFilterOptions() {
-  const fill = (id, values) => {
+  const fill = (id, values, label = boardFilterLabel) => {
     const sel = document.getElementById(id);
     const existing = new Set(Array.from(sel.options).map((o) => o.value));
     for (const v of values) {
       if (v && !existing.has(v)) {
         const opt = document.createElement('option');
         opt.value = v;
-        opt.textContent = boardFilterLabel(v);
+        opt.textContent = label(v);
         sel.appendChild(opt);
         existing.add(v);
       }
@@ -1388,13 +1443,34 @@ function populateFilterOptions() {
   fill('rarity-filter', new Set(BOARD.plots.map((p) => p.rarity)));
   orderRarityOptions();
   fill('terrain-filter', new Set(BOARD.plots.map((p) => p.terrain)));
-  fill('resource-filter', new Set(BOARD.plots.map((p) => p.resource)));
+  // This control is labelled Worksite: show site names, retaining resource keys
+  // for existing selections. Type remains the independent plot-type filter.
+  const land199 = document.documentElement?.dataset.land199 === 'true';
+  const worksites = CERES_RESOURCES.filter((r) => r.worksite_name && (land199 || r.kind !== 'magical'));
+  fill('resource-filter', worksites.map((r) => r.symbol), (symbol) => worksites.find((r) => r.symbol === symbol).worksite_name);
+  if (land199) {
+    // Aura Lab already has a resource key; do not list it twice.
+    fill('resource-filter', LAND199_BUILDINGS.filter((name) => !worksites.some((r) => r.worksite_name === name)));
+  }
   fill('status-filter', new Set(BOARD.plots.map((p) => p.plot_status)));
   fill('status-filter', ['fire', 'water', 'earth', 'life', 'death', 'dragon'].map((element) => `magical:${element}`));
+  if (BOARD.plots.some((p) => p.building)) fill('status-filter', ['building', 'worksite']);
   populateBadgeOptions();
 }
 
+function filterWorksiteName(row) {
+  const building = row.planned_building?.name || row.building?.name;
+  if (building) return building;
+  // A named worksite wins over an old production resource during construction.
+  const name = row.worksite_type || row.worksite;
+  if (LAND199_BUILDINGS.includes(name) || CERES_RESOURCES.some((r) => r.worksite_name === name)) return name;
+  return CERES_RESOURCES.find((r) => r.symbol === row.resource)?.worksite_name || '';
+}
+
 export function matchesFilters(row) {
+  // round 3: in planning every filter reads the plan's projection (the same one as the cells, sort and
+  // badges): planned worker names, plan badges. In Live this is the row itself.
+  row = boardPlanningViewRow(row);
   if (S.CERES_NAV_INCLUDE && row.deed_uid === S.CERES_NAV_INCLUDE) return true; // a jumped-to plot outside the filters
   const text = document.getElementById('text-filter').value.trim().toLowerCase();
   if (text) {
@@ -1409,18 +1485,23 @@ export function matchesFilters(row) {
   if (!passes('region-filter', (region) => plotRegion(row.plot) === region)) return false;
   if (!passes('rarity-filter', (rarity) => row.rarity === rarity)) return false;
   if (!passes('terrain-filter', (terrain) => row.terrain === terrain)) return false;
-  if (!passes('resource-filter', (resource) => row.resource === resource)) return false;
-  if (!passes('status-filter', (status) => (status.startsWith('magical:')
-    ? row.plot_status === 'magical' && String(row.magic_type || '').toLowerCase() === status.split(':')[1]
-    : row.plot_status === status))) return false;
+  if (!passes('resource-filter', (resource) => filterWorksiteName(row) ===
+    (CERES_RESOURCES.find((r) => r.symbol === resource)?.worksite_name || resource))) return false;
+  if (!passes('status-filter', (status) => {
+    return status === 'building' ? !!row.building : status === 'worksite' ? !row.building && !!row.resource : status.startsWith('magical:')
+      ? row.plot_status === 'magical' && String(row.magic_type || '').toLowerCase() === status.split(':')[1]
+      : row.plot_status === status;
+  })) return false;
   if (!passes('badge-filter', (badge) => rowHasBadge(row, badge))) return false;
-  if (document.getElementById('staged-only')?.checked && !plotHasStagedChange(row.deed_uid)) return false;
+  // in planning a "changed" plot is one the plan changes (a projected row with a plan status).
+  if (document.getElementById('staged-only')?.checked
+    && !(row.planning_view === true ? Boolean(row.planning) : plotHasStagedChange(row.deed_uid, row))) return false;
   return true;
 }
 // a typed id token is
 // compared per dash-separated segment as integers, prefix-matching the row's region-tract-plot sequence
-// so leading zeros never matter. Examples against row.plot "41-5-94"
-// "10" -> false, "41" / "041" / "0041" -> true, "41-5" / "041-05" -> true, "41-5-94" / "041-05-094" -> true
+// so leading zeros never matter. Examples against row.plot "7-5-94"
+// "10" -> false, "41" / "041" / "0041" -> true, "41-5" / "041-05" -> true, "7-5-94" / "007-05-094" -> true
 // "41-6" -> false, "041-05-0" -> false (plot 0 != 94), "" / "abc" -> false (name matching handles text).
 // a trailing dash while still typing ("041-") counts like "041" -- measured "41-" 22 rows (substring)
 // vs "041-" 0 rows before this.
@@ -1432,12 +1513,16 @@ export function plotIdMatches(plot, text) {
   return typed.every((n, i) => n === own[i]);
 }
 // a plot with any staged change -- incoming (ready or waiting) or a card of its own moving out.
-export function plotHasStagedChange(deedUid) {
-  return CERES_STAGE.some((entry) => !entry._synthetic && (entry.deed_uid === deedUid || entry._source_deed_uid === deedUid));
+export function plotHasStagedChange(deedUid, row = null) {
+  return CERES_STAGE.some((entry) => !entry._synthetic && (entry.deed_uid === deedUid || entry._source_deed_uid === deedUid))
+    || CERES_STAGED_WORKSITES.has(deedUid)
+    || !!stagedWorksitePresentation(row || BOARD?.plots?.find((plot) => plot.deed_uid === deedUid));
 }
 export function stagedPlotCount() {
   const deeds = new Set();
   CERES_STAGE.forEach((entry) => { if (entry._synthetic) return; deeds.add(entry.deed_uid); if (entry._source_deed_uid) deeds.add(entry._source_deed_uid); });
+  CERES_STAGED_WORKSITES.forEach((_, deedUid) => deeds.add(deedUid));
+  (BOARD?.plots || []).forEach((row) => { if (stagedWorksitePresentation(row)) deeds.add(row.deed_uid); });
   if (!deeds.size) return 0;
   const onBoard = new Set((BOARD?.plots || []).map((plot) => plot.deed_uid)); // one index, not a plot scan per deed
   return [...deeds].filter((deed) => onBoard.has(deed)).length;
@@ -1457,7 +1542,16 @@ function cmpDescFixed(x, y) {
   return 0;
 }
 
-export function sortRows(rows) {
+// `viewRow` maps each row to the values it shows. While planning it defaults to the plan's projection
+// (board-planning.js, the same one the cells read), so the order follows the planned figures, never the live
+// ones. Each view is computed once; the board's own rows are returned in that order. In Live it is null and the
+// sort is exactly the one below.
+export function sortRows(rows, viewRow = boardPlanningActive() ? boardPlanningViewRow : null) {
+  if (typeof viewRow === 'function') {
+    const liveOf = new Map();
+    const views = rows.map((row) => { const view = viewRow(row) || row; liveOf.set(view, row); return view; });
+    return sortRows(views, null).map((view) => liveOf.get(view)); // null: the views are sorted as they are
+  }
   if (S.SORT_KEY === 'plot') return sortByPlot(rows);
   return [...rows].sort((a, b) => {
     if (S.SORT_KEY === 'lock_state') {
@@ -1529,6 +1623,24 @@ export function sortRows(rows) {
       if (byHarvest !== 0) return byHarvest;
       return cmpDescFixed(a.plot_status_rank, b.plot_status_rank);
     }
+    // IN-1014 (maintainer: "sorting type on ceres does not work for different magical types. make them grouped
+    // and then put as a secondary total pp and tertiary rarity"). The Type column used to compare only
+    // `plot_status_rank`, which is 1 for EVERY magical plot, so Fire, Water, Earth ... plots tied and stayed in
+    // insertion order, interleaved. Now: (1) status rank (direction applies), (1b) within the same status the
+    // magic type is a group of its own (alphabetical on the first click, flipped by the toggle; plots without a
+    // magic type go last in both directions), (2) Total PP (`harvest_pp`) descending, (3) rarity descending
+    // (`rarity_rank`, Legendary first) -- both fixed-direction like the Rarity sort.
+    if (S.SORT_KEY === 'plot_status_rank') {
+      const ma = String(a.magic_type ?? '').toLowerCase(), mb = String(b.magic_type ?? '').toLowerCase();
+      if (ma !== mb) {
+        if (!ma) return 1;
+        if (!mb) return -1;
+        return ma.localeCompare(mb) * -S.SORT_DIR;
+      }
+      const byHarvest = cmpDescFixed(a.harvest_pp, b.harvest_pp);
+      if (byHarvest !== 0) return byHarvest;
+      return cmpDescFixed(a.rarity_rank, b.rarity_rank);
+    }
     return 0;
   });
 }
@@ -1539,13 +1651,13 @@ export function sortRows(rows) {
 // is what actually makes the sort meaningful. Groups by territory (alphabetical
 // no canonical territory order exists anywhere else in this codebase), then region
 // within territory (alphabetical -- keeps Pristine Northwest's two regions
-// PR-PNW-1 and PR-PNW-8, grouped and ordered rather than interleaved), then the
+// PR-PNW-7 and PR-BRL-39, grouped and ordered rather than interleaved), then the
 // three tie-breaks the owner specified: Harvest PP descending, Rarity, Type -- reusing
 // the same fixed-direction `cmpDescFixed` helper the Rarity sort above already uses
 // so a click on Plot always shows the biggest producers/highest rarity first within
 // each territory/region regardless of SORT_DIR.
 // the plot id
-// "65-9-83" is region-tract-plot; sort by those numbers. First choice ascending; the header click flips it.
+// "39-90-20" is region-tract-plot; sort by those numbers. First choice ascending; the header click flips it.
 function plotNumbers(row) {
   const parts = String(row.plot ?? '').split('-').map((part) => Number.parseInt(part, 10));
   return [0, 1, 2].map((i) => (Number.isFinite(parts[i]) ? parts[i] : Number.POSITIVE_INFINITY));

@@ -10,6 +10,7 @@ import threading
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from .transaction_diagnostics import record_verification
+from .hive_rpc import BY_ID_ADMIT, known_transaction_status
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -31,8 +32,10 @@ from . import capture as capture_mod
 from . import combine_evidence
 from . import capture_freshness
 from .board import load_details_by_id
+from .card_browser import plot_label
 from .op_preview import PreviewValidationError, build_preview
 from .worksite_broadcast import build_worksite_cancel_preview, build_worksite_completion_preview, build_worksite_preview
+from .building_broadcast import build_building_preview, build_work_order_preview
 from .notices import format_notice, notice_catalog, verification_notice
 from fides_land.ops import CUSTOM_JSON_ID, LandOpError
 from .security import player_for_request
@@ -49,6 +52,9 @@ NULL_ID_PROBE_SETTLE_SECONDS = 3900  # S10 round 2 / L2-04: no judgement before 
 # be included until ITS expiration, and the longest expiration Hive accepts is one hour; so a request with a transaction id is only called absent
 # once it is older than that hour plus a margin (the same figure routing v2 uses). Until then the answer stays unknown.
 TX_ABSENCE_GRACE_SECONDS = 3900
+TX_LIFETIME_SECONDS = 3600
+# transaction_status_api tracks about 64,000 blocks (~53 h) by default; a known-id proof is only asked well inside that.
+KNOWN_ID_PROOF_DEPTH_S = 24 * 3600
 MAX_VERIFY_OPERATIONS = 64  # a transaction carries a handful of operations; the verifier's duplicate check is quadratic
 # a narrow, short-timeout client for the one live read the "complete" (Feed Worker)
 # preview needs -- mirrors ceres/routes_harvest.py's `_client`, kept separate on purpose (that
@@ -177,6 +183,33 @@ def _touched_deeds(moves: list[Any], staged_worksites: list[dict[str, Any]], rep
     return sorted(touched & known)
 
 
+def _pending_plot_partition(moves, staged_worksites, report, pending):
+    """Keep a cross-plot move together when either end awaits worker detail."""
+    sources = {}
+    for family in ("workers", "bonus_assets"):
+        for row in report.get(family, []) or []:
+            if row.get("asset_ref") and row.get("stake_ref_uid"):
+                sources[str(row["asset_ref"])] = str(row["stake_ref_uid"])
+    ready_moves, excluded = [], []
+    for index, move in enumerate(moves):
+        refs = (move.get("asset_ref"), move.get("evict_asset_ref")) if isinstance(move, dict) else ()
+        affected = {str(move.get("deed_uid"))} if isinstance(move, dict) else set()
+        affected.update(sources[str(ref)] for ref in refs if ref and str(ref) in sources)
+        if affected & pending:
+            excluded.append({**move, "index": index, "reason": "Waiting for this plot's worker details. Ceres will check again."})
+        else:
+            ready_moves.append((index, move))
+    ready_worksites, parked = [], []
+    labels = {str(row.get("deed_uid")): plot_label(row.get("plot") or (row.get("facts") or {}).get("plot")) or "this plot"
+              for row in report.get("plots", [])}
+    for entry in staged_worksites:
+        if entry["deed_uid"] in pending:
+            parked.append({"deed_uid": entry["deed_uid"], "reason": f"Waiting for worker details on {labels.get(entry['deed_uid'], 'this plot')}. Ceres will check again."})
+        else:
+            ready_worksites.append(entry)
+    return ready_moves, excluded, ready_worksites, parked
+
+
 def _preview(deed_uid: str | None, body: dict[str, Any], request: Request, player: str | None):
     account = player_for_request(request, player)
     config, stored = _snapshot(request, account)
@@ -220,28 +253,51 @@ def _preview(deed_uid: str | None, body: dict[str, Any], request: Request, playe
                 "code": "collection_incomplete",
                 "message": str(exc),
             }) from exc
+        pending_details = [
+            uid for uid in touched
+            if any(str(plot.get("deed_uid")) == uid and (plot.get("asset_fetch") or {}).get("worker_detail_pending")
+                   for plot in report.get("plots", []))
+        ]
+    pending = set(pending_details) if touched else set()
+    ready_moves, waiting_moves, ready_worksites, waiting_worksites = _pending_plot_partition(
+        moves, staged_worksites, report, pending,
+    )
     try:
-        return build_preview(
-            report,
-            moves,
-            account=account,
-            config=config,
-            details_by_id=load_details_by_id(),
-            staged_worksites=staged_worksites,
-            app=app_identity(),
-        )
+        if ready_moves or ready_worksites:
+            preview = build_preview(
+                report, [move for _, move in ready_moves], account=account, config=config,
+                details_by_id=load_details_by_id(), staged_worksites=ready_worksites, app=app_identity(),
+            )
+            for entry in preview["excluded_moves"]:
+                if isinstance(entry.get("index"), int) and entry["index"] >= 0:
+                    entry["index"] = ready_moves[entry["index"]][0]
+        else:
+            preview = {"account": account, "key_tier": "Posting", "operation_count": 0,
+                       "chunk_count": 0, "chunks": [], "operations": None, "hazards": [], "notices": [],
+                       "excluded_moves": [], "combined_worksite_deeds": [], "parked_worksites": [],
+                       "notice_catalog": notice_catalog()}
+        preview["excluded_moves"].extend(waiting_moves)
+        preview["parked_worksites"].extend(waiting_worksites)
+        preview["waiting_plot_deeds"] = sorted(pending)
+        return preview
     except PreviewValidationError as exc:
         # exc.errors and str(exc) are both authored by build_preview's own move validation
         # (per-move reasons) -- domain refusal text, not exception internals.
         logger.warning("preview validation failed for %s: %s", account, exc)
-        if exc.errors and all(error.get("code") == "asset_absent" for error in exc.errors):
+        errors = [
+            {**error, "index": ready_moves[error["index"]][0]}
+            if isinstance(error.get("index"), int) and 0 <= error["index"] < len(ready_moves)
+            else error
+            for error in exc.errors
+        ]
+        if errors and all(error.get("code") == "asset_absent" for error in errors):
             # the live read shows a staged card is no longer where the plan put it -- the
             # page marks those changes as no longer valid (kept-plan path); no raw text.
             raise HTTPException(status_code=409, detail={
                 "code": "plan_changed",
-                "moves": sorted({int(error["index"]) for error in exc.errors if isinstance(error.get("index"), int) and error["index"] >= 0}),
+                "moves": sorted({error["index"] for error in errors if isinstance(error.get("index"), int) and error["index"] >= 0}),
             }) from exc
-        raise HTTPException(status_code=409, detail={"message": str(exc), "errors": exc.errors}) from exc
+        raise HTTPException(status_code=409, detail={"message": str(exc), "errors": errors}) from exc
     except LandOpError as exc:
         # LandOpError's message is always authored in this codebase (fides_land/ops.py
         # op_preview.py) -- a domain refusal reason, never a wrapped external exception.
@@ -268,6 +324,30 @@ def plot_op_preview(deed_uid: str, body: dict[str, Any], request: Request, playe
 def plot_worksite_preview(deed_uid: str, body: dict[str, Any], request: Request, player: str | None = None):
     with run_scope(ROOT_CAUSES["plot_worksite_preview"], phase="preview", sink=getattr(request.app.state, "mnemosyne_writer", None)):
         return _plot_worksite_preview(deed_uid, body, request, player)
+
+
+@router.post("/api/plots/{deed_uid}/building-preview")
+def plot_building_preview(deed_uid: str, body: dict[str, Any], request: Request, player: str | None = None):
+    from .land199 import active as land199_active
+    if not land199_active():
+        raise HTTPException(status_code=404, detail="Land 1.99 building previews are disabled")
+    account = player_for_request(request, player)
+    _config, report = _snapshot(request, account)
+    try:
+        action = body.get("action", "construct")
+        if action in ("place", "claim"):
+            return JSONResponse(content=build_work_order_preview(
+                report, deed_uid, account=account, action=action, body=body, app=app_identity()))
+        return JSONResponse(content=build_building_preview(
+            report, deed_uid, account=account, bldg_type=body.get("bldg_type"),
+            target_level=body.get("target_level"), time_crystals=body.get("time_crystals", 0),
+            specialization=body.get("specialization"), bib=body.get("bib"), app=app_identity()))
+    except LandOpError as exc:
+        logger.warning("building operation refused for %s: %s", account, exc)
+        raise HTTPException(status_code=400, detail=f"operation construction refused: {exc}") from exc
+    except ValueError as exc:
+        logger.warning("building operation request rejected for %s: %s", account, exc)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _plot_worksite_preview(deed_uid: str, body: dict[str, Any], request: Request, player: str | None = None):
@@ -302,10 +382,8 @@ def _plot_worksite_preview(deed_uid: str, body: dict[str, Any], request: Request
     if not isinstance(target, str) or not target:
         raise HTTPException(status_code=400, detail="target is required")
     time_crystals = body.get("time_crystals", 0)
-    try:
-        time_crystals = int(time_crystals)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="time_crystals must be an integer") from None
+    if type(time_crystals) is not int:
+        raise HTTPException(status_code=400, detail="time_crystals must be an integer")
     try:
         return JSONResponse(content=build_worksite_preview(
             report, deed_uid, target, account=account, app=app_identity(), time_crystals=time_crystals,
@@ -362,25 +440,48 @@ def op_inclusion(body: dict[str, Any], request: Request, player: str | None = No
         return JSONResponse(content=_request_identity_inclusion(account, body))
     if not isinstance(tx_id, str) or not tx_id:
         raise HTTPException(status_code=400, detail="tx_id is required")
+    from .routes_confirm import charge_account_read
+    if not charge_account_read(request, account, "V"):
+        return JSONResponse(content={"included": None, "block_num": None})
     transaction, reason_kind = get_transaction(tx_id)
     block_num = transaction.get("block_num") if transaction else None
     included = True if block_num is not None else False if reason_kind == "not_found" else None
-    if included is False and not _old_enough_to_be_absent(body.get("created_at")):
-        included = None  # too young: the first "not found" never frees the duplicate-sign guard
+    # Fix round 4 (astra-review-r4 : the first node could not answer at all (unreachable, history plugin off)
+    # the same failover as a "not found": the next nodes are asked for inclusion and, past the lifetime, for the proof.
+    if not included:
+        # A bare "not found" from one node is never "never sent" ( fix round 3, astra-review-r3 N3, aletheia
+        # verdict-r3 L4). Ages are the SERVER's own (fix round 2): the moment this attempt's wallet request was known
+        # closed, or this server's first sight of the id (an id exists only after signing), whichever is earlier
+        # neither is ever before the signing, so anchor + Hive's longest lifetime is no earlier than the real
+        # expiration. The proof is Hive's own: one node, in failover order, reports the id unknown AND that expiration
+        # bound `expired_irreversible` (transaction_status_api). That plugin only tracks recent blocks, so the proof
+        # also needs this attempt's confirmed PRE-SIGN begin (the earliest moment it could have been included) within
+        # KNOWN_ID_PROOF_DEPTH_S; otherwise the answer stays unknown (pending), never "absent".
+        from .routes_confirm import ledger_attempt, tx_first_seen
+        facts = ledger_attempt(request, account, body.get("intent"), body.get("begin_token")) if body.get("intent") is not None else None
+        first_seen = tx_first_seen(request, account, tx_id)
+        closed_at = (facts or {}).get("closed_at")
+        anchor = min(closed_at, first_seen) if closed_at is not None else first_seen
+        begin_at = (facts or {}).get("begin_at")
+        now = time.time()
+        included = None
+        admission = BY_ID_ADMIT.set(lambda: charge_account_read(request, account, "V"))
+        try:
+            if now - anchor >= TX_ABSENCE_GRACE_SECONDS and begin_at is not None and now - begin_at <= KNOWN_ID_PROOF_DEPTH_S:
+                bound = datetime.fromtimestamp(anchor + TX_LIFETIME_SECONDS, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+                status, chain_block = known_transaction_status(tx_id, bound)
+            elif reason_kind != "not_found":
+                status, chain_block = known_transaction_status(tx_id, None)     # inclusion only: never a proof of absence
+                status = "unknown" if status == "expired" else status
+            else:
+                status, chain_block = "unknown", None
+        finally:
+            BY_ID_ADMIT.reset(admission)
+        if status == "expired" and not (facts or {}).get("action_match"):
+            included = False
+        elif status == "included":
+            included, block_num = True, chain_block
     return JSONResponse(content={"included": included, "block_num": block_num})
-
-
-def _old_enough_to_be_absent(created_at: Any) -> bool:
-    """True only when the request is provably past its lifetime; an unknown or unreadable age is never old enough. Zero outbound calls."""
-    if not isinstance(created_at, str):
-        return False
-    try:
-        created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - created).total_seconds() >= TX_ABSENCE_GRACE_SECONDS
 
 
 def _request_identity_inclusion(account: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -557,7 +658,13 @@ def _verify_validated(config, account, tx_id, expected, raw_operations, verifica
     # is not this IR's defect).
     combine_nonce: str | None = None
     try:
-        if is_combine_batch:
+        if len(expected) == 1 and expected[0].operation_id in {"sm_place_work_order", "sm_claim_work_orders"}:
+            # Work orders carry a numeric plot id or an account-wide claim mode.
+            # Require both the matching chain transaction and the game's own acceptance.
+            accepted = chain.get("status") == "chain_verified" and game.get("status") == "game_accepted"
+            domain = {"status": "domain_verified" if accepted else "domain_pending",
+                      "evidence": {"source": "game_transaction_lookup"}}
+        elif is_combine_batch:
             # fix -- a snapshot taken between the combine and this verify call
             # already reflects POST-combine state (the destroyed copies are gone by
             # construction), so `expected_records` can never be correctly derived from
@@ -600,7 +707,11 @@ def _verify_validated(config, account, tx_id, expected, raw_operations, verifica
             checker = CardVerificationSpec(fetch_collection, expected_records=expected_records, intent=account)
             domain = _observed_call("domain", checker.check_domain, "op-preview", [op[1] for op in raw_operations])
         else:
-            checker = LandVerificationSpec(fetch_assets, fetch_worksite_facts=fetch_worksite, worksite_completion_accepted=game.get("status") == "game_accepted")
+            checker = LandVerificationSpec(
+                fetch_assets, fetch_worksite_facts=fetch_worksite,
+                worksite_completion_accepted=game.get("status") == "game_accepted",
+                paired_construction_accepted=game.get("status") == "game_accepted",
+            )
             if verification_attempt is None:
                 domain = _observed_call("domain", checker.check_domain, "op-preview", [op[1] for op in raw_operations])
             else:

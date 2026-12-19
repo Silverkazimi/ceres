@@ -41,8 +41,11 @@ def _free_port() -> int:
 
 
 @contextlib.contextmanager
-def spawn_fixture_ceres(set_dir: Path, *, overlays: str = "", player: str = "sample01") -> Iterator[str]:
-    """Start `python3 -m ceres` on loopback against `set_dir`; yield its base URL; always stop it."""
+def spawn_fixture_ceres(set_dir: Path, *, overlays: str = "", player: str = "sample01", extra_env: dict | None = None,
+                        launcher: Path | None = None) -> Iterator[str]:
+    """Start `python3 -m ceres` on loopback against `set_dir`; yield its base URL; always stop it.
+
+    `launcher` (IN-1264) is a script that ends in ceres.__main__.main(), so a test can seed server state first; `extra_env` adds env."""
     port = _free_port()
     with tempfile.TemporaryDirectory(prefix="ceres-fixture-home-") as home:
         env = dict(os.environ)
@@ -53,11 +56,12 @@ def spawn_fixture_ceres(set_dir: Path, *, overlays: str = "", player: str = "sam
             "CERES_TEST_LOG_DIR": str(Path(home) / "logs"),
             "PYTHONPATH": os.pathsep.join(p for p in sys.path if p),
         })
+        env.update(extra_env or {})
         env.pop("CERES_DEV_WATCH", None)
         env.pop(fixture_upstream.CACHE_ENV, None)
         log = open(Path(home) / "server.log", "w+", encoding="utf-8")
         process = subprocess.Popen(
-            [sys.executable, "-m", "ceres", "--port", str(port), "--no-reload-watch", "--player", player],
+            [sys.executable, *([str(launcher)] if launcher else ["-m", "ceres"]), "--port", str(port), "--no-reload-watch", "--player", player],
             cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, text=True,
         )
         base = f"http://127.0.0.1:{port}"

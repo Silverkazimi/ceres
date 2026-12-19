@@ -5,7 +5,7 @@
       {
         "uid": "E750D28F90",
         "card_detail_id": 27,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 14,
         "gold": true,
         "foil": 1,
@@ -50,7 +50,7 @@
       {
         "uid": "A67D024E24",
         "card_detail_id": 40,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 14,
         "gold": true,
         "foil": 1,
@@ -95,7 +95,7 @@
       {
         "uid": "3FA727626EDF19",
         "card_detail_id": 33,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 2,
         "gold": true,
         "foil": 1,
@@ -140,7 +140,7 @@
       {
         "uid": "14F4667FBB6EF36",
         "card_detail_id": 112,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 11,
         "gold": false,
         "foil": 0,
@@ -185,7 +185,7 @@
       {
         "uid": "F751235274E8FAD2",
         "card_detail_id": 867,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 115,
         "gold": false,
         "foil": 0,
@@ -236,7 +236,7 @@
         "foil": 0,
         "edition": 2,
         "card_set": "chaos",
-        "delegated_to": "player0005",
+        "delegated_to": "player0006",
         "rental_type": null,
         "collection_power": 5775,
         "land_base_pp": "1500.000",
@@ -277,7 +277,7 @@
       {
         "uid": "CCC8F034286E72",
         "item_detail_id": 320,
-        "player": "player0005",
+        "player": "player0006",
         "stake_start_date": "2026-06-03T18:00:42.000Z",
         "stake_type_uid": "STK-LND-TOT",
         "stake_ref_uid": "I-294-62529e285ddcf0",
@@ -288,7 +288,7 @@
       {
         "uid": "809FF91FEA46D1",
         "item_detail_id": 332,
-        "player": "player0005",
+        "player": "player0006",
         "stake_start_date": "2026-06-03T18:00:42.000Z",
         "stake_type_uid": "STK-LND-TTL",
         "stake_ref_uid": "I-294-62529e285ddcf0",

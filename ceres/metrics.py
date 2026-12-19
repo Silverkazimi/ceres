@@ -215,7 +215,7 @@ def plot_dec_efficiency(
       is genuinely meaningless on a Runi-staked plot, so it stays null-with-reason.
       **This, not Dark Discount, is what the three `needed == 0` live plots were** --
       the original DD-unsettled flag (below) mis-attributed them; re-checked 2026-08-21,
-      all three (`41-2-27`, `41-9-56`, `65-9-83`) are Runi-staked.
+      all three (`7-25-93`, `7-81-20`, `39-90-20`) are Runi-staked.
     - Dark Discount is now SETTLED (library/land-worker-abilities.md §9, verified at
       individual-worker granularity against every non-Runi discount plot, 0 exceptions):
       it is multiplicative and per-card/per-level, and `total_dec_stake_needed` already

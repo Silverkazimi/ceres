@@ -44,6 +44,7 @@ BUCKETS: dict[str, tuple[tuple[int, float], ...]] = {
     "preview": ((30, 60.0),),
     "wallet_lp": ((30, 60.0),),
     "verify": ((240, 60.0),),     # S1 / L1-05: by-id transaction lookups (DEC, plot lock, inclusion)
+    "claim_payout": ((90, 60.0),),  # a confirmed claim's payout, asked about once a second for up to 60 s
     "routing": ((45, 60.0),),     # S1 / L1-05: routing state and preview (own bucket: harvest preflight uses "preview")
     "csp_report": ((30, 60.0),),
     "auth": ((5, 60.0), (20, 3600.0)),   # login challenges and proofs (own bucket; refused before any state or Hive read)

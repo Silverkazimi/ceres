@@ -8,7 +8,18 @@ import pytest
 from ceres.board import _skin_by_asset_ref, _worker_row, project_board, project_single_plot
 
 
-REAL_SNAPSHOT = Path.home() / ".ceres" / "snapshots" / "land-player0005-latest.json"
+REAL_SNAPSHOT = Path.home() / ".ceres" / "snapshots" / "land-player0006-latest.json"
+
+
+def _snapshot_skins(report):
+    rows = report.get("card_index", report.get("cards", [])) or []
+    out = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("asset_ref") is None:
+            continue
+        facts = row.get("facts", row)
+        out[str(row["asset_ref"])] = facts.get("skin") if isinstance(facts, dict) else None
+    return out
 
 
 def test_skin_join_uses_top_level_asset_ref_and_worker_rows_always_emit_skin():
@@ -54,11 +65,12 @@ def test_real_snapshot_spirit_of_the_forest_skin_flows_through_both_projections(
     plot = next(row for row in board["plots"] if row["deed_uid"] == "I-294-99ed4b7a4d170e")
     worker = next(row for row in plot["workers"] if row["asset_ref"] == "3c1715af6e3c3dab25fc879a")
     assert worker["name"] == "Spirit of the Forest"
-    assert worker["skin"] == "Fabled"
+    expected = _snapshot_skins(report)["3c1715af6e3c3dab25fc879a"]
+    assert worker["skin"] == expected
 
     detail = project_single_plot(report, "I-294-99ed4b7a4d170e", details_by_id)
     assert detail is not None
-    assert next(row for row in detail["workers"] if row["asset_ref"] == "3c1715af6e3c3dab25fc879a")["skin"] == "Fabled"
+    assert next(row for row in detail["workers"] if row["asset_ref"] == "3c1715af6e3c3dab25fc879a")["skin"] == expected
 
 
 # The account's plot count is not fixed (the internal rules: 161 on 2026-08-19, 130 on
@@ -82,15 +94,7 @@ def test_real_snapshot_skin_join_matches_live_portfolio_exactly():
     # `facts.uid` is a distinct id that must NOT be used (see
     # test_skin_join_uses_top_level_asset_ref_and_worker_rows_always_emit_skin
     # above for the synthetic-data proof that a `facts.uid` match is ignored).
-    expected_skin_by_ref: dict[str, str] = {}
-    for card in report.get("cards", []) or []:
-        if not isinstance(card, dict):
-            continue
-        ref = card.get("asset_ref")
-        facts = card.get("facts")
-        skin = facts.get("skin") if isinstance(facts, dict) else None
-        if ref is not None and skin is not None:
-            expected_skin_by_ref[str(ref)] = skin
+    expected_skin_by_ref = {ref: skin for ref, skin in _snapshot_skins(report).items() if skin is not None}
 
     live_workers = report.get("workers", []) or []
     skins = [skin_by_asset.get(worker.get("asset_ref")) for worker in live_workers]

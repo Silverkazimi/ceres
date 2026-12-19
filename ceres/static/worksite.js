@@ -1,11 +1,16 @@
+import { resourceFieldMap } from './resources.js';
+import { initCustomSelect, syncCustomSelect } from './customSelect.js';
 import { balancesChanged } from './balances-bus.js';
 import { COMMIT_ICON } from './button-icons.js';
 import { walletSignLabelHtml, walletReady, walletName, walletControlsHtml } from './wallet.js';
-import { retryBackgroundLayers, worksiteTileArtPath } from './art.js';
-import { requestBroadcastThroughGate, requestSignatureThroughGate } from './broadcast-gate.js';
+import { retryBackgroundLayers, worksiteTileArtPath, buildingArtPath } from './art.js';
+import { prepareSigningBatch, requestBroadcastThroughGate, requestSignatureThroughGate } from './broadcast-gate.js';
+import { confirmAction, confirmationState, registerReview } from './shared-confirmer.js';
 import { BOARD, BOARD_GENERATION, CURRENT_PLAYER, catalogNotice, noticeMessage, playerQueryAppend, renderNotices } from './board.js';
-import { esc, fmtSpsPerPp, formatPlotLabel, num } from './format.js';
-import { refreshPlotHarvest } from './harvest-state.js';
+import { esc, fmtSpsPerPp, formatPlotLabel, num, regionLabel } from './format.js';
+import { refreshPlotHarvest, serverNowMs, workOrderIconHtml } from './harvest-state.js';
+import { orderCosts } from './order-cost.js';
+import { refreshWorkOrderQueue, workOrderProgress } from './work-order-queue.js';
 import { decorateResourceMentions, resourceIconHtml, territoryCellHtml, tooltipIconPath } from './icons.js';
 import { operationSignButtonHtml, renderOperationReview, setConfirmationBannerState } from './operations.js';
 import { handleSlotEditorClick } from './picker-actions.js';
@@ -14,7 +19,9 @@ import { refreshBoardTotals, updateMountedRow } from './rows.js';
 import { applyStageToRow, reconcileCapPrediction, stageToast, stagedWorksiteBuild, stageWorksiteBuild, stagedEntriesForRow } from './staging.js';
 import { loadSpsRate, spsRateNow } from './sps-rate.js';
 import { ASSET_BASE, S } from './state.js';
+import { clearBuildingPick, clearPlanningBuildingPreview, previewBuildingPick, previewPlanningBuildingPick, buildingFactsHtml, buildingConstructionHtml, buildingItemLabel, buildingRecipeSymbol, buildingPreview, planningBuildingPreview, plannedBuilding, buildingMakesHtml, worksiteProducesHtml, worksiteGroupsHtml, specializationHtml, specializationSummaryHtml } from './building-preview.js';
 import { CURRENT_ROWS } from './table.js';
+import { boardPlanningActive, boardPlanningPlan, boardPlanningStore } from './board-planning.js';
 import { tipAttrs, tipIcon } from './tooltip.js';
 
 // (v0.9.352): the worksite modal is a house modal -- `.harvest-overlay` > `.harvest-panel`
@@ -30,12 +37,168 @@ let WORKSITE_MODAL_RETURN_FOCUS = null;
 export let WORKSITE_MODAL_SELECTED = null;
 let WORKSITE_MODAL_TC = false; // the "build instantly" opt-in; reset on every open, never sticky
 let WORKSITE_PREVIEW_TOKEN = 0; // a preview answer for an older pick, opt-in or session is dropped
-let WORKSITE_VERIFY_TIMER = null;
-const WORKSITE_VERIFY_MAX_ATTEMPTS = 6;
-const WORKSITE_VERIFY_INTERVAL_MS = 2000;
+let BUILDING_ACTION_REVIEW = null;
+let BUILDING_REVIEW_TOKEN = 0;
 // One title verb per body state (R-23 §3.7).
 const WORKSITE_MODAL_TITLE = { choose: 'Change worksite', refused: 'Cannot change worksite', completion: 'Complete worksite' };
 const X_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+let BUILDING_MODE = 'construct';
+
+function selectedBuilding(row) {
+  if (WORKSITE_MODAL_SELECTED) return null;
+  if (boardPlanningActive()) return planningBuildingPreview(row);
+  const picked = buildingPreview(row) || plannedBuilding(row);
+  if (picked && (!row.building || (picked.name === row.building.name && picked.level > row.building.level))) return picked;
+  return row.building ? (row.building_targets || []).find(t => t.name === row.building.name && t.level === Number(row.building.level) + 1) || null : null;
+}
+
+// Both kinds of option use the existing worksite tile component and its states.
+function optionTileHtml({ classes: extraClasses, attributes, inner }) {
+  const classes = ['worksite-tile', 'worksite-tile-option', extraClasses || ''];
+  return `<button type="button" class="${classes.join(' ')}" ${attributes}>${inner}</button>`;
+}
+
+function buildingTilesHtml(row) {
+  const selected = selectedBuilding(row);
+  const targets = (row.building_targets || []).filter(t => row.building
+    ? t.name === row.building.name && t.level > row.building.level : t.level === 1);
+  return targets.map(t => optionTileHtml({
+    classes: `l199-building-choice${selected?.name === t.name && selected?.level === t.level ? ' is-selected' : ''}`,
+    attributes: `data-l199-building="${esc(t.name)}" data-l199-tile-level="${t.level}" aria-pressed="${selected?.name === t.name && selected?.level === t.level}"`,
+    inner: `<div class="worksite-tile-check" aria-hidden="true">✓</div><div class="worksite-tile-kind">Building</div><div class="worksite-tile-name">${esc(t.name)}${row.building ? ` · level ${t.level}` : ''}</div>`
+      + `<div class="worksite-tile-art ws-building-art"><img src="${buildingArtPath(t.name)}" alt=""></div>`
+      + buildingMakesHtml(t)
+      + `<div class="worksite-tile-rate-block"><div class="worksite-tile-rate">${t.slots_total ?? '—'} <span class="worksite-tile-rate-unit">worker slots</span></div><div class="worksite-tile-rate-sub">${t.queue_slots ?? '—'} queue slots · −${num(t.discount * 100, 0)}% order effort</div></div>`,
+  })).join('');
+}
+
+function currentStructureHtml(row) {
+  const current = (row.swap_targets || []).find(t => t.is_current);
+  const building = row.building;
+  const name = building?.name || current?.worksite_name || 'No worksite';
+  const art = building ? `<img class="l199-building-art" src="${buildingArtPath(name)}" alt="">`
+    : current ? `<div class="ws-current-art">${worksiteTileArtHtml(current.target, row.terrain)}</div>` : '';
+  return `<section class="hm-card ws-current" data-worksite-section="current"><h3 class="hm-sec-h">On this plot</h3><div class="ws-current-summary">${art}<div>${building || current ? `<div class="worksite-tile-kind">${building ? `Building · level ${building.level}` : 'Worksite'}</div>` : ''}<h3>${esc(name)}</h3>`
+    + `<p>${esc(row.terrain || '')}${building ? ` · ${building.slots_used}/${building.slots_total} worker slots` : current ? '' : ' · Choose a worksite or building below.'}</p>${current ? worksiteRateHtml(current) : ''}</div></div></section>`;
+}
+
+function regionBadge(plot) {
+  const { cls } = territoryCellHtml(plot.territory);
+  return `<span class="ch-plot-badge ${cls}">${esc(regionLabel(plot.region))}</span>`;
+}
+
+function updateOrderCosts(overlay, row) {
+  const output = overlay.querySelector('[data-order-cost]');
+  if (!output || !row?.building) return;
+  const value = field => overlay.querySelector(`[data-order-${field}]`).value;
+  const costs = orderCosts(row.building, row.terrain, value('symbol'), Number(value('qty')), Number(value('tc')));
+  output.innerHTML = costs ? [...costs].map(([symbol, qty]) =>
+    `<span class="l199-ing">${workOrderIconHtml(symbol)} ${qty.toLocaleString('en-US', { maximumFractionDigits: 8 })} ${esc(symbol === 'TC' && qty !== 1 ? 'Time Crystals' : buildingItemLabel(symbol))}</span>`
+  ).join('') : 'Check the quantity and Time Crystals. No cost available for this selection.';
+  return costs;
+}
+
+function buildingOrdersHtml(row) {
+  if (!row.building || row.is_construction) return '';
+  const labels = resourceFieldMap('label');
+  const projections = (row.building.orders || []).map(r => ({ ...r, symbol: buildingRecipeSymbol(r) || Object.keys(labels).find(key => labels[key] === r.name)?.toUpperCase() }));
+  const unlocked = Object.keys(row.building.order_recipes || {});
+  const recipes = unlocked.length ? unlocked.map(symbol => ({
+    symbol, name: projections.find(r => r.symbol === symbol)?.name || buildingItemLabel(symbol),
+  })) : projections.filter(r => r.symbol);
+  const selectable = row.building.can_specialize
+    ? recipes.filter(r => (row.building.specializations || []).includes(r.symbol))
+    : recipes;
+  const regions = [...new Map((BOARD?.plots || []).filter(p => p.region).map(p => [p.region, p.region_name || regionLabel(p.region)])).entries()];
+  const options = '<option value="">This plot’s region</option>' + regions.map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join('');
+  return `<section class="hm-card ws-orders" data-worksite-section="orders"><h3 class="hm-sec-h">${esc(row.building.name)} work orders</h3>`
+    + `<div class="ws-order-tabs" role="group" aria-label="Work order views"><button type="button" class="ceres-btn ceres-btn--secondary" data-work-order-view="place" aria-pressed="${BUILDING_MODE === 'place'}">Place order</button><button type="button" class="ceres-btn ceres-btn--secondary" data-work-order-view="claim" aria-pressed="${BUILDING_MODE === 'claim'}">Queue</button></div><div data-work-order-form${BUILDING_MODE === 'claim' ? ' hidden' : ''}>`
+    + `<p>Plot region ${regionBadge(row)}</p><div class="ws-fields"><label>Work order<select data-order-symbol aria-label="Work order"${selectable.length ? '' : ' disabled'}>${selectable.length ? selectable.map(r => `<option value="${esc(r.symbol)}">${esc(r.name)}</option>`).join('') : '<option value="">No eligible recipes available</option>'}</select></label>`
+    + `<label>Quantity<input class="ceres-wide-input" data-control-density="comfortable" type="number" data-order-qty min="1" value="1"></label><label><span>${workOrderIconHtml('TC')} Time Crystals</span><input class="ceres-wide-input" data-control-density="comfortable" type="number" data-order-tc min="0" value="0"></label>`
+    + `<label>Source region<select data-order-source aria-label="Source region">${options}</select></label><label>Destination region<select data-order-dest aria-label="Destination region">${options}</select></label></div>`
+    + '<section data-order-summary><h4>Total cost</h4><div class="l199-inputs" data-order-cost aria-live="polite"></div></section>'
+    + `</div><div data-work-order-queue${BUILDING_MODE === 'place' ? ' hidden' : ''}><p>Loading work order queue…</p></div></section>`;
+}
+
+async function showWorkOrderQueue(overlay, row) {
+  const panel = overlay.querySelector('[data-work-order-queue]');
+  panel.innerHTML = '<p role="status">Loading work order queue…</p>';
+  try {
+    const orders = await refreshWorkOrderQueue(row.deed_uid, { force: true });
+    if (overlay.hidden || panel !== overlay.querySelector('[data-work-order-queue]')) return;
+    const statuses = { 1: 'Ready to claim', 2: 'In progress', 3: 'Queued' };
+    const priority = { 2: 0, 3: 1, 1: 2 };
+    const ordered = [...orders].sort((a, b) => (priority[a.status] ?? 3) - (priority[b.status] ?? 3)
+      || (Date.parse(a.start_date) || 0) - (Date.parse(b.start_date) || 0));
+    panel.innerHTML = ordered.length ? `<ul class="ws-order-list">${ordered.map(order => {
+      const progress = workOrderProgress(order, serverNowMs());
+      const status = statuses[order.status] || 'Status unavailable';
+      const name = buildingItemLabel(order.item_symbol || '');
+      const net = order.player_quantity != null && order.player_quantity !== order.total_quantity
+        ? `<small>You receive ${num(order.player_quantity, 2)}</small>` : '';
+      return `<li><div class="ws-queue-line"><strong>${workOrderIconHtml(order.item_symbol)} ${num(order.total_quantity, 0)} ${esc(name)}</strong><span>${status}</span></div>${net}${order.status === 2 && progress !== null ? `<progress value="${progress}" max="100" aria-label="${esc(name)} work order progress"></progress>` : ''}</li>`;
+    }).join('')}</ul>` : '<p>No work orders on this plot.</p>';
+  } catch {
+    if (panel === overlay.querySelector('[data-work-order-queue]')) {
+      panel.innerHTML = '<p role="status">Could not load the work order queue.</p><button type="button" class="ceres-btn ceres-btn--secondary" data-work-order-retry>Retry</button>';
+    }
+  }
+}
+
+function specializationChoices(target) {
+  if (!target?.can_specialize) return [];
+  const labels = resourceFieldMap('label');
+  return (target.orders || []).map(recipe => ({
+    name: recipe.name,
+    symbol: buildingRecipeSymbol(recipe) || Object.keys(labels).find(key => labels[key] === recipe.name)?.toUpperCase(),
+  })).filter(recipe => recipe.symbol);
+}
+
+function buildingTargetLabel(row, target) {
+  return `${row.building ? 'Upgrade' : 'Build'} ${esc(target.name)} to level ${target.level}`;
+}
+
+function buildingSelectorHtml(row) {
+  const selected = selectedBuilding(row);
+  if (!selected) return '';
+  const nextLevel = row.building ? Number(row.building.level) + 1 : 1;
+  const crystalCost = selected.construction?.construction_pp_required != null ? Math.ceil(selected.construction.construction_pp_required / 10000) : null;
+  const specialties = specializationChoices(selected);
+  return `<section class="hm-card l199-building-selector" data-worksite-section="details"><h3 class="hm-sec-h">${esc(selected.name)} · target level ${selected.level}</h3>`
+    + specializationHtml(selected, specialties)
+    + `<div class="ws-fields"><label class="hm-check"><input type="checkbox" data-building-tc>Use Time Crystals${crystalCost == null ? '' : ` · ${num(crystalCost, 0)} TC`} for construction</label></div>`
+    + buildingFactsHtml(selected, { compact: true }) + buildingConstructionHtml(selected, row.terrain)
+    + `<p class="l199-note">The foreman takes one worker slot. Only Land cards you own count; rented or delegated ones do not.</p>`
+    + (selected.level !== nextLevel ? `<p class="l199-note">Build each level in order. Complete level ${selected.level - 1} before upgrading to level ${selected.level}.</p>` : '')
+    + (row.building ? `<label class="hm-check"><input type="radio" name="building-action" data-building-mode="construct"${BUILDING_MODE === 'construct' ? ' checked' : ''}>${buildingTargetLabel(row, selected)}</label>` : '')
+    + (plannedBuilding(row) ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-l199-clear>Remove the ${esc(plannedBuilding(row).name)} plan</button>` : '') + '</section>';
+}
+
+function buildingActionsHtml(row) {
+  const selected = selectedBuilding(row);
+  const button = (hook, label, primary = false, disabled = false) => `<button type="button" class="ceres-btn ceres-btn--${primary ? 'primary' : 'secondary'}" data-control-density="comfortable" ${hook}${disabled ? ' disabled' : ''}>${label}</button>`;
+  if (BUILDING_MODE === 'place') return button('data-order-sign', 'Sign work order', true,
+    row.building.can_specialize && !row.building.specializations?.length);
+  if (BUILDING_MODE === 'claim') return button('data-claim-orders', 'Review claim') + button('data-order-sign', 'Sign claim', true, true);
+  if (!selected) return '';
+  const label = buildingTargetLabel(row, selected);
+  return button('data-building-preview', label, false, selected.level !== (row.building ? Number(row.building.level) + 1 : 1))
+    + button('data-building-sign', `Sign: ${label}`, true, true);
+}
+
+function initWorksiteControls(overlay, row) {
+  overlay.querySelectorAll('select').forEach(el => {
+    if (el.matches('[data-order-symbol]')) {
+      initCustomSelect(el, { decorateOption: value => ({ icon: workOrderIconHtml(value) }) });
+    } else if (el.matches('[data-order-source], [data-order-dest]')) {
+      const decorate = value => ({ icon: regionBadge((BOARD?.plots || []).find(p => String(p.region) === value) || row) });
+      initCustomSelect(el, { decorateOption: decorate, decorateTrigger: value => ({ ...decorate(value), label: '' }) });
+    } else initCustomSelect(el);
+  });
+  updateOrderCosts(overlay, row);
+  overlay.querySelectorAll('.csel-trigger').forEach(el => { el.dataset.controlDensity = 'comfortable'; });
+}
 
 function keychainReady() {
   return walletReady();
@@ -43,6 +206,27 @@ function keychainReady() {
 
 function worksiteModalRow(overlay) {
   return BOARD?.plots?.find((plot) => plot.deed_uid === overlay?.dataset.deedUid) || null;
+}
+function planningStructureHtml(row) {
+  if (!boardPlanningActive()) return '';
+  const structure = boardPlanningPlan()?.structures?.[String(row.deed_uid)];
+  const buildingChoice = planningBuildingPreview(row) || (structure?.kind === 'building' ? structure : null);
+  const buildingOptions = (row.building_targets || []).map(target => `<option value="${esc(target.name)}|${target.level}"${buildingChoice && (buildingChoice.name || buildingChoice.target) === target.name && buildingChoice.level === target.level ? ' selected' : ''}>${esc(target.name)} · level ${target.level}</option>`).join('');
+  return `<section class="hm-card" role="status">Planned only; nothing is signed${structure ? ` · ${esc(structure.name || structure.target)}${structure.level ? ` level ${structure.level}` : ''}` : ''}.`
+    + `${buildingOptions ? `<label>Building and level<select data-plan-building-select><option value="">Choose a building</option>${buildingOptions}</select></label>` : ''}`
+    + `${structure ? '<button type="button" class="ceres-btn ceres-btn--secondary" data-plan-structure-remove>Remove planned structure</button>' : ''}</section>`;
+}
+function worksiteBodyForMode(row) {
+  if (document.getElementById('worksite-modal-overlay')?.dataset.screen === 'orders') return buildingOrdersHtml(row);
+  return planningStructureHtml(row) + worksiteModalBodyHtml(boardPlanningActive()
+    ? { ...row, swap_eligibility: null, worksite_completion: null } : row);
+}
+function applyPlanningModalMode(overlay) {
+  if (!boardPlanningActive()) return;
+  const saved = boardPlanningPlan()?.structures?.[String(overlay.dataset.deedUid)];
+  const specialization = overlay.querySelector('[data-building-specialization]');
+  if (specialization && saved?.kind === 'building') { specialization.value = saved.specialization || ''; syncCustomSelect(specialization); }
+  overlay.querySelectorAll('.ws-signing, .worksite-modal-tc, [data-building-tc], [data-building-preview], [data-building-sign], [data-order-sign], [data-claim-orders], [data-l199-clear], .l199-note').forEach(el => { el.hidden = true; });
 }
 
 function ensureWorksiteModalOverlay() {
@@ -54,14 +238,14 @@ function ensureWorksiteModalOverlay() {
   // The skeleton is persistent; only the body, the title/subtitle and the footer's note and sign
   // button are re-rendered per open. `.worksite-modal-panel`/`.worksite-modal-body` stay as the
   // guard suites' handles.
-  overlay.innerHTML = `<div class="harvest-panel changes-panel worksite-panel worksite-modal-panel" role="dialog" aria-modal="true" aria-labelledby="worksite-modal-title">`
+  overlay.innerHTML = `<link rel="stylesheet" href="/static/worksite.css"><div class="harvest-panel changes-panel worksite-panel worksite-modal-panel" role="dialog" aria-modal="true" aria-labelledby="worksite-modal-title">`
     + `<header class="hm-headr"><div><h2 id="worksite-modal-title">Change worksite</h2><p class="worksite-modal-sub"></p></div><button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-worksite-action="close" aria-label="Close">${X_ICON}</button></header>`
     + '<div class="hm-body"><div class="worksite-modal-body"></div></div>'
-    + '<footer class="hm-foot"><span class="hm-note" data-worksite-note></span><span class="hm-btns"><span class="worksite-modal-sign" data-worksite-sign></span></span></footer></div>';
+    + '<footer class="hm-foot"><span class="hm-note" data-worksite-note data-building-preview-note role="status"></span><span class="hm-btns"><span class="worksite-modal-sign" data-worksite-sign></span></span></footer></div>';
   overlay.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') { event.preventDefault(); closeWorksiteModal(); return; }
     if (event.key !== 'Tab') return;
-    const focusable = [...overlay.querySelectorAll('button:not([disabled]), input:not([disabled])')];
+    const focusable = [...overlay.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), summary')].filter(el => el.getClientRects().length);
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -72,12 +256,133 @@ function ensureWorksiteModalOverlay() {
   // Created lazily (on first open), never eagerly: an eager second permanent `[role=dialog]`
   // node trips the "at most one dialog node" guard. Click delegation is wired here, once.
   overlay.addEventListener('click', handleSlotEditorClick);
+  overlay.addEventListener('click', (event) => {
+    const row = worksiteModalRow(overlay);
+    if (!row) return;
+    if (boardPlanningActive() && event.target.closest('[data-plan-structure-remove]')) {
+      clearPlanningBuildingPreview(row);
+      WORKSITE_MODAL_SELECTED = null;
+      boardPlanningStore().setStructure(row.deed_uid, null).then(() => { renderWorksiteModalBody(row); renderWorksiteFooter(overlay, row); });
+      return;
+    }
+    if (boardPlanningActive() && event.target.closest('[data-plan-structure-save]')) {
+      const building = selectedBuilding(row);
+      let structure = null;
+      if (building) {
+        const specialization = overlay.querySelector('[data-building-specialization]')?.value?.trim() || null;
+        if (building.can_specialize && !specializationChoices(building).some(choice => choice.symbol === specialization)) {
+          overlay.querySelector('[data-worksite-note]').textContent = 'Choose a specialization first.';
+          return;
+        }
+        structure = { kind: 'building', target: building.name, name: building.name, level: building.level,
+          ...(specialization ? { specialization } : {}) };
+      } else if (WORKSITE_MODAL_SELECTED) {
+        const tile = (row.swap_targets || []).find(item => item.target === WORKSITE_MODAL_SELECTED);
+        if (tile) structure = { kind: 'worksite', target: tile.target, name: tile.worksite_name };
+      }
+      if (structure) boardPlanningStore().setStructure(row.deed_uid, structure).then(() => { closeWorksiteModal(); updateMountedRow(row.deed_uid); });
+      return;
+    }
+    if (boardPlanningActive() && event.target.closest('[data-building-preview], [data-building-sign], [data-order-sign], [data-claim-orders], [data-l199-clear]')) return;
+    const pick = event.target.closest('[data-l199-building]');
+    if (pick) {
+      WORKSITE_MODAL_SELECTED = null;
+      BUILDING_REVIEW_TOKEN += 1;
+      BUILDING_MODE = 'construct';
+      BUILDING_ACTION_REVIEW = null;
+      WORKSITE_PREVIEW_TOKEN += 1;
+      (boardPlanningActive() ? previewPlanningBuildingPick : previewBuildingPick)(row, pick.dataset.l199Building, pick.dataset.l199TileLevel || 1);
+      renderWorksiteModalBody(row);
+      return;
+    }
+    if (event.target.closest('[data-building-preview]')) {
+      const target = selectedBuilding(row);
+      if (!target || target.level !== (row.building ? Number(row.building.level) + 1 : 1)) return;
+      const shorthand = target.shorthand || String(target.name).toLowerCase().replaceAll(' ', '_');
+      const body = { bldg_type: shorthand, target_level: target.level, time_crystals: overlay.querySelector('[data-building-tc]')?.checked ? 1 : 0 };
+      const specialization = overlay.querySelector('[data-building-specialization]')?.value?.trim();
+      if (target.can_specialize) {
+        if (!specializationChoices(target).some(choice => choice.symbol === specialization)) {
+          overlay.querySelector('[data-building-preview-note]').textContent = 'Choose a specialization before reviewing construction.';
+          return;
+        }
+        body.specialization = specialization;
+      }
+      prepareBuildingPreview(row, body, 'construct');
+      return;
+    }
+    const orderView = event.target.closest('[data-work-order-view]');
+    if (orderView || event.target.closest('[data-work-order-retry]')) {
+      const next = orderView?.dataset.workOrderView || 'claim';
+      if (next !== BUILDING_MODE) {
+        BUILDING_MODE = next;
+        BUILDING_ACTION_REVIEW = null;
+        BUILDING_REVIEW_TOKEN += 1;
+        overlay.querySelector('[data-work-order-form]').hidden = next !== 'place';
+        overlay.querySelector('[data-work-order-queue]').hidden = next !== 'claim';
+        overlay.querySelectorAll('[data-work-order-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.workOrderView === next)));
+        renderWorksiteFooter(overlay, row);
+      }
+      if (next === 'claim') showWorkOrderQueue(overlay, row);
+      return;
+    }
+    if (BUILDING_MODE === 'place' && event.target.closest('[data-order-sign]')) {
+      const button = event.target.closest('[data-order-sign]');
+      if (button.disabled || !updateOrderCosts(overlay, row)) return;
+      button.disabled = true;
+      const body = { symbol: overlay.querySelector('[data-order-symbol]')?.value?.trim(), qty: Number(overlay.querySelector('[data-order-qty]')?.value), time_crystals: Number(overlay.querySelector('[data-order-tc]')?.value || 0), source_region_uid: overlay.querySelector('[data-order-source]')?.value?.trim() || undefined, dest_region_uid: overlay.querySelector('[data-order-dest]')?.value?.trim() || undefined };
+      prepareBuildingPreview(row, body, 'place').then(review => {
+        if (review && review === BUILDING_ACTION_REVIEW) return confirmBuildingOperation(row);
+      }).finally(() => { button.disabled = false; });
+      return;
+    }
+    if (event.target.closest('[data-claim-orders]')) { prepareBuildingPreview(row, { bldg_mode: 'building' }, 'claim'); return; }
+    if (event.target.closest('[data-building-sign]') || event.target.closest('[data-order-sign]')) { confirmBuildingOperation(row); return; }
+    if (event.target.closest('[data-l199-clear]')) {
+      clearBuildingPick(row); closeWorksiteModal(); updateMountedRow(row.deed_uid);
+    }
+  });
+  overlay.addEventListener('change', (event) => {
+    if (boardPlanningActive() && event.target.matches('[data-plan-building-select]')) {
+      const row = worksiteModalRow(overlay);
+      const [name, level] = event.target.value.split('|');
+      if (row && name && previewPlanningBuildingPick(row, name, level)) {
+        WORKSITE_MODAL_SELECTED = null;
+        renderWorksiteModalBody(row);
+      }
+      return;
+    }
+    if (event.target.matches('[data-building-mode], [data-building-tc], [data-building-specialization], [data-order-symbol], [data-order-qty], [data-order-tc], [data-order-source], [data-order-dest]')) {
+      BUILDING_ACTION_REVIEW = null;
+      BUILDING_REVIEW_TOKEN += 1;
+      updateOrderCosts(overlay, worksiteModalRow(overlay));
+      if (BUILDING_MODE !== 'place') overlay.querySelectorAll('[data-building-sign], [data-order-sign]').forEach(el => { el.disabled = true; });
+    }
+    if (event.target.matches('[data-building-mode]')) {
+      BUILDING_MODE = event.target.dataset.buildingMode;
+      BUILDING_ACTION_REVIEW = null;
+      renderWorksiteFooter(overlay);
+      return;
+    }
+    if (event.target.matches('[data-building-specialization]')) {
+      const selected = selectedBuilding(worksiteModalRow(overlay));
+      const summary = overlay.querySelector('[data-specialization-summary]');
+      if (selected && summary) summary.innerHTML = specializationSummaryHtml(selected, event.target.value);
+    }
+
+  });
+  overlay.addEventListener('input', event => {
+    if (!event.target.matches('[data-order-qty], [data-order-tc]')) return;
+    BUILDING_ACTION_REVIEW = null;
+    BUILDING_REVIEW_TOKEN += 1;
+    updateOrderCosts(overlay, worksiteModalRow(overlay));
+  });
   // The Time Crystal opt-in changes the operation itself, so a preview already built is rebuilt.
   overlay.addEventListener('change', (event) => {
     if (!(event.target instanceof HTMLInputElement) || !event.target.closest('.worksite-modal-tc')) return;
     WORKSITE_MODAL_TC = event.target.checked;
     const row = worksiteModalRow(overlay);
-    if (row && WORKSITE_MODAL_SELECTED) requestWorksitePreview(row, WORKSITE_MODAL_SELECTED, WORKSITE_MODAL_TC ? TC_SWAP_COST : 0);
+    if (row && WORKSITE_MODAL_SELECTED) requestWorksitePreview(row, WORKSITE_MODAL_SELECTED, WORKSITE_MODAL_TC ? worksiteTcCost(row) : 0);
   });
   document.body.appendChild(overlay);
 }
@@ -152,8 +457,9 @@ export function worksiteMissingForSigning(row) {
 
 // True while the plot is not yet live-eligible (H1). (maintainer: "it still does not work!!! The power core is
 // added. And the button of worksites still doesnt let me select a worksite and stage it."; his ruling : "We
-// can stage ANYTHING"): staging the build is always allowed then. First clears can combine
-// staged power/workers; existing changes still wait for the fresh live eligibility read.
+// can stage ANYTHING"): staging the build is always allowed then. The preview
+// combines staged power/workers for Land 1.99 worksite changes; the legacy
+// signing path waits for the fresh live eligibility read after asset moves.
 export function worksiteStageOnly(row) {
   if (isFirstClear(row) && stagedEntriesForRow(row.deed_uid).length) return true;
   return !!(row?.swap_eligibility && row.swap_eligibility.eligible === false);
@@ -203,7 +509,7 @@ function worksiteRateHtml(tile) {
 function worksiteTileArtHtml(target, terrain, overlay = '') {
   const path = worksiteTileArtPath(target, terrain);
   if (!path) return `<div class="worksite-tile-art is-missing">${overlay}</div>`;
-  return `<div class="worksite-tile-art" data-bg-retry="${esc(path)}" style="background-image: url('${path}');">${overlay}</div>`;
+  return `<div class="worksite-tile-art${path.includes('/land/land199/') ? ' ws-art-square' : ''}"><img class="ws-option-art" src="${esc(path)}" alt="">${overlay}</div>`;
 }
 
 // the +100% land-type bonus pill, on the art of every tile that gets it here
@@ -237,11 +543,11 @@ function landBonusPill(tile) {
   return `<span class="worksite-tile-land-bonus"${tipAttrs(tip)}><img class="worksite-tile-pill-icon" src="${ASSET_BASE}/land/hammer.svg" alt="" aria-hidden="true">+100% ${esc(status)}</span>`;
 }
 
-// Mirrors `ceres/worksite_swap.py`'s TC_COST -- the flat cost to convert an
-// EXISTING worksite. Used only by the footer's standalone TC line (every tile
-// already carries its own `tc_cost` from the server); kept as one named constant
-// rather than a literal `50` so the two can't silently drift.
-export const TC_SWAP_COST = 50;
+// The server computes Land 1.99 costs from required PP and the deed's TC value.
+export const TC_SWAP_COST = 50; // Legacy rows without a server-computed cost.
+export function worksiteTcCost(row) {
+  return row && Object.hasOwn(row, 'worksite_tc_cost') ? row.worksite_tc_cost : TC_SWAP_COST;
+}
 
 // Factual flavour copy naming what each worksite actually does -- not
 // fabricated game lore (this repo is bound for public release and lifting a
@@ -320,6 +626,7 @@ function worksiteTileNeedsRow(needsInputs, tile, row) {
 function worksiteTileTooltipText(tile) {
   const flavour = WORKSITE_FLAVOUR[tile.target];
   const parts = flavour ? [...flavour.lines()] : [];
+  if (tile.ore_mix) parts.push(`Five ores, random at harvest: ${Object.entries(tile.ore_mix).map(([name, range]) => `${name} ${num(range.min, 2)}–${num(range.max, 2)}%`).join(' · ')}`);
   // Server-formatted, per-tile: whether swapping here gains or costs the
   // plot's own deed_status_token_boost land-type bonus (board.py attaches this
   // only when `dstb_delta` is non-zero, so it's the exception, not a line on
@@ -338,10 +645,20 @@ function worksiteTileTooltipText(tile) {
   return { title: tile.worksite_name, items: parts.filter(Boolean).map((effect) => ({ name: '', effect })), peer: 'worksite_details' };
 }
 
+// L20-1-4: while the game-rules record says the Aura Lab worksite is live, the server puts the
+// one announced line on the Aura Lab tile (`tile.aura_notice`); no notice, no markup at all.
+function worksiteAuraNoticeHtml(tile) {
+  if (!tile.aura_notice) return '';
+  return `<div class="worksite-tile-note" role="note">${esc(noticeMessage(tile.aura_notice))}</div>`;
+}
+
 function worksiteTileHtml(tile, terrain, row = null) {
   const classes = ['worksite-tile'];
   if (tile.is_current) classes.push('is-current');
   const rows = [worksiteTileNeedsRow(tile.needs_inputs, tile, row)];
+  if (tile.food_per_hour != null) rows.push(`<div class="worksite-tile-data-row"><span>Food</span><b>${num(tile.food_per_hour, 2)} Grain/hr</b></div>`);
+  // the official five-ore ranges (whitepaper Mining Ores) at this plot's base PP; the split is random per harvest.
+  if (tile.ore_mix) rows.push(`<div class="worksite-tile-data-row worksite-tile-ores"><span>Ores</span><b>${Object.entries(tile.ore_mix).map(([name, range]) => `${esc(name.charAt(0) + name.slice(1).toLowerCase())} ${num(range.min, 1)}–${num(range.max, 1)}%`).join(' · ')}</b></div>`);
   const rateTip = tile.is_current
     ? { title: 'Production rate', body: 'Measured from the game right now, on this plot.', peer: 'worksite_rate' }
     : spsTileHourly(tile) !== null
@@ -349,10 +666,11 @@ function worksiteTileHtml(tile, terrain, row = null) {
     : { title: 'Production if built here', body: 'Projected for this plot · land bonus included when it applies.', peer: 'worksite_rate' };
   const tileTip = worksiteTileTooltipText(tile);
   const inner = `${tile.is_current ? '<div class="worksite-tile-badge">Current</div>' : '<div class="worksite-tile-check" aria-hidden="true">✓</div>'}
-    <div class="worksite-tile-name">${esc(tile.worksite_name)}</div>
+    <div class="worksite-tile-kind">Worksite</div><div class="worksite-tile-name">${esc(tile.worksite_name)}</div>
     ${worksiteTileArtHtml(tile.target, terrain, worksiteLandBonusHtml(tile))}
+    ${worksiteProducesHtml(tile)}
     <div class="worksite-tile-rate-block"${tipAttrs(rateTip)}>${worksiteRateHtml(tile)}</div>
-    <div class="worksite-tile-data">${rows.join('')}</div>`;
+    <div class="worksite-tile-data">${rows.join('')}</div>${worksiteAuraNoticeHtml(tile)}`;
   // The current tile is the BASELINE, not an option -- rendered as a
   // non-interactive div (`aria-disabled`, no click handler), never a disabled
   // <button>, per the plan's §5.9 distinction between "not an option" and
@@ -369,10 +687,11 @@ function worksiteTileHtml(tile, terrain, row = null) {
     return `<div class="${classes.join(' ')}" data-worksite-target="${esc(tile.target)}" aria-disabled="true"${tipAttrs(tileTip)}>${inner}</div>`;
   }
   classes.push('worksite-tile-option');
-  return `<button type="button" class="${classes.join(' ')}" data-worksite-action="select-tile" data-worksite-target="${esc(tile.target)}" aria-pressed="false"${tipAttrs(tileTip)}>${inner}</button>`;
+  return optionTileHtml({ attributes: `data-worksite-action="select-tile" data-worksite-target="${esc(tile.target)}" aria-pressed="false"${tipAttrs(tileTip)}`, inner });
 }
 
 function worksiteModalState(row) {
+  if (boardPlanningActive()) return 'choose';
   if (row.worksite_completion) return 'completion';
   // a plot that would pass H1 once its own staged power/worker moves confirm stays
   // "choose" -- tiles are clickable and the footer offers to stage the build, never the
@@ -383,10 +702,11 @@ function worksiteModalState(row) {
 
 function worksitePlotBadgeHtml(row) {
   const { cls } = territoryCellHtml(row.territory, row.deed_uid);
-  return `<span class="ch-plot-badge ${cls}" style="cursor:default">${esc(formatPlotLabel(row.plot))}</span>`;
+  return `<span class="ch-plot-badge ${cls}">${esc(formatPlotLabel(row.plot))}</span>`;
 }
 
 function worksiteSubtitleText(row) {
+  if (row.building) return [row.terrain, `${row.building.name} · level ${row.building.level}`].filter(Boolean).join(' · ');
   const worksite = String(row.worksite_type || '').trim();
   return [row.terrain, worksite || 'No worksite'].filter(Boolean).join(' · ');
 }
@@ -401,24 +721,29 @@ function worksiteModalBodyHtml(row) {
   const stageOnly = worksiteStageOnly(row);
   if (eligibility && eligibility.eligible === false && !isFirstClear(row) && !stageOnly) {
     // H1 -- the refusal renders IN PLACE OF the tile row, never a dead greyed-out control.
-    return `<div class="hm-card worksite-modal-refusal">${renderNotices([eligibility.notice], 'op-state-notice')}</div>`;
+    return `<div class="hm-card worksite-modal-refusal">${renderNotices([eligibility.notice], 'op-state-notice')}</div>${buildingSelectorHtml(row)}`;
   }
-  const tiles = (row.swap_targets || []).map((tile) => worksiteTileHtml(tile, row.terrain, row)).join('');
-  const tail = stageOnly ? '' : isFirstClear(row) ? firstClearNoteHtml(row) : worksiteTcLineHtml();
+  const tiles = (row.swap_targets || []).filter(tile => !tile.is_current).map((tile) => worksiteTileHtml(tile, row.terrain, row)).join('');
+  const tail = stageOnly ? '' : isFirstClear(row)
+    ? firstClearNoteHtml(row) + (row.worksite_tc_cost != null ? worksiteTcLineHtml(row) : '')
+    : worksiteTcLineHtml(row);
   const signingHtml = !WORKSITE_MODAL_SELECTED ? ''
     : stageOnly ? worksiteStageNoticeHtml(row)
     : worksiteSigningCardHtml(row);
   // while staging is possible the red "no power ... then try again" refusal is not shown -- the staging card
   // (worksiteStageNoticeHtml) explains the Power Core way instead.
-  return `<div class="hm-card ws-tiles"><div class="worksite-tile-grid">${tiles}</div>${tail}</div>${signingHtml}`;
+  return currentStructureHtml(row)
+    + `<section class="hm-card ws-tiles" data-worksite-section="options"><h3 class="hm-sec-h">Worksites and buildings</h3>${worksiteGroupsHtml(tiles, buildingTilesHtml(row))}</section>`
+    + (selectedBuilding(row) ? buildingSelectorHtml(row) : `<section class="hm-card" data-worksite-section="details"><h3 class="hm-sec-h">${esc((row.swap_targets || []).find(t => t.target === WORKSITE_MODAL_SELECTED)?.worksite_name || 'Worksite details')}</h3>${tail}${signingHtml}</section>`);
 }
 
 // The "build instantly" opt-in, under the tiles. Disabled ONLY when the balance is known and
 // insufficient -- an unknown balance stays enabled with a "balance: unknown" note.
-function worksiteTcLineHtml() {
+function worksiteTcLineHtml(row) {
+  const cost = worksiteTcCost(row);
   const balance = BOARD?.tc_balance;
-  const short = !!(balance && balance.value !== null && balance.value !== undefined && balance.value < TC_SWAP_COST);
-  return `<label class="hm-check worksite-modal-tc${short ? ' is-off' : ''}"${tipAttrs({ title: 'Build instantly', body: 'Skips the 24-hour wait using Time Crystals, spent only if you sign.', peer: 'worksite_controls' })}><input type="checkbox" aria-label="Build instantly with Time Crystals"${WORKSITE_MODAL_TC ? ' checked' : ''}${short ? ' disabled' : ''}><span class="worksite-modal-tc-text">${esc(worksiteTcLineText(balance))}</span></label>`;
+  const short = cost == null || !!(balance && balance.value !== null && balance.value !== undefined && balance.value < cost);
+  return `<label class="hm-check worksite-modal-tc${short ? ' is-off' : ''}"${tipAttrs({ title: 'Build instantly', body: 'Skips construction time using Time Crystals, spent only if you sign.', peer: 'worksite_controls' })}><input type="checkbox" aria-label="Build instantly with Time Crystals"${WORKSITE_MODAL_TC ? ' checked' : ''}${short ? ' disabled' : ''}><span class="worksite-modal-tc-text">${esc(worksiteTcLineText(balance, cost))}</span></label>`;
 }
 
 // ONE "Signing" card, like the Changes modal's -- the compact operation review without a
@@ -472,8 +797,8 @@ function worksiteCostText(row, payload) {
     const grain = Number(row.worksite_completion?.grain_cost);
     return Number.isFinite(grain) ? `pays ${num(grain, grain < 10 ? 2 : 0)} Grain` : 'pays the Grain cost';
   }
-  if (payload.first_clear) return 'no cost, first clear (time depends on base PP)';
-  return payload.time_crystals ? `${TC_SWAP_COST} Time Crystals, starts immediately` : 'no cost, 24-hour build';
+  if (payload.first_clear && !payload.time_crystals) return 'no cost, first clear (time depends on base PP)';
+  return payload.time_crystals ? `${payload.time_crystals} Time Crystals, starts immediately` : 'no cost, 24-hour build';
 }
 
 // The footer note: one line for the state the modal is in.
@@ -552,27 +877,43 @@ export async function prepareStagedWorksiteBuild(row, target, timeCrystals = 0) 
   if (!preview?.payload) throw new Error(preview?.error || 'Could not build the worksite transaction.');
   const chunk = preview.payload.chunks[0];
   chunk.whatText = worksiteWhatText(row, preview.payload);
-  return { row, account: preview.payload.account, chunk };
+  return { row, account: preview.payload.account, chunk, actionId: preview.actionId || null };
+}
+
+function worksiteEconomicVector(operations) {
+  return JSON.stringify(operations.map(([kind, body]) => {
+    const payload = JSON.parse(body.json);
+    delete payload.n;
+    return [kind, { ...body, json: payload }];
+  }));
 }
 
 export async function signStagedWorksiteBuild(row, target, timeCrystals = 0, prepared = null, envelope = null) {
   if (!keychainReady()) return { ok: false, reason: 'Wallet not connected.' };
   try {
-    const plan = prepared || await prepareStagedWorksiteBuild(row, target, timeCrystals);
+    // Caller plans and envelopes may have survived another handoff or a restored preview.
+    // Build the operation and its envelope together for this wallet invocation.
+    const plan = target == null ? await prepareWorksiteCompletion(row)
+      : await prepareStagedWorksiteBuild(row, target, timeCrystals);
     const { chunk } = plan;
-    const broadcast = await requestSignatureThroughGate(plan.account, chunk.operations, () => {}, 'Posting', envelope);
+    chunk.worksiteCompletion = plan.payload?.kind === 'worksite_completion';
+    if (prepared && worksiteEconomicVector(prepared.chunk.operations) !== worksiteEconomicVector(chunk.operations)) {
+      return { ok: false, reason: 'The worksite terms changed. Review the fresh build before signing.' };
+    }
+    const freshEnvelope = (await prepareSigningBatch(plan.account, [chunk.operations], 'Posting', {
+      runId: `worksite-${row.deed_uid}-${Date.now()}`, runKind: 'plan',
+    }))?.[0] || null;
+    const actionId = plan.actionId || prepared?.actionId || (prepared?.chunk?.operations
+      ? confirmationState(plan.account, prepared.chunk.operations)?.actionId || null : null);
+    const broadcast = await requestSignatureThroughGate(plan.account, chunk.operations, () => {}, 'Posting', freshEnvelope,
+      { actionId });
     broadcast.submitted.then(result => {
       chunk.inclusionBlock = result.blockNum;
       return verifyWorksiteBroadcast(row.deed_uid, chunk, result.txId);
     }).catch(error => {
-      const refused = error.broadcasted === false;
+      if (error.broadcasted !== false) return verifyWorksiteBroadcast(row.deed_uid, chunk, broadcast.txId);  // the chain decides
       return reportWorksiteVerdict(row.deed_uid, chunk, broadcast.txId, {
-        tone: refused ? 'danger' : 'caution',
-        title: refused ? 'Worksite transaction not sent' : 'Worksite transaction pending',
-        detail: error.message,
-        phase: refused ? 'refused' : 'pending',
-        state: refused ? 'is-failed' : 'is-pending',
-        retry: false,
+        tone: 'danger', title: 'Worksite transaction not sent', detail: error.message, phase: 'refused', state: 'is-failed',
       });
     });
     return { ok: true, txId: broadcast.txId, queued: broadcast.queued };
@@ -594,7 +935,7 @@ export function stageThisWorksiteBuild(row, target) {
   const staged = stageWorksiteBuild(row.deed_uid, {
     target,
     targetLabel: tile?.worksite_name || target,
-    timeCrystals: isFirstClear(row) ? 0 : (tcChecked ? TC_SWAP_COST : 0),
+    timeCrystals: tcChecked ? worksiteTcCost(row) : 0,
     firstClear: isFirstClear(row),
   });
   if (!staged) {
@@ -609,14 +950,30 @@ export function stageThisWorksiteBuild(row, target) {
 
 function renderWorksiteFooter(overlay, row = worksiteModalRow(overlay)) {
   if (!overlay || !row) return;
+  if (overlay.dataset.screen === 'orders') {
+    const note = overlay.querySelector('[data-worksite-note]');
+    const summary = overlay.querySelector('[data-order-summary]');
+    if (summary) summary.hidden = BUILDING_MODE === 'claim';
+    if (note) note.textContent = BUILDING_MODE === 'claim' ? 'Claiming collects completed orders across your buildings.' : 'Check the total cost. Your wallet will ask for Active approval.';
+    const sign = overlay.querySelector('[data-worksite-sign]');
+    if (sign) sign.innerHTML = buildingActionsHtml(row);
+    return;
+  }
+  if (boardPlanningActive()) {
+    const note = overlay.querySelector('[data-worksite-note]');
+    if (note) note.textContent = 'Planned only; nothing is signed';
+    const sign = overlay.querySelector('[data-worksite-sign]');
+    if (sign) sign.innerHTML = '<button type="button" class="ceres-btn ceres-btn--primary" data-plan-structure-save>Save in setup</button>';
+    return;
+  }
   const review = S.WORKSITE_MODAL_PREVIEW;
   const note = overlay.querySelector('[data-worksite-note]');
   if (note) {
-    note.innerHTML = decorateResourceMentions(esc(worksiteFooterNote(row, review)));  // icon after the resource name
+    note.innerHTML = selectedBuilding(row) ? 'Review the costs before signing with your wallet.' : decorateResourceMentions(esc(worksiteFooterNote(row, review)));  // icon after the resource name
     note.className = `hm-note${review?.error ? ' is-danger' : ''}`;
   }
   const sign = overlay.querySelector('[data-worksite-sign]');
-  if (sign) sign.innerHTML = worksiteSignButtonHtml(row, review);
+  if (sign) sign.innerHTML = (selectedBuilding(row) || row.building) ? buildingActionsHtml(row) : worksiteSignButtonHtml(row, review);
 }
 
 // The Time Crystal footer line -- "zero time crystals" (maintainer's report) was never
@@ -627,8 +984,8 @@ function renderWorksiteFooter(overlay, row = worksiteModalRow(overlay)) {
 // `row.time_crystal_value`, which is a per-deed valuation field, not the player's
 // wallet balance. An honest "unknown" beats a silent zero when the fetch hasn't
 // run yet or failed (same rule as everywhere else in this modal).
-function worksiteTcLineText(tcBalance) {
-  const cost = TC_SWAP_COST;
+function worksiteTcLineText(tcBalance, cost = TC_SWAP_COST) {
+  if (cost == null) return "Instant-build Time Crystal cost unavailable. Close and reopen this plot.";
   if (!tcBalance || tcBalance.value === null || tcBalance.value === undefined) {
     return `Build instantly with Time Crystals — ${cost} TC. Balance: unknown.`;
   }
@@ -646,6 +1003,8 @@ function worksiteTcLineText(tcBalance) {
 // "unknown" beats a silent zero when the fetch hasn't run yet or failed (same
 // rule as `worksiteTcLineText` above).
 function worksitePermitLineText(permitBalance) {
+  // L20-1-7: after the buildings release the permit is gone by design -- no line, no error, no zero.
+  if (permitBalance?.status === 'ended') return '';
   if (!permitBalance || permitBalance.value === null || permitBalance.value === undefined) {
     return WORKSITE_EXTRA_LINES.permitUnknown;
   }
@@ -660,9 +1019,10 @@ function worksitePermitLineText(permitBalance) {
 // footer for it. Re-run on every click so re-selecting a different tile moves the selected
 // state rather than accumulating it.
 export function selectWorksiteTile(overlay, target) {
+  if (target && target !== WORKSITE_MODAL_SELECTED) { BUILDING_ACTION_REVIEW = null; BUILDING_REVIEW_TOKEN += 1; }
   WORKSITE_MODAL_SELECTED = target;
   overlay.querySelectorAll('.worksite-tile-option').forEach((el) => {
-    const selected = el.dataset.worksiteTarget === target;
+    const selected = el.dataset.l199Building ? !target && selectedBuilding(worksiteModalRow(overlay))?.name === el.dataset.l199Building && selectedBuilding(worksiteModalRow(overlay))?.level === Number(el.dataset.l199TileLevel) : el.dataset.worksiteTarget === target;
     el.classList.toggle('is-selected', selected);
     el.setAttribute('aria-pressed', selected ? 'true' : 'false');
   });
@@ -678,10 +1038,36 @@ export async function openWorksiteFeedModal(deedUid) {
   if (row) return openWorksiteModal(row);
 }
 
-export async function openWorksiteModal(row) {
+export async function openBuildingOrdersModal(row) {
+  if (!row?.building || row.is_construction || boardPlanningActive()) return;
+  await openWorksiteModal(row, { screen: 'orders' });
+  if (!row.building.can_specialize || Array.isArray(row.building.specializations)) return;
+  const overlay = document.getElementById('worksite-modal-overlay');
+  if (overlay?.hidden || overlay?.dataset.deedUid !== row.deed_uid || overlay.dataset.screen !== 'orders') return;
+  const token = BUILDING_REVIEW_TOKEN;
+  const current = () => token === BUILDING_REVIEW_TOKEN && !overlay.hidden && worksiteModalRow(overlay) === row;
+  const note = overlay.querySelector('[data-building-preview-note]');
+  note.textContent = 'Loading saved specialties…';
+  try {
+    const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(row.deed_uid)}/expand`), { method: 'POST' });
+    if (!response.ok) throw new Error('Could not load building specialties.');
+    const refreshed = await response.json();
+    if (!current()) return;
+    if (refreshed.building?.name !== row.building.name || refreshed.building.level !== row.building.level
+        || !Array.isArray(refreshed.building.specializations)) throw new Error('Saved specialties are unavailable.');
+    row.building.specializations = refreshed.building.specializations;
+    renderWorksiteModalBody(row);
+    renderWorksiteFooter(overlay, row);
+  } catch {
+    if (current()) note.textContent = 'Could not load saved specialties. Reopen Work orders to retry.';
+  }
+}
+
+export async function openWorksiteModal(row, { screen = 'structure' } = {}) {
   if (!row) return;
+  if (screen === 'orders' && (!row.building || row.is_construction || boardPlanningActive())) return;
   const isConstruction = row.is_construction || row.harvest?.state === 'construction' || row.pending_change?.kind === 'worksite_change';
-  if (!row.worksite_completion && isConstruction) {
+  if (!boardPlanningActive() && !row.worksite_completion && isConstruction) {
     try {
       const data = await refreshPlotHarvest(row.deed_uid, { force: true });
       const completion = data?.projection?.worksite_completion;
@@ -690,43 +1076,61 @@ export async function openWorksiteModal(row) {
       return;
     }
   }
-  if ((!Array.isArray(row.swap_targets) || row.swap_targets.length === 0) && !row.worksite_completion) return;
+  if (screen !== 'orders' && (!Array.isArray(row.swap_targets) || row.swap_targets.length === 0) && !row.worksite_completion && !row.building_targets?.length) return;
   ensureWorksiteModalOverlay();
   const overlay = document.getElementById('worksite-modal-overlay');
+  overlay.dataset.screen = screen;
   WORKSITE_MODAL_RETURN_FOCUS = document.activeElement;
   overlay.dataset.deedUid = row.deed_uid;
   // Nothing is inherited from a previous modal session; the kept staged choice is account plan state.
   S.WORKSITE_MODAL_PREVIEW = null;
   S.WORKSITE_MODAL_LAST_VERIFY = null;
   WORKSITE_MODAL_SELECTED = keptStagedWorksiteTarget(row);
+  if (boardPlanningActive()) WORKSITE_MODAL_SELECTED = boardPlanningPlan()?.structures?.[String(row.deed_uid)]?.kind === 'worksite'
+    ? boardPlanningPlan().structures[String(row.deed_uid)].target : null;
+  if (boardPlanningActive()) {
+    clearPlanningBuildingPreview(row);
+    const saved = boardPlanningPlan()?.structures?.[String(row.deed_uid)];
+    if (saved?.kind === 'building') previewPlanningBuildingPick(row, saved.target, saved.level);
+  }
   WORKSITE_MODAL_TC = false;
+  BUILDING_ACTION_REVIEW = null;
+  BUILDING_REVIEW_TOKEN += 1;
+  BUILDING_MODE = screen === 'orders' ? 'place' : 'construct';
   WORKSITE_PREVIEW_TOKEN += 1;
   const state = worksiteModalState(row);
   const panel = overlay.querySelector('.worksite-modal-panel');
   if (panel) panel.dataset.worksiteState = state;
-  overlay.querySelector('#worksite-modal-title').innerHTML = `${esc(isFirstClear(row) ? 'Choose worksite' : WORKSITE_MODAL_TITLE[state])} ${worksitePlotBadgeHtml(row)}`;
+  overlay.querySelector('#worksite-modal-title').innerHTML = `${esc(screen === 'orders' ? 'Work orders' : row.building ? 'Manage building' : isFirstClear(row) ? 'Choose worksite' : WORKSITE_MODAL_TITLE[state])} ${worksitePlotBadgeHtml(row)}`;
   overlay.querySelector('.worksite-modal-sub').textContent = worksiteSubtitleText(row);
-  overlay.querySelector('.worksite-modal-body').innerHTML = worksiteModalBodyHtml(row);
+  overlay.querySelector('.worksite-modal-body').innerHTML = worksiteBodyForMode(row);
+  initWorksiteControls(overlay, row);
+  applyPlanningModalMode(overlay);
   retryBackgroundLayers(overlay);
   // the SPS tile fills in its SPS/hr once the pool rate arrives; never blocks the open.
   const spsTile = (row.swap_targets || []).find((tile) => tile.rate?.kind === 'pool_share');
-  if (spsTile) {
+  if (spsTile && !boardPlanningActive()) {
     const shown = spsTileHourly(spsTile);
     loadSpsRate().then(() => { if (spsTileHourly(spsTile) !== shown) renderWorksiteModalBody(row); });
   }
   selectWorksiteTile(overlay, WORKSITE_MODAL_SELECTED);
   overlay.hidden = false;
   // One step: a ready worksite's Grain payment is prepared at once; the footer button pays and signs.
-  if (state === 'completion') requestWorksiteCompletionPreview(row);
+  if (state === 'completion' && !boardPlanningActive()) requestWorksiteCompletionPreview(row);
   const focusTarget = state === 'choose' ? overlay.querySelector('.worksite-tile-option') : overlay.querySelector('.harvest-x');
   focusTarget?.focus();
 }
 
 export function closeWorksiteModal() {
   const overlay = document.getElementById('worksite-modal-overlay');
+  const row = overlay ? worksiteModalRow(overlay) : null;
+  if (row) clearPlanningBuildingPreview(row);
   if (overlay) overlay.hidden = true;
   WORKSITE_MODAL_SELECTED = null;
+  BUILDING_ACTION_REVIEW = null;
+  BUILDING_REVIEW_TOKEN += 1;
   WORKSITE_MODAL_TC = false;
+  BUILDING_MODE = row?.building && Number(row.building.level) >= 5 ? 'place' : 'construct';
   WORKSITE_PREVIEW_TOKEN += 1; // a preview still in flight for this session is dropped on arrival
   S.WORKSITE_MODAL_PREVIEW = null;
   if (WORKSITE_MODAL_RETURN_FOCUS && typeof WORKSITE_MODAL_RETURN_FOCUS.focus === 'function') WORKSITE_MODAL_RETURN_FOCUS.focus();
@@ -750,7 +1154,9 @@ export function renderWorksiteModalBody(row) {
   }
   const scroller = overlay.querySelector('.hm-body');
   const scrollTop = scroller?.scrollTop || 0;
-  overlay.querySelector('.worksite-modal-body').innerHTML = worksiteModalBodyHtml(row);
+  overlay.querySelector('.worksite-modal-body').innerHTML = worksiteBodyForMode(row);
+  initWorksiteControls(overlay, row);
+  applyPlanningModalMode(overlay);
   retryBackgroundLayers(overlay);
   if (scroller) scroller.scrollTop = scrollTop;
   selectWorksiteTile(overlay, WORKSITE_MODAL_SELECTED);
@@ -761,11 +1167,18 @@ export function renderWorksiteModalBody(row) {
 // Hive operation or refuses with a reason. Never builds the op client-side.
 export async function requestWorksitePreview(row, target, timeCrystals, action = null) {
   const token = ++WORKSITE_PREVIEW_TOKEN;
+  const prior = S.WORKSITE_MODAL_PREVIEW;
+  const actionId = prior?.payload && prior.payload.account === CURRENT_PLAYER
+    && prior.payload.target === target && (prior.payload.time_crystals || 0) === (timeCrystals || 0)
+    ? prior.actionId || confirmationState(prior.payload.account, prior.payload.chunks?.[0]?.operations)?.actionId || null
+    : null;
   S.WORKSITE_MODAL_PREVIEW = { loading: true, error: null, payload: null };
   renderWorksiteModalBody(row);
   let next;
   try {
-    next = { loading: false, error: null, payload: await fetchWorksitePreview(row.deed_uid, action ? { action } : { target, time_crystals: timeCrystals }) };
+    next = { loading: false, error: null, payload: await fetchWorksitePreview(row.deed_uid, action ? { action } : { target, time_crystals: timeCrystals }), actionId };
+    if (next.payload?.chunks?.[0]?.operations) next.actionId = (await registerReview(next.payload.account,
+      next.payload.chunks[0].operations, { actionId, reviewKey: `worksite:${row.deed_uid}:${action || target}` })).actionId;
   } catch (error) {
     next = { loading: false, error: String(error), payload: null };
   }
@@ -787,6 +1200,102 @@ async function fetchWorksitePreview(deedUid, body) {
   return payload;
 }
 
+async function prepareBuildingPreview(row, body, action) {
+  const token = ++BUILDING_REVIEW_TOKEN;
+  BUILDING_ACTION_REVIEW = null;
+  const overlay = document.getElementById('worksite-modal-overlay');
+  const note = overlay?.querySelector('[data-building-preview-note]');
+  const sign = overlay?.querySelector(action === 'construct' ? '[data-building-sign]' : '[data-order-sign]');
+  if (note) note.innerHTML = '<span class="spinner" aria-hidden="true"></span> Reviewing costs…';
+  if (sign) sign.disabled = true;
+  try {
+    const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(row.deed_uid)}/building-preview`), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, action }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.detail || `HTTP ${response.status}`);
+    if (token !== BUILDING_REVIEW_TOKEN || overlay.hidden || overlay.dataset.deedUid !== row.deed_uid) return;
+    const chunk = payload.chunks?.[0];
+    if (!chunk?.operations?.length) throw new Error('The server returned no operation to review.');
+    const review = await registerReview(payload.account, chunk.operations, { reviewKey: `building:${row.deed_uid}:${action}` });
+    if (token !== BUILDING_REVIEW_TOKEN) return;
+    if (action === 'place' && !review.actionId) throw new Error('Could not register the work order for signing. Please try again.');
+    BUILDING_ACTION_REVIEW = { row, body: { ...body, action }, payload, actionId: review.actionId };
+    if (note) {
+      const costs = (payload.construction_cost || []).map((item) => `${item.qty} ${buildingItemLabel(item.symbol)}`).join(', ');
+      const tc = action === 'construct' && Number(payload.construction_time_crystals) > 0 ? ` · ${payload.construction_time_crystals} Time Crystals` : '';
+      note.textContent = `${action === 'construct' ? `Level ${payload.target_level} construction` : action === 'claim' ? 'Claim completed work orders' : 'Work order'} reviewed${payload.biome ? ` · ${payload.biome}: ${costs}` : ''}${tc}. Ready for your wallet.`;
+    }
+    if (action === 'place') return BUILDING_ACTION_REVIEW;
+    if (sign) sign.disabled = false;
+  } catch (error) {
+    if (token !== BUILDING_REVIEW_TOKEN) return;
+    BUILDING_ACTION_REVIEW = null;
+    if (note) note.textContent = String(error);
+  }
+}
+
+function economicOperations(operations) {
+  return JSON.stringify(operations.map(([kind, body]) => {
+    const parsed = JSON.parse(body.json); delete parsed.n;
+    return [kind, { ...body, json: parsed }];
+  }));
+}
+
+async function confirmBuildingOperation(row) {
+  const review = BUILDING_ACTION_REVIEW;
+  const overlay = document.getElementById('worksite-modal-overlay');
+  const note = overlay?.querySelector('[data-building-preview-note]');
+  if (!review || review.row.deed_uid !== row.deed_uid) { if (note) note.textContent = 'Review the operation again before signing.'; return; }
+  try {
+    const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(row.deed_uid)}/building-preview`), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(review.body),
+    });
+    const fresh = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(fresh.detail || `HTTP ${response.status}`);
+    if (review !== BUILDING_ACTION_REVIEW || overlay.hidden || overlay.dataset.deedUid !== row.deed_uid) return;
+    const authority = review.body.action === 'place' ? 'Active' : 'Posting';
+    if (fresh.key_tier !== authority || review.payload.key_tier !== authority || fresh.account !== review.payload.account
+        || economicOperations(review.payload.chunks[0].operations) !== economicOperations(fresh.chunks[0].operations)) {
+      BUILDING_ACTION_REVIEW = null;
+      if (note) note.textContent = 'The operation changed. Review the new terms before signing.';
+      return;
+    }
+    const chunk = fresh.chunks[0];
+    const title = review.body.action === 'construct' ? 'Building construction' : review.body.action === 'claim' ? 'Work orders claimed' : 'Work order placed';
+    if (note) note.textContent = 'Waiting for wallet approval…';
+    const banner = (title, phase, tone, txId = null, detail = '') => setConfirmationBannerState(title, detail, tone, {
+      txId, phase, state: phase === 'accepted' ? 'is-sent' : phase === 'confirmed' ? 'is-confirmed' : phase === 'refused' ? 'is-failed' : 'is-pending',
+      family: 'building', deedUids: [row.deed_uid], items: [],
+      where: `Plot ${formatPlotLabel(row.plot)}`, what: title, action: null,
+    });
+    return requestBroadcastThroughGate(fresh.account, chunk.operations, () => {}, authority, { actionId: review.actionId }).then(async ({ txId }) => {
+      if (overlay && !overlay.hidden && overlay.dataset.deedUid === row.deed_uid) closeWorksiteModal();
+      banner('Awaiting confirmation', 'accepted', 'info', txId, 'Waiting for the game transaction result.');
+      const check = async (id, { signal } = {}) => {
+        const resultResponse = await fetch(playerQueryAppend('/api/op-verify'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tx_id: id, operations: chunk.operations }), ...(signal ? { signal } : {}) });
+        const result = await resultResponse.json().catch(() => ({}));
+        if (!resultResponse.ok) throw new Error(result.detail || 'Transaction result unavailable');
+        if (result.state === 'domain-confirmed') return { state: 'confirmed', result };
+        if (result.state === 'game-refused' || result.state === 'domain-mismatch') return { state: 'refused', result };
+        return { state: 'pending', result };
+      };
+      const result = await confirmAction({ account: fresh.account, operations: chunk.operations, txId, check });
+      if (result.state === 'confirmed') {
+        if (review.body.action === 'construct') clearBuildingPick(row);
+        else refreshWorkOrderQueue(row.deed_uid, { force: true }).catch(() => {});
+        await refreshConfirmedPlot(row.deed_uid);
+        banner('Transaction confirmed', 'confirmed', 'success', result.txId || txId, `${title} was accepted by the game.`);
+        balancesChanged({ player: CURRENT_PLAYER || BOARD?.player, assets: ['DEC', 'GRAIN', 'WOOD', 'STONE', 'IRON'], id: `building:${txId}` });
+      } else if (result.state === 'refused') {
+        const reason = result.result?.op_outcomes?.find(op => op.outcome === 'refused')?.error;
+        banner('Game refused', 'refused', 'danger', result.txId || txId, reason || 'The game did not accept this operation.');
+      }
+    }).catch((error) => { if (note) note.textContent = `Broadcast did not start: ${String(error)}`; });
+  } catch (error) { if (note) note.textContent = `Fresh preview unavailable: ${String(error)}`; }
+}
+
 const WORKSITE_COMPLETION_BODY = Object.freeze({ action: 'complete' });
 
 export async function requestWorksiteCompletionPreview(row) {
@@ -801,7 +1310,9 @@ export async function prepareWorksiteCompletion(row) {
   const chunk = payload?.chunks?.[0];
   if (!chunk?.operations?.length) throw new Error('Could not build the Feed the workers transaction.');
   chunk.whatText = worksiteWhatText(row, payload);
-  return { row, account: payload.account, chunk, grainCost: payload.grain_cost ?? null, payload };
+  const actionId = (await registerReview(payload.account, chunk.operations,
+    { reviewKey: `worksite:${row.deed_uid}:complete` })).actionId;
+  return { row, account: payload.account, chunk, grainCost: payload.grain_cost ?? null, payload, actionId };
 }
 
 function renderWorksiteCancelBody(row) {
@@ -850,10 +1361,9 @@ export function renderWorksiteVerdict(overlay, verdict) {
 }
 
 // once a broadcast exists the modal is closed and every verdict is the transaction
-// pill's (the Changes modal's rule, /) -- "Check again" is the pill's own action.
+// pill's (the Changes modal's rule, /). : the pill has no manual action; the shared confirmer reads on.
 function reportWorksiteVerdict(deedUid, chunk, txId, verdict) {
   const row = BOARD?.plots?.find((plot) => plot.deed_uid === deedUid);
-  const retry = verdict.retry ? () => verifyWorksiteBroadcast(deedUid, chunk, txId) : null;
   const title = chunk?.cancelConstruction && verdict.tone === 'info'
     ? (txId ? 'Awaiting confirmation' : 'Transaction sent') : verdict.title;
   setConfirmationBannerState(title, chunk?.cancelConstruction && verdict.tone === 'info' ? '' : verdict.detail || '', verdict.tone, {
@@ -865,8 +1375,7 @@ function reportWorksiteVerdict(deedUid, chunk, txId, verdict) {
     items: [],
     where: row ? `Plot ${formatPlotLabel(row.plot)}` : null,
     what: chunk?.whatText || null,
-    action: retry ? { id: 'retry_verification', label: 'Check again' } : null,
-    retry,
+    action: null,
   });
 }
 
@@ -875,7 +1384,7 @@ function reportWorksiteVerdict(deedUid, chunk, txId, verdict) {
 // other non-confirmed state (`chain_verified`, a lookup failure, or any state
 // this client doesn't recognise yet) means "not observable yet", not "it
 // failed", so all of those fall through to the same neutral in-progress
-// treatment with a "Check again" button. A worksite change verified moments
+// treatment, read again by the shared confirmer (). A worksite change verified moments
 // after broadcast may legitimately not show in game state yet; that is
 // expected, not an error.
 // `freshRow` is only meaningful for `domain-confirmed` -- the board row as
@@ -892,15 +1401,15 @@ function worksiteGameRefusalReason(result) {
 
 function worksiteVerdictForState(state, freshRow, refusalReason = null) {
   if (state === 'domain-confirmed') {
-    return { tone: 'success', title: 'Transaction confirmed', detail: worksiteConfirmedDetailText(freshRow), phase: 'confirmed', state: 'is-confirmed', retry: false, terminal: true };
+    return { tone: 'success', title: 'Transaction confirmed', detail: worksiteConfirmedDetailText(freshRow), phase: 'confirmed', state: 'is-confirmed', terminal: true };
   }
   if (state === 'domain-mismatch') {
-    return { tone: 'danger', title: 'Game state mismatch', detail: 'The game does not reflect this change.', phase: 'mismatch', state: 'is-failed', retry: true, terminal: true };
+    return { tone: 'danger', title: 'Game state mismatch', detail: 'The game does not reflect this change.', phase: 'mismatch', state: 'is-failed', terminal: true };
   }
   if (state === 'game-refused') {
-    return { tone: 'danger', title: 'Game refused', detail: refusalReason || 'The game refused this operation.', phase: 'refused', state: 'is-failed', retry: false, terminal: true };
+    return { tone: 'danger', title: 'Game refused', detail: refusalReason || 'The game refused this operation.', phase: 'refused', state: 'is-failed', terminal: true };
   }
-  return { tone: 'info', title: 'Awaiting confirmation', detail: 'The game has not shown this change yet.', phase: 'pending', state: 'is-pending', retry: true, terminal: false };
+  return { tone: 'info', title: 'Awaiting confirmation', detail: 'The game has not shown this change yet.', phase: 'pending', state: 'is-pending', terminal: false };
 }
 
 function worksiteConfirmedDetailText(freshRow) {
@@ -956,18 +1465,46 @@ function worksiteWhatText(row, payload) {
 // The actual broadcast -- one op, one Keychain click, `requestBroadcast` only (never the
 // sign-only Keychain call). The modal closes the moment Keychain accepts; the pill reports
 // from there. Once a transaction id exists, retries only verify that transaction.
-export function confirmWorksiteBroadcast(row, broadcastBtn) {
-  const preview = S.WORKSITE_MODAL_PREVIEW;
+export async function confirmWorksiteBroadcast(row, broadcastBtn) {
+  let preview = S.WORKSITE_MODAL_PREVIEW;
   const overlay = document.getElementById('worksite-modal-overlay');
   const deedUid = row.deed_uid;
   if (!preview?.payload || !keychainReady()) {
     stageToast('Connect a wallet before signing.', true);
     return;
   }
+  if (broadcastBtn) broadcastBtn.disabled = true;
+  try {
+    const body = preview.payload.kind === 'worksite_completion' ? { action: 'complete' }
+      : preview.payload.kind === 'worksite_cancel' ? { action: 'cancel' }
+        : { target: preview.payload.target, time_crystals: preview.payload.time_crystals || 0 };
+    const freshPayload = await fetchWorksitePreview(deedUid, body);
+    if (!worksiteModalStillOpenFor(overlay, deedUid)) return;
+    if (worksiteEconomicVector(preview.payload.chunks[0].operations) !== worksiteEconomicVector(freshPayload.chunks[0].operations)) {
+      const actionId = preview.actionId || confirmationState(preview.payload.account,
+        preview.payload.chunks[0].operations)?.actionId || null;
+      const revised = await registerReview(freshPayload.account, freshPayload.chunks[0].operations,
+        { actionId, reviewKey: `worksite:${deedUid}:${body.action || body.target}` });
+      S.WORKSITE_MODAL_PREVIEW = { loading: false, error: null, payload: freshPayload, actionId: revised.actionId };
+      renderWorksiteModalBody(row);
+      renderWorksiteVerdict(overlay, { tone: 'info', title: 'Review changed worksite terms', detail: 'The live worksite terms changed. Review them and sign again.' });
+      return;
+    }
+    S.WORKSITE_MODAL_PREVIEW = { loading: false, error: null, payload: freshPayload,
+      actionId: preview.actionId || confirmationState(preview.payload.account,
+        preview.payload.chunks[0].operations)?.actionId || null };
+    preview = S.WORKSITE_MODAL_PREVIEW;
+  } catch (error) {
+    if (worksiteModalStillOpenFor(overlay, deedUid)) {
+      renderWorksiteVerdict(overlay, { tone: 'danger', title: 'Fresh review unavailable', detail: String(error) });
+      if (broadcastBtn) broadcastBtn.disabled = false;
+    }
+    return;
+  }
   const chunk = preview.payload.chunks[0];
   chunk.cancelConstruction = preview.payload.kind === 'worksite_cancel';
+  chunk.worksiteCompletion = preview.payload.kind === 'worksite_completion';
   chunk.whatText = worksiteWhatText(row, preview.payload);
-  if (broadcastBtn) broadcastBtn.disabled = true;
   renderWorksiteVerdict(overlay, { tone: 'info', title: 'Waiting for wallet approval…', detail: '' });
   const closeIfOpen = () => { if (worksiteModalStillOpenFor(overlay, deedUid)) closeWorksiteModal(); };
   requestBroadcastThroughGate(preview.payload.account, chunk.operations, (response) => {
@@ -976,18 +1513,14 @@ export function confirmWorksiteBroadcast(row, broadcastBtn) {
       closeIfOpen();
       reportWorksiteVerdict(deedUid, chunk, txId, { tone: 'info', title: 'Transaction sent', detail: 'Waiting for confirmation.', phase: 'accepted', state: 'is-sent' });
     }
-  }).then(({ txId }) => {
+  }, 'Posting', { actionId: preview.actionId || null }).then(({ txId }) => {
     closeIfOpen();
     verifyWorksiteBroadcast(deedUid, chunk, txId);
   }).catch((error) => {
     if (error?.inclusionUnobserved || error?.ambiguousBroadcast) {
-      if (error.txId) S.WORKSITE_MODAL_LAST_VERIFY = { deedUid, chunk, txId: error.txId };
       closeIfOpen();
-      if (error.txId) {
-        verifyWorksiteBroadcast(deedUid, chunk, error.txId);
-      } else {
-        reportWorksiteVerdict(deedUid, chunk, null, { tone: 'caution', title: 'Wallet result unavailable', detail: error.message, phase: 'could-not-verify', state: 'is-unresolved', retry: false });
-      }
+      // with or without an id the shared confirmer finds and confirms it; never a dead end.
+      verifyWorksiteBroadcast(deedUid, chunk, error.txId || null);
       return;
     }
     // The broadcast never started (rejected or failed in Keychain): the modal stays and its footer says why.
@@ -996,77 +1529,71 @@ export function confirmWorksiteBroadcast(row, broadcastBtn) {
   });
 }
 
-// Domain-verifies the broadcast (never trusts the tx id alone) and refreshes the affected row
-// only after domain confirmation. Pending results retry a bounded number of times, then leave
-// the pill's manual "Check again" available.
+// Domain-verifies the broadcast (never trusts the tx id alone) and refreshes the affected row only after domain
+// confirmation. : one /api/op-verify read per call of the shared confirmer; its schedule, bounds and resume
+// replace the former 6 x 2 s attempts and the pill's manual Check again. A missing id is found by its finder.
 export async function verifyWorksiteBroadcast(deedUid, chunk, txId) {
-  clearTimeout(WORKSITE_VERIFY_TIMER);
-  WORKSITE_VERIFY_TIMER = null;
-  chunk.verificationAttempt = (chunk.verificationAttempt || 0) + 1;
   S.WORKSITE_MODAL_LAST_VERIFY = { deedUid, chunk, txId };
-  const scheduleRecheck = () => {
-    if (chunk.verificationAttempt >= WORKSITE_VERIFY_MAX_ATTEMPTS) return;
-    WORKSITE_VERIFY_TIMER = setTimeout(() => {
-      WORKSITE_VERIFY_TIMER = null;
-      if (S.WORKSITE_MODAL_LAST_VERIFY?.deedUid === deedUid && S.WORKSITE_MODAL_LAST_VERIFY?.txId === txId) {
-        verifyWorksiteBroadcast(deedUid, chunk, txId);
-      }
-    }, WORKSITE_VERIFY_INTERVAL_MS);
-  };
-  const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 20000);
-  try {
+  const account = CURRENT_PLAYER || BOARD?.player;
+  if (!txId) reportWorksiteVerdict(deedUid, chunk, null, { tone: 'info', title: 'Awaiting confirmation', detail: 'Signed — Ceres is finding the transaction on Hive; nothing is sent again.', phase: 'pending', state: 'is-pending' });
+  const check = async (id, { signal } = {}) => {
+    chunk.verificationAttempt = (chunk.verificationAttempt || 0) + 1;
+    // fix round 2 (P1-6): an abandoned read is aborted; its late answer changes nothing.
     const response = await fetch(playerQueryAppend('/api/op-verify'), {
-      signal: controller.signal,
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tx_id: txId, operations: chunk.operations, verification_attempt: chunk.verificationAttempt }),
+      body: JSON.stringify({ tx_id: id, operations: chunk.operations, verification_attempt: chunk.verificationAttempt }),
+      ...(signal ? { signal } : {}),
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.detail || `verification HTTP ${response.status}`);
-    if (result.state === 'domain-confirmed') {
-      balancesChanged({ player: CURRENT_PLAYER || BOARD?.player, assets: ['DEC', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'AURA', 'RESEARCH'], id: `worksite:${txId}` });
-      // Phase 0 -- the approved copy (plan §4.3) names the plot and the exact ready
-      // time, both of which only exist on the FRESH row, so the refresh is awaited first.
-      for (const refreshedDeed of result.refreshed_deeds || []) await refreshConfirmedPlot(refreshedDeed);
-      const freshRow = BOARD.plots.find((p) => p.deed_uid === deedUid);
-      const verdict = (result.refresh_errors || []).length
-        ? { tone: 'caution', title: 'Transaction confirmed', detail: noticeMessage(catalogNotice('verification_refresh_failed')), phase: 'confirmed-partial', state: 'is-confirmed-partial', retry: false, terminal: true }
-        : worksiteVerdictForState(result.state, freshRow);
-      const completed = chunk.operations?.some((operation) => {
-        try { return JSON.parse(operation[1]?.json || '{}').op === 'update_worksite'; } catch { return false; }
-      });
-      if (completed || chunk.cancelConstruction) await refreshPlotHarvest(deedUid, { force: true });
-      if (completed && !(result.refresh_errors || []).length) {
-        verdict.title = 'Workers fed — worksite complete';
-        verdict.detail = `${freshRow?.worksite_type || 'The worksite'} is now active${freshRow ? ` on ${formatPlotLabel(freshRow.plot)}` : ''}.`;
-      }
-      if (chunk.cancelConstruction && !(result.refresh_errors || []).length) {
-        verdict.title = 'Transaction confirmed';
-        verdict.detail = '';
-      }
-      reportWorksiteVerdict(deedUid, chunk, txId, verdict);
-      return;
-    }
-    if (result.state === 'game-refused') {
-      reportWorksiteVerdict(deedUid, chunk, txId, worksiteVerdictForState(result.state, null, worksiteGameRefusalReason(result)));
-      return;
-    }
-    reportWorksiteVerdict(deedUid, chunk, txId, worksiteVerdictForState(result.state, null));
-    if (result.state !== 'domain-mismatch') scheduleRecheck();
-  } catch (error) {
-    reportWorksiteVerdict(deedUid, chunk, txId, { tone: 'caution', title: 'Could not verify', detail: 'The game result could not be checked.', phase: 'could-not-verify', state: 'is-unresolved', retry: true });
-    scheduleRecheck();
-  } finally {
-    clearTimeout(deadline);
+    if (result.state === 'domain-confirmed') return { state: 'confirmed', result };
+    if (result.state === 'game-refused' || result.state === 'domain-mismatch') return { state: 'refused', result };
+    return { state: 'pending', result };
+  };
+  const answer = await confirmAction({ account, operations: chunk.operations, txId, check,
+    onUpdate: (update) => {
+      if (update.state !== 'pending') return;
+      reportWorksiteVerdict(deedUid, chunk, update.txId || txId, update.unavailable
+        ? { tone: 'caution', title: 'Awaiting confirmation', detail: 'The game result could not be read just now; Ceres keeps checking.', phase: 'pending', state: 'is-pending' }
+        : worksiteVerdictForState(update.result?.state, null));
+    } });
+  const id = answer.txId || txId;
+  const result = answer.result || {};
+  if (answer.state === 'never-sent') {
+    reportWorksiteVerdict(deedUid, chunk, id, { tone: 'danger', title: 'Worksite transaction not sent', detail: answer.error || 'Hive has no record of it. Nothing changed.', phase: 'refused', state: 'is-failed' });
+    return;
   }
+  if (answer.state === 'refused') {
+    reportWorksiteVerdict(deedUid, chunk, id, worksiteVerdictForState(result.state, null, worksiteGameRefusalReason(result)));
+    return;
+  }
+  balancesChanged({ player: CURRENT_PLAYER || BOARD?.player, assets: ['DEC', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'AURA', 'RESEARCH'], id: `worksite:${id}` });
+  // Phase 0 -- the approved copy (plan §4.3) names the plot and the exact ready
+  // time, both of which only exist on the FRESH row, so the refresh is awaited first.
+  for (const refreshedDeed of result.refreshed_deeds || []) await refreshConfirmedPlot(refreshedDeed);
+  const freshRow = BOARD.plots.find((p) => p.deed_uid === deedUid);
+  const verdict = (result.refresh_errors || []).length
+    ? { tone: 'caution', title: 'Transaction confirmed', detail: noticeMessage(catalogNotice('verification_refresh_failed')), phase: 'confirmed-partial', state: 'is-confirmed-partial', terminal: true }
+    : worksiteVerdictForState(result.state, freshRow);
+  const completed = chunk.worksiteCompletion === true;
+  if (completed || chunk.cancelConstruction) await refreshPlotHarvest(deedUid, { force: true });
+  if (completed && !(result.refresh_errors || []).length) {
+    verdict.title = 'Workers fed — worksite complete';
+    verdict.detail = `${freshRow?.worksite_type || 'The worksite'} is now active${freshRow ? ` on ${formatPlotLabel(freshRow.plot)}` : ''}.`;
+  }
+  if (chunk.cancelConstruction && !(result.refresh_errors || []).length) {
+    verdict.title = 'Transaction confirmed';
+    verdict.detail = '';
+  }
+  reportWorksiteVerdict(deedUid, chunk, id, verdict);
 }
 
 export function worksiteChangeButtonHtml(row) {
-  if ((!Array.isArray(row.swap_targets) || row.swap_targets.length === 0) && !row.worksite_completion) return '';
+  if ((!Array.isArray(row.swap_targets) || row.swap_targets.length === 0) && !row.worksite_completion && !row.building_targets?.length) return '';
   // name the plot's actual worksite ("Change Grain Farm"); a plot with no worksite
   // name keeps the catalogue wording.
   const worksiteName = String(row.worksite_type || '').trim();
-  const label = worksiteName ? `Change ${worksiteName}` : isFirstClear(row) ? 'Choose worksite' : noticeMessage(catalogNotice('worksite_swap_open'));
+  const label = row.planned_building ? `Preview: ${row.planned_building.name} L${row.planned_building.level}` : worksiteName ? `Change ${worksiteName}` : isFirstClear(row) ? 'Choose structure' : noticeMessage(catalogNotice('worksite_swap_open'));
   // No tipAttrs() here -- the hover tooltip would just restate the button's
   // own visible label. aria-label stays for the non-hover accessibility path.
   return `<button type="button" class="worksite-change-btn ceres-btn ceres-btn--secondary" data-control-density="compact" data-slot-action="open-worksite-modal" data-deed-uid="${esc(row.deed_uid)}" aria-label="${esc(label)}">${esc(label)}</button>`;

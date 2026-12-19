@@ -130,9 +130,14 @@ EXPECTED_BAND = r"""band=>{
     probe.remove();
     return height;
   };
-  const container=band.closest('.slot-editor'), cs=getComputedStyle(container);
-  const unit=(container.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight))/1920;
-  return ['var(--eos-facts)','var(--eos-controls)','var(--eos-cards)','var(--eos-footer)'].map(term).reduce((a,b)=>a+b,0)+21*unit;
+  if(band.closest('.slot-editor').matches('.is-expanded-capacity:not(.is-building)')){
+    const style=getComputedStyle(band);
+    return band.querySelector('.editor-main').getBoundingClientRect().height
+      +parseFloat(style.paddingTop)+parseFloat(style.paddingBottom)
+      +parseFloat(style.borderTopWidth)+parseFloat(style.borderBottomWidth);
+  }
+  return ['var(--eos-facts)','var(--eos-controls)','var(--eos-cards)','var(--eos-footer)']
+    .map(term).reduce((a,b)=>a+b,0)+1.3125*root;
 }"""
 
 
@@ -157,7 +162,8 @@ def _payload(report, details_by_id, *, count=80, capacity=5, no_art=False, long=
         row["resource"] = "grain"
         row["plot_status"] = "natural"
         row["assets_loaded"] = True
-        row["capacity"].update(potential_card_capacity=capacity, display=f"{capacity}/{capacity}", runi_staked=False, worker_count=capacity)
+        row["capacity"].update(potential_card_capacity=capacity, card_capacity=capacity, max_workers_allowed=capacity,
+                               display=f"{capacity}/{capacity}", runi_staked=False, worker_count=capacity)
         row["workers"] = []
         row["bonus"] = {
             "power_core":{"name":"Power Core","asset_ref":f"power-{index}"},
@@ -1039,8 +1045,12 @@ async def _g18(f):
     await asyncio.sleep(0.1)
     assert abs(await f.page.evaluate("scrollY") - before) <= 0.5, "Queued stale anchor restored after lease release"
     assert not [w for w in (await f.trace())["writes"] if w["name"] == "scrollBy" and "restoreTableAnchor" in w["stack"] and w["t"] >= trace["frames"][0]["t"]], "Virtual anchor fought centre"
-    reads = [r for r in trace["reads"] if r["t"] > trace["frames"][0]["t"] + 30 and r["t"] < trace["frames"][0]["t"] + 290]
-    assert not reads, "Eos performed geometry reads during cached-number interpolation"
+    # The scroll goal follows the sticky headers and the available extent while the
+    # virtual table settles. That geometry may be measured during the glide, but
+    # resolving the goal must stay free of computed-style reads.
+    scroll_reads = [r for r in trace["reads"] if "/eos.js" in r["stack"] and "at goal" in r["stack"]]
+    assert scroll_reads, "the animated goal was never measured"
+    assert all(r["kind"] == "rect" for r in scroll_reads), scroll_reads
     await f.terminal(uid)
     await f.page.locator(f'tr.plot-row[data-deed-uid="{uid}"]').click()
     await f.open(uid)

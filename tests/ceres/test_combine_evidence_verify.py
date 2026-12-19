@@ -91,7 +91,7 @@ def _build_and_get_operation(config, monkeypatch) -> dict:
     from ceres import routes_combine
     monkeypatch.setattr(routes_combine, "_live_collection", lambda account: (_pre_combine_report(), "2026-08-30T08:00:00Z"))
     body = {"uids": [SURVIVOR_UID, CONSUMED_UID]}
-    response = combine_build(body, _request(config), player="player0005")
+    response = combine_build(body, _request(config), player="player0006")
     return json.loads(response.body)["operation"]
 
 
@@ -161,7 +161,7 @@ def test_domain_unknown_survivor_keeps_specific_refusal_reason():
 
 
 def test_carried_evidence_reaches_domain_confirmed_when_snapshot_is_unavailable(tmp_path, monkeypatch):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     operation = _build_and_get_operation(config, monkeypatch)
 
     def _no_snapshot(cfg, player):
@@ -184,7 +184,7 @@ def test_carried_evidence_reaches_domain_confirmed_when_snapshot_is_unavailable(
     monkeypatch.setattr(routes_op_preview_mod, "SplinterlandsClient", _FakeClient)
 
     body = {"tx_id": "tx-evidence-1", "operations": [operation], "verification_attempt": 1}
-    response = op_verify(body, _request(config), player="player0005")
+    response = op_verify(body, _request(config), player="player0006")
     payload = json.loads(response.body)
 
     assert payload["state"] == "domain-confirmed"
@@ -198,11 +198,11 @@ def test_evidence_is_discarded_after_a_confirmed_verify(tmp_path, monkeypatch):
     """The carried evidence file must not be replayable after it has done its job --
     a second verify of the SAME nonce with no evidence left must degrade to the
     snapshot fallback, never silently re-confirm off a stale file."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     operation = _build_and_get_operation(config, monkeypatch)
     nonce = json.loads(operation[1]["json"])["n"]
     from ceres import combine_evidence
-    assert combine_evidence.load(config, nonce, account="player0005") is not None
+    assert combine_evidence.load(config, nonce, account="player0006") is not None
 
     _stub_common(monkeypatch, latest_snapshot=lambda cfg, player: (_pre_combine_report(), None))
 
@@ -215,9 +215,9 @@ def test_evidence_is_discarded_after_a_confirmed_verify(tmp_path, monkeypatch):
     monkeypatch.setattr(routes_op_preview_mod, "SplinterlandsClient", _FakeClient)
 
     body = {"tx_id": "tx-evidence-1", "operations": [operation], "verification_attempt": 1}
-    op_verify(body, _request(config), player="player0005")
+    op_verify(body, _request(config), player="player0006")
 
-    assert combine_evidence.load(config, nonce, account="player0005") is None
+    assert combine_evidence.load(config, nonce, account="player0006") is None
 
 
 def test_missing_carried_evidence_never_false_confirms(tmp_path, monkeypatch):
@@ -225,11 +225,11 @@ def test_missing_carried_evidence_never_false_confirms(tmp_path, monkeypatch):
     pre-existing test in test_op_verify_combine.py), and the snapshot fallback also has
     nothing to offer -- must be could-not-verify, never a confirm fabricated from
     absent evidence."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     payload = {"cards": [SURVIVOR_UID, CONSUMED_UID], "app": "splinterlands/0.7.60", "n": "NeverBuilt01"}
     operation = ["custom_json", {
         "id": "sm_combine_cards", "json": json.dumps(payload),
-        "required_auths": ["player0005"], "required_posting_auths": [],
+        "required_auths": ["player0006"], "required_posting_auths": [],
     }]
 
     _stub_common(monkeypatch, latest_snapshot=lambda cfg, player: (None, None))
@@ -241,7 +241,7 @@ def test_missing_carried_evidence_never_false_confirms(tmp_path, monkeypatch):
     monkeypatch.setattr(routes_op_preview_mod, "SplinterlandsClient", _FakeClient)
 
     body = {"tx_id": "tx-evidence-2", "operations": [operation]}
-    response = op_verify(body, _request(config), player="player0005")
+    response = op_verify(body, _request(config), player="player0006")
     result = json.loads(response.body)
 
     assert result["state"] == "domain-could-not-verify"
@@ -249,7 +249,7 @@ def test_missing_carried_evidence_never_false_confirms(tmp_path, monkeypatch):
 
 
 def test_carried_evidence_still_reports_pending_when_unpropagated(tmp_path, monkeypatch):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     operation = _build_and_get_operation(config, monkeypatch)
 
     _stub_common(monkeypatch, latest_snapshot=lambda cfg, player: (_pre_combine_report(), None))
@@ -262,7 +262,7 @@ def test_carried_evidence_still_reports_pending_when_unpropagated(tmp_path, monk
     monkeypatch.setattr(routes_op_preview_mod, "SplinterlandsClient", _FakeClient)
 
     body = {"tx_id": "tx-evidence-1", "operations": [operation]}
-    response = op_verify(body, _request(config), player="player0005")
+    response = op_verify(body, _request(config), player="player0006")
     payload = json.loads(response.body)
 
     assert payload["state"] == "domain-pending"
@@ -274,7 +274,7 @@ def test_evidence_for_a_different_account_is_never_used(tmp_path, monkeypatch):
     astronomically unlikely but not impossible) -- the account check inside
     combine_evidence.load is the actual guard. Verifying as a different player than
     the one who built the op must not pick up the first account's evidence."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     operation = _build_and_get_operation(config, monkeypatch)
 
     _stub_common(monkeypatch, latest_snapshot=lambda cfg, player: (None, None))

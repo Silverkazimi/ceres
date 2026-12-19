@@ -12,7 +12,7 @@
       "rarity": "legendary",
       "status": "natural",
       "worksite_type": "Logging Camp",
-      "owner": "player0005",
+      "owner": "player0006",
       "listed": false,
       "in_use": true,
       "is_construction": false,
@@ -73,7 +73,7 @@
       "total_work_per_hour": 1980,
       "powered_worker_count": 5,
       "worker_count": 5,
-      "manager": "player0005",
+      "manager": "player0006",
       "active_land_project_id": 179142,
       "has_completed_first_project": true,
       "red_biome_modifier": 0,
@@ -88,7 +88,7 @@
       {
         "uid": "G-TESTCARD01",
         "card_detail_id": 27,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 17,
         "gold": true,
         "foil": 1,
@@ -138,7 +138,7 @@
       {
         "uid": "G-2XBICU7WTS",
         "card_detail_id": 40,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 14,
         "gold": true,
         "foil": 1,
@@ -188,7 +188,7 @@
       {
         "uid": "G1-33-STZWZZ7BI8",
         "card_detail_id": 33,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 2,
         "gold": true,
         "foil": 1,
@@ -238,7 +238,7 @@
       {
         "uid": "C8-469-QLPEJSQGSW",
         "card_detail_id": 469,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 1,
         "gold": false,
         "foil": 0,
@@ -288,7 +288,7 @@
       {
         "uid": "C19-867-029SO0Y0FK",
         "card_detail_id": 867,
-        "player": "player0005",
+        "player": "player0006",
         "bcx": 115,
         "gold": false,
         "foil": 0,
@@ -346,7 +346,7 @@
           "branch": 8
         },
         "facts": {
-          "player": "player0005",
+          "player": "player0006",
           "uid": "C19-867-029SO0Y0FK",
           "card_detail_id": 867,
           "xp": 115,
@@ -418,7 +418,7 @@
           "branch": 8
         },
         "facts": {
-          "player": "player0005",
+          "player": "player0006",
           "uid": "G-TESTCARD01",
           "card_detail_id": 27,
           "xp": 8500,
@@ -490,7 +490,7 @@
           "branch": 8
         },
         "facts": {
-          "player": "player0005",
+          "player": "player0006",
           "uid": "G-2XBICU7WTS",
           "card_detail_id": 40,
           "xp": 7000,
@@ -562,7 +562,7 @@
           "branch": 8
         },
         "facts": {
-          "player": "player0005",
+          "player": "player0006",
           "uid": "G1-33-STZWZZ7BI8",
           "card_detail_id": 33,
           "xp": 4000,
@@ -634,7 +634,7 @@
           "branch": 8
         },
         "facts": {
-          "player": "player0005",
+          "player": "player0006",
           "uid": "C8-469-QLPEJSQGSW",
           "card_detail_id": 469,
           "xp": 1,
@@ -702,7 +702,7 @@
       {
         "uid": "I-320-TF9HR3FIPS",
         "item_detail_id": 320,
-        "player": "player0005",
+        "player": "player0006",
         "stake_start_date": "2026-06-03T18:00:42.000Z",
         "stake_type_uid": "STK-LND-TOT",
         "stake_ref_uid": "I-294-99ed4b7a4d170e",
@@ -717,7 +717,7 @@
       {
         "uid": "I-332-N4E2TW45JK",
         "item_detail_id": 332,
-        "player": "player0005",
+        "player": "player0006",
         "stake_start_date": "2026-06-03T18:00:42.000Z",
         "stake_type_uid": "STK-LND-TTL",
         "stake_ref_uid": "I-294-99ed4b7a4d170e",

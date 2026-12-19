@@ -36,6 +36,9 @@ html.ceres-lw-le-1279 [data-wallet-open-keychain] { display: inline-flex; }
 .wallet-sign-pair { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .6rem; min-inline-size: 0; }
 .wallet-sign-pair .wallet-controls { --wallet-anchor-border: color-mix(in srgb, var(--heading) 70%, var(--bg3)); --wallet-anchor-radius: 8px; flex: 0 0 auto; inline-size: auto; position: relative; }
 .wallet-sign-pair > .wallet-controls-slot { flex-basis: auto; }
+.wallet-tabs--icons, #wallet-picker .edge-tray { cursor: grab; }
+.wallet-tabs--icons.is-dragging, #wallet-picker .edge-tray.is-dragging { cursor: grabbing; user-select: none; }
+.wallet-tabs--icons img, #wallet-picker .edge-tray img { -webkit-user-drag: none; }
 /* The drawer is always anchored (never in normal flow) here -- unlike the standalone full-width
  row, a footer-hosted toggle must not let its own (collapsed, invisible) drawer stretch the
  footer's width. Default opens below the toggle; .is-upward flips it above when the footer
@@ -68,7 +71,17 @@ html.ceres-lw-le-1279 [data-wallet-open-keychain] { display: inline-flex; }
 .wallet-claim-flow h4, .wallet-claim-flow p { margin: 0; }
 .wallet-claim-flow h4 { font-size: 1.05rem; }
 .wallet-claim-flow .wallet-wait { margin: 0; }
+.wallet-wait .wallet-relay-confirmed { display: block; color: var(--ok); font-size: .8rem; font-weight: 600; }   /* the relay holds the request (green = confirmed) */
 .wallet-claim-flow .dec-receipt-amount { margin-block: .2rem; }
+/* nothing in the claim box may push it wider than the card: the one grid column cannot grow past the card, long
+ words and figures wrap, and the wallet and sign pair goes under "Back" when the row is too narrow (: the sign
+ button itself keeps its full label). */
+.wallet-claim-flow { grid-template-columns: minmax(0, 1fr); min-inline-size: 0; }
+.wallet-claim-flow :is(h4, p, .wallet-reward-label) { overflow-wrap: anywhere; }
+.wallet-claim-flow .wallet-regions li { grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; }
+.wallet-claim-flow [data-claim-payout] .wallet-region-plots { text-align: end; font-variant-numeric: tabular-nums; }
+.wallet-claim-flow .dec-region-actions { flex-wrap: wrap; }
+.wallet-claim-flow .dec-region-actions > .wallet-sign-pair { flex: 1 1 auto; min-inline-size: 0; justify-content: flex-end; }
 .dec-drawer-content .wallet-card:has(> .wallet-claim-flow:is(.is-review, .is-asked, .is-sent, .is-checking, .is-retried)) { border-color: var(--warn); border-block-start-color: var(--warn); background: linear-gradient(135deg, color-mix(in srgb, var(--warn) 16%, transparent), transparent 70%), var(--wallet-glass); }
 .dec-drawer-content .wallet-card:has(> .wallet-claim-flow:is(.is-review, .is-asked, .is-sent, .is-checking, .is-retried)) :is(h3, h4) { color: var(--warn); }
 .dec-drawer-content .wallet-card:has(> .wallet-claim-flow.is-done) { border-color: var(--ok); border-block-start-color: var(--ok); background: linear-gradient(135deg, color-mix(in srgb, var(--ok) 16%, transparent), transparent 70%), var(--wallet-glass); }

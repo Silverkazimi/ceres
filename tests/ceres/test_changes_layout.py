@@ -28,7 +28,8 @@ class ChangesLayoutGuard(unittest.TestCase):
 
     def test_operation_and_lock_counts_share_one_phrase(self):
         summary_line = next(line for line in CHECKOUT.splitlines() if line.lstrip().startswith("const signingSummary ="))
-        self.assertIn(": !review?.payload && !onlyStandalone", summary_line)  # after the upgrade-plan-only branch
+        self.assertIn("checkoutPreparingSigningDetails(review, onlyStandalone)", summary_line)
+        self.assertIn("!review?.payload && !onlyStandalone", CHECKOUT.split("export function checkoutPreparingSigningDetails", 1)[1].split("\n}", 1)[0])
         self.assertIn("plural(signatureCount, 'signature')", CHECKOUT)
         summary_at = CHECKOUT.index("${summary}")
         header_start = CHECKOUT.rfind("<header", 0, summary_at)
@@ -54,7 +55,13 @@ class ChangesLayoutGuard(unittest.TestCase):
         self.assertIn(".changes-panel .ch-signing-status>.op-preview-review.is-compact{box-sizing:border-box;min-block-size:0;", CSS)
 
     def test_plot_strip_contains_only_changed_slots_and_fits_panel(self):
-        self.assertIn("const changedWorkerSlots = [...new Set(stagedSlots)];", CHECKOUT)
+        self.assertIn("const changedWorkerSlots = [...new Set([...stagedSlots, ...undoneWorkerSlots])].sort((x, y) => x - y);", CHECKOUT)
+        # The strip is built only from staged and undone slots, never from the full worker capacity.
+        self.assertIn("const stagedSlots = group.items.filter((item) => item.entry.group_id === 'worker')", CHECKOUT)
+        self.assertIn("const undoneWorkerSlots = [...CH_UNDONE.values()].filter((entry) => entry.deed_uid === group.deedUid && entry.group_id === 'worker')", CHECKOUT)
+        line = next(l for l in CHECKOUT.splitlines() if l.strip().startswith("const changedWorkerSlots ="))
+        self.assertNotIn("capacity", line.lower())
+        self.assertNotIn("Array.from", line)
         self.assertIn("changedWorkerSlots.map((slot) => tile('worker', slot - 1, 'Empty'))", CHECKOUT)
         self.assertIn("const powerTile = powerChanged ?", CHECKOUT)
         self.assertIn("totemAt.item || totemAt.undone ? tile('totem', 0, 'No totem') : ''", CHECKOUT)

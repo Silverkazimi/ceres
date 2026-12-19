@@ -12,7 +12,7 @@ from typing import Any
 
 LAND = Path(__file__).resolve().parents[1] / "fixtures" / "land"
 SAMPLE = "sample01"
-_SOURCE_ACCOUNT = "player0005"  # the synthetic fixtures' account name, replaced below
+_SOURCE_ACCOUNT = "player0006"  # the synthetic fixtures' account name, replaced below
 
 
 def _land(name: str) -> Any:
@@ -36,7 +36,7 @@ def board_entries(player: str = SAMPLE) -> list[dict]:
                  "STK-LND-TTL": _land("available_title_empty.json"),
                  "STK-LND-PCR": _land("available_power_core_candidates.json")}
     rows = [
-        entry("vapi.splinterlands.com", "/land/deeds", bundle, query=f"player={player}"),
+        entry("vapi.splinterlands.com", "/land/deeds", bundle, query=f"status=collection&player={player}"),
         entry("api.splinterlands.com", f"/cards/collection/{player}", _land("collection_sample.json")),
         entry("api.splinterlands.com", "/cards/get_details", _land("card_details_sample.json")),
         entry("api.splinterlands.com", "/players/item_details", []),

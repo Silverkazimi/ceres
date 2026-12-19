@@ -24,7 +24,7 @@ STATIC = ROOT / "ceres" / "static"
 FIX = Path(__file__).parent / "fixtures"
 PURCHASE = json.loads((FIX / "ir9262_purchase_trx.json").read_text())["trx_info"]
 COMBINE = json.loads((FIX / "ir9262_combine_trx.json").read_text())["trx_info"]
-OWNER = "player0005"
+OWNER = "player0006"
 PURCHASE_PAYLOAD = json.loads(PURCHASE["data"])
 COMBINE_OP = ["custom_json", {"id": "sm_combine_cards", "json": COMBINE["data"], "required_auths": [], "required_posting_auths": [OWNER]}]
 
@@ -159,30 +159,33 @@ console.log(JSON.stringify({{
     assert "Not confirmed yet" in got["timeout"] and "do not buy these listings again" in got["timeout"]
     assert got["timeoutChip"] == "timeout"
     assert 'class="cm-section co-group" data-state="warn"' in got["combineTimeout"] and "Not confirmed yet" in got["combineTimeout"]
-    assert 'data-co-action="combine-check"' in got["combineTimeout"] and "Check again" in got["combineTimeout"]
+    # an older saved combine-timeout row is shown amber with no manual control (it resumes by itself).
+    assert 'combine-check' not in got["combineTimeout"] and "Check again" not in got["combineTimeout"]
     assert 'data-state="danger"' in got["combineFailed"] and "Cards are &lt;locked&gt;" in got["combineFailed"]
     assert 'data-state="warn"' in got["notReady"] and 'data-state="danger"' not in got["notReady"]
     assert got["open"] is False and got["skipped"] is False and got["partial"] is False
 
 
-def test_the_three_minute_mark_is_amber_check_again_not_red():
+def test_past_three_minutes_a_purchase_and_combine_keep_reading_amber_with_no_manual_control():
+    # replaces the 3-minute amber stop and its Check again: the shared confirmer keeps reading.
     got = _vm(r"""
 const realSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, 0, ...rest);
 let reads = 0;
 globalThis.fetch = async (url) => { reads += 1; return { ok: true, status: 200, json: async () => ({ status: 'not_found' }) }; };
-_checkoutForTests.player = 'player0005';
+_checkoutForTests.player = 'player0006';
 const g = { state: 'combine-sent', name: 'X', lkeys: ['a', 'b'], combine_tx: 'b'.repeat(40), operation: ['custom_json', {}], signed_at: new Date(Date.now() - 181000).toISOString() };
 const tx = { state: 'sent', tx_id: 'a'.repeat(40), nonce: 'ab'.repeat(8), payload: {}, lkeys: ['a'], signed_at: new Date(Date.now() - 181000).toISOString(), asked_at: new Date(Date.now() - 190000).toISOString() };
 _checkoutForTests.run = { token: 't', txs: [tx], groups: [g] };
 _checkoutForTests.stage = 'outcome';
 verifyCombine(g); verify(tx);
-for (let i = 0; i < 50 && (g.state !== 'combine-timeout' || tx.state !== 'timeout'); i++) await new Promise((r) => realSetTimeout(r, 5));
+for (let i = 0; i < 50 && reads < 4; i++) await new Promise((r) => realSetTimeout(r, 5));
 console.log(JSON.stringify({ g: g.state, tx: tx.state, reads, html: outcomeHtml(_checkoutForTests.run), foot: footHtml() }));
+process.exit(0);
 """)
-    assert got["g"] == "combine-timeout" and got["tx"] == "timeout" and got["reads"] == 3      # state check plus the retained transaction lookup, then amber
+    assert got["g"] == "combine-sent" and got["tx"] in ("sent", "unknown") and got["reads"] >= 4
     assert 'data-state="sold"' not in got["html"] and 'is-danger' not in got["html"]
-    assert got["html"].count("Not confirmed yet") >= 2 and 'data-co-action="check"' in got["foot"]
+    assert "Check again" not in got["html"] + got["foot"] and 'data-co-action="check"' not in got["foot"]
 
 
 def test_a_combine_confirmed_by_the_game_turns_green_through_combine_verify():
@@ -192,7 +195,7 @@ globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, 0, ...rest);
 const urls = [];
 globalThis.fetch = async (url) => { urls.push(String(url)); return { ok: true, status: 200, json: async () => ({ status: 'confirmed', bcx: 115, land_base_pp: 1147.826, count: 17 }) }; };
 let combined = 0;
-_checkoutForTests.player = 'player0005';
+_checkoutForTests.player = 'player0006';
 _checkoutForTests.deps = { onCombined: () => { combined += 1; } };
 const g = { state: 'combine-sent', name: 'X', lkeys: ['a', 'b'], combine_tx: 'b'.repeat(40), operation: ['custom_json', {}], resulting_bcx: 115 };
 _checkoutForTests.run = { token: 't', txs: [{ state: 'confirmed', result: { fill: 'all', bought: 17, requested: 17, items: [] }, lkeys: [] }], groups: [g] };
@@ -201,20 +204,20 @@ for (let i = 0; i < 50 && g.state !== 'combined'; i++) await new Promise((r) => 
 console.log(JSON.stringify({ state: g.state, urls, combined, line: groupLineHtml(g), green: runAllGreen(_checkoutForTests.run) }));
 """)
     assert got["state"] == "combined" and got["combined"] == 1 and got["green"] is True
-    assert got["urls"] == ["/api/market/checkout/combine-verify?player=player0005"]                 # the game's record, not /api/op-verify
+    assert got["urls"] == ["/api/market/checkout/combine-verify?player=player0006"]                 # the game's record, not /api/op-verify
     assert "Combined: 115 CC, max level." in got["line"] and 'data-state="ok"' in got["line"]
 
 
 def test_the_wallet_reminder_is_the_shared_component_with_its_clock():
     got = _vm(r"""
-_checkoutForTests.player = 'player0005';
+_checkoutForTests.player = 'player0006';
 const asked = new Date(Date.now() - 30000).toISOString();
 console.log(JSON.stringify({
   buy: txLineHtml({ state: 'asked', asked_at: asked, lkeys: [] }),
   combine: groupLineHtml({ state: 'combine-asked', asked_at: asked, lkeys: ['a', 'b'] }),
   checking: txLineHtml({ state: 'sent', signed_at: new Date(Date.now() - 42000).toISOString(), lkeys: [] }),
   clock: [walletClockText(0, 120000, 30000), walletClockText(0, 110000, 110000), elapsedText(0, 42000)],
-  plain: walletWaitHtml('player0005', 'Active'),
+  plain: walletWaitHtml('player0006', 'Active'),
   ms: WALLET_REQUEST_MS,
 }));
 """)
@@ -232,12 +235,13 @@ console.log(JSON.stringify({
     assert got["ms"] == {"keychain": 120000, "hiveauth": 110000}
     gate = (STATIC / "broadcast-gate.js").read_text(encoding="utf-8")
     wallet = (STATIC / "wallet.js").read_text(encoding="utf-8")
-    assert "KEYCHAIN_RESPONSE_TIMEOUT_MS = 120000" in gate and "reason: action === 'connect' ? 'expired' : 'watchdog' }), 110000)" in wallet
+    confirmer = (STATIC / "shared-confirmer.js").read_text(encoding="utf-8")
+    assert "KEYCHAIN_RESPONSE_TIMEOUT_MS = WALLET_SILENCE_MS" in gate and "WALLET_SILENCE_MS = 120000" in confirmer and "reason: action === 'connect' ? 'expired' : 'watchdog' }), 110000)" in wallet
 
 
 def test_pay_bar_on_top_and_credits_icon():
     got = _vm(r"""
-_checkoutForTests.player = 'player0005';
+_checkoutForTests.player = 'player0006';
 _checkoutForTests.currency = 'CREDITS';
 const quote = { quote_id: 'q', dec_price: 0.0005, max_per_transaction: 150, signing: { enabled: true },
   items: [{ lkey: 'aaaaaaaaaaaaaaa1', pid: '349-3-0', status: 'ok', price_usd: 0.01, seen_usd: 0.01 }],
@@ -300,9 +304,9 @@ def test_owned_cards_refresh_waits_for_the_board_read_then_reloads():
 (async () => {
   const calls = []; let reads = 0; let reloaded = 0;
   const fetcher = async (url, opts) => { calls.push((opts?.method || 'GET') + ' ' + url); if (String(url).includes('/status')) { reads += 1; return { ok: true, json: async () => ({ state: reads < 3 ? 'running' : 'idle' }) }; } return { ok: true, json: async () => ({}) }; };
-  await cartRefreshOwned('player0005', () => { reloaded += 1; }, { fetcher });
+  await cartRefreshOwned('player0006', () => { reloaded += 1; }, { fetcher });
   console.log(JSON.stringify({ calls, reloaded }));
 })().catch((e) => { console.error(e); process.exit(1); });
 """, entry=STATIC / "card-cart.js").stdout
     got = json.loads(out.strip().splitlines()[-1])
-    assert got["calls"][0] == "POST /api/capture/refresh?player=player0005" and len(got["calls"]) == 4 and got["reloaded"] == 1
+    assert got["calls"][0] == "POST /api/capture/refresh?player=player0006" and len(got["calls"]) == 4 and got["reloaded"] == 1

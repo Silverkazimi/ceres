@@ -7,7 +7,7 @@ let HAZARD_RETURN_FOCUS = null;
 
 // Player switching (2026-08-21): CURRENT_PLAYER is null until the user types a name
 // or the URL names one -- null means "let the server apply its own --player default"
-// (config.player, normally player0005), never a hardcoded client-side default. Every
+// (config.player, normally player0006), never a hardcoded client-side default. Every
 // board/capture fetch below appends `?player=` only when CURRENT_PLAYER is set, and
 // the URL's own `?player=` query param is kept in sync so a reload or a shared link
 // lands on the same player -- no discovery/scanning, just whatever name is typed.

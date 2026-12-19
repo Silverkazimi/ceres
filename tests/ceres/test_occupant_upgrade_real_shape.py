@@ -128,13 +128,13 @@ def test_owner_local_snapshot_staked_worker_resolves_offline(monkeypatch):
     from ceres.config import CeresConfig
     from ceres.routes_combine import _collection
     root = Path.home() / '.ceres/snapshots'
-    if not all((root / name).is_file() for name in ('land-player0005-latest.json', 'land-player0005-cards-latest.json')):
+    if not all((root / name).is_file() for name in ('land-player0006-latest.json', 'land-player0006-cards-latest.json')):
         pytest.skip('maintainer local snapshot/sidecar absent')
-    report, _ = capture.latest_snapshot(CeresConfig(player='player0005'), 'player0005')
+    report, _ = capture.latest_snapshot(CeresConfig(player='player0006'), 'player0006')
     records = _collection(capture.load_card_pool(dict(report)))
     details = load_details_by_id()
     monkeypatch.setattr(routes.client_limits, 'limit', lambda *args: None)
-    monkeypatch.setattr(routes, '_records', lambda *args: ('player0005', records, 'local', {}))
+    monkeypatch.setattr(routes, '_records', lambda *args: ('player0006', records, 'local', {}))
     monkeypatch.setattr(routes, '_live_collection', lambda *args: pytest.fail('live call'))
     for plot in report['plots']:
         row = project_single_plot(report, plot['deed_uid'], details)

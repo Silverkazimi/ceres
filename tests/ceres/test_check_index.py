@@ -103,7 +103,7 @@ def _mixed_report() -> dict[str, Any]:
             {"asset_ref": 12345, "uid": "num", "facts": {"card_detail_id": 79, "name": "numeric ref"}},
         ],
         "unassigned_items": {"totems": {"uids": ["tot-free", 777]}, "broken": "not a dict", "titles": {"uids": ["tot-free"]}},
-        "query": {"player": "player0005"},
+        "query": {"player": "player0006"},
     }
 
 
@@ -163,10 +163,10 @@ def test_indexed_asset_record_matches_the_linear_search_for_every_ref(group):
 
 def test_mixed_plan_set_verdicts_are_identical_before_and_after_the_index(monkeypatch):
     report = _mixed_report()
-    after = check_plans(report, MIXED_PLANS, account="player0005", now=NOW)
+    after = check_plans(report, MIXED_PLANS, account="player0006", now=NOW)
     with monkeypatch.context() as patch:
         patch.setattr(stage_plans, "_asset_record", _legacy_asset_record)
-        before = check_plans(report, MIXED_PLANS, account="player0005", now=NOW)
+        before = check_plans(report, MIXED_PLANS, account="player0006", now=NOW)
     assert after == before
     kinds = {v["verdict"] for v in after}
     assert {"ok", "done", "drop", "needs_assets"} <= kinds  # the set really is mixed
@@ -182,7 +182,7 @@ def test_check_builds_the_index_once_per_request(monkeypatch):
             super().__init__(report)
 
     monkeypatch.setattr(stage_plans, "AssetIndex", Counting)
-    check_plans(_mixed_report(), MIXED_PLANS, account="player0005", now=NOW)
+    check_plans(_mixed_report(), MIXED_PLANS, account="player0006", now=NOW)
     assert len(built) == 1
 
 

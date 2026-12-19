@@ -15,14 +15,14 @@ STATIC = Path(__file__).parents[2] / "ceres" / "static"
 
 
 def test_seller_in_the_menu_read_only():
-    body = read_print(DETAILS, 349, 3, 0, player="player0005", getter=_getter([]), cache=MarketCache())
+    body = read_print(DETAILS, 349, 3, 0, player="player0006", getter=_getter([]), cache=MarketCache())
     sellers = {r["seller"] for r in body["listings"]}
-    assert sellers == {"x", "player0005"} and all("seller" in r for r in body["listings"])
+    assert sellers == {"x", "player0006"} and all("seller" in r for r in body["listings"])
     # the grid / tile listings (normalise_listing, maxed offers) never carry it
     assert all("seller" not in r for r in _listings())
     assert "seller" not in json.dumps(card_market.maxed_offers(card_market.read_print.__globals__["_print_item"](
         DETAILS, json.loads((Path(__file__).parent / "fixtures" / "ir9182-market" / "market-2026-10-14.json").read_text())["for_sale_grouped"],
-        349, 3, 0), ROWS, 0.0005, "player0005"))
+        349, 3, 0), ROWS, 0.0005, "player0006"))
 
 
 def test_menu_row_shows_the_seller_escaped_and_you_for_the_owner():
@@ -30,7 +30,7 @@ def test_menu_row_shows_the_seller_escaped_and_you_for_the_owner():
 const base = { name: 'Gargoya Lion', card_detail_id: 349, edition: 3, foil: 0, level: 1, bcx: 1, price_usd: 0.01, price_dec: 20, lkey: 'aaaaaaaaaaaaaaa1' };
 console.log(JSON.stringify({
   other: listingRow({ ...base, seller: 'player_<b>0001' }),
-  own: listingRow({ ...base, lkey: 'aaaaaaaaaaaaaaa2', seller: 'player0005', own: true }),
+  own: listingRow({ ...base, lkey: 'aaaaaaaaaaaaaaa2', seller: 'player0006', own: true }),
   none: listingRow({ ...base, lkey: 'aaaaaaaaaaaaaaa3' }),
   head: CM_COPY_HEAD,
 }));

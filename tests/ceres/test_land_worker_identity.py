@@ -22,7 +22,7 @@ def test_quick_collection_workers_join_names_without_asset_only_fields():
     details = _fixture("card_details_sample.json")
     card_names = {item["id"]: item["name"] for item in details if item.get("id") is not None and item.get("name")}
     report = analyze_bundle(
-        "player0005",
+        "player0006",
         _fixture("deeds_multi.json"),
         {},
         collection_payload=_fixture("collection_sample.json"),
@@ -38,7 +38,7 @@ def test_quick_collection_workers_join_names_without_asset_only_fields():
 
 def test_quick_collection_workers_without_card_names_remain_undetailed():
     report = analyze_bundle(
-        "player0005",
+        "player0006",
         _fixture("deeds_multi.json"),
         {},
         collection_payload=_fixture("collection_sample.json"),

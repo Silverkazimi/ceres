@@ -48,4 +48,4 @@ def test_start_page_document_names_no_account(tmp_path: Path) -> None:
     client = TestClient(create_app(CeresConfig(root=tmp_path)))
     response = client.get("/")
     assert response.status_code == 200
-    assert "player0005" not in response.text
+    assert "player0006" not in response.text

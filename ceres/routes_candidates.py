@@ -315,7 +315,8 @@ def post_stage_impact(deed_uid: str, body: dict, request: Request, player: str |
         raise HTTPException(status_code=503, detail="no stored board is available; load the board before continuing")
     try:
         report = with_live_slots(config, account, deed_uid, report)
-        body_out = stage_impact(report, deed_uid, moves, details_by_id=load_details_by_id())
+        body_out = stage_impact(report, deed_uid, moves, details_by_id=load_details_by_id(),
+                                staged_worksite_type=body.get("staged_worksite"))
     except KeyError as exc:
         if exc.args != (deed_uid,):
             raise

@@ -2,6 +2,7 @@ import { abilityTipModel, bloodlineStatus, decodeAbilityEntry } from './badges.j
 import { esc, setNameLabel } from './format.js';
 import { ASSET_BASE } from './state.js';
 import { abilityTipAttrs, tipAttrs, tipIcon } from './tooltip.js';
+import { resourceFieldMap } from './resources.js';
 
 export const FILL_TRAY_ICON = '<svg class="hdr-ic fill-tray-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M4 4.5A1.5 1.5 0 0 1 5.5 3h13A1.5 1.5 0 0 1 20 4.5v9A1.5 1.5 0 0 1 18.5 15h-13A1.5 1.5 0 0 1 4 13.5z"/><path class="d" d="M6.5 7.5h11M6.5 11h7"/><path class="a h" d="M12 17v4m0 0-2.5-2.5M12 21l2.5-2.5"/></svg>';
 
@@ -108,17 +109,11 @@ export function terrainCellHtml(terrain) {
 // grain uses the owner's own compressed PNG (see manifest.json -- 46KB vs the
 // CDN original's 186KB for the same table-cell job, 4x lighter); research
 // and sps only exist as unsized PNGs upstream.
-const RESOURCE_ICON = {
-  dec: 'land/token-dec.png',
-  wood: 'resources/wood_200.webp',
-  stone: 'resources/stone_200.webp',
-  iron: 'resources/iron_200.webp',
-  aura: 'resources/aura_200.webp',
-  grain: 'resources/grain.png',
-  research: 'resources/research.png',
-  sps: 'resources/sps.png',
-  voucher: 'resources/voucher.svg',
-};
+// the paths live in the resource registry (resources.js, generated from ceres/resources.py)
+// dec land/token-dec.png, grain resources/grain.png, wood/stone/iron/aura resources/<x>_200.webp
+// research resources/research.png, sps resources/sps.png, voucher resources/voucher.svg.
+const RESOURCE_ICON = resourceFieldMap('icon');
+const RESOURCE_LABEL = resourceFieldMap('label');
 // every
 // whole-word resource name in already-escaped text gets its canonical icon appended. Input MUST be escaped
 // HTML (esc(...)); the icon markup is the only HTML this adds. "Vouchers" and plurals are matched by stem.
@@ -161,7 +156,7 @@ export function resourceIconHtml(resource, worksiteType, tooltipOverride = null,
     return `<img class="resource-icon is-tax" src="${croppedPath || `${ASSET_BASE}/${file}`}" alt="${name}"${tipAttrs(tooltip)}>`;
   }
   const file = RESOURCE_ICON[key];
-  const label = RESOURCE_LABEL_OVERRIDE[key] || (key.charAt(0).toUpperCase() + key.slice(1));
+  const label = RESOURCE_LABEL[key] || RESOURCE_LABEL_OVERRIDE[key] || (key.charAt(0).toUpperCase() + key.slice(1));
   if (!file) return esc(label);
   const icon = tooltipIconPath('resource', key);
   // Gate document #71/#72: say what the icon counts, never the bare resource word.
@@ -208,7 +203,7 @@ const TYPE_ICON_FILE = {
 // Kingdom is not one type -- `plot_status` is 'kingdom' for BOTH Keep and Castle
 // plots; the distinction lives in `worksite_type` ( board-fix batch, the owner
 // "Use Keep and Castle for Type, instead of Kingdom for both" -- confirmed live
-// against player0001's account: 41-2-61 worksite_type KEEP, 41-5-94 CASTLE). Keep's
+// against player0001's account: 7-2-61 worksite_type KEEP, 7-5-94 CASTLE). Keep's
 // own icon family is "keeps" (PLURAL -- team-lead verified live 2026-08-21
 // keepsOn.svg/keepsOff.svg exist on the CDN, keepOn.svg singular 403s), a
 // worksite-specific icon distinct from the generic "kingdom" plot-status icon
@@ -543,7 +538,9 @@ export const ABILITY_ICON_SLUG = {
   WOOD: 'bountiful-wood',
   STONE: 'bountiful-stone',
   IRON: 'bountiful-iron',
+  ORE: 'bountiful-iron',
   AURA: 'bountiful-aura',
+  ESSENCE: 'bountiful-aura',
   RESEARCH: ABILITY_ICON_FALLBACK_SLUG,
   SPS: ABILITY_ICON_FALLBACK_SLUG,
   BLOODLINE: 'toil-and-kin',
@@ -562,7 +559,7 @@ export const ABILITY_ICON_SLUG = {
 export const LAND_ABILITY_TIERS = Object.freeze({
   BLOODLINE: 'toil-and-kin',
   GRAIN: 'resource-bonus', WOOD: 'resource-bonus', STONE: 'resource-bonus',
-  IRON: 'resource-bonus', AURA: 'resource-bonus', RESEARCH: 'resource-bonus', SPS: 'resource-bonus',
+  IRON: 'resource-bonus', ORE: 'resource-bonus', AURA: 'resource-bonus', ESSENCE: 'resource-bonus', RESEARCH: 'resource-bonus', SPS: 'resource-bonus',
   RATIONING: 'plot-efficiency', RATIONING_LITE: 'plot-efficiency', DD: 'plot-efficiency',
   STATIC_CHARGE: 'plot-efficiency',
   ENERGIZED: 'plot-efficiency', LL: 'plot-efficiency', ALTERATION: 'plot-efficiency',

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -41,14 +42,14 @@ def test_cancel_builder_has_observed_posting_payload() -> None:
     deed = "I-298-9d49865f1874af"
     report = {"plots": [{"deed_uid": deed, "facts": {"region": "PR-CEF-65"}, "worksite_facts": {}}]}
     preview = build_worksite_cancel_preview(
-        report, deed, account="player0005", app=app_identity(),
+        report, deed, account="player0006", app=app_identity(),
         worksite_override={"project_type": "worksite_stone_construction", "project_id": 413623},
     )
     name, body = preview["operations"][0]
     payload = json.loads(body["json"])
     assert name == "custom_json"
     assert body["id"] == "sm_land_operation"
-    assert body["required_posting_auths"] == ["player0005"]
+    assert body["required_posting_auths"] == ["player0006"]
     assert body["required_auths"] == []
     assert payload == {
         "op": "cancel_construction", "region_uid": "PR-CEF-65", "deed_uids": [deed],
@@ -106,6 +107,10 @@ def _open_plot(page, base_url: str, *, construction: bool = False) -> tuple[str,
 
     page.route("**/api/board*", board_route)
     page.route("**/api/plots/**", plot_route)
+    page.route("**/api/confirm/intent*", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps({
+            "begin_token": "c" * 32, "action_id": "a" * 32, "revision": 1,
+            "server_now": int(time.time() * 1000)})))
     page.goto(f"{base_url}/?player=sample01", timeout=15_000)
     page.wait_for_function("document.querySelector('#plot-tbody > tr.plot-row') !== null", timeout=15_000)
     deed = selected["row"]["deed_uid"]
@@ -157,12 +162,12 @@ def test_cancel_requires_review_before_mocked_wallet(live_browser: tuple[Browser
     page.add_init_script("window.__cancelWallets = 0; window.__cancelOps = null; window.hive_keychain = {requestBroadcast(_a,_o,_k,cb){ window.__cancelWallets++; window.__cancelOps = _o; cb({success:true,result:{id:'mock-cancel'},data:{key:'Posting'}}); }}")
     deed, row = _open_plot(page, base_url, construction=True)
     operation = ["custom_json", {"id": "sm_land_operation", "required_auths": [],
-                 "required_posting_auths": ["player0005"], "json": json.dumps({
+                 "required_posting_auths": ["player0006"], "json": json.dumps({
                      "op": "cancel_construction", "region_uid": row["region"], "deed_uids": [deed],
                      "time_crystals": 0, "project_id": 413623, "auto_buy_grain": False,
                      "app": app_identity(), "n": "mock-nonce"})}]
     page.route("**/worksite-preview*", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({
-        "kind": "worksite_cancel", "account": "player0005", "key_tier": "Posting", "deed_uid": deed,
+        "kind": "worksite_cancel", "account": "player0006", "key_tier": "Posting", "deed_uid": deed,
         "project_id": 413623, "chunks": [{"operations": [operation]}], "operations": [operation],
     })))
     bar = page.locator(f'.harvest-bar[data-deed-uid="{deed}"]')
@@ -182,6 +187,6 @@ def test_cancel_requires_review_before_mocked_wallet(live_browser: tuple[Browser
     page.wait_for_function('window.__cancelWallets === 1', timeout=15_000)
     signed = page.evaluate('window.__cancelOps')
     assert signed == [operation]
-    assert signed[0][1]['required_posting_auths'] == ['player0005']
+    assert signed[0][1]['required_posting_auths'] == ['player0006']
     assert json.loads(signed[0][1]['json'])['app'] == app_identity()
     page.close()

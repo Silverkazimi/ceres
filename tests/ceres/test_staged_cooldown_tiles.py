@@ -4,13 +4,13 @@ from __future__ import annotations
 from tests.ceres.vm_context import run_in_module_context
 
 BODY = r"""
-BOARD_GENERATION = 1; CURRENT_PLAYER = 'player0005';
+BOARD_GENERATION = 1; CURRENT_PLAYER = 'player0006';
 playerQueryAppend = (u) => u; refreshBoardTotals = () => {}; renderCheckoutSurface = () => {}; setConfirmationBanner = () => {}; setConfirmationBannerState = () => {};
 updateMountedRow = () => {};
 const D = 'D-001-01-001';
 const live = () => ({ deed_uid: D, plot: 1, bonus: {}, capacity: { worker_slots: 5 }, staking_facts: { is_power_core_staked: true }, assets_loaded: true,
   workers: [{ asset_ref: 'card-A', uid: 'card-A', name: 'Alpha', slot: 1 }] });
-const row = live(); BOARD = { player: 'player0005', plots: [row] }; CURRENT_ROWS = [row];
+const row = live(); BOARD = { player: 'player0006', plots: [row] }; CURRENT_ROWS = [row];
 const cooldown = { ready: false, state: 'cooling', ready_at: new Date(Date.now() + 36*3600e3).toISOString() };
 CERES_STAGE.push({ deed_uid: D, group_id: 'worker', slot_index: 0, action: 'unstake', asset_ref: 'card-A', _asset_name: 'Alpha' });
 CERES_STAGE.push({ deed_uid: D, group_id: 'worker', slot_index: 1, action: 'stake', asset_ref: 'card-B', cooldown, _asset_name: 'Beta', _asset: { asset_ref: 'card-B', uid: 'card-B', name: 'Beta', cooldown } });

@@ -19,7 +19,7 @@ def test_terrain_penalty_notice_names_the_picker_splinter_icons() -> None:
 
     affinity_source = (ROOT / "ceres/static/terrainAffinity.js").read_text()
     assert 'data-affinity-state="${peer.state}"' in affinity_source
-    assert 'aria-label="Filter ${esc(peer.splinter)} cards"' in affinity_source
+    assert 'ariaPrefix: `Filter ${peer.splinter} cards`' in affinity_source
 
     candidates_source = (ROOT / "ceres/static/candidates.js").read_text()
     assert re.search(

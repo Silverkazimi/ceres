@@ -39,7 +39,7 @@ def test_cross_origin_post_to_bodyless_route_is_refused(tmp_path, monkeypatch, h
     """Injection run: removing the _require_same_origin() call from this route made it
     return the route's normal 409/202 instead of refusing the cross-origin POST -- verified
     live on routes_board.capture_refresh, restored after confirming the RED->GREEN flip."""
-    config = CeresConfig(root=tmp_path, player="player0005")
+    config = CeresConfig(root=tmp_path, player="player0006")
     monkeypatch.setattr(capture, "is_running", lambda player: True)
     with pytest.raises(HTTPException) as raised:
         handler(*args, request_for(config, origin="https://evil.example"))
@@ -49,7 +49,7 @@ def test_cross_origin_post_to_bodyless_route_is_refused(tmp_path, monkeypatch, h
 
 def test_capture_status_redacts_absolute_snapshot_path(tmp_path, monkeypatch):
     """Injection run: returning CaptureStatus.as_dict() directly exposed the absolute snapshot path in the response."""
-    config = CeresConfig(root=tmp_path, player="player0005")
+    config = CeresConfig(root=tmp_path, player="player0006")
     leaked_path = "/srv/example/.ceres/snapshots/land-sample01-latest.json"
     monkeypatch.setattr(
         capture,
@@ -69,7 +69,7 @@ def test_capture_status_redacts_absolute_snapshot_path(tmp_path, monkeypatch):
 
 def test_snapshot_error_redacts_absolute_path(tmp_path, monkeypatch):
     """Injection run: embedding the caught exception in the 503 detail made the server filesystem path observable."""
-    config = CeresConfig(root=tmp_path, player="player0005")
+    config = CeresConfig(root=tmp_path, player="player0006")
     leaked_path = "/srv/example/.ceres/snapshots/land-sample01-latest.json"
 
     def boom(config, player):
@@ -85,7 +85,7 @@ def test_snapshot_error_redacts_absolute_path(tmp_path, monkeypatch):
 @pytest.mark.parametrize("snapshot", [routes_op_preview._snapshot, routes_combine._snapshot])
 def test_operation_snapshot_error_redacts_absolute_path(tmp_path, monkeypatch, snapshot):
     """Injection run: returning the snapshot exception from operation routes exposed the server filesystem path."""
-    config = CeresConfig(root=tmp_path, player="player0005")
+    config = CeresConfig(root=tmp_path, player="player0006")
     leaked_path = "/srv/example/.ceres/snapshots/land-sample01-latest.json"
 
     def boom(config, player):
@@ -93,7 +93,7 @@ def test_operation_snapshot_error_redacts_absolute_path(tmp_path, monkeypatch, s
 
     monkeypatch.setattr(capture, "latest_snapshot", boom)
     with pytest.raises(HTTPException) as raised:
-        snapshot(request_for(config), "player0005")
+        snapshot(request_for(config), "player0006")
     assert raised.value.status_code == 503
     assert leaked_path not in str(raised.value.detail)
 

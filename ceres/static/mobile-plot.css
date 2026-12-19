@@ -303,7 +303,7 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-total-pp 
   transition: max-block-size 180ms ease-in, opacity 180ms ease-in, margin 180ms ease-in, padding 180ms ease-in;
 }
 
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-focused .slot-editor,
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-focused:not(.is-picker-docked) .slot-editor,
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-focused .mobile-plot-total-pp {
   max-block-size: 0;
   margin-block: 0;
@@ -315,6 +315,10 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-focused .mob
 
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-focused .mobile-picker-focus-region .candidate-list.is-card-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .mobile-picker-focus-region .candidate-list {
+  max-block-size: 46dvh;
+  overflow-y: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -572,7 +576,7 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet [data-terrain="bonus"]
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet [data-terrain="penalty"] .mobile-detail-boostable { color: var(--danger); }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-slot-details-actions { display: flex; gap: 0.65rem; margin-block-start: 0.8rem; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-slot-details-actions > * { flex: 1; inline-size: auto; margin: 0; font-size: 0.875rem; min-block-size: 2.75rem; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-focused .mobile-plot-worksite { display: none; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-focused:not(.is-picker-docked) .mobile-plot-worksite { display: none; }
 
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-slot-detail-metrics { margin-block-start: 0.85rem; font-size: 0.9rem; line-height: 1.5; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-slot-detail-metrics .tip-items { grid-template-columns: 1.1rem minmax(0, 1fr) minmax(0, 1.6fr); }
@@ -757,9 +761,7 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-sheet-hea
   padding: 0.12rem 0.5rem;
   border: 1px solid color-mix(in srgb, var(--hi) 22%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  background: color-mix(in srgb, var(--bg) 92%, var(--shadow));
   box-shadow: 0 1px 3px color-mix(in srgb, var(--shadow) 50%, transparent);
   color: var(--hi);
   font-size: 0.72rem;
@@ -995,9 +997,9 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-drawer, html.ceres-lw-le-19
 /* the resource tabs are one
  row of 44 px icon buttons in the Iris slider strip, sliding sideways when they do not all fit, instead of a wrapped
  grid. (the bottom bar has Wallet). */
-html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-drawer .wallet-tabs--icons { display: flex; flex-wrap: nowrap; gap: 0; margin: .5rem 1rem .6rem; padding: 0 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x proximity; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-drawer .wallet-tabs--icons { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-drawer .wallet-tabs--icons::-webkit-scrollbar { display: none; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-drawer .wallet-tab--icon { flex: 0 0 44px; inline-size: 44px; block-size: 44px; min-block-size: 44px; padding: 0; display: inline-grid; place-items: center; scroll-snap-align: center; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-drawer .wallet-tab--icon { flex: 0 0 44px; inline-size: 44px; scroll-snap-align: start; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-button { display: none; }
 /* the LP swap on a phone. The desktop two-column box is too narrow at 390, so it stacks: the label, the four
  percent buttons across the full width, the resource beside its amount field, then the balance/region line wrapping. */
@@ -1106,6 +1108,65 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet-body { overflow: visib
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .harvest-bar-lbl { font-size: .7rem !important; }
 /* The worker grid's row gap leaves room for the ability icons above a worker row; the Totem/Title row needs none. */
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-grid > .asset-slot { margin-block-start: -1.55rem; }
+
+/* the building roster scrolls inside the plot, three readable tiles per row. */
+/* The phone sheet already paints the terrain and official building in its
+ native worksite frame; the editor's desktop scene would repeat that art. */
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster { padding-block-start: 50cqi; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster > .mobile-plot-worksite-art {
+  position: absolute;
+  inset: 0;
+  block-size: 100%;
+  aspect-ratio: auto;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster > .mobile-plot-worksite-art::before {
+  background-size: cover;
+  background-position: center;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster .slot-editor { position: relative; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster .editor-band { background: transparent; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .has-building-roster { padding-block-start: 25cqi; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .has-building-roster .editor-worksite-art { --mobile-art-height: 25cqi; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .has-building-roster :is(.mobile-plot-harvest-band, .building-detail-disclosure) { display: none; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .slot-editor.is-building { --building-tile-pp-room: 0rem; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster .harvest-bar.is-building {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
+  grid-template-columns: minmax(0, 1fr);
+  block-size: auto; max-block-size: min(29rem, 55dvh);
+  gap: .75rem .5rem; padding: .5rem .35rem 1rem;
+  overflow-x: hidden; overflow-y: auto; overflow-anchor: none;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.is-expanded-capacity:not(.is-building) .slot-batch {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-column: 1 / -1; inline-size: 100%; gap: .75rem .5rem;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.is-expanded-capacity:not(.is-building) .slot-batch > .slot-batch-label {
+  grid-column: 1 / -1; container-type: normal; inline-size: 100%;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.is-expanded-capacity:not(.is-building) .slot-batch > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame) {
+  grid-column: span 2; inline-size: 100%;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.mobile-plot-sheet .slot-editor.is-building .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
+  --slot-w: clamp(5rem, 29cqi, 6.7rem);
+  display: flex;
+  flex-wrap: nowrap;
+  overflow: auto hidden;
+  block-size: auto;
+  padding-block-start: max(2rem, calc(var(--slot-w) * .62));
+  padding-block-end: calc(var(--building-tile-pp-room) + var(--building-tile-shadow-room));
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.is-building .slot-batch > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame) {
+  flex: 0 0 var(--slot-w);
+  inline-size: var(--slot-w);
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet:has(.slot-editor.is-expanded-capacity) .mobile-plot-harvest-band > .mobile-plot-actions { margin-block-start: 0; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .l199-building-table-scroll > table {
+  min-inline-size: 44rem;
+}
 /* the harvest box straddles the art's bottom edge and the band shrinks. */
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-harvest-band { padding-block-start: 0; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-harvest-band > .mobile-plot-actions { position: relative; z-index: 3; margin-block-start: calc(-1 * (var(--hb-h, 61px) / 2)); }
@@ -1115,6 +1176,10 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-harvest-b
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-worksite-art.has-plate { container-type: size; overflow: hidden; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-worksite-art.has-plate::before { background-image: none; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-worksite-art.has-plate .editor-worksite-art { display: none; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-worksite-art .editor-worksite-mark {
+  left: calc(50cqi - (var(--mobile-art-cx) - var(--art-l)) * var(--art-fit) * var(--art-ratio));
+  top: calc(var(--mobile-art-height) / 2 - (var(--mobile-art-cy) - var(--art-t)) * var(--art-fit));
+}
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-worksite-art.has-plate > .sheet-plate { --ih: calc(66cqh / (var(--p-base) - var(--p-top))); --iw: calc(var(--ih) * 2.6168);
   position: absolute; z-index: 0; inline-size: var(--iw); block-size: var(--ih); inset-inline-start: calc(50cqw - var(--p-cx) * var(--iw)); inset-block-start: calc(82cqh - var(--p-base) * var(--ih));
   background: var(--tile-plate) 0 0 / 100% 100% no-repeat, var(--tile-terrain) 0 0 / 100% 100% no-repeat; pointer-events: none; }

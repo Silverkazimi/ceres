@@ -58,8 +58,8 @@ def _report(plot: dict, *, tc_balance=None) -> dict:
 class TestBuildWorksitePreview:
     def test_builds_a_real_signable_op_for_a_healthy_plot(self):
         report = _report(_plot())
-        preview = build_worksite_preview(report, "I-290-deed1", "research", account="player0005")
-        assert preview["account"] == "player0005"
+        preview = build_worksite_preview(report, "I-290-deed1", "research", account="player0006")
+        assert preview["account"] == "player0006"
         assert preview["key_tier"] == "Posting"
         assert preview["chunk_count"] == 1
         op = json.loads(preview["operations"][0][1]["json"])
@@ -73,79 +73,77 @@ class TestBuildWorksitePreview:
 
     def test_aura_target_carries_the_permit_notice(self):
         report = _report(_plot())
-        preview = build_worksite_preview(report, "I-290-deed1", "aura", account="player0005")
+        preview = build_worksite_preview(report, "I-290-deed1", "aura", account="player0006")
         codes = {n["code"] for n in preview["notices"]}
         assert "worksite_swap_aura_permit" in codes
 
     def test_time_crystals_opt_in_carries_through_to_the_op(self):
         report = _report(_plot())
-        preview = build_worksite_preview(report, "I-290-deed1", "research", account="player0005", time_crystals=50)
+        preview = build_worksite_preview(report, "I-290-deed1", "research", account="player0006", time_crystals=50)
         op = json.loads(preview["operations"][0][1]["json"])
         assert op["time_crystals"] == 50
 
     def test_refuses_zero_pp_plot_h1(self):
         report = _report(_plot(is_powered=False, worker_count=0))
-        with pytest.raises(LandOpError, match="zero PP"):
-            build_worksite_preview(report, "I-290-deed1", "research", account="player0005")
+        with pytest.raises(LandOpError, match="no workers staked"):
+            build_worksite_preview(report, "I-290-deed1", "research", account="player0006")
 
     def test_refuses_illegal_target_for_terrain_h5(self):
         # Plains is a grain terrain -- "iron" is not one of its four legal targets.
         report = _report(_plot(terrain="Plains"))
         with pytest.raises(LandOpError, match="not one of this plot's legal worksites"):
-            build_worksite_preview(report, "I-290-deed1", "iron", account="player0005")
+            build_worksite_preview(report, "I-290-deed1", "iron", account="player0006")
 
     def test_first_clear_builds_with_zero_crystals(self):
         # (his decision 2026-09-14): a never-cleared plot may start its first clear.
         report = _report(_plot(diagnostics=[{"type": "no_worksite"}]))
-        preview = build_worksite_preview(report, "I-290-deed1", "research", account="player0005")
+        preview = build_worksite_preview(report, "I-290-deed1", "research", account="player0006")
         assert preview["first_clear"] is True
         assert preview["time_crystals"] == 0
         assert not any(n.get("code") == "worksite_first_clear_unverified" for n in preview["notices"])
 
-    def test_first_clear_with_zero_workers_is_allowed_with_plain_warning(self):
+    def test_first_clear_with_zero_workers_is_blocked_before_signing(self):
         report = _report(_plot(worker_count=0, diagnostics=[{"type": "no_worksite"}]))
-        preview = build_worksite_preview(report, "I-290-deed1", "research", account="player0005")
-        warning = next(n for n in preview["notices"] if n["code"] == "worksite_first_clear_no_workers")
-        assert warning["blocking"] == "none"
-        assert warning["message"] == "The build will not progress until workers are staked."
+        with pytest.raises(LandOpError, match="no workers staked"):
+            build_worksite_preview(report, "I-290-deed1", "research", account="player0006")
 
     def test_first_clear_refuses_the_crystal_conversion(self):
         report = _report(_plot(diagnostics=[{"type": "no_worksite"}]))
         with pytest.raises(LandOpError, match="first clear is PP-scaled"):
-            build_worksite_preview(report, "I-290-deed1", "research", account="player0005", time_crystals=50)
+            build_worksite_preview(report, "I-290-deed1", "research", account="player0006", time_crystals=50)
 
     def test_refuses_when_already_mid_change(self):
         report = _report(_plot(project_type="worksite_iron_construction"))
         with pytest.raises(LandOpError, match="not available"):
-            build_worksite_preview(report, "I-290-deed1", "research", account="player0005")
+            build_worksite_preview(report, "I-290-deed1", "research", account="player0006")
 
     def test_refuses_keep_castle_plot(self):
         report = _report(_plot(project_type="castle_operation", plot_status="kingdom", status="kingdom"))
         with pytest.raises(LandOpError, match="not available"):
-            build_worksite_preview(report, "I-290-deed1", "research", account="player0005")
+            build_worksite_preview(report, "I-290-deed1", "research", account="player0006")
 
     def test_refuses_unknown_deed(self):
         report = _report(_plot())
         with pytest.raises(ValueError, match="unknown deed_uid"):
-            build_worksite_preview(report, "not-a-real-deed", "research", account="player0005")
+            build_worksite_preview(report, "not-a-real-deed", "research", account="player0006")
 
     def test_time_crystal_balance_unknown_notice_only_when_opted_in_and_unknown(self):
         report = _report(_plot(), tc_balance=None)
-        preview_off = build_worksite_preview(report, "I-290-deed1", "research", account="player0005", time_crystals=0)
+        preview_off = build_worksite_preview(report, "I-290-deed1", "research", account="player0006", time_crystals=0)
         assert not any(n["code"] == "worksite_swap_tc_balance_unknown" for n in preview_off["notices"])
-        preview_on = build_worksite_preview(report, "I-290-deed1", "research", account="player0005", time_crystals=50)
+        preview_on = build_worksite_preview(report, "I-290-deed1", "research", account="player0006", time_crystals=50)
         assert any(n["code"] == "worksite_swap_tc_balance_unknown" for n in preview_on["notices"])
 
     def test_allowlist_check_runs_and_passes_for_a_well_formed_op(self):
         # Proves build_worksite_preview actually runs evaluate_allowlist rather than
         # trusting worksite_change_op's own guards alone -- a defence-in-depth check.
         report = _report(_plot())
-        preview = build_worksite_preview(report, "I-290-deed1", "research", account="player0005")
+        preview = build_worksite_preview(report, "I-290-deed1", "research", account="player0006")
         assert preview["operations"]
 
     def test_rejects_foreign_app_tag(self):
         with pytest.raises(LandOpError, match="must use app"):
-            build_worksite_preview(_report(_plot()), "I-290-deed1", "research", account="player0005", app="peakmonsters")
+            build_worksite_preview(_report(_plot()), "I-290-deed1", "research", account="player0006", app="peakmonsters")
 
     def test_ready_construction_builds_feed_worker_op_with_live_grain_requirement(self):
         plot = _plot(project_type="worksite_stone_construction")
@@ -153,7 +151,7 @@ class TestBuildWorksitePreview:
             "project_id": 397948, "projected_end": "2020-01-01T00:00:00Z",
             "hours_to_completion": 0, "grain_required": 500,
         })
-        preview = build_worksite_completion_preview(_report(plot), plot["deed_uid"], account="player0005")
+        preview = build_worksite_completion_preview(_report(plot), plot["deed_uid"], account="player0006")
         payload = json.loads(preview["operations"][0][1]["json"])
         assert preview["kind"] == "worksite_completion"
         assert preview["grain_cost"] == 500
@@ -172,13 +170,13 @@ class TestBuildWorksitePreview:
         plot = _plot(project_type="worksite_stone_construction")
         plot["worksite_facts"].update({"hours_to_completion": 5, "projected_end": "2099-01-01T00:00:00Z"})
         with pytest.raises(LandOpError, match="not ready"):
-            build_worksite_completion_preview(_report(plot), plot["deed_uid"], account="player0005")
+            build_worksite_completion_preview(_report(plot), plot["deed_uid"], account="player0006")
         fresh = {
             "project_type": "worksite_stone_construction", "project_id": 397948,
             "projected_end": "2020-01-01T00:00:00Z", "hours_to_completion": 0, "grain_required": 500,
         }
         preview = build_worksite_completion_preview(
-            _report(plot), plot["deed_uid"], account="player0005", worksite_override=fresh,
+            _report(plot), plot["deed_uid"], account="player0006", worksite_override=fresh,
         )
         assert preview["kind"] == "worksite_completion"
         assert preview["grain_cost"] == 500
@@ -189,7 +187,7 @@ class TestWorksitePreviewRoute:
     mirroring `test_op_preview.py::test_http_preview_contract_and_no_broadcast`'s pattern."""
 
     def _request(self, tmp_path, report):
-        config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+        config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
         return config, SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
 
     def test_http_contract_and_no_broadcast(self, monkeypatch, tmp_path):
@@ -212,7 +210,7 @@ class TestWorksitePreviewRoute:
         with pytest.raises(HTTPException) as excinfo:
             plot_worksite_preview("I-290-deed1", {"target": "research", "time_crystals": 0}, request)
         assert excinfo.value.status_code == 400
-        assert "zero PP" in excinfo.value.detail
+        assert "no workers staked" in excinfo.value.detail
 
     def test_http_400_on_missing_target(self, monkeypatch, tmp_path):
         report = _report(_plot())
@@ -328,24 +326,24 @@ class TestFetchWorksiteFacts:
         return {"status": "success", "data": {"deeds": deeds, "worksite_details": worksites, "staking_details": []}}
 
     def test_forces_a_fresh_bundle_fetch_and_extracts_the_target_deed(self, tmp_path, monkeypatch):
-        config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+        config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
         calls = self._install_bundle(monkeypatch, self._bundle())
-        result = capture_mod.fetch_worksite_facts(config, "player0005", "I-290-deed1")
+        result = capture_mod.fetch_worksite_facts(config, "player0006", "I-290-deed1")
         assert result == {"deed_uid": "I-290-deed1", "project_type": "worksite_aura_construction"}
-        assert calls == ["player0005"]
+        assert calls == ["player0006"]
 
     def test_returns_none_when_deed_is_absent_from_the_fresh_bundle(self, tmp_path, monkeypatch):
-        config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+        config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
         self._install_bundle(monkeypatch, self._bundle(include_target=False))
-        assert capture_mod.fetch_worksite_facts(config, "player0005", "I-290-deed1") is None
+        assert capture_mod.fetch_worksite_facts(config, "player0006", "I-290-deed1") is None
 
     def test_does_not_merge_into_or_persist_the_on_disk_snapshot(self, tmp_path, monkeypatch):
         # Evidence for a verification check, never a board mutation -- unlike expand_plot.
-        config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+        config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
         config.ensure_dirs()
         self._install_bundle(monkeypatch, self._bundle())
-        capture_mod.fetch_worksite_facts(config, "player0005", "I-290-deed1")
-        existing, _ = capture_mod.latest_snapshot(config, "player0005")
+        capture_mod.fetch_worksite_facts(config, "player0006", "I-290-deed1")
+        existing, _ = capture_mod.latest_snapshot(config, "player0006")
         assert existing is None  # nothing was ever written to disk
 
 

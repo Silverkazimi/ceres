@@ -44,15 +44,39 @@ export function endLakeScene(uid, { mobile = false } = {}) {
   } else LAKE_SCENES.delete(uid);
 }
 
+// (Land 1.99): the official building and new-worksite art from the 28 Nov 2026 announcement
+// (CDN img_worksite_<key>.webp and the eight level-5 building renders), bundled 400x400 under land199/.
+export const LAND199_BUILDINGS = Object.freeze(['Arcane Dispensary', 'Artifice Assembly', 'Aura Lab', 'Sawmill',
+  'Blast Furnace', 'Runology Tower', 'Foundry', 'Mill']);
+const LAND199_WORKSITE_ART = new Set(['virtulium', 'seed', 'sparkstone', 'storm', 'soul', 'helio', 'essence']);
+const LAND199_ART_GEOMETRY = {"buildings/arcane_dispensary.webp":[0.5,0.81,11.0,0.015,0.2,0.985],"buildings/artifice_assembly.webp":[0.5,0.82,11.0,0.015,0.19,0.985],"buildings/aura_lab.webp":[0.5,0.9375,11.0,0.015,0.075,0.985],"buildings/blast_furnace.webp":[0.5,0.8025,11.0,0.015,0.21,0.985],"buildings/foundry.webp":[0.5,0.905,11.0,0.015,0.1075,0.985],"buildings/mill.webp":[0.5,0.83,11.0,0.015,0.1825,0.985],"buildings/runology_tower.webp":[0.51,0.9725,11.0,0.07,0.0375,0.95],"buildings/sawmill.webp":[0.4988,0.7625,11.0,0.015,0.25,0.9825],"worksites/essence.webp":[0.4988,0.8725,11.0,0.0,0.1975,0.9975],"worksites/helio.webp":[0.5012,0.9075,11.0,0.0175,0.085,0.985],"worksites/seed.webp":[0.5025,0.9125,11.0,0.0525,0.105,0.9525],"worksites/soul.webp":[0.5,0.8775,11.0,0.0,0.15,1.0],"worksites/sparkstone.webp":[0.5,0.89,11.0,0.0,0.2725,1.0],"worksites/storm.webp":[0.5,0.9375,11.0,0.0,0.145,1.0],"worksites/virtulium.webp":[0.5,0.9175,11.0,0.0,0.0575,1.0]};
+
+export function buildingArtPath(name) {
+  return LAND199_BUILDINGS.includes(name)
+    ? `${ASSET_BASE}/land/land199/buildings/${String(name).toLowerCase().replace(/ /g, '_')}.webp` : null;
+}
+
+export function land199WorksiteArtPath(resource) {
+  const key = String(resource || '').toLowerCase().replace(/[^a-z]/g, '');
+  return LAND199_WORKSITE_ART.has(key) ? `${ASSET_BASE}/land/land199/worksites/${key}.webp` : null;
+}
+
+function sceneBuilding(row) {
+  const name = row?.planned_building?.name || row?.building?.name || row?.worksite_type;
+  return LAND199_BUILDINGS.includes(name) ? name : null;
+}
+
 function sceneResource(row) {
   const incoming = row.pending_change?.kind === 'worksite_change' ? row.pending_change.to : null;
-  const staged = !row.resource && !incoming ? globalThis.ceresStagedWorksiteBuild?.(row.deed_uid)?.target : null;
-  return String(row.resource || incoming || staged || '').toLowerCase().replace(/[^a-z]/g, '');
+  const planning = typeof document !== 'undefined' && document.body?.dataset?.boardMode === 'planning';
+  const staged = !incoming && !planning ? globalThis.ceresStagedWorksiteBuild?.(row.deed_uid)?.target : null;
+  return String(staged || row.resource || incoming || '').toLowerCase().replace(/[^a-z]/g, '');
 }
 
 function underwaterLakeScene(row) {
   const selected = mobileLakeScene?.uid === row.deed_uid ? mobileLakeScene.underwater : LAKE_SCENES.get(row.deed_uid);
   if (String(row.terrain || '').toLowerCase() !== 'lake' || selected !== true) return false;
+  if (sceneBuilding(row)) return false;
   const resource = sceneResource(row);
   // Keep both layers standard when the actual worksite has no verified underwater plate.
   return !resource || ['grain', 'aura', 'research', 'sps'].includes(resource)
@@ -154,7 +178,10 @@ function finishedWorksiteOverlayFile(row) {
   // which was unused here, so a plot with a worksite rendered as bare ground ().
   // It is worth one line because the state has a population of ONE plot in 130, so no
   // sweep and no sampled fixture ever caught it.
+  const building = sceneBuilding(row);
+  if (building && !(row.pending_change?.kind === 'worksite_change')) return buildingArtPath(building);
   const resource = sceneResource(row);
+  if (land199WorksiteArtPath(resource)) return land199WorksiteArtPath(resource);
   const terrain = (row.terrain || '').toLowerCase().replace(/[^a-z]/g, '');
   // A plot genuinely without a resource AND without an incoming one legitimately has no
   // worksite building -- not a bug.
@@ -204,6 +231,7 @@ export function worksiteTileArtPath(target, terrain) {
   const resource = (target || '').toLowerCase().replace(/[^a-z]/g, '');
   const terrainKey = (terrain || '').toLowerCase().replace(/[^a-z]/g, '');
   if (!resource || !terrainKey) return null;
+  if (land199WorksiteArtPath(resource)) return land199WorksiteArtPath(resource);
   const base = `${ASSET_BASE}/land/worksites/productionBuildingSquare`;
   if (resource === 'research' || resource === 'sps') {
     return `${base}/${resource}_${terrainKey}.webp`;
@@ -264,6 +292,9 @@ export function worksiteArtGeometry(row, { fallback = false } = {}) {
     const cg = CONSTRUCTION_ART_GEOMETRY[construction[1]];
     return cg ? { cx: cg[0], base: cg[1], hRem: cg[2], l: cg[3], t: cg[4], r: cg[5], ratio: 2829 / 1080 } : null;
   }
+  const l199 = url.split('/land/land199/')[1];
+  const lg = l199 ? LAND199_ART_GEOMETRY[l199.split('?')[0]] : null;
+  if (lg) return { cx: lg[0], base: lg[1], hRem: lg[2], l: lg[3], t: lg[4], r: lg[5], ratio: 1 };
   const key = url.split('/productionBuildingUniform/')[1];
   const g = key ? WORKSITE_ART_GEOMETRY[key.split('?')[0]] : null;
   return g ? { cx: g[0], base: g[1], hRem: g[2], l: g[3], t: g[4], r: g[5], ratio: 1560 / 640 } : null;

@@ -3,13 +3,13 @@ import { abilityIconHtml, TOTEM_ICON_FILE } from './icons.js';
 import { editorCardImageHtml } from './editor.js';
 import { ASSET_BASE } from './state.js';
 import { esc, formatPlotLabel } from './format.js';
-import { netAfterCosts } from './harvest-net.js';
+import { netAfterCosts, ORE_SYMBOLS } from './harvest-net.js';
 import { batchLedgerRows, batchSlotsHtml, batchRegionPlaqueHtml, batchRegionLedgerHtml, batchTotalHtml } from './harvest-ledger.js';
 import { fmt2, tokenIcon, tokenLabel } from './harvest-state.js';
 
 const ORDER = RESOURCE_ORDER;
 const FRAGMENT_CODES = { TOTEMFC: 'common', TOTEMFR: 'rare', TOTEMFE: 'epic', TOTEMFL: 'legendary' };
-const amounts = (values) => Object.entries(values || {}).filter(([, n]) => n != null && Number.isFinite(Number(n)) && Number(n) > 0)
+const amounts = (values) => Object.entries(values || {}).filter(([s, n]) => n != null && Number.isFinite(Number(n)) && (Number(n) > 0 || (ORE_SYMBOLS.includes(s) && Number(n) === 0)))
   .sort(([a], [b]) => (ORDER.indexOf(a) < 0 ? ORDER.length : ORDER.indexOf(a)) - (ORDER.indexOf(b) < 0 ? ORDER.length : ORDER.indexOf(b)));
 
 function resources(values) {
@@ -65,7 +65,7 @@ function receiptSlots(ledger, kind, shared = null) {
   const resources = shared || [...RESOURCE_ORDER, ...Object.keys(ledger).filter((symbol) => !RESOURCE_ORDER.includes(symbol)).sort()];
   const visible = Object.keys(ledger);
   const values = Object.fromEntries(visible.map((symbol) => [symbol, ledger[symbol][kind]]));
-  return batchSlotsHtml(resources, values, visible, kind);
+  return batchSlotsHtml(resources, values, visible, kind, false, kind === 'cost' ? [] : ORE_SYMBOLS);
 }
 
 function receiptLedgerHtml(ledger, { total = false, costsOpen = false, regionUid = '', regionNumber = '', resources = null, collectedDot = false, extra = '' } = {}) {

@@ -2,6 +2,7 @@
 // lives in memory only; newly mounted rows start closed and the flag derives its next
 // action from the rows currently open.
 import { BOARD, BOARD_GENERATION } from './board.js';
+import { boardPlanningViewRow } from './board-planning.js';
 import { formatPlotLabel } from './format.js';
 import { badgeCodesFor, badgeHtml, badgeRosterLoaded, badgeStatusGlyph, badgeStripHtml, badgeStripStatus, cooldownChangeEntries, unsignedChangeCount } from './badges.js';
 
@@ -258,8 +259,9 @@ function plotAriaName(deedUid) {
   return plot ? `plot ${formatPlotLabel(plot)}` : 'this plot';
 }
 
+// in planning the rail and slide-outs read the projected row (the plan), never the live row.
 function rowForDeedUid(deedUid) {
-  return BOARD?.plots.find((plot) => plot.deed_uid === deedUid);
+  return boardPlanningViewRow(BOARD?.plots.find((plot) => plot.deed_uid === deedUid));
 }
 
 // The bar and slide-outs follow only the currently mounted rows. Reads are batched
@@ -324,7 +326,7 @@ export function syncBadgeOverlay(reason) {
       barRow.innerHTML = `<span class="badge-bar-content">${row ? badgeStripHtml(row) : ''}</span>`;
       const label = badgeStripStatus(row || {}).label;
       barRow.dataset.statusLabel = label;
-      barRow.dataset.pending = row && badgeStripStatus(row).kind === 'pending' ? 'true' : 'false';
+      barRow.dataset.pending = row && badgeStripStatus(row).pulse ? 'true' : 'false';
       barRow.setAttribute('aria-label', `Show badges for ${plotAriaName(deedUid)}. ${label}`);
     }
     barRow.classList.toggle('is-open', rowOpen);

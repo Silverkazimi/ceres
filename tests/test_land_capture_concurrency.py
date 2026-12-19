@@ -84,13 +84,13 @@ class ConcurrencyTests(unittest.TestCase):
         with TemporaryDirectory() as tmp_serial, TemporaryDirectory() as tmp_concurrent:
             serial = _capture(SlowLandClient(deed_uids), tmp_serial, concurrency=1)
             t0 = time.monotonic()
-            serial.capture("player0005", as_of=AS_OF)
+            serial.capture("player0006", as_of=AS_OF)
             serial_elapsed = time.monotonic() - t0
 
             concurrent_client = SlowLandClient(deed_uids)
             concurrent = _capture(concurrent_client, tmp_concurrent, concurrency=8)
             t0 = time.monotonic()
-            concurrent.capture("player0005", as_of=AS_OF)
+            concurrent.capture("player0006", as_of=AS_OF)
             concurrent_elapsed = time.monotonic() - t0
 
             self.assertGreater(concurrent_client.max_concurrent, 1, "the pool never actually overlapped requests")
@@ -109,8 +109,8 @@ class ConcurrencyTests(unittest.TestCase):
         matter which thread finished first -- run twice, compare the plot order."""
         deed_uids = [f"I-1-{i}" for i in range(12)]
         with TemporaryDirectory() as tmp1, TemporaryDirectory() as tmp2:
-            report1 = _capture(SlowLandClient(deed_uids), tmp1, concurrency=8).capture("player0005", as_of=AS_OF)
-            report2 = _capture(SlowLandClient(deed_uids), tmp2, concurrency=8).capture("player0005", as_of=AS_OF)
+            report1 = _capture(SlowLandClient(deed_uids), tmp1, concurrency=8).capture("player0006", as_of=AS_OF)
+            report2 = _capture(SlowLandClient(deed_uids), tmp2, concurrency=8).capture("player0006", as_of=AS_OF)
             order1 = [p["deed_uid"] for p in report1["plots"]]
             order2 = [p["deed_uid"] for p in report2["plots"]]
             self.assertEqual(order1, order2)
@@ -121,7 +121,7 @@ class ConcurrencyTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             calls = []
             capture = _capture(SlowLandClient(deed_uids), tmp, concurrency=8)
-            capture.capture("player0005", as_of=AS_OF, progress=lambda f, t: calls.append((f, t)))
+            capture.capture("player0006", as_of=AS_OF, progress=lambda f, t: calls.append((f, t)))
             self.assertEqual(calls, [(i, 10) for i in range(1, 11)])
 
     def test_resume_skips_cached_deeds_under_concurrency(self):
@@ -129,7 +129,7 @@ class ConcurrencyTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             failing_client = SlowLandClient(deed_uids, fail_for=("I-1-3",))
             first = _capture(failing_client, tmp, concurrency=8)
-            first.capture("player0005", resume=True, as_of=AS_OF)
+            first.capture("player0006", resume=True, as_of=AS_OF)
             self.assertEqual(sorted(failing_client.assets_calls), sorted(deed_uids))
 
             # A brand-new client that would raise if asked to re-fetch any
@@ -137,14 +137,14 @@ class ConcurrencyTests(unittest.TestCase):
             # concurrent second run.
             resumed_client = SlowLandClient(deed_uids, fail_for=[uid for uid in deed_uids if uid != "I-1-3"])
             second = _capture(resumed_client, tmp, concurrency=8)
-            second.capture("player0005", resume=True, as_of=AS_OF)
+            second.capture("player0006", resume=True, as_of=AS_OF)
             self.assertEqual(resumed_client.assets_calls, ["I-1-3"])
 
     def test_budget_is_never_oversold_under_concurrency(self):
         deed_uids = [f"I-1-{i}" for i in range(20)]
         with TemporaryDirectory() as tmp:
             capture = _capture(SlowLandClient(deed_uids), tmp, concurrency=8, request_budget=10)
-            capture.capture("player0005", as_of=AS_OF)
+            capture.capture("player0006", as_of=AS_OF)
             # Budget covers the bundle (1) + up to 10 assets calls -- never more than
             # request_budget total, even with 8 workers racing the check.
             self.assertLessEqual(capture._requests, 10)
@@ -155,7 +155,7 @@ class ConcurrencyTests(unittest.TestCase):
         deed_uids = [f"I-1-{i}" for i in range(6)]
         with TemporaryDirectory() as tmp:
             capture = _capture(SlowLandClient(deed_uids, fail_for=deed_uids), tmp, concurrency=4, sleeper=lambda s: None)
-            capture.capture("player0005", as_of=AS_OF)
+            capture.capture("player0006", as_of=AS_OF)
             self.assertGreater(capture._throttle_until, 0.0)
 
     def test_full_capture_passes_lazy_asset_mapping(self):
@@ -167,7 +167,7 @@ class ConcurrencyTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             capture = _capture(SlowLandClient(deed_uids), tmp, concurrency=2)
             with patch.object(land_analysis, "analyze_bundle", wraps=land_analysis.analyze_bundle) as analyze:
-                capture.capture("player0005", as_of=AS_OF)
+                capture.capture("player0006", as_of=AS_OF)
             assets_by_deed = analyze.call_args.args[2]
             self.assertNotIsInstance(assets_by_deed, dict)
             self.assertEqual(set(assets_by_deed), set(deed_uids))

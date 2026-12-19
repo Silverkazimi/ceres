@@ -549,7 +549,7 @@ def build() -> tuple[dict[str, Any], dict[str, list[dict]], dict[str, dict]]:
 
     entries: dict[str, list[dict]] = {}
     entries["account"] = [
-        entry(VAPI, "/land/deeds", bundle, query=f"player={PLAYER}"),
+        entry(VAPI, "/land/deeds", bundle, query=f"status=collection&player={PLAYER}"),
         entry(API, f"/cards/collection/{PLAYER}", {"player": PLAYER, "cards": collection_cards}),
         entry(API, "/cards/get_details", [DETAILS[k] for k in sorted(DETAILS)]),
         entry(API, "/players/item_details", []),

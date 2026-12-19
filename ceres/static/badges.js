@@ -55,12 +55,12 @@ export function foilBadgeHtml(card, extraClass = '') {
 // the official @splinterlands technical-spec post, read verbatim via
 // api.hive.blog). GRAIN/WOOD/STONE/IRON/AURA/RESEARCH/SPS follow the primary
 // source's own "Bountiful <Resource>" naming (confirmed for the 5 codes that
-// appear in player0005's live account -- Grain/Wood/Stone/Iron/Aura; RESEARCH/SPS
+// appear in player0006's live account -- Grain/Wood/Stone/Iron/Aura; RESEARCH/SPS
 // are not observed live but follow the identical naming pattern, flagged here
 // rather than silently assumed settled).
 const ABILITY_NAME = {
   GRAIN: 'Bountiful Grain', WOOD: 'Bountiful Wood', STONE: 'Bountiful Stone',
-  IRON: 'Bountiful Iron', AURA: 'Bountiful Aura', RESEARCH: 'Bountiful Research', SPS: 'Bountiful SPS',
+  IRON: 'Bountiful Ore', ORE: 'Bountiful Ore', AURA: 'Bountiful Essence', ESSENCE: 'Bountiful Essence', RESEARCH: 'Bountiful Research', SPS: 'Bountiful SPS',
   BLOODLINE: 'Toil and Kin', DD: 'Dark Discount', RATIONING: 'Rationing',
   RATIONING_LITE: 'Light Rationing', ENERGIZED: 'Energized', LL: "Labor's Luck",
   ALTERATION: 'Alteration', GLINT_RECOVERY: 'Glint Recovery', FORTUNE_SEEKER: 'Fortune Seeker',
@@ -403,7 +403,7 @@ export function decodeAbilityEntry(entry) {
 // abilityTipModel() is the ability icon's own tooltip; abilityRowText() is the compact
 // line used inside another tooltip (worker card, "+N more", sole holder) -- the ability's
 // own icon and name sit in that row's label, so the line never repeats them.
-const RESOURCE_ABILITY = { GRAIN: 'Grain', WOOD: 'Wood', STONE: 'Stone', IRON: 'Iron', AURA: 'Aura', RESEARCH: 'Research', SPS: 'SPS' };
+const RESOURCE_ABILITY = { GRAIN: 'Grain', WOOD: 'Wood', STONE: 'Stone', IRON: 'Ore', ORE: 'Ore', AURA: 'Essence', ESSENCE: 'Essence', RESEARCH: 'Research', SPS: 'SPS' };
 
 function abilityRate(entry) {
   return Array.isArray(entry) && typeof entry[1] === 'number' ? entry[1] : null;
@@ -427,6 +427,8 @@ function resourceWorksite(resource, iconAfter = false) {
 export function abilityRowText(entry, { resourceIconAfter = false } = {}) {
   const code = Array.isArray(entry) ? entry[0] : entry;
   const rate = abilityRate(entry);
+  if (code === 'IRON' || code === 'ORE') return `${signedRate(rate)} on an Ore Mine (all five ores)`;
+  if (code === 'AURA' || code === 'ESSENCE') return `${signedRate(rate)} on an Essence worksite`;
   if (RESOURCE_ABILITY[code]) return `${signedRate(rate)} on ${resourceWorksite(RESOURCE_ABILITY[code], resourceIconAfter)}`.trim();
   if (code === 'DD') return `${reductionRate(rate)} ${resourceIconAfter ? `DEC ${tipIcon(DEC_ICON)}` : `${tipIcon(DEC_ICON)}DEC`} stake needed`.trim();
   // his words: "It lowers the food cost for the workers, not the harvest".
@@ -456,6 +458,8 @@ export function abilityTipModel(entry) {
   // Toil and Kin keeps its live text -- the tooltip he quoted as the model ().
   if (code === 'BLOODLINE') return { ...bloodlineAbilityTip(entry), icon };
   const title = ABILITY_NAME[code] || code;
+  if (code === 'IRON' || code === 'ORE') return { title, icon, body: `${signedRate(rate)} production on an Ore Mine (all five ores) · plot-wide, best holder counts` };
+  if (code === 'AURA' || code === 'ESSENCE') return { title, icon, body: `${signedRate(rate)} Essence production · plot-wide, best holder counts` };
   if (RESOURCE_ABILITY[code]) return { title, icon, body: `${signedRate(rate)} production on ${resourceWorksite(RESOURCE_ABILITY[code])} · plot-wide, best holder counts`.trim() };
   if (code === 'DD') return { title, icon, body: `${abilityRowText(entry)} · no effect with a Runi` };
   if (code === 'STATIC_CHARGE') return { title: `${title}${rate === null ? '' : ` ${signedRate(rate)}`}`, icon, body: 'Effect not documented yet.' };
@@ -520,7 +524,7 @@ function abilitySetLabel(cardDetailId) {
 function landAbilityCardChips(row) {
   return (row.ability_holders || []).map((holder) => {
     const worker = (row.workers || []).find((entry) => entry.asset_ref === holder.asset_ref);
-    const abilities = worker?.land_abilities || (holder.codes || []).map((code) => [code]);
+    const abilities = worker?.land_abilities || holder.land_abilities || (holder.codes || []).map((code) => [code]);
     const items = abilities.map((entry) => {
       const code = Array.isArray(entry) ? entry[0] : entry;
       return { icon: tooltipIconPath('ability', code), name: ABILITY_NAME[code] || code, effect: abilityRowText(entry) };
@@ -540,6 +544,7 @@ function landAbilityCardChips(row) {
 // badge's text entirely -- that word is reserved for the plot TYPE
 // everywhere else on this board (Type column, filter, typeMarkHtml).
 function relevantBadgeStages(row) {
+  if (row?.planning_view === true) return []; // a planning row reads the plan only, never the live stage
   return CERES_STAGE.filter((entry) => entry?.deed_uid === row?.deed_uid || entry?._source_deed_uid === row?.deed_uid);
 }
 
@@ -558,7 +563,7 @@ function underfilledChip(row) {
 
 // Over-cap indicator, relocated into the Badges column (the owner, 2026-08-21)
 // previously rendered inline in the Base PP cell by fmtBasePp() (board-polish batch
-// 9, item 4). Measured over-cap behavior: plot 41-9-56 clips slot 4 from 7,500 to
+// 9, item 4). Measured over-cap behavior: plot 7-81-20 clips slot 4 from 7,500 to
 // 2,058.824 PP and slot 5 from 2,200 to 0, so this is a problem state. Same per-row
 // chip pattern as underfilledChip()
 // landAbilityCardChips() above -- board.badge_meta carries only a static fallback
@@ -635,7 +640,7 @@ const BADGE_ABBR = {
 // worker slots -- a fact worth knowing at a glance, not a fault to fix.
 // 100% boost added to this tooltip (the owner, 2026-08-21: "add 100% boost to
 // runi tooltip"). Confirmed against live data, not just stated: every one of
-// player0005's 3 Runi-staked plots reports `multiplier_parts.runi_boost: 1.0`
+// player0006's 3 Runi-staked plots reports `multiplier_parts.runi_boost: 1.0`
 // (queried live via GET /api/board, 2026-08-21) -- the same figure the
 // worker-subtable's own multiplier breakdown already shows as "Runi +100%"
 // (multiplierPartsHtml() above), so this tooltip states a fact the board
@@ -816,7 +821,7 @@ function stagedChangesChip(row) {
 }
 
 // a plot in a region short of DEC -- the game scales every non-Runi plot's production by the region's
-// efficiency (041-01-067: 98.4 -> 64.2 Aura/hr at 65.3%). Synthesised client-side from row.region_efficiency.
+// efficiency (007-15-092: 98.4 -> 64.2 Aura/hr at 65.3%). Synthesised client-side from row.region_efficiency.
 function regionDecChip(row) {
   const raw = row.region_efficiency;
   if (raw === null || raw === undefined || (typeof raw === 'string' && !raw.trim())) return '';
@@ -836,11 +841,14 @@ function badgeChips(row) {
   const badges = (row.badges || []).filter((code) => code !== 'assets_not_loaded');
   const meta = (BOARD && BOARD.badge_meta) || {};
   const chips = [];
-  const staged = stagedChangesChip(row);
+  // in planning (a projected row) the live stage's "X Changes" / "Waiting" chips and the live
+  // worksite build's "Building" chip do not apply -- the badges read the plan only.
+  const liveStage = row?.planning_view !== true;
+  const staged = liveStage ? stagedChangesChip(row) : null;
   if (staged) chips.push({ key: 'staged_changes', rank: badgeRank('staged_changes'), html: staged });
-  const waiting = cooldownChangesChip(row);
+  const waiting = liveStage ? cooldownChangesChip(row) : null;
   if (waiting) chips.push({ key: 'staged_cooldown', rank: badgeRank('staged_cooldown'), html: waiting });
-  const pendingChange = pendingChangeChip(row);
+  const pendingChange = liveStage ? pendingChangeChip(row) : null;
   if (pendingChange) chips.push({ key: row?.pending_change?.stalled ? 'pending_change_stalled' : 'pending_change', rank: badgeRank(row?.pending_change?.stalled ? 'pending_change_stalled' : 'pending_change'), html: pendingChange });
   const regionDec = regionDecChip(row);
   if (regionDec) chips.push({ key: 'region_dec', rank: badgeRank('region_dec'), html: regionDec });
@@ -920,9 +928,10 @@ export function badgeStripStatus(row) {
   const codes = badgeCodesFor(safeRow);
   const names = badgeStatusNames(codes);
   const details = names.length ? `Badges: ${names.join(', ')}` : '';
-  const result = (kind, title) => ({ kind, label: details ? `${title}. ${details}` : title });
+  const result = (kind, title, pulse = false) => ({ kind, pulse, label: details ? `${title}. ${details}` : title });
   if (codes.some((code) => ['staged_changes', 'staged_cooldown', 'pending_change'].includes(code))) {
-    return result('pending', 'Pending change');
+    // Building alone is a signed construction wait. Unsigned stages still need action.
+    return result('pending', 'Pending change', codes.some((code) => ['staged_changes', 'staged_cooldown'].includes(code)));
   }
   if (codes.some((code) => badgeDefinition(code).group === 'critical')) return result('critical', 'Critical');
   if (codes.some((code) => badgeDefinition(code).group === 'warning' || badgeDefinition(code).kind === 'problem')) {
@@ -932,8 +941,8 @@ export function badgeStripStatus(row) {
   return result('clean', names.length ? 'No warning or critical badges' : 'No issues');
 }
 
-export function badgeStatusGlyph(kind) {
-  if (kind === 'pending') return '<svg class="badge-status-glyph is-pending" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path class="badge-clock-hand" d="M12 6v6l4 2"/></svg>';
+export function badgeStatusGlyph(kind, pulse = true) {
+  if (kind === 'pending') return `<svg class="badge-status-glyph is-pending${pulse ? '' : ' is-static'}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path class="badge-clock-hand" d="M12 6v6l4 2"/></svg>`;
   if (kind === 'critical') return '<svg class="badge-status-glyph is-critical" viewBox="0 0 24 24" aria-hidden="true"><path class="badge-status-mark" d="M12 3v10.5"/><circle cx="12" cy="20" r="2.4"/></svg>';
   if (kind === 'warning') return '<svg class="badge-status-glyph is-warning" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 22 21H2z"/><path class="badge-status-mark" d="M12 7.5v5"/><circle cx="12" cy="17" r="1.6"/></svg>';
   if (kind === 'loading') return '<svg class="badge-status-glyph is-loading" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path class="badge-status-mark" d="M9.5 9a2.6 2.6 0 1 1 4.6 1.7c-1 .9-2.1 1.4-2.1 3m0 3v.1"/></svg>';
@@ -944,7 +953,7 @@ export function badgeStripHtml(row) {
   const status = badgeStripStatus(row);
   const flagged = ['pending', 'critical', 'warning'].includes(status.kind);
   const stateClass = flagged ? 'is-flagged' : status.kind === 'loading' ? 'is-unknown' : 'is-none';
-  return `<span class="badge-strip ${stateClass}" role="img" aria-label="${esc(status.label)}"${tipAttrs({ title: status.label })}>${badgeStatusGlyph(status.kind)}</span>`;
+  return `<span class="badge-strip ${stateClass}" role="img" aria-label="${esc(status.label)}"${tipAttrs({ title: status.label })}>${badgeStatusGlyph(status.kind, status.pulse)}</span>`;
 }
 
 // Plot-level food cost (item 3, board-polish 2026-08-21): `grain_cost_per_hour` is
@@ -985,6 +994,14 @@ export function foodCostTip(row) {
 
 // the Food/hr column cell -- the plot's Grain cost per hour and the shared tooltip.
 export function foodPerHourCell(row) {
+  const building = row?.planned_building || row?.building;
+  if (building) {
+    // a building plot eats its Elemental Food (the Mill: Grain) per PP of work-order effort.
+    if (building.food_per_hour == null) return { tip: '', html: '—' };
+    const icon = `<img class="dec-stake-icon" src="${ASSET_BASE}/resources/${building.food_symbol === 'GRAIN' ? 'grain.png' : `${building.food_symbol.toLowerCase()}_200.webp`}" alt="" aria-hidden="true">`;
+    const tip = { title: `${building.food_label} per hour`, body: `${num(building.pp_per_hour, 0)} PP/hour × ${building.food_per_pp} ${building.food_label} per table PP ÷ ${num(1 - building.discount, 2)} (level ${building.level} work-order discount cuts effort, not food)${building.food_discount ? ` × ${num(1 + building.food_discount, 2)} (Rationing)` : ''} = ${num(building.food_per_hour, 2)} ${building.food_label}/hour while work orders run. Paid upfront with each order.` };
+    return { tip: tipAttrs(tip), html: `${num(building.food_per_hour, 2)}${icon}` };
+  }
   if (row?.grain_cost_per_hour === null || row?.grain_cost_per_hour === undefined) return { tip: '', html: '—' };
   // the Grain icon follows the number -- decorative, no tooltip of its own ().
   const grainIcon = tooltipIconPath('resource', 'grain');
@@ -993,6 +1010,10 @@ export function foodPerHourCell(row) {
 }
 
 export function costLineHtml(row) {
+  if (row?.planning_view && row?.planned_building) {
+    const building = row.planned_building;
+    return building.food_per_hour == null ? '' : `<div class="cost-line">Food cost: <strong>${num(building.food_per_hour, 2)} ${esc(building.food_label)}/hr</strong></div>`;
+  }
   if (row.grain_cost_per_hour === null || row.grain_cost_per_hour === undefined) return '';
   // the same improved tooltip as the Food/hr column cell (foodCostTip above).
   return `<div class="cost-line"${tipAttrs(foodCostTip(row))}>Food cost: <strong>${num(row.grain_cost_per_hour, 2)} grain/hr</strong></div>`;

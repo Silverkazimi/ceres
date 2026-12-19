@@ -15,7 +15,7 @@ from praetoria.land_analysis import DEFAULT_REQUEST_BUDGET
 
 @pytest.fixture
 def config(tmp_path) -> CeresConfig:
-    return CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    return CeresConfig(root=tmp_path / ".ceres", player="player0006")
 
 
 @pytest.fixture(autouse=True)
@@ -31,11 +31,11 @@ def _no_card_details_refresh(monkeypatch):
 
 
 def test_derive_request_budget_scales_with_deed_count():
-    # player0005-scale (130 deeds) stays close to the old default.
+    # player0006-scale (130 deeds) stays close to the old default.
     small = capture.derive_request_budget(130)
     assert small >= 130
 
-    # player0017-scale (6303 deeds) -- the fixed DEFAULT_REQUEST_BUDGET (200) would fail
+    # player0022-scale (6303 deeds) -- the fixed DEFAULT_REQUEST_BUDGET (200) would fail
     # this outright; the derived budget must comfortably exceed the deed count.
     whale = capture.derive_request_budget(6303)
     assert whale > 6303
@@ -57,7 +57,7 @@ def test_estimate_capture_seconds_uses_the_concurrent_dispatch_ceiling():
     seconds = capture.estimate_capture_seconds(6303)
     budget = capture.derive_request_budget(6303)
     assert seconds == pytest.approx(budget * CONCURRENT_DISPATCH_INTERVAL_SECONDS)
-    # ~11-12 minutes is the new estimate for player0017-scale at the concurrent ceiling
+    # ~11-12 minutes is the new estimate for player0022-scale at the concurrent ceiling
     # down from the ~31.5 min fully-serial figure measured before concurrency shipped.
     assert 9 * 60 < seconds < 14 * 60
 
@@ -110,15 +110,15 @@ class FakeLandCaptureQuick:
 
 def test_start_refresh_uses_the_quick_path_only(config, monkeypatch):
     monkeypatch.setattr(capture, "LandCapture", FakeLandCaptureQuick)
-    started = capture.start_refresh(config, "player0005")
+    started = capture.start_refresh(config, "player0006")
     assert started is True
 
     for _ in range(50):
-        if not capture.is_running("player0005"):
+        if not capture.is_running("player0006"):
             break
         time.sleep(0.02)
 
-    status = capture.freshness(config, "player0005")
+    status = capture.freshness(config, "player0006")
     assert status.state == "idle"
     assert status.mode == "quick"
     assert status.assets_complete is False
@@ -133,10 +133,10 @@ def test_estimate_capture_reports_deeds_and_cost(monkeypatch):
             return 6303
 
     monkeypatch.setattr(capture, "LandCapture", FakePreflight)
-    result = capture.estimate_capture("player0017")
-    assert result["player"] == "player0017"
+    result = capture.estimate_capture("player0022")
+    assert result["player"] == "player0022"
     assert result["deeds"] == 6303
     assert result["requests_estimated"] > 6303
-    # Concurrent-ceiling estimate (2026-08-21) -- ~11-12 min for player0017-scale, down
+    # Concurrent-ceiling estimate (2026-08-21) -- ~11-12 min for player0022-scale, down
     # from the old fully-serial ~31.5 min figure.
     assert 9 < result["estimated_minutes"] < 14

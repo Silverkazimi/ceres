@@ -44,7 +44,7 @@ from fides_land.ops import (
 )
 from fides_land.waves import cooldown_class, stake_type_is_cooling
 
-# A real card from the player0005 snapshot (~/.ceres/snapshots/land-player0005-latest.json), used to
+# A real card from the player0006 snapshot (~/.ceres/snapshots/land-player0006-latest.json), used to
 # anchor the cooldown-timestamp tests in a real, previously-observed `stake_end_date` rather
 # than a fabricated one. `now` is passed explicitly to `build_preview` (a documented
 # parameter) to observe this same real card from two different instants -- once still inside
@@ -53,7 +53,7 @@ REAL_WORKER_ASSET_REF = "fe2616f1840f35ac5ae451e1"
 REAL_WORKER_STAKE_END = "2025-12-27T13:57:03.000Z"
 _REAL_END_DT = datetime.fromisoformat(REAL_WORKER_STAKE_END.replace("Z", "+00:00"))
 
-# A real deed + a real staked Power Core from the player0005 snapshot -- I-292-e2bccfb74acf97 has
+# A real deed + a real staked Power Core from the player0006 snapshot -- I-292-e2bccfb74acf97 has
 # staking_facts worker_count: 0, total_harvest_pp: 0, max_workers_allowed: 5
 # is_power_core_staked: True, is_energized: False, is_runi_staked: False -- exactly the
 # reported live case: the plot has already zero PP and no workers whatsoever. This is one of
@@ -83,7 +83,7 @@ def _idle_worker_card_report(deed: str, *, asset_ref: str, stake_end_date: str |
     an empty powered target deed. No real snapshot carries a card still mid-cooldown at
     capture time (a point-in-time snapshot rarely catches that window), so this shape is
     synthetic; only `asset_ref`/`stake_end_date` below are copied verbatim from the real
-    player0005 snapshot to anchor the cooldown math in an observed value."""
+    player0006 snapshot to anchor the cooldown math in an observed value."""
     return {
         "plots": [_plot(deed)],
         "workers": [],
@@ -91,7 +91,7 @@ def _idle_worker_card_report(deed: str, *, asset_ref: str, stake_end_date: str |
             "asset_ref": asset_ref, "uid": "CARD-REAL",
             "classification": {"bucket": bucket},
             "facts": {
-                "uid": "CARD-REAL", "player": "player0005", "market_id": None, "delegated_to": None,
+                "uid": "CARD-REAL", "player": "player0006", "market_id": None, "delegated_to": None,
                 "rental_type": None, "unlock_date": None, "stake_end_date": stake_end_date,
             },
         }],
@@ -112,7 +112,7 @@ def test_worker_within_cooldown_window_is_refused():
         build_preview(report, [{
             "deed_uid": "deed-1", "group_id": "worker", "slot_index": 0,
             "action": "stake", "asset_ref": REAL_WORKER_ASSET_REF,
-        }], account="player0005", now=now)
+        }], account="player0006", now=now)
     message = str(caught.value.errors)
     assert "cooldown" in message
     assert REAL_WORKER_ASSET_REF in message
@@ -129,7 +129,7 @@ def test_worker_past_cooldown_window_is_allowed():
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "worker", "slot_index": 0,
         "action": "stake", "asset_ref": REAL_WORKER_ASSET_REF,
-    }], account="player0005", now=now)
+    }], account="player0006", now=now)
     payloads = [json.loads(op[1]["json"]) for op in result["operations"]]
     assert payloads[0]["stake"]["cards"] == [{"card_uid": "CARD-REAL", "stake_type_uid": "STK-LND-WKR", "slot": "1"}]
 
@@ -151,7 +151,7 @@ def test_totem_unstake_then_restake_elsewhere_in_one_batch_is_allowed():
     }
     result = build_preview(report, [{
         "deed_uid": "deed-2", "group_id": "totem", "action": "stake", "asset_ref": "totem-ref",
-    }], account="player0005")
+    }], account="player0006")
     payloads = [json.loads(op[1]["json"]) for op in result["operations"]]
     assert any("stake" in p and p["stake"].get("items") for p in payloads)
 
@@ -175,7 +175,7 @@ def test_power_core_unstake_then_restake_elsewhere_in_one_batch_is_allowed():
     }
     result = build_preview(report, [{
         "deed_uid": "deed-2", "group_id": "power_core", "action": "stake", "asset_ref": "core-ref",
-    }], account="player0005")
+    }], account="player0006")
     payloads = [json.loads(op[1]["json"]) for op in result["operations"]]
     assert any("stake" in p and p["stake"].get("items") for p in payloads)
 
@@ -250,7 +250,7 @@ def test_cross_plot_same_batch_round_trip_is_refused_naming_the_card():
         build_preview(report, [{
             "deed_uid": "deed-2", "group_id": "worker", "slot_index": 0,
             "action": "stake", "asset_ref": "old-ref",
-        }], account="player0005")
+        }], account="player0006")
     errors = caught.value.errors
     message = str(errors)
     assert "cooldown" in message
@@ -282,7 +282,7 @@ def test_sole_power_source_removal_with_workers_present_is_allowed_and_warns():
     }
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref",
-    }], account="player0005")
+    }], account="player0006")
     assert result["operation_count"] == 1
     assert result["hazards"] == [{
         "type": "sole_power_source_removed", "deed_uid": "deed-1",
@@ -293,7 +293,7 @@ def test_sole_power_source_removal_with_workers_present_is_allowed_and_warns():
 def test_sole_power_source_removal_on_an_empty_plot_is_allowed_with_no_warning():
     """The EXACT reported live case (2026-08-24): unstaking a power core was refused
     even though the plot already had zero PP and no workers whatsoever, so the
-    block made no sense. REAL player0005-snapshot deed and REAL staked
+    block made no sense. REAL player0006-snapshot deed and REAL staked
     Power Core (`REAL_ZERO_STATE_DEED_UID` / `REAL_POWER_CORE_ASSET_REF`, both copied
     verbatim from the snapshot, staking_facts worker_count: 0, total_harvest_pp: 0). Must
     be allowed AND produce no hazard at all -- nothing is at risk."""
@@ -318,7 +318,7 @@ def test_sole_power_source_removal_on_an_empty_plot_is_allowed_with_no_warning()
     result = build_preview(report, [{
         "deed_uid": REAL_ZERO_STATE_DEED_UID, "group_id": "power_core",
         "action": "unstake", "asset_ref": REAL_POWER_CORE_ASSET_REF,
-    }], account="player0005")
+    }], account="player0006")
     assert result["operation_count"] == 1
     assert result["hazards"] == []
 
@@ -342,7 +342,7 @@ def test_removing_core_when_energized_or_runi_also_powers_the_plot_is_not_sole_s
     report["plots"][0]["staking_facts"]["is_energized"] = True
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref",
-    }], account="player0005")
+    }], account="player0006")
     assert result["hazards"] == []
 
 
@@ -440,7 +440,7 @@ def test_survival_refusal_blocks_a_runi_before_cooldown_classification():
     with pytest.raises(PreviewValidationError) as caught:
         build_preview(report, [{
             "deed_uid": "deed-1", "group_id": "runi", "action": "stake", "asset_ref": "dead-runi",
-        }], account="player0005", now=now)
+        }], account="player0006", now=now)
     error = caught.value.errors[0]
     assert error["notice"]["code"] == "survival_refusal"
     assert "dead from Survival mode" in error["reason"]
@@ -467,7 +467,7 @@ def test_build_preview_refuses_staked_worker_from_collection_survival_join():
         build_preview(report, [{
             "deed_uid": "deed-2", "group_id": "worker", "slot_index": 0,
             "action": "stake", "asset_ref": "staked-card",
-        }], account="player0005", now=datetime(2026, 8, 26, tzinfo=timezone.utc))
+        }], account="player0006", now=datetime(2026, 8, 26, tzinfo=timezone.utc))
     error = caught.value.errors[0]
     assert error["notice"]["code"] == "survival_refusal"
     assert "2026-08-27T00:00:00Z" in error["reason"]
@@ -482,7 +482,7 @@ def test_missing_survival_date_preserves_preview_staging():
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "worker", "slot_index": 0,
         "action": "stake", "asset_ref": "alive-worker",
-    }], account="player0005", now=datetime(2026, 8, 26, tzinfo=timezone.utc))
+    }], account="player0006", now=datetime(2026, 8, 26, tzinfo=timezone.utc))
     assert result["operations"]
 
 
@@ -541,5 +541,5 @@ def test_regression_cooldown_still_refuses_after_power_gate_became_a_warning():
         build_preview(report, [{
             "deed_uid": "deed-1", "group_id": "worker", "slot_index": 0,
             "action": "stake", "asset_ref": REAL_WORKER_ASSET_REF,
-        }], account="player0005", now=now)
+        }], account="player0006", now=now)
     assert "cooldown" in str(caught.value.errors)

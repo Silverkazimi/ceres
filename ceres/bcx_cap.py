@@ -103,7 +103,7 @@ def _regime_for(card_set: Any, edition: Any, card_detail_id: Any) -> str | None:
     snapshot/cache (older cached data) or otherwise omit it -- every record
     checked from both the live collection endpoint and current land snapshots
     carries `card_set` (0 missing across 7,868 collection cards + 180 staked
-    workers on player0005, and 3,725 collection cards on player0001), so the
+    workers on player0006, and 3,725 collection cards on player0001), so the
     fallback path is defensive, not expected to fire on current data.
     """
     if isinstance(card_set, str):

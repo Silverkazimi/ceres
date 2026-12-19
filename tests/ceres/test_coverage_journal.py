@@ -15,7 +15,7 @@ from ceres.config import CeresConfig
 
 def _report() -> dict:
     return {
-        "query": {"player": "player0005"},
+        "query": {"player": "player0006"},
         "plots": [
             {
                 "deed_uid": "a",
@@ -36,8 +36,8 @@ def test_save_merged_appends_one_parseable_line_with_ordered_journal_keys(tmp_pa
     config = CeresConfig(root=tmp_path)
     config.ensure_dirs()
 
-    _save_merged(config, "player0005", _report())
-    _save_merged(config, "player0005", _report())
+    _save_merged(config, "player0006", _report())
+    _save_merged(config, "player0006", _report())
 
     journal = config.root / "coverage-journal.jsonl"
     lines = journal.read_text(encoding="utf-8").splitlines()
@@ -50,7 +50,7 @@ def test_save_merged_appends_one_parseable_line_with_ordered_journal_keys(tmp_pa
     for line in lines:
         entry = json.loads(line)
         assert list(entry) == expected_keys
-        assert entry["player"] == "player0005"
+        assert entry["player"] == "player0006"
         assert entry["plots"] == 1
         assert entry["snapshot_bytes"] > 0
 
@@ -66,9 +66,9 @@ def test_coverage_journal_write_failure_does_not_block_snapshot(monkeypatch, tmp
         return original_open(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", fail_journal_open)
-    _save_merged(config, "player0005", _report())
+    _save_merged(config, "player0006", _report())
 
-    assert (config.snapshots_dir / "land-player0005-latest.json").exists()
+    assert (config.snapshots_dir / "land-player0006-latest.json").exists()
 
 
 def test_coverage_journal_rotates_once_past_five_megabytes(tmp_path) -> None:
@@ -77,7 +77,7 @@ def test_coverage_journal_rotates_once_past_five_megabytes(tmp_path) -> None:
     journal = config.root / "coverage-journal.jsonl"
     journal.write_bytes(b"x" * (5 * 1024 * 1024 + 1))
 
-    _save_merged(config, "player0005", _report())
+    _save_merged(config, "player0006", _report())
 
     assert (config.root / "coverage-journal.1.jsonl").stat().st_size == 5 * 1024 * 1024 + 1
     assert len(journal.read_text(encoding="utf-8").splitlines()) == 1

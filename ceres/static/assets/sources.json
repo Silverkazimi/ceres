@@ -1,5 +1,89 @@
 [
  {
+  "path": "abilities/ability_alteration.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_alteration.png",
+  "sha256": "4a6b00ca25e96eebfaa662a7685fdd8f91aac7ee56c36a3b35e59164998faed4",
+  "byte_size": 7427
+ },
+ {
+  "path": "abilities/ability_bountiful-aura.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_bountiful-aura.png",
+  "sha256": "4f35b4975bc6e436d970532c706f6cc719a8c292e085a199a554570054fe15db",
+  "byte_size": 16425
+ },
+ {
+  "path": "abilities/ability_bountiful-grain.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_bountiful-grain.png",
+  "sha256": "716c967ac4e5d090876d6bcd7faa544c69ba8f79f33b42609cb5b616c73b89ac",
+  "byte_size": 14915
+ },
+ {
+  "path": "abilities/ability_bountiful-iron.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_bountiful-iron.png",
+  "sha256": "d53deaae75e5dd118e9d243aaa69efd2f375ce74022376370c7ae9ad63606587",
+  "byte_size": 20112
+ },
+ {
+  "path": "abilities/ability_bountiful-stone.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_bountiful-stone.png",
+  "sha256": "c4605d798f22f9beb44b132d41649a47bd26ed71dded6982fe4759454d1e1fc2",
+  "byte_size": 14771
+ },
+ {
+  "path": "abilities/ability_bountiful-wood.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_bountiful-wood.png",
+  "sha256": "5cb0dab717eaf83d48dd93097dcc94e6cff59b6640dc9c941d2e22044898cefb",
+  "byte_size": 12518
+ },
+ {
+  "path": "abilities/ability_dark-discount.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_dark-discount.png",
+  "sha256": "eb2c9d970690616382f72f1d3613c3bd0691a5acf7b3901ec9bf63df56d20ee1",
+  "byte_size": 18763
+ },
+ {
+  "path": "abilities/ability_energized.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_energized.png",
+  "sha256": "080d61f94f27bd1264a08410cf73afc8246a0c48fd37068a04df39c187d405b4",
+  "byte_size": 20718
+ },
+ {
+  "path": "abilities/ability_fortune-seeker.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_fortune-seeker.png",
+  "sha256": "fa60dc64e610dd4ec0687ae2c56ca8cc2d3788d6c899ed63fa42b5190bda7774",
+  "byte_size": 7572
+ },
+ {
+  "path": "abilities/ability_glint-recovery.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_glint-recovery.png",
+  "sha256": "82d442152b874e05eb30deefb3ff1a69fa22fb56d6abaaec58f962656f22efe4",
+  "byte_size": 6928
+ },
+ {
+  "path": "abilities/ability_labors-luck.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_labors-luck.png",
+  "sha256": "59766376f4fea42666fca9c2017bf47f8931ef9b9308279ae37ab9cb8ca2afb5",
+  "byte_size": 14786
+ },
+ {
+  "path": "abilities/ability_light-rationing.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_light-rationing.png",
+  "sha256": "eacb159e4313240a53ca6ebab9102530f7844d30f1521b10cff127f2db28fa0a",
+  "byte_size": 5064
+ },
+ {
+  "path": "abilities/ability_rationing.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_rationing.png",
+  "sha256": "941bd5e392cf80276acedff51ba9ed947a25ae8e5a2f9c86cfb46736a00a00ce",
+  "byte_size": 13563
+ },
+ {
+  "path": "abilities/ability_toil-and-kin.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/abilities/ability_toil-and-kin.png",
+  "sha256": "01f71685593bed1e148f253b6915de5fed2513ac62fa5b7296ab4f9c32db6e23",
+  "byte_size": 18249
+ },
+ {
   "path": "land/deeds-surveyed/caldera_magical_dragon_common.jpg",
   "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/deedsSurveyed/caldera_magical_dragon_common.jpg",
   "sha256": "e394ae007d5174eaf26858ec044f97c16a5b4f0b2797a4b33d611278bcf57d3e",
@@ -498,6 +582,12 @@
   "byte_size": 186048
  },
  {
+  "path": "resources/grain.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/grain.png",
+  "sha256": "56c5b3c7fb71b0ab147b5df0ad457a06ab066294d9cc0c9494e04c30892ac896",
+  "byte_size": 186048
+ },
+ {
   "path": "resources/iron_200.webp",
   "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/iron_200.webp",
   "sha256": "d05cd739ae3b855acc6aae2112eb2d7ad9aad300751839373d1dc8b19cefbbb9",
@@ -642,10 +732,124 @@
   "byte_size": 1571
  },
  {
+  "path": "titles/title-arcane.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_the_arcane.svg",
+  "sha256": "9cb115cd0e3efa6ab266191fc16839784ffb9c1e28ae4719b49707cbfca6c2a4",
+  "byte_size": 4624
+ },
+ {
+  "path": "titles/title-ascendant.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_the_ascendant.svg",
+  "sha256": "c268d62f4e76885b362fd5f67e700691cf14b0a24e3f4b2ac8aa6c3ca45c2461",
+  "byte_size": 4801
+ },
+ {
+  "path": "titles/title-burninator.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_burninator.svg",
+  "sha256": "e32a116016d3b86764d49f52377e72ab77b1a4b0d3425c89d60ec5e839ed9b28",
+  "byte_size": 5361
+ },
+ {
+  "path": "titles/title-dawnbringer.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_dawnbringer.svg",
+  "sha256": "1e93dd55081e45e28a7ab93a9994269d8ca093b04d7a38e383387407aeebe0fe",
+  "byte_size": 13709
+ },
+ {
+  "path": "titles/title-defiant.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_defiant.svg",
+  "sha256": "f957246bc393d375e53e4d18788bf79e126ef794b52be004c8950b7fcec54703",
+  "byte_size": 10374
+ },
+ {
+  "path": "titles/title-emergent.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_the_emergent.svg",
+  "sha256": "72692b7bfca5f480ae31d3901ebb96b932152785137815fd32c2e24bd8eea77f",
+  "byte_size": 3509
+ },
+ {
+  "path": "titles/title-emissary.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_emissary.svg",
+  "sha256": "3348ebc2c4f542439a8d2916c4960f09755ca76c163d80664c5af6fc63522840",
+  "byte_size": 9157
+ },
+ {
+  "path": "titles/title-enigma.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_the_enigma.svg",
+  "sha256": "8a3790efe450680663baf82f3031548c53b4f0ee345799c446a81ee3ad3f8fac",
+  "byte_size": 3725
+ },
+ {
+  "path": "titles/title-explorer.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_explorer.svg",
+  "sha256": "61d06d0b363ed7c6b53654383ddbbe8b6fd75436176d2a7a16884eeb6a27e83b",
+  "byte_size": 4630
+ },
+ {
+  "path": "titles/title-fable-scout.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_fable%20scout.svg",
+  "sha256": "2738db49e4b4628882fafff79850cacaf46a7bdf0a40a2ad60afe822cb77bfdc",
+  "byte_size": 11476
+ },
+ {
+  "path": "titles/title-gambler.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_thegambler.svg",
+  "sha256": "2db7a22164829f18ec8c82611413da0a15da45aec0604ba0d8a5d36dcd4bb40f",
+  "byte_size": 3514
+ },
+ {
+  "path": "titles/title-grandmaster.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_grandmaster.svg",
+  "sha256": "22fb013b059daa3b0e863e5f96fd1501fe6962e9e6bda350364efff52f6a0116",
+  "byte_size": 5304
+ },
+ {
+  "path": "titles/title-highroller.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_highroller.svg",
+  "sha256": "cadf81207c468d6295807e6a59be567ffad8fb4048ee96e8bfb4e0aead0f2212",
+  "byte_size": 3422
+ },
+ {
+  "path": "titles/title-incinerator.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_incinerator.svg",
+  "sha256": "3aca336360f3aebaaf34056bd46adb784d4bed8588b3732c67a989c9019f835e",
+  "byte_size": 7930
+ },
+ {
+  "path": "titles/title-legionnaire.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_legionnaire.svg",
+  "sha256": "f464f2d082ad27b2299584024f47bd328a078a673efd2d16f6362df155097179",
+  "byte_size": 4698
+ },
+ {
+  "path": "titles/title-mystic.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_the_mystic.svg",
+  "sha256": "f4be5b39dae5b2142d3e61267f664d36a25ca75a3a6d1c14a757332f8d4ccf09",
+  "byte_size": 2672
+ },
+ {
+  "path": "titles/title-myth-hunter.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_myth%20hunter.svg",
+  "sha256": "6437c90bc522ff3f9edd361ca2cc059b5adbd7580d70a2a534f93fba760e4582",
+  "byte_size": 22887
+ },
+ {
+  "path": "titles/title-praetorian.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_praetorian.svg",
+  "sha256": "57bfcbe5b671c7d629f738c100698118350c4f5bbda6246f2928a5b049cb42e5",
+  "byte_size": 4774
+ },
+ {
   "path": "titles/title-proven.svg",
   "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_title_proven.svg",
   "sha256": "cb2895ba86ceac146f65050ec1d3b000907a119473aa39d5e62ec04b49c6725d",
   "byte_size": 17331
+ },
+ {
+  "path": "titles/title-rebel.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_rebel.svg",
+  "sha256": "681c52c0ae3fa747bcaeda2b042b2ab7c1ba30800ceb168bdaedc3c44f81817e",
+  "byte_size": 4181
  },
  {
   "path": "titles/title-renown.svg",
@@ -654,10 +858,46 @@
   "byte_size": 17331
  },
  {
+  "path": "titles/title-rising.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_the_rising.svg",
+  "sha256": "f31e90e8aae0f0483f8bcf05ab70a626805c9fce0ce3025bbdefe4af3410f836",
+  "byte_size": 4687
+ },
+ {
+  "path": "titles/title-saga-seeker.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_saga%20seeker.svg",
+  "sha256": "dc2bf200fce69a6c32e1eac55a8b2cbce590fc000c1b202894fc79e28876dc1d",
+  "byte_size": 11926
+ },
+ {
+  "path": "titles/title-scorcher.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_scorcher.svg",
+  "sha256": "172bf9ea345cca06ff9ec9e2cc568b466884f48f0c00666ceea9d93fbe8b46fd",
+  "byte_size": 3676
+ },
+ {
+  "path": "titles/title-tower-mage.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_thetowermage.svg",
+  "sha256": "a191c5b0a3b80231937dd84fe715b4f046b60192a355992d7841df0168df05ee",
+  "byte_size": 14186
+ },
+ {
+  "path": "titles/title-untamed.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_untamed.svg",
+  "sha256": "1f19014bc42ed7840c29fff89b0ac1dd81eac7b1c510e67c21ce3fa647421617",
+  "byte_size": 5046
+ },
+ {
   "path": "titles/title-veteran.svg",
   "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_title_veteran.svg",
   "sha256": "9cc61e588b2799535c4f121705b8a2c8d70bf98fc7fd93807d9ae0aed4bce35f",
   "byte_size": 19038
+ },
+ {
+  "path": "titles/title-watcher.svg",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_active_thewatcher.svg",
+  "sha256": "b82fdd4e24a3716319e6bfaa5efc2a6ab8b47ab27403b94cdb5a37246a9f9978",
+  "byte_size": 4084
  },
  {
   "path": "totems/totem-common.png",

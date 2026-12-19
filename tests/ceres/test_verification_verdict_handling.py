@@ -19,16 +19,30 @@ affordance to actually check again.
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
+import json
+import time
 
 import pytest
 from playwright.sync_api import Browser, Page
 
 from ceres.notices import verification_notice
 
-from .conftest import spawn_live_ceres, wait_for_board
+from .conftest import LIVE_PLAYER, spawn_live_ceres, wait_for_board
 from .conftest import hide_running_constructions
+from .stage_harness import stage_two_distinct_workers as _stage_two_workers
 
 ROOT = Path(__file__).parents[2]
+
+
+def _mock_confirm_begin(page: Page) -> None:
+    def respond(route) -> None:
+        body = route.request.post_data_json or {}
+        action_id = hashlib.md5(json.dumps(body.get("operations", []), sort_keys=True).encode()).hexdigest()
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({
+            "begin_token": "c" * 32, "action_id": action_id,
+            "revision": 1, "server_now": int(time.time() * 1000)}))
+    page.route("**/api/confirm/intent*", respond)
 
 
 # Defect 2 + 3 (Python side): verification_notice()'s escalation wiring and copy
@@ -39,9 +53,9 @@ def test_pending_below_escalation_threshold_stays_the_ordinary_notice() -> None:
     }}}
     notice = verification_notice("domain-pending", domain=domain)
     assert notice["code"] == "verification_pending"
-    assert notice["action"] == {"id": "retry_verification", "label": "Check again"}
-    # Defect 3 -- the copy must never claim an automatic retry is happening; nothing
-    # on the checkout path performs one, only the button above does.
+    assert "action" not in notice  # the shared confirmer schedules its own next check
+    # The shared confirmer owns scheduled reads; the notice must not promise a
+    # separate manual retry or misstate a failed read as already retried.
     assert "checking again" not in notice["message"].lower()
     assert "retrying" not in notice["message"].lower()
 
@@ -53,7 +67,7 @@ def test_pending_past_escalation_threshold_becomes_the_distinct_escalated_notice
     notice = verification_notice("domain-pending", domain=domain)
     assert notice["code"] == "verification_pending_escalated"
     assert notice["severity"] != "danger"  # escalation is not a failure verdict
-    assert notice["action"] == {"id": "retry_verification", "label": "Check again"}
+    assert "action" not in notice
 
 
 def test_escalation_consumer_mutation_is_red() -> None:
@@ -79,7 +93,7 @@ def test_escalation_consumer_mutation_is_red() -> None:
 def test_could_not_verify_copy_does_not_promise_a_retry() -> None:
     notice = verification_notice("domain-could-not-verify", domain={"evidence": {"unverifiable": ["x"]}})
     assert "retrying" not in notice["message"].lower()
-    assert notice["action"] == {"id": "retry_verification", "label": "Check again"}
+    assert "action" not in notice
 
 
 def test_not_applied_is_a_terminal_failure_with_re_stake_copy() -> None:
@@ -110,68 +124,6 @@ def live_browser() -> tuple[Browser, str]:
         yield browser, base_url
 
 
-def _expand(page: Page, index: int) -> None:
-    row = page.locator("#plot-tbody > tr.plot-row").nth(index)
-    if row.locator("xpath=following-sibling::tr[1]").evaluate("node => node.style.display") == "none":
-        row.click()
-    page.locator("tr.expand-row").nth(index).locator(".slot-editor").wait_for(timeout=30_000)
-    # The editor first draws a loading skeleton (view-only empty tiles with a spinner)
-    # until the plot's details arrive; only then are its empty slots real.
-    page.wait_for_function(
-        f"!document.querySelectorAll('tr.expand-row')[{index}]?.querySelector('.slot-editor .slot-loading-spinner')",
-        timeout=30_000,
-    )
-
-
-def _stage_worker(page: Page, index: int, used_name: str | None = None) -> str:
-    """Stages a worker on plot `index`'s first empty worker slot; returns its deed_uid.
-    Raises AssertionError (caller should try the next plot) if this plot has no worker
-    capacity or slot."""
-    _expand(page, index)
-    row = page.locator("#plot-tbody > tr.plot-row").nth(index)
-    deed_uid = row.get_attribute("data-deed-uid")
-    assert deed_uid
-    expanded = page.locator("tr.expand-row").nth(index)
-    worker = expanded.locator(".slot-group[data-group-id='worker']")
-    if int(worker.locator(".slot-group-count").inner_text().split("/")[1]) == 0:
-        raise AssertionError("selected plot has no worker capacity")
-    empty = worker.locator(".slot-grid > .slot-tile-cell > .slot-tile.is-empty:not(.is-view-only)").first
-    assert empty.count() == 1
-    with page.expect_request("**/api/plots/*/candidates*"):
-        empty.click()
-    expanded.locator(".candidate-row").first.wait_for(timeout=30_000)
-    candidates = expanded.locator(".candidate-row")
-    before = int(page.locator("#checkout-count").text_content() or "0") if page.locator("#checkout-btn").is_visible() else 0
-    candidates.first.click()
-    page.locator("#checkout-btn").wait_for(state="visible", timeout=30_000)
-    page.wait_for_function(
-        f"document.querySelector('#checkout-count')?.textContent === '{before + 1}'", timeout=30_000
-    )
-    return deed_uid
-
-
-def _stage_two_workers(page: Page) -> tuple[str, str]:
-    first_deed = None
-    first_index = None
-    for index in range(page.locator("#plot-tbody > tr.plot-row").count()):
-        try:
-            first_deed = _stage_worker(page, index)
-            first_index = index
-            break
-        except AssertionError:
-            continue
-    assert first_deed is not None and first_index is not None
-    second_deed = None
-    for index in range(first_index + 1, page.locator("#plot-tbody > tr.plot-row").count()):
-        try:
-            second_deed = _stage_worker(page, index)
-            break
-        except AssertionError:
-            continue
-    assert second_deed is not None
-    return first_deed, second_deed
-
-
 def _two_chunk_preview(deed_a: str, deed_b: str) -> dict:
     def operation(deed_uid: str) -> list:
         import json as _json
@@ -180,14 +132,14 @@ def _two_chunk_preview(deed_a: str, deed_b: str) -> dict:
             "custom_json",
             {
                 "id": "sm_stake_change",
-                "json": _json.dumps({"deed_uid": deed_uid, "stake": {"cards": [{"card_uid": "CARD-1"}]}, "unstake": {"cards": []}}),
+                "json": _json.dumps({"deed_uid": deed_uid, "stake": {"cards": [{"card_uid": "CARD-1"}]}, "unstake": {"cards": []}, "n": hashlib.sha256(deed_uid.encode()).hexdigest()[:16]}),
                 "required_auths": [],
-                "required_posting_auths": ["player0005"],
+                "required_posting_auths": [LIVE_PLAYER],
             },
         ]
 
     return {
-        "account": "player0005",
+        "account": LIVE_PLAYER,
         "chunks": [{"operations": [operation(deed_a)]}, {"operations": [operation(deed_b)]}],
     }
 
@@ -221,10 +173,11 @@ def test_unrecognised_verdict_does_not_abort_the_batch(live_browser: tuple[Brows
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     page.add_init_script(_keychain_stub())
+    _mock_confirm_begin(page)
     verify_requests: list = []
     page.on("request", lambda request: verify_requests.append(request) if "/api/op-verify" in request.url else None)
     hide_running_constructions(page)
-    page.goto(base_url)
+    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
     wait_for_board(page)
     deed_a, deed_b = _stage_two_workers(page)
 
@@ -278,8 +231,9 @@ def test_domain_mismatch_clears_only_the_matching_entry(live_browser: tuple[Brow
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     page.add_init_script(_keychain_stub())
+    _mock_confirm_begin(page)
     hide_running_constructions(page)
-    page.goto(f"{base_url}?ir1882-guard=1")
+    page.goto(f"{base_url}/?player={LIVE_PLAYER}&ir1882-guard=1")
     wait_for_board(page)
     deed_a, deed_b = _stage_two_workers(page)
 
@@ -329,6 +283,11 @@ def test_domain_mismatch_clears_only_the_matching_entry(live_browser: tuple[Brow
     # Signing the last transaction closes Changes; reopen it. Each staged move is a strip
     # tile: an in-flight one is marked and cannot be undone, a cleared one can.
     if not panel.is_visible():
+        # design 4: the confirmation notice overlaps Changes on desktop (maintainer: accepted); close it with its X first.
+        dismiss = page.locator("#ceres-confirmation-banner .worksite-banner-dismiss")
+        if dismiss.is_visible():
+            dismiss.click()
+            page.locator("#ceres-confirmation-banner").wait_for(state="hidden", timeout=30_000)
         page.locator("#checkout-btn").click()
     cleared_move = panel.locator(f".ch-slot[data-deed-uid='{deed_b}'][data-group-id='worker']")
     cleared_move.wait_for(timeout=30_000)

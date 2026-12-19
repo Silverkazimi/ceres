@@ -1,8 +1,8 @@
 {
-  "player": "player0005",
+  "player": "player0006",
   "cards": [
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "CF9985305168DDDC",
       "card_detail_id": 869,
       "xp": 1,
@@ -90,10 +90,10 @@
       "last_transferred_block": 95156575,
       "last_transferred_date": "2025-04-19T06:29:54.000Z",
       "alpha_xp": 0,
-      "delegated_to": "player0005",
+      "delegated_to": "player0006",
       "delegation_tx": "51e9bd1e6e2c5936dc7a32b3026ea5962782b606",
       "skin": "Spooky",
-      "delegated_to_display_name": "player0005",
+      "delegated_to_display_name": "player0006",
       "display_name": "",
       "lock_days": 0,
       "unlock_date": null,
@@ -152,10 +152,10 @@
       "last_transferred_block": 102470234,
       "last_transferred_date": "2025-12-29T14:37:39.000Z",
       "alpha_xp": 0,
-      "delegated_to": "player0005",
+      "delegated_to": "player0006",
       "delegation_tx": "3d10609e038ff87d5a74cdce9d60f351e7fba8c8",
       "skin": null,
-      "delegated_to_display_name": "player0005",
+      "delegated_to_display_name": "player0006",
       "display_name": "",
       "lock_days": 0,
       "unlock_date": null,
@@ -214,10 +214,10 @@
       "last_transferred_block": 79418538,
       "last_transferred_date": "2023-10-19T23:00:18.000Z",
       "alpha_xp": null,
-      "delegated_to": "player0005",
+      "delegated_to": "player0006",
       "delegation_tx": "3ee555bd8ee965ad6e2f02d7c1a304b76c7bbe90",
       "skin": null,
-      "delegated_to_display_name": "player0005",
+      "delegated_to_display_name": "player0006",
       "display_name": "",
       "lock_days": 30,
       "unlock_date": null,
@@ -276,10 +276,10 @@
       "last_transferred_block": 71047000,
       "last_transferred_date": "2023-01-01T22:01:18.000Z",
       "alpha_xp": null,
-      "delegated_to": "player0005",
+      "delegated_to": "player0006",
       "delegation_tx": "5238fde285c41c3bf386c225addf568c02b230f6",
       "skin": null,
-      "delegated_to_display_name": "player0005",
+      "delegated_to_display_name": "player0006",
       "display_name": "",
       "lock_days": 30,
       "unlock_date": null,
@@ -338,10 +338,10 @@
       "last_transferred_block": 79372640,
       "last_transferred_date": "2023-10-18T08:43:30.000Z",
       "alpha_xp": null,
-      "delegated_to": "player0005",
+      "delegated_to": "player0006",
       "delegation_tx": "98853b7d78977ecd678135f0f0d0b63bd1167ccb",
       "skin": null,
-      "delegated_to_display_name": "player0005",
+      "delegated_to_display_name": "player0006",
       "display_name": "",
       "lock_days": 30,
       "unlock_date": null,
@@ -400,10 +400,10 @@
       "last_transferred_block": 102355571,
       "last_transferred_date": "2025-12-25T14:51:27.000Z",
       "alpha_xp": 0,
-      "delegated_to": "player0005",
+      "delegated_to": "player0006",
       "delegation_tx": "08fa2851353b5fa6ce81a3c346372670d4f9d962",
       "skin": null,
-      "delegated_to_display_name": "player0005",
+      "delegated_to_display_name": "player0006",
       "display_name": "",
       "lock_days": null,
       "unlock_date": "2025-03-25T01:48:06.000Z",
@@ -462,10 +462,10 @@
       "last_transferred_block": 86655824,
       "last_transferred_date": "2024-06-27T14:01:00.000Z",
       "alpha_xp": null,
-      "delegated_to": "player0005",
+      "delegated_to": "player0006",
       "delegation_tx": "3c55dbbc8ce521577683bff76810d13798950f73",
       "skin": null,
-      "delegated_to_display_name": "player0005",
+      "delegated_to_display_name": "player0006",
       "display_name": "",
       "lock_days": 3,
       "unlock_date": null,
@@ -524,10 +524,10 @@
       "last_transferred_block": 86655818,
       "last_transferred_date": "2024-06-27T14:00:42.000Z",
       "alpha_xp": null,
-      "delegated_to": "player0005",
+      "delegated_to": "player0006",
       "delegation_tx": "0e62daaac1e577fa4e6fd6f3e986af3f49f800b0",
       "skin": null,
-      "delegated_to_display_name": "player0005",
+      "delegated_to_display_name": "player0006",
       "display_name": "",
       "lock_days": 3,
       "unlock_date": null,
@@ -586,10 +586,10 @@
       "last_transferred_block": 86669780,
       "last_transferred_date": "2024-06-28T01:40:42.000Z",
       "alpha_xp": null,
-      "delegated_to": "player0005",
+      "delegated_to": "player0006",
       "delegation_tx": "b3e6bb26975f2305600e69e410f03d3ff4f0cae0",
       "skin": null,
-      "delegated_to_display_name": "player0005",
+      "delegated_to_display_name": "player0006",
       "display_name": "",
       "lock_days": 3,
       "unlock_date": null,
@@ -622,7 +622,7 @@
       "tier": 9
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "804C78BFFB9CF9A3",
       "card_detail_id": 942,
       "xp": 115,
@@ -684,7 +684,7 @@
       "tier": 14
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "7764765913E25FFE",
       "card_detail_id": 966,
       "xp": 115,
@@ -746,7 +746,7 @@
       "tier": 14
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "D42B6492FFB8C5",
       "card_detail_id": 79,
       "xp": 11085,
@@ -808,7 +808,7 @@
       "tier": 1
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "AC6354867DAB83",
       "card_detail_id": 60,
       "xp": 7710,
@@ -870,7 +870,7 @@
       "tier": 1
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "46E74E57D29C60",
       "card_detail_id": 61,
       "xp": 7695,
@@ -932,7 +932,7 @@
       "tier": 1
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "21156CD44F888",
       "card_detail_id": 2,
       "xp": 7575,
@@ -994,7 +994,7 @@
       "tier": null
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "3E453D88C7D632",
       "card_detail_id": 62,
       "xp": 7560,
@@ -1056,7 +1056,7 @@
       "tier": 1
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "68636E336F0D89",
       "card_detail_id": 63,
       "xp": 7560,
@@ -1118,7 +1118,7 @@
       "tier": 1
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "FF3FD941229705D",
       "card_detail_id": 114,
       "xp": 7560,
@@ -1180,7 +1180,7 @@
       "tier": 1
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "22B20F016E9060A",
       "card_detail_id": 114,
       "xp": 7560,
@@ -1242,7 +1242,7 @@
       "tier": 1
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "B28683B26AF2800",
       "card_detail_id": 118,
       "xp": 7560,
@@ -1304,7 +1304,7 @@
       "tier": 1
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "15D348E4443FB44",
       "card_detail_id": 118,
       "xp": 7560,
@@ -1366,7 +1366,7 @@
       "tier": 1
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "6EBFF0D3A7E8546",
       "card_detail_id": 334,
       "xp": 400,
@@ -1428,7 +1428,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "991EFE81A367833",
       "card_detail_id": 334,
       "xp": 400,
@@ -1490,7 +1490,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "B6B70F41ECD9143",
       "card_detail_id": 334,
       "xp": 400,
@@ -1552,7 +1552,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "3578CA88EE692B0",
       "card_detail_id": 334,
       "xp": 400,
@@ -1614,7 +1614,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "E45E8DBEFAA7CA9",
       "card_detail_id": 337,
       "xp": 529,
@@ -1676,7 +1676,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "4376BFBA9EF170F",
       "card_detail_id": 337,
       "xp": 430,
@@ -1738,7 +1738,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "629415EA7F06378",
       "card_detail_id": 159,
       "xp": 403,
@@ -1800,7 +1800,7 @@
       "tier": 4
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "00C5FDB3A27414D",
       "card_detail_id": 382,
       "xp": 401,
@@ -1862,7 +1862,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "2C00121EF1ACB38C",
       "card_detail_id": 514,
       "xp": 400,
@@ -1924,7 +1924,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "104598227E66A005",
       "card_detail_id": 515,
       "xp": 400,
@@ -1986,7 +1986,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "15A39A0985E35211",
       "card_detail_id": 520,
       "xp": 400,
@@ -2048,7 +2048,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "50D5CBC98A9C91C3",
       "card_detail_id": 521,
       "xp": 400,
@@ -2110,7 +2110,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "ED51F7E7CEA823C8",
       "card_detail_id": 526,
       "xp": 400,
@@ -2172,7 +2172,7 @@
       "tier": 7
     },
     {
-      "player": "player0005",
+      "player": "player0006",
       "uid": "3AB9A87C8502EAC5",
       "card_detail_id": 527,
       "xp": 400,

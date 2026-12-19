@@ -12,6 +12,7 @@ export function balancesChanged({ player, assets = [], regions = [], id } = {}) 
     player: String(player).toLowerCase(),
     assets: [...new Set(assets.map(value => String(value).toUpperCase()))],
     regions: [...new Set(regions.map(String))],
+    id: id || null,
   };
   window.dispatchEvent(new CustomEvent(BALANCES_CHANGED, { detail }));
   return true;
@@ -20,19 +21,20 @@ export function balancesChanged({ player, assets = [], regions = [], id } = {}) 
 // Several confirmations in one batch cause one read per listening view.
 export function onBalancesChanged(read, { player, delay = 40 } = {}) {
   let timer = null;
-  let pending = { assets: new Set(), regions: new Set() };
+  let pending = { assets: new Set(), regions: new Set(), ids: [] };
   const listener = event => {
     const detail = event.detail || {};
     const owner = typeof player === 'function' ? player() : player;
     if (owner && String(owner).toLowerCase() !== detail.player) return;
     for (const asset of detail.assets || []) pending.assets.add(asset);
     for (const region of detail.regions || []) pending.regions.add(region);
+    pending.ids.push(detail.id || null);
     clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
       const changed = pending;
-      pending = { assets: new Set(), regions: new Set() };
-      read({ assets: [...changed.assets], regions: [...changed.regions] });
+      pending = { assets: new Set(), regions: new Set(), ids: [] };
+      read({ assets: [...changed.assets], regions: [...changed.regions], ids: changed.ids });
     }, delay);
   };
   window.addEventListener(BALANCES_CHANGED, listener);

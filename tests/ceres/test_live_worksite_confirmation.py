@@ -7,7 +7,7 @@ returned exactly one hit, a comment). This is the click-path check the plan's
 §7 says was skipped last time: not that the JSON is correct, but that a human
 looking at the rendered page can actually see it.
 
-Real cases, from the live snapshot (`~/.ceres/snapshots/land-player0005-latest.json`,
+Real cases, from the live snapshot (`~/.ceres/snapshots/land-player0006-latest.json`,
 2026-08-26 -- two plots genuinely mid worksite-change from this same session's
 / live testing, not synthetic fixtures, matching this package's
 own "real cached-snapshot plots, not a fixture stand-in" convention):

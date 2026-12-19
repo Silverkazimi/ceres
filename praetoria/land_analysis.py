@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -31,9 +32,10 @@ from .errors import CacheError, SchemaError, TransportError, UpstreamError
 from .models import iso, json_number
 from .transport import LAND_ORIGIN, FixedGetTransport, ResponseData, ResponseTooLarge
 from mnemosyne.accounting import land_dispatch, wrap_injected_transport
+from .land_deeds import joined_deed
 from .land_recommend import estimate_card_pp, recommend_land, replay_estimator
 
-LAND_DEEDS_PATH = "/land/deeds?player="
+LAND_DEEDS_PATH = "/land/deeds?status=collection&player="
 SINGLE_DEED_PATH = "/land/deeds/{plot_id}"
 DEED_STAKING_PATH = "/land/stake/deed/details/{deed_uid}"
 ASSETS_PATH = "/land/stake/deeds/{deed_uid}/assets"
@@ -80,6 +82,8 @@ DEFAULT_REQUEST_BUDGET = 200
 # same 8. Kept conservative on purpose: this is a shared third-party API, not one we
 # control capacity on.
 DEFAULT_CONCURRENCY = 8
+MAX_LAND_DEEDS_PAGES = 50
+MAX_LAND_DEEDS_MERGED_BYTES = 256 * 1024 * 1024
 # Global dispatch-rate ceiling for the CONCURRENT per-deed fan-out specifically.
 # `MIN_INTER_REQUEST_DELAY_SECONDS` (0.3s, ~3.3 req/s) is the ORIGINAL, still-unchanged
 # floor for every serial call this module makes (concurrency=1, and every non-per-deed
@@ -204,9 +208,12 @@ def item_catalogue_lookup(report: dict[str, Any]) -> dict[int, dict[str, Any]]:
     for item in report.get("item_catalogue", []):
         if isinstance(item, dict) and item.get("id") is not None:
             try:
-                lookup[int(item["id"])] = dict(item)
+                detail_id = int(item["id"])
             except (TypeError, ValueError):
                 continue
+            # The live Title catalogue can omit data/boost. Keep the known boost
+            # for that ID while accepting every field the current catalogue supplies.
+            lookup[detail_id] = {**lookup.get(detail_id, {}), **{key: value for key, value in item.items() if value is not None}}
     for item in report.get("bonus_assets", []):
         if isinstance(item, dict) and item.get("item_detail_id") is not None:
             try:
@@ -479,24 +486,72 @@ LandItem = ItemRecord
 class LandClient:
     def __init__(self, timeout: float = 20.0, retries: int = 3, transport: FixedGetTransport | None = None):
         self.transport = wrap_injected_transport(transport) if transport is not None else FixedGetTransport(timeout=timeout, retries=retries)
+        self.bundle_diagnostics: list[dict[str, Any]] = []
 
     def bundle(self, player: str) -> ResponseData:
         encoded = urllib.parse.quote(player, safe="")
-        result = self.transport.get_json(LAND_ORIGIN + LAND_DEEDS_PATH + encoded)
-        payload = result.data
-        if not isinstance(payload, dict) or payload.get("status") not in (None, "success"):
-            raise UpstreamError(f"Land API returned status {payload.get('status') if isinstance(payload, dict) else None}")
-        data = payload.get("data") if isinstance(payload, dict) else None
-        # a player who owns no land gets `deeds: []` with `worksite_details`/`staking_details` null
-        # that is a real, empty answer, not a broken one. Normalise it to empty arrays so the board reads as
-        # "no land plots" instead of failing.
-        if isinstance(data, dict) and data.get("deeds") == [] and all(data.get(key) in (None, []) for key in ("worksite_details", "staking_details")):
-            data["worksite_details"] = data.get("worksite_details") or []
-            data["staking_details"] = data.get("staking_details") or []
-        required = ("deeds", "worksite_details", "staking_details")
-        if not isinstance(data, dict) or any(not isinstance(data.get(key), list) for key in required):
-            raise SchemaError("Land deeds response must contain deeds, worksite_details, and staking_details arrays")
-        return result
+        url = LAND_ORIGIN + LAND_DEEDS_PATH + encoded
+        pages: list[dict[str, Any]] = []
+        page_started = time.monotonic()
+        result = self.transport.get_json(url)
+        merged: dict[str, Any] | None = None
+        last_cursor = 0
+        page_count = 0
+        merged_bytes = 0
+        while True:
+            page_count += 1
+            if page_count > MAX_LAND_DEEDS_PAGES:
+                raise SchemaError("Land deeds response exceeded the page limit")
+            payload = result.data
+            if not isinstance(payload, dict) or payload.get("status") not in (None, "success"):
+                raise UpstreamError(f"Land API returned status {payload.get('status') if isinstance(payload, dict) else None}")
+            data = payload.get("data")
+            if isinstance(data, dict) and data.get("deeds") == [] and all(data.get(key) in (None, []) for key in ("worksite_details", "staking_details")):
+                data["worksite_details"] = data.get("worksite_details") or []
+                data["staking_details"] = data.get("staking_details") or []
+            required = ("deeds", "worksite_details", "staking_details")
+            if not isinstance(data, dict) or any(not isinstance(data.get(key), list) for key in required):
+                raise SchemaError("Land deeds response must contain deeds, worksite_details, and staking_details arrays")
+            if data.get("building_details") is not None and not isinstance(data["building_details"], list):
+                raise SchemaError("Land deeds building_details must be an array")
+            data_bytes = len(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+            merged_bytes += data_bytes
+            try:
+                decoded_bytes = getattr(result, "decoded_bytes", None)
+                attempts = getattr(result, "attempts", 1)
+                pages.append({"bytes": decoded_bytes if decoded_bytes is not None else data_bytes,
+                              "attempts": attempts,
+                              "retries": max(0, attempts - 1),
+                              "retry_wait_seconds": round(getattr(result, "retry_wait_seconds", 0), 3),
+                              "wall_seconds": round(time.monotonic() - page_started, 3)})
+            except Exception:
+                pass  # diagnostic metadata must not change the bundle result
+            if merged_bytes > MAX_LAND_DEEDS_MERGED_BYTES:
+                raise SchemaError("Land deeds response exceeded the merged size limit")
+            if merged is None:
+                merged = copy.deepcopy(data)
+                merged.setdefault("building_details", [])
+            else:
+                for key in ("deeds", "worksite_details", "staking_details", "building_details"):
+                    merged[key].extend(data.get(key) or [])
+            if data.get("has_more") is not True:
+                break
+            cursor = data.get("next_cursor")
+            if isinstance(cursor, bool) or not isinstance(cursor, int) or cursor <= last_cursor:
+                raise SchemaError("Land deeds page has_more without a valid advancing next_cursor")
+            if page_count >= MAX_LAND_DEEDS_PAGES:
+                raise SchemaError("Land deeds response exceeded the page limit")
+            last_cursor = cursor
+            page_started = time.monotonic()
+            result = self.transport.get_json(url + "&offset=" + str(cursor))
+        assert merged is not None
+        merged["has_more"] = False
+        merged.pop("next_cursor", None)
+        try:
+            self.bundle_diagnostics.append({"page_count": len(pages), "pages": pages})
+        except Exception:
+            pass
+        return ResponseData({**result.data, "data": merged}, result.retrieved_at, result.attempts, result.etag, result.reused)
 
     def deed(self, plot_id: int) -> ResponseData:
         result = self.transport.get_json(LAND_ORIGIN + SINGLE_DEED_PATH.format(plot_id=int(plot_id)))
@@ -506,6 +561,25 @@ class LandClient:
         if payload["data"].get("plot_id") != int(plot_id):
             raise SchemaError("Land single-deed response names a different plot")
         return result
+
+    def building_work_orders(self, player: str, plot_id: int) -> list[dict[str, Any]]:
+        """Return the game's live queue for one plot and the viewing player."""
+        _require_player(player)
+        if type(plot_id) is not int or plot_id < 1:
+            raise ValueError("A numeric plot id is required")
+        orders: list[dict[str, Any]] = []
+        limit = 50
+        for offset in range(0, 250, limit):
+            query = urllib.parse.urlencode({"player": player, "plot_id": plot_id, "limit": limit, "offset": offset})
+            result = self.transport.get_json(f"{LAND_ORIGIN}/land/buildings/wo/live?{query}").data
+            data = result.get("data") if isinstance(result, dict) and result.get("status") == "success" else None
+            rows = data.get("orders") if isinstance(data, dict) else None
+            if not isinstance(rows, list) or any(not isinstance(row, dict) or row.get("plot_id") != plot_id for row in rows):
+                raise SchemaError("Invalid live work order response")
+            orders.extend(rows)
+            if len(rows) < limit or (type(data.get("total_count")) is int and len(orders) >= data["total_count"]):
+                return orders
+        raise SchemaError("Live work order queue exceeds the read limit")
 
     def deed_staking(self, deed_uid: str) -> ResponseData:
         encoded = urllib.parse.quote(deed_uid, safe="")
@@ -529,7 +603,7 @@ class LandClient:
         ~150 bytes regardless of account size, vs. ~500KB+ (and ~10MB+ for a
         6,000-plot whale) for the full `bundle()` fetch to learn the same total.
         Verified live 2026-08-21: sum(counts) matches the known deed count exactly
-        for both player0005 (130) and player0001 (470). `player` is a PATH segment --
+        for both player0006 (130) and player0001 (470). `player` is a PATH segment --
         `?player=` on this endpoint returns `data: null`, not a 4xx, so the
         malformed-response check below is load-bearing, not defensive boilerplate."""
         encoded = urllib.parse.quote(player, safe="")
@@ -573,7 +647,31 @@ class LandClient:
         return result
 
     def regional_balances(self, player: str) -> ResponseData:
-        return self.transport.get_json(LAND_ORIGIN + REGION_BALANCES_PATH.format(player=urllib.parse.quote(player, safe="")))
+        result = self.transport.get_json(LAND_ORIGIN + REGION_BALANCES_PATH.format(player=urllib.parse.quote(player, safe="")))
+        payload = result.data
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if isinstance(rows, list):
+            for row in rows:
+                if not isinstance(row, dict) or "resource_balances" not in row:
+                    continue
+                balances = row["resource_balances"]
+                if not isinstance(balances, list):
+                    raise SchemaError("Regional resource_balances must be an array")
+                normalized = {}
+                for item in balances:
+                    if not isinstance(item, dict) or not isinstance(item.get("symbol"), str) or item.get("amount") is None:
+                        raise SchemaError("Regional resource balance entry is malformed")
+                    key = item["symbol"].lower()
+                    if key in normalized:
+                        raise SchemaError("Regional resource_balances contains a duplicate symbol")
+                    amount = item["amount"]
+                    if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(amount) or amount < 0:
+                        raise SchemaError("Regional resource balance amount must be finite and non-negative")
+                    normalized[key] = amount
+                for key in ("grain", "wood", "stone", "iron", "research", "aura"):
+                    normalized.setdefault(key, 0)
+                row.update(normalized)
+        return result
 
     def liquidity_allrewards(self) -> ResponseData:
         # pool-level reward totals, one row per (liquidity_pool_id, token) -- the
@@ -646,10 +744,14 @@ def normalize_bundle(payload: dict[str, Any], observed_at: str | None = None) ->
         raise SchemaError("Land response data must be an object")
     stamp = observed_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     deeds, worksites, staking = [], [], []
+    worksite_by_deed = {str(row.get("deed_uid")): row for row in data.get("worksite_details", []) if isinstance(row, dict)}
+    building_by_deed = {str(row.get("deed_uid")): row for row in (data.get("building_details") or []) if isinstance(row, dict)}
     for raw in data.get("deeds", []):
         if not isinstance(raw, dict) or not raw.get("deed_uid"):
             raise SchemaError("Land deed is missing deed_uid")
-        deeds.append(LandPlotRecord(str(raw["deed_uid"]), _record_fields(raw), source_hash(raw), stamp))
+        uid = str(raw["deed_uid"])
+        facts = joined_deed(raw, worksite_by_deed.get(uid, {}), building_by_deed.get(uid, {}))
+        deeds.append(LandPlotRecord(uid, facts, source_hash(facts), stamp))
     for raw in data.get("worksite_details", []):
         if not isinstance(raw, dict) or not raw.get("deed_uid"):
             raise SchemaError("Land worksite is missing deed_uid")
@@ -997,7 +1099,7 @@ def analyze_bundle(
             card = raw  # the parsed payload is not kept or mutated; a second copy per card was a whale's biggest cost
             classification = classify_card(card, as_of, player, assigned.get(str(card["uid"])), str(card.get("stake_ref_uid")) in assets_by_deed)
             # built at final size. Popping keys from a full copy left every dict at its
-            # original ~70-key table -- 125,097 of them held ~270 MB on player0017.
+            # original ~70-key table -- 125,097 of them held ~270 MB on player0022.
             if DROPPED_COLLECTION_FIELDS.isdisjoint(card):
                 # a stream-parsed row is already at its final key set; one plain copy
                 # keeps the report's facts independent of the ETag memo's rows.
@@ -1053,7 +1155,7 @@ def analyze_bundle(
             "deed_uid": deed_uid,
             "source_hash": deed_source_hashes[deed_uid],
             "observed_at": assets_observed_at.get(deed_uid, stamp) if deed_uid in assets_by_deed else stamp,
-            "facts": {"plot": f"{deed.get('region_number')}-{deed.get('tract_number')}-{deed.get('plot_number')}", "plot_id": deed.get("plot_id"), "region": deed.get("region_uid"), "region_name": deed.get("region_name"), "territory": deed.get("territory"), "resource": deed.get("resource_symbol"), "prior_resource": prior_resources_by_deed.get(deed_uid), "rarity": deed.get("rarity"), "status": deed.get("plot_status"), "worksite_type": deed.get("worksite_type"), "owner": deed.get("player"), "listed": deed.get("listed"), "in_use": deed.get("in_use"), "lock_days": deed.get("lock_days"), "unlock_date": deed.get("unlock_date"), "is_construction": deed.get("is_construction"), "worksite_present": worksite is not None, "staking_present": deed_uid in stake_map, "terrain": deed.get("deed_type"), "magic_type": deed.get("magic_type") or None, "deed_stats": _deed_stats(deed), "tax_rate": deed.get("tax_rate"), "time_crystal_value": deed.get("time_crystal_value")},
+            "facts": {"plot": f"{deed.get('region_number')}-{deed.get('tract_number')}-{deed.get('plot_number')}", "plot_id": deed.get("plot_id"), "region": deed.get("region_uid"), "region_name": deed.get("region_name"), "territory": deed.get("territory"), "resource": deed.get("resource_symbol"), "prior_resource": prior_resources_by_deed.get(deed_uid), "rarity": deed.get("rarity"), "status": deed.get("plot_status"), "worksite_type": deed.get("worksite_type"), "building_level": deed.get("building_level", deed.get("structure_level")), "building_type": deed.get("building_type"), "building_specializations": deed.get("building_specializations"), "structure_type": deed.get("structure_type"), "project_type": deed.get("project_type"), "castle": deed.get("castle"), "keep": deed.get("keep"), "owner": deed.get("player"), "listed": deed.get("listed"), "in_use": deed.get("in_use"), "lock_days": deed.get("lock_days"), "unlock_date": deed.get("unlock_date"), "is_construction": deed.get("is_construction"), "worksite_present": worksite is not None, "staking_present": deed_uid in stake_map, "terrain": deed.get("deed_type"), "magic_type": deed.get("magic_type") or None, "deed_stats": _deed_stats(deed), "tax_rate": deed.get("tax_rate"), "time_crystal_value": deed.get("time_crystal_value")},
             "staking_facts": stake,
             "worksite_facts": worksite,
             "metrics": metrics,
@@ -1082,7 +1184,7 @@ def analyze_bundle(
         "query": {"player": player, "as_of": as_of.isoformat().replace("+00:00", "Z")},
         "generated_at": stamp,
         "snapshot": {"status": "live_or_offline_capture", "schema_version": LAND_SCHEMA_VERSION},
-        "sources": {"land_deeds_url": "https://vapi.splinterlands.com/land/deeds?player={player}", "land_assets_url": "https://vapi.splinterlands.com/land/stake/deeds/{deed_uid}/assets", "collection_url": "https://api.splinterlands.com/cards/collection/{player}"},
+        "sources": {"land_deeds_url": "https://vapi.splinterlands.com/land/deeds?status=collection&player={player}", "land_assets_url": "https://vapi.splinterlands.com/land/stake/deeds/{deed_uid}/assets", "collection_url": "https://api.splinterlands.com/cards/collection/{player}"},
         "coverage": {"deeds": {"retrieved": total_deeds, "expected": total_deeds}, "assets": {"retrieved": retrieved_assets, "expected": total_deeds, "complete": retrieved_assets == total_deeds}, "collection": {"retrieved": len(collection_cards), "expected": None, "complete": collection_payload is not None, "fetched_at": (collection_observed_at or stamp) if collection_payload is not None else None}},
         "assumptions": {"verified_formulas": ["plot aggregate PP is sum of assigned asset rows", "base_cap_utilization_after_cap_base_pp_over_base_pp_cap is not clamped", "Runi card rows count toward worker_count", "highest-slot worker absorbs a measured base-PP cap shortfall"], "unverified": ["upstream_efficiency denominator", "site_efficiency denominator", "DEC relationships", "unassigned bonus inventory and eligibility"]},
         "warnings": warnings,
@@ -1357,7 +1459,7 @@ class LandCapture:
             return bundle
         data = bundle["data"]
         narrowed = dict(data)
-        for section in ("deeds", "worksite_details", "staking_details"):
+        for section in ("deeds", "worksite_details", "staking_details", "building_details"):
             rows = data.get(section)
             if isinstance(rows, list):
                 narrowed[section] = [row for row in rows if isinstance(row, dict) and str(row.get("deed_uid")) in deed_uids]
@@ -1402,7 +1504,7 @@ class LandCapture:
     ) -> dict[str, str | None]:
         # (2026-09-14): the per-deed project-history fetch ( the assistant task
         # 2026-08-26) filled pending_change.from/from_label, which no page script or server
-        # module reads; on player0006 (4357 plots, 3146 flagged is_construction because
+        # module reads; on player0007 (4357 plots, 3146 flagged is_construction because
         # undeveloped land carries the flag) it cost ~3150 requests and five minutes on first
         # load, and 4147 of 4194 histories on a production server were empty. Returns {} so
         # facts.prior_resource stays None and the report shape is unchanged.
@@ -1421,7 +1523,7 @@ class LandCapture:
         on every click, including every time the user reads the estimate and does NOT
         proceed, which was paying the full bundle cost for a number alone. Now uses
         `LandClient.owned_deed_counts()` (~150 bytes) instead -- verified live 2026-08-21
-        to match the bundle-derived count exactly for both player0005 and player0001. This
+        to match the bundle-derived count exactly for both player0006 and player0001. This
         does mean an eventual `capture()` no longer gets a pre-warmed bundle cache from
         preflight (the old "preflight-then-capture costs exactly one bundle request"
         property) -- but that was never guaranteed anyway (preflight is not always
@@ -1576,8 +1678,8 @@ class LandCapture:
         (the existing, honest signal `analyze_bundle` already produces). The joined worker
         roster is available immediately from the collection sweep (`report["cards"]`), while
         asset-only fields (slot, per-card PP decomposition, per-worker power, and item identity)
-        remain not-yet-loaded rather than a measured zero. Idle-card classification still waits
-        for full asset coverage. Also captures the account-wide collection sweep (`report["cards"]`)
+        remain not-yet-loaded rather than a measured zero. The complete collection also
+        supplies idle-card classification without per-deed assets. Captures that sweep (`report["cards"]`)
         and the Source A unassigned-item families (totem/title/power_core/runi availability --
         an account-scoped `/available` call, independent of deed count, so it's cheap enough to
         include here too)."""
@@ -1905,6 +2007,11 @@ class LandCapture:
             worksite = self.fresh_read(lambda: self.land_client.active_project(deed_uid)).data.get("data")
             staking = self.fresh_read(lambda: self.land_client.deed_staking(deed_uid)).data["data"]
             bundle = {"status": "success", "data": {"deeds": [deed], "worksite_details": [worksite] if worksite else [], "staking_details": [staking]}}
+            if str(deed.get("building_type") or "").lower() in {"mill", "furnace"}:
+                # The single-deed endpoint omits the permanent specialties.
+                account_bundle = self.fresh_read(lambda: self.land_client.bundle(player)).data
+                plot_bundle = self._bundle_for_deeds(account_bundle, {str(deed_uid)})
+                bundle["data"]["building_details"] = plot_bundle["data"].get("building_details", [])
         else:
             bundle = self._cached(f"land_deeds_{safe_name(player)}", lambda: self.land_client.bundle(player), offline, ttl=bundle_ttl)
         if narrow and (plot_id is None or offline):
@@ -2328,7 +2435,7 @@ def _plot_table_rows(report: dict[str, Any], limit: int | None = None) -> tuple[
             # "5/5+R" (not the old "5+R/5"): Runi is counted inside worker_count but does not
             # consume a monster-card slot -- max_workers_allowed IS the five-slot capacity, and
             # Runi genuinely occupies a real sixth slot beyond it (worker_count=6 over
-            # max_workers_allowed=5 on player0005's live Runi plots). "5/5+R" reads as five monsters
+            # max_workers_allowed=5 on player0006's live Runi plots). "5/5+R" reads as five monsters
             # in five slots plus a Runi; the "+R" therefore belongs on the capacity side, not
             # inflating the occupancy count. Aligned to Ceres's board display convention
             # (see ceres/board.py's `_plot_row`).

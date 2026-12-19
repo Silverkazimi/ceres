@@ -83,7 +83,7 @@ def _install_card_mocks(
                 "stake": {"cards": [], "items": []},
             }),
             "required_auths": [],
-            "required_posting_auths": ["player0005"],
+            "required_posting_auths": ["player0006"],
         },
     ]
     page.route(
@@ -91,7 +91,7 @@ def _install_card_mocks(
         lambda route: route.fulfill(
             status=200,
             content_type="application/json",
-            body=json.dumps({"account": "player0005", "chunks": [{"operations": [operation]}]}),
+            body=json.dumps({"account": "player0006", "chunks": [{"operations": [operation]}]}),
         ),
     )
     if install_verification_route:
@@ -163,7 +163,10 @@ def test_runi_confirmation_controls_tile_notice_and_keychain_surface(
             "document.querySelector('#checkout-btn')?.hidden === false && document.querySelector('.slot-tile.is-pending-removal')",
             timeout=30_000,
         )
-        assert page.locator("#ceres-confirmation-banner").count() == 0
+        # Since a pending signed change shows the "Awaiting confirmation" banner by design.
+        pending_banner = page.locator("#ceres-confirmation-banner")
+        pending_banner.wait_for(timeout=30_000)
+        assert "Awaiting confirmation" in pending_banner.inner_text()
     else:
         page.wait_for_function(
             "index => !document.querySelectorAll('tr.expand-row')[index]?.querySelector(\".slot-power .slot-power-large .slot-tile[data-group-id='runi'][data-occupied='1']\")",
@@ -172,9 +175,11 @@ def test_runi_confirmation_controls_tile_notice_and_keychain_surface(
         )
         banner = page.locator("#ceres-confirmation-banner")
         banner.wait_for(timeout=30_000)
-        assert "Runi removed from the Power slot" in banner.inner_text()
-        assert "+100% production boost" in banner.inner_text()
-        assert "no unstake cooldown" in banner.inner_text()
+        detail = banner.locator(".ceres-pill-detail")
+        assert "Runi removed from the Power slot" in detail.inner_text()
+        full_detail = detail.get_attribute("title") or ""
+        assert "+100% production boost" in full_detail
+        assert "no unstake cooldown" in full_detail
         assert page.locator("#checkout-panel").is_hidden()
         assert banner.is_visible()
     page.close()
@@ -205,9 +210,14 @@ def test_runi_not_applied_verdict_clears_in_flight_and_explains_re_stake(
     assert "Prepare and sign again" in (banner.locator(".ceres-pill-detail").get_attribute("title") or "")
     assert page.locator("#checkout-panel .checkout-move-status").count() == 0
     assert page.evaluate(
-        "Object.keys(JSON.parse(localStorage.getItem('ceres:in-flight:v1:player0005') || '{\"records\":{}}').records).length"
+        "Object.keys(JSON.parse(localStorage.getItem('ceres:in-flight:v1:player0006') || '{\"records\":{}}').records).length"
     ) == 0
     page.wait_for_function("document.querySelector('#checkout-btn')?.hidden === false", timeout=30_000)
+    # design 4: the confirmation notice overlaps Changes on desktop (maintainer: accepted); close it with its X first.
+    dismiss = page.locator("#ceres-confirmation-banner .worksite-banner-dismiss")
+    if dismiss.is_visible():
+        dismiss.click()
+        page.locator("#ceres-confirmation-banner").wait_for(state="hidden", timeout=30_000)
     page.locator("#checkout-btn").click()
     page.wait_for_function(
         "document.querySelector('#checkout-panel button[data-op-action=confirm]')?.disabled === false",
@@ -229,7 +239,7 @@ def test_below_floor_pending_keeps_one_broadcast_after_two_portfolio_confirms(
     wait_for_board(page)
     index, deed_uid, detail = _runi_plot(page)
     _install_card_mocks(page, deed_uid, detail, "domain-pending", install_verification_route=False)
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", lambda *_args, **_kwargs: {
         "status": "chain_verified", "evidence": {"tx_id": "FAKE-BELOW-FLOOR-TX", "block_num": 100, "observed": []},
     })
@@ -249,7 +259,7 @@ def test_below_floor_pending_keeps_one_broadcast_after_two_portfolio_confirms(
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
 
     def _real_verify(route):
-        result = op_verify(route.request.post_data_json, request, player="player0005")
+        result = op_verify(route.request.post_data_json, request, player="player0006")
         route.fulfill(status=200, content_type="application/json", body=result.body)
 
     page.route("**/api/op-verify*", _real_verify)

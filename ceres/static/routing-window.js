@@ -41,6 +41,42 @@ function stateLabel(state) {
     skipped: 'Skipped', stopped: 'Stopped' })[state] || 'Waiting';
 }
 
+// IN-1264 round 2 (Aletheia 9): each error kind has its own heading and status line; only a signing attempt that could
+// not start says "Signing did not start".
+const ERROR_TITLES = {
+  begin: ['Signing did not start', 'Nothing was signed'],
+  alert: ['Nothing was sent', 'Nothing was sent'],
+  refused: ['Signing refused', 'Signing refused'],
+  release: ['This approval is still held', 'Approval still held'],
+  stop: ['The run was not stopped', 'Stop did not go through'],
+};
+// What the server really does with an id-less held claim (routing_runs_v2.release_unbegun / routes_confirm.ledger_held_release
+// begun or not; IN-1264 round 3, Aletheia M1/M3): free only after Hive's longest lifetime AND once the signer's own history
+// shows a newer own action and no copy; a newest-edge miss is read again no sooner than OPEN_RETRY_S (15 min), on routing use.
+// IN-1284: the held time is shown as a clock time. Bound (server, routing_runs_v2.unbegun_until): the verified envelope's
+// expiry + 2 min (about 12 minutes after it was prepared), else 65 minutes after the claim; the server's own bound wins.
+export function heldUntil(status) {
+  const known = Number(status?.held_until);
+  if (Number.isFinite(known) && known > 0) return known;
+  const envelope = Number(status?.verified_envelope_expiry);
+  if (Number.isFinite(envelope) && envelope > 0) return envelope + 120;
+  const claimed = Number(status?.claimed_at);
+  return Number.isFinite(claimed) && claimed > 0 ? claimed + 3900 : null;
+}
+function heldTime(status, now = Date.now()) {
+  const until = heldUntil(status);
+  if (!until) return 'until no copy of it can still reach Hive';
+  const clock = new Date(until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const minutes = Math.ceil((until * 1000 - now) / 60000);
+  return `until ${clock}${minutes > 0 ? ` (in about ${minutes} minute${minutes === 1 ? '' : 's'})` : ''}, when no copy of it can still reach Hive`;
+}
+export function heldRelease(status, now) {
+  return `Its amounts are held ${heldTime(status, now)}. After that, the next time you use routing, Ceres reads your own Hive history and frees them once it shows a newer action of yours (any signed action) and no copy of this approval; a signed copy found there is checked like any signed approval instead. If there is no newer action yet, it looks again the next time you use routing, at least 15 minutes later.`;
+}
+const HELD_ASKED = 'This approval was handed to your wallet but no transaction came back, so it may have been signed. ';
+// Aletheia F3 #3: a begun approval with no transaction Ceres checked has no fixed expiry; promise only what the server does.
+const HELD_UNCHECKED = 'This approval was handed to your wallet without a transaction Ceres had checked, and no transaction came back, so it may have been signed. Nothing more is sent for it. If your wallet answered, its amounts are held until 65 minutes after that answer, when no copy of it can still reach Hive; then, the next time you use routing, Ceres reads your own Hive history and frees them once it shows a newer action of yours (any signed action) and no copy of this approval. If your wallet never answered, Ceres cannot prove that nothing was sent, so it keeps the amounts held; if the approval ever appears in your Hive history it is checked like any signed approval.';
+
 function chipStateLabel(state) {
   return ({ planned: 'Waiting', claimed: 'Waiting', attached: 'Checking', checking: 'Checking',
     outcome_unknown: 'Unknown', confirmed: 'Confirmed', refused: 'Refused',
@@ -128,36 +164,43 @@ export function withWalletChooser(player, signButton) {
 
 // a web page cannot switch apps for the player (HiveAuth has a deep link only for connecting, none for a signing request), so once
 // the request is with the wallet the window says plainly that it now waits in the wallet app.
-function walletWaitHtml(state, player, error = '', busy = false) {
+function walletWaitHtml(state, player, confirming = false) {
   if (state !== 'claimed' || !player || walletLabelKind(player) !== 'hiveauth') return '';
-  // the wallet request ran out of time here. The wallet may still have signed, so the player can have Ceres find the transaction.
-  if (/still checking/i.test(error)) {
-    return `<div class="r3-wallet-wait" role="alert"><strong>Did you approve it in the Keychain app?</strong><span>Ceres lost the answer while you were away. If you approved, Ceres can find your transaction in your wallet history and carry on. If you did not approve, stop here and start again.</span><button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-r3="find"${busy ? ' disabled' : ''}>I approved it: find my transaction</button></div>`;
+  // (was 's "I approved it: find my transaction" button): a lost wallet answer is found by the shared
+  // confirmer by itself (, own latest operations), so the window only says so.
+  if (confirming) {
+    return '<div class="r3-wallet-wait" role="status"><strong>Signed? Ceres is finding the transaction.</strong><span>The wallet answer did not arrive. Ceres looks for this exact transaction in your own latest Hive operations and carries on by itself; nothing is signed again.</span></div>';
   }
   return '<div class="r3-wallet-wait" role="alert"><strong>Switch to the Hive Keychain app and confirm the transaction.</strong><span>It is waiting in Hive Keychain or the HiveAuth app on your phone. Approve it there, then come back to this window.</span></div>';
 }
 
-export function routingWindowHtml(record, { player, busy = false, error = '', changedAmountReview = [], excludedRouteIds = new Set(), viewBundleId = null } = {}) {
+export function routingWindowHtml(record, { player, busy = false, error = '', errorKind = 'alert', beginFailedBundleId = null, changedAmountReview = [], excludedRouteIds = new Set(), viewBundleId = null,
+  confirming = null, confirmMessage = '' } = {}) {
   const { current, display, members, routes } = routingBundleView(record, viewBundleId);
   const counts = routingApprovalCounts(record.manifest);
   const bundles = record.manifest?.bundles || [];
   const confirmed = bundles.filter(bundle => record.bundles?.[bundle.id]?.state === 'confirmed').length;
   const refused = bundles.filter(bundle => record.bundles?.[bundle.id]?.state === 'refused').length;
   const stored = current ? record.bundles?.[current.id]?.state : null;
-  // While the scheduled checks are still running an unanswered lookup is "checking", not an unknown outcome.
-  const state = busy && stored === 'outcome_unknown' ? 'checking' : stored;
+  // the shared confirmer keeps reading until the chain or the game answers, so an unanswered lookup is
+  // always "checking", never a final "unknown outcome".
+  const isConfirming = !!(current && confirming === current.id);
+  const state = stored === 'outcome_unknown' ? 'checking' : stored;
   const heading = current ? `Approval ${current.approval} of ${counts.maximum}` : 'Routing finished';
-  const message = error || (changedAmountReview.length ? 'Review the confirmed sale proceeds and final LP deposit before wallet approval'
-    : state === 'outcome_unknown' ? 'Reservation retained · dependents blocked'
-    : state === 'checking' || state === 'attached' ? 'Hive included · checking game receipt'
-    : state === 'claimed' ? busy ? 'Approve with Posting wallet' : 'Wallet outcome uncertain · check receipt history'
+  // IN-1267: a stopped run says so and shows no old error; IN-1264: an error is an alert with its full text, not a pill line.
+  // IN-1264 round 2 (Aletheia 8): an error after Stop is still shown (a successful Stop clears the old one).
+  const runStopped = record.state === 'stopped';
+  const [errorTitle, errorPill] = ERROR_TITLES[errorKind] || ERROR_TITLES.alert;
+  const alertText = error && errorKind !== 'status' ? error : '';
+  const statusError = error && errorKind === 'status' ? error : '';
+  const heldClaim = !!(current && ['claimed', 'outcome_unknown'].includes(stored) && !record.bundles?.[current.id]?.tx_id);
+  const unbegunClaim = heldClaim && beginFailedBundleId === current.id;
+  const heldStatus = current ? record.bundles?.[current.id] : null;   // the wallet was never opened for it
+  const message = statusError || (alertText ? errorPill : '') || (changedAmountReview.length ? 'Review the confirmed sale proceeds and final LP deposit before wallet approval'
+    : isConfirming && confirmMessage ? confirmMessage
+    : state === 'checking' || state === 'attached' ? 'Checking Hive and the game · Ceres keeps checking by itself'
+    : state === 'claimed' ? busy ? 'Approve with Posting wallet' : 'Finding the signed transaction · nothing is signed again'
     : current ? `${confirmed ? `${confirmed} of ${bundles.length} confirmed · ` : ''}Ready to sign` : `${confirmed} confirmed${refused ? ` · ${refused} refused by game` : ''}`);
-  const budget = record.call_budget || {};
-  const ceiling = budget.ceiling || record.manifest?.call_budget?.run_ceiling || 120;
-  const manualCeiling = record.manifest?.call_budget?.action_ceilings?.manual_retry || 6;
-  const manualRemaining = Math.max(0, manualCeiling - (budget.actions?.manual_retry || 0));
-  const canCheck = !!(record.bundles?.[current?.id]?.tx_id && ['attached', 'checking', 'outcome_unknown'].includes(stored)
-    && !budget.stopped && (budget.total || 0) < ceiling && manualRemaining > 0);
   const canSign = (state === 'planned' || (state === 'claimed' && changedAmountReview.length)) && record.state === 'ready';
   const editable = state === 'planned' && !busy;
   // every route of the shown approval is
@@ -173,14 +216,14 @@ export function routingWindowHtml(record, { player, busy = false, error = '', ch
     const operation = display?.operations.find(op => op.id === item.operation_id);
     return `<span>${art('DEC')}${fmt2(item.confirmed_sale_dec)} DEC received · deposit ${art(operation?.source_symbol)}${fmt2(item.resource_amount)} ${esc(tokenLabel(operation?.source_symbol || ''))} and ${art('DEC')}${fmt2(item.dec_amount)} DEC</span>`;
   }).join('')}</div>` : '';
-  const terminal = state === 'outcome_unknown'
-    ? `<div class="r3-terminal" role="status"><strong>Outcome unknown</strong><span>Reservation retained · dependents blocked</span><span>${manualRemaining} manual checks remain</span></div>`
-    : complete ? `<div class="r3-terminal is-complete" role="status"><strong><span class="r3-complete-tick" aria-hidden="true">✓</span>Routing complete · all ${routes.length} route${routes.length === 1 ? '' : 's'} confirmed</strong><span>Nothing left to sign. You can close this window.</span></div>`
+  const terminal = complete ? `<div class="r3-terminal is-complete" role="status"><strong><span class="r3-complete-tick" aria-hidden="true">✓</span>Routing complete · all ${routes.length} route${routes.length === 1 ? '' : 's'} confirmed</strong><span>Nothing left to sign. You can close this window.</span></div>`
     : !current ? `<div class="r3-terminal" role="status"><strong>Routing finished · ${confirmed} of ${bundles.length} confirmed${refused ? ` · ${refused} refused` : ''}</strong>${refused ? `<span>${refused} refused by the game</span>` : ''}</div>` : '';
   // (maintainer: the status row hid behind the route list and "should be placed elsewhere and require no scrolling"): the
   // status now lives in the top summary row, which has the free space. Same content, same live-region semantics.
-  const status = current ? `<span class="r3-summary-status" role="status" aria-live="polite">${['checking', 'attached'].includes(state) ? '' : `<span>${stateLabel(state)}</span>`}${['attached', 'checking', 'outcome_unknown'].includes(state) ? `<span>Metered routing checks ${budget.total || 0}/${ceiling}</span>` : ''}<span class="r3-status-message">${esc(message)}</span><span class="r3-status-spinner${busy ? ' is-busy' : ''}"><span class="spinner spinner-sm" aria-hidden="true"></span></span></span>` : '';
-  return `<section class="r3-window${complete ? ' is-complete' : ''}" data-r3-bundle="${esc(display?.id || '')}" aria-label="Harvest routing run"><div class="r3-summary">${current ? `<strong>${counts.fixed} fixed${counts.conditional ? ` + up to ${counts.conditional} later` : ''}</strong><span>${routes.length} route${routes.length === 1 ? '' : 's'} · ${bundles.length} planned bundle${bundles.length === 1 ? '' : 's'}</span>` : `<strong>${routes.length} route${routes.length === 1 ? '' : 's'}</strong><span>${bundles.length} approval${bundles.length === 1 ? '' : 's'}</span>`}${routeScrollCueHtml()}${Number(record.protected_wallet_dec || 0) > 0 ? `<span>Protected wallet DEC ${fmt2(record.protected_wallet_dec)}</span>` : ''}${status}<span class="r3-wallet">${esc(walletName(player))} · ${esc(player)} · Posting</span></div>${walletWaitHtml(state, player, error, busy)}${terminal}<div class="r3-flow-layout">${routeListColumnHtml(routes.map(route => chip(route, shownRouteIds.has(route.member.route_id), record, excludedRouteIds, busy)).join(''))}<div class="r3-flow-stage${displayState === 'confirmed' ? ' is-confirmed' : ''}" tabindex="-1"><div class="r3-stage-head"><h3>${display ? `Approval ${display.approval} of ${counts.maximum}` : 'Approval'}${display ? ` <span class="r3-state r3-state--${tone(displayState)}">${chipStateLabel(displayState)}</span>` : ''}</h3><span>${display?.operations.some(operation => operation.kind === 'liquidity') ? 'LP deposits' : 'Sales'} · ${members.length} route${members.length === 1 ? '' : 's'}</span></div><div class="r3-operation-flows">${display?.operations.map(operation => operationFlow(operation, record, editable, excludedRouteIds)).join('') || ''}</div>${needMemberGrid ? `<div class="r3-members" aria-label="Current bundle shares">${sharedMembers.map(item => memberCell(item, editable, excludedRouteIds, record)).join('')}</div>` : ''}${review}<div class="r3-stage-status"></div></div></div><template class="r3-actions">${canCheck ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-r3="check"${busy ? ' disabled' : ''}>Check again</button>` : ''}${current ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-r3="stop"${busy ? ' disabled' : ''}>Stop remaining routes</button>` : ''}${canSign ? withWalletChooser(player, `<button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-r3="sign"${busy ? ' disabled' : ''}>${members.every(item => excludedRouteIds.has(item.member.route_id)) ? 'Skip this bundle' : 'Sign'}</button>`) : ''}</template></section>`;
+  const stopNotice = runStopped ? `<div class="r3-stopped" role="status"><strong>Run stopped. Nothing more will be sent.</strong><span>${unbegunClaim ? `Nothing from this approval was signed or sent. ${heldRelease(heldStatus)}` : heldClaim ? (heldStatus?.verified_envelope_expiry ? `${HELD_ASKED}${heldRelease(heldStatus)}` : HELD_UNCHECKED) : stored === 'outcome_unknown' || stored === 'attached' || stored === 'checking' ? 'An approval that was already handed to your wallet stays held until Hive lets it expire; Ceres keeps checking it by itself and releases it as soon as it is proven. You can start a new run after that.' : 'Start a new run whenever you are ready.'}</span></div>` : '';
+  const errorNotice = alertText ? `<div class="r3-run-error" role="alert"><strong>${errorTitle}</strong><span>${esc(alertText)}</span>${unbegunClaim && errorKind === 'begin' && !runStopped ? `<span>${heldRelease(heldStatus)} Nothing to do here; you can stop the run meanwhile.</span>` : ''}</div>` : '';
+  const status = current ? `<span class="r3-summary-status" role="status" aria-live="polite">${['checking', 'attached'].includes(state) ? '' : `<span>${alertText && errorKind === 'begin' ? 'Not signed' : stateLabel(state)}</span>`}<span class="r3-status-message">${esc(message)}</span><span class="r3-status-spinner${busy || isConfirming || ['attached', 'checking'].includes(state) ? ' is-busy' : ''}"><span class="spinner spinner-sm" aria-hidden="true"></span></span></span>` : '';
+  return `<section class="r3-window${complete ? ' is-complete' : ''}" data-r3-bundle="${esc(display?.id || '')}" aria-label="Harvest routing run"><div class="r3-summary">${current ? `<strong>${counts.fixed} fixed${counts.conditional ? ` + up to ${counts.conditional} later` : ''}</strong><span>${routes.length} route${routes.length === 1 ? '' : 's'} · ${bundles.length} planned bundle${bundles.length === 1 ? '' : 's'}</span>` : `<strong>${routes.length} route${routes.length === 1 ? '' : 's'}</strong><span>${bundles.length} approval${bundles.length === 1 ? '' : 's'}</span>`}${routeScrollCueHtml()}${Number(record.protected_wallet_dec || 0) > 0 ? `<span>Protected wallet DEC ${fmt2(record.protected_wallet_dec)}</span>` : ''}${status}<span class="r3-wallet">${esc(walletName(player))} · ${esc(player)} · Posting</span></div>${walletWaitHtml(state, player, isConfirming && !busy)}${errorNotice}${stopNotice}${terminal}<div class="r3-flow-layout">${routeListColumnHtml(routes.map(route => chip(route, shownRouteIds.has(route.member.route_id), record, excludedRouteIds, busy)).join(''))}<div class="r3-flow-stage${displayState === 'confirmed' ? ' is-confirmed' : ''}" tabindex="-1"><div class="r3-stage-head"><h3>${display ? `Approval ${display.approval} of ${counts.maximum}` : 'Approval'}${display ? ` <span class="r3-state r3-state--${tone(displayState)}">${chipStateLabel(displayState)}</span>` : ''}</h3><span>${display?.operations.some(operation => operation.kind === 'liquidity') ? 'LP deposits' : 'Sales'} · ${members.length} route${members.length === 1 ? '' : 's'}</span></div><div class="r3-operation-flows">${display?.operations.map(operation => operationFlow(operation, record, editable, excludedRouteIds)).join('') || ''}</div>${needMemberGrid ? `<div class="r3-members" aria-label="Current bundle shares">${sharedMembers.map(item => memberCell(item, editable, excludedRouteIds, record)).join('')}</div>` : ''}${review}<div class="r3-stage-status"></div></div></div><template class="r3-actions">${current && !runStopped ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-r3="stop"${busy ? ' disabled' : ''}>Stop remaining routes</button>` : ''}${canSign ? withWalletChooser(player, `<button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-r3="sign"${busy ? ' disabled' : ''}>${members.every(item => excludedRouteIds.has(item.member.route_id)) ? 'Skip this bundle' : 'Sign'}</button>`) : ''}</template></section>`;
 }
 
 export function patchRoutingWindow(current, html) {
@@ -195,15 +238,52 @@ export function patchRoutingWindow(current, html) {
       || !!current.querySelector('.r3-summary-status') !== !!next.querySelector('.r3-summary-status')
       || !!current.querySelector('.r3-members') !== !!next.querySelector('.r3-members')
       || !!current.querySelector('.r3-changed-review') !== !!next.querySelector('.r3-changed-review')
+      || (current.querySelector('.r3-run-error')?.innerHTML ?? '') !== (next.querySelector('.r3-run-error')?.innerHTML ?? '')
+      || (current.querySelector('.r3-stopped')?.innerHTML ?? '') !== (next.querySelector('.r3-stopped')?.innerHTML ?? '')
       || (current.querySelector('.r3-wallet-wait')?.innerHTML ?? '') !== (next.querySelector('.r3-wallet-wait')?.innerHTML ?? '')) return false;   // the wallet notice appears and goes away with a full redraw
+  // the patch keeps every node that did not change (the token icons above all), so a re-render fires no new image
+  // load events and a status-only change touches only its text. The <template> of actions is still set whole.
   for (const selector of ['.r3-summary', '.r3-terminal', '.r3-route-index', '.r3-stage-head', '.r3-operation-flows', '.r3-members', '.r3-changed-review', '.r3-stage-status', '.r3-actions']) {
     const target = current.querySelector(selector);
-    if (target) target.innerHTML = next.querySelector(selector).innerHTML;
+    const source = next.querySelector(selector);
+    if (!target) continue;
+    if (target.tagName === 'TEMPLATE') { if (target.innerHTML !== source.innerHTML) target.innerHTML = source.innerHTML; }
+    else morphChildren(target, source);
   }
   const stage = current.querySelector('.r3-flow-stage');
-  if (stage) stage.className = next.querySelector('.r3-flow-stage').className;
-  current.closest('.harvest-panel')?.querySelector('.r3-modal-actions')?.replaceChildren(...current.querySelector('.r3-actions').content.cloneNode(true).childNodes);
+  const nextStage = next.querySelector('.r3-flow-stage');
+  if (stage && stage.className !== nextStage.className) stage.className = nextStage.className;
+  const modalActions = current.closest('.harvest-panel')?.querySelector('.r3-modal-actions');
+  const actions = current.querySelector('.r3-actions');
+  if (modalActions && modalActions.innerHTML !== actions.innerHTML) modalActions.replaceChildren(...actions.content.cloneNode(true).childNodes);
   return true;
+}
+
+// form controls are always replaced (their live state follows the markup, as with innerHTML); every other element
+// of the same tag is kept and its attributes and children brought in line with the new markup.
+const REPLACED_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'BUTTON', 'TEMPLATE']);
+
+function syncAttributes(target, source) {
+  for (const { name } of [...target.attributes]) if (!source.hasAttribute(name)) target.removeAttribute(name);
+  for (const { name, value } of source.attributes) if (target.getAttribute(name) !== value) target.setAttribute(name, value);
+}
+
+export function morphChildren(target, source) {
+  let cursor = target.firstChild;
+  for (const node of [...source.childNodes]) {
+    const keep = cursor && cursor.nodeType === node.nodeType
+      && (node.nodeType !== 1 || (cursor.tagName === node.tagName && !REPLACED_TAGS.has(node.tagName)));
+    if (!keep) {
+      // replaced: the new node takes the old node's place and the cursor moves past it, so later siblings can still be kept
+      target.insertBefore(node, cursor);
+      if (cursor) { const after = cursor.nextSibling; cursor.remove(); cursor = after; }
+      continue;
+    }
+    if (node.nodeType === 1) { syncAttributes(cursor, node); morphChildren(cursor, node); }
+    else if (cursor.nodeValue !== node.nodeValue) cursor.nodeValue = node.nodeValue;
+    cursor = cursor.nextSibling;
+  }
+  while (cursor) { const after = cursor.nextSibling; cursor.remove(); cursor = after; }
 }
 
 // the route list
@@ -263,18 +343,24 @@ export function scrollRouteIndexByPage(button) {
 
 // (maintainer: "All routes of the bundle should use a pointer and point at their own respective part inside the bundle
 // box"): one line per marked route, from the route to its own row in the approval box, drawn from the real positions.
+// all positions are read first, then written; the existing svg is updated in place and left alone when nothing
+// moved. Removing and re-inserting it before every measure forced a whole-page style pass per call (about 0.3 s each).
+const POINTER_GEOMETRY = new WeakMap();
+
 export function drawRoutePointers(root) {
+  const plans = [];
   for (const layout of root?.querySelectorAll?.('.r3-window .r3-flow-layout') || []) {
-    layout.querySelector(':scope > svg.r3-pointers')?.remove();
+    const plan = { layout, svg: layout.querySelector(':scope > svg.r3-pointers'), paths: [] };   // no paths -> the svg goes
+    plans.push(plan);
     const box = layout.getBoundingClientRect();
     const list = layout.querySelector('.r3-route-index')?.getBoundingClientRect();
     const stage = layout.querySelector('.r3-flow-stage')?.getBoundingClientRect();
     if (!list || !stage || !box.width) continue;
     if (stage.left < list.right - 1) continue; // the phone stacks the list above the approval -- no side pointers
-    const paths = [...layout.querySelectorAll('.r3-route-chip.is-selected')].map((chip) => {
+    plan.paths = [...layout.querySelectorAll('.r3-route-chip.is-selected')].map((chip) => {
       const flow = layout.querySelector(`.r3-flowline[data-r3-operation="${CSS.escape(chip.dataset.r3OperationRef || '')}"]`);
       const from = chip.getBoundingClientRect();
-      if (!flow || from.bottom <= list.top || from.top >= list.bottom) return '';
+      if (!flow || from.bottom <= list.top || from.top >= list.bottom) return null;
       const to = flow.getBoundingClientRect();
       const x1 = from.right - box.left, y1 = from.top + from.height / 2 - box.top;
       const x2 = to.left - box.left, y2 = to.top + to.height / 2 - box.top;
@@ -283,8 +369,42 @@ export function drawRoutePointers(root) {
       const dy = Math.sign(y2 - y1);
       const d = r < 0.5 ? `M${x1} ${y1}H${x2}`
         : `M${x1} ${y1}H${bend - r}Q${bend} ${y1} ${bend} ${y1 + dy * r}V${y2 - dy * r}Q${bend} ${y2} ${bend + r} ${y2}H${x2}`;
-      return `<path class="${chip.classList.contains('is-confirmed') ? 'is-confirmed' : ''}" d="${d}"/>`;
-    }).join('');
-    if (paths) layout.insertAdjacentHTML('beforeend', `<svg class="r3-pointers" aria-hidden="true" width="${box.width}" height="${box.height}">${paths}</svg>`);
+      return { cls: chip.classList.contains('is-confirmed') ? 'is-confirmed' : '', d };
+    }).filter(Boolean);
+    plan.width = box.width; plan.height = box.height;
   }
+  for (const { layout, svg, paths, width, height } of plans) {
+    if (!paths.length) { svg?.remove(); continue; }
+    const geometry = `${width}x${height}|${paths.map(path => `${path.cls}:${path.d}`).join('|')}`;
+    if (svg && POINTER_GEOMETRY.get(svg) === geometry) continue;
+    if (!svg) {
+      layout.insertAdjacentHTML('beforeend', `<svg class="r3-pointers" aria-hidden="true" width="${width}" height="${height}">${paths.map(path => `<path class="${path.cls}" d="${path.d}"/>`).join('')}</svg>`);
+      POINTER_GEOMETRY.set(layout.lastElementChild, geometry);
+      continue;
+    }
+    svg.setAttribute('width', width); svg.setAttribute('height', height);
+    const shown = [...svg.querySelectorAll(':scope > path')];
+    paths.forEach((path, index) => {
+      const node = shown[index] || svg.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path'));
+      if (node.getAttribute('class') !== path.cls) node.setAttribute('class', path.cls);
+      if (node.getAttribute('d') !== path.d) node.setAttribute('d', path.d);
+    });
+    shown.slice(paths.length).forEach(node => node.remove());
+    POINTER_GEOMETRY.set(svg, geometry);
+  }
+}
+
+// scroll and image-load events arrive in bursts (one per icon after a render); they share one redraw per frame.
+const POINTER_FRAMES = new WeakMap();
+
+export function schedulePointerRedraw(root, { cue = false } = {}) {
+  const pending = POINTER_FRAMES.get(root);
+  if (pending) { pending.cue ||= cue; return; }
+  const job = { cue };
+  POINTER_FRAMES.set(root, job);
+  requestAnimationFrame(() => {
+    POINTER_FRAMES.delete(root);
+    if (job.cue) updateRouteScrollCue(root);   // cue first, then the pointers, as the base resize handler did
+    drawRoutePointers(root);
+  });
 }

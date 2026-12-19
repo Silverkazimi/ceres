@@ -5,7 +5,7 @@
     "source_tier": "primary-api-direct",
     "fetched": "2026-08-21",
     "config_version_at_fetch": "see version/config_version fields in raw settings.json snapshot",
-    "cross_checked_against": "~/.praetoria/cache/collection_player0005.json (player0005's live owned cards, bcx/level per card)",
+    "cross_checked_against": "~/.praetoria/cache/collection_player0006.json (player0006's live owned cards, bcx/level per card)",
     "cross_check_result": "exact match on every maxed specimen owned across Alpha reg/gold, Beta reg/gold, Foundations reg/gold, and modern reg/gold — see findings.md for the full table",
     "derivation_confirmed_via": "splinterlands.com production JS bundle (assets/index-B08Ft7Mn.js, fetched 2026-08-21), functions getMaxXp/getMaxLevel/cardsToLevel/calculateCP",
     "note": "regular (non-gold) alpha/beta/reward values include the base 1-BCX card itself (formula: ceil(max_xp / xp_per_card) + 1); gold values do not add +1 (formula: ceil(max_xp / xp_per_card), card already starts above level 1)"

@@ -81,7 +81,7 @@ def test_known_slots_cost_no_extra_read(monkeypatch):
     report = _over_cap_report(slot=1)
     monkeypatch.setattr(capture_mod, "read_plot_live",
                         lambda *a: pytest.fail("a plot whose slots are known must not be re-read"))
-    assert with_live_slots(object(), "player0005", "plot-api", report) is report
+    assert with_live_slots(object(), "player0006", "plot-api", report) is report
 
 
 def test_an_unanswered_or_incomplete_live_read_leaves_the_report_as_it_was(monkeypatch):
@@ -89,7 +89,7 @@ def test_an_unanswered_or_incomplete_live_read_leaves_the_report_as_it_was(monke
     incomplete = _live_plot_read(report)
     incomplete["plots"][0]["asset_fetch"] = {"status": "failed"}
     monkeypatch.setattr(capture_mod, "read_plot_live", lambda *a: incomplete)
-    assert with_live_slots(object(), "player0005", "plot-api", report) is report
+    assert with_live_slots(object(), "player0006", "plot-api", report) is report
 
 
 def test_the_live_slot_read_stores_nothing():

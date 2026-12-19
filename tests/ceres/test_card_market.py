@@ -51,7 +51,7 @@ def _getter(calls: list[str] | None = None):
 
 
 def _read(filters=None, sort="cost_per_pp", calls=None, cache=None, maxed=False):
-    return read_market(DETAILS, filters or {}, sort=sort, player="player0005", getter=_getter(calls), cache=cache or MarketCache(), maxed=maxed)
+    return read_market(DETAILS, filters or {}, sort=sort, player="player0006", getter=_getter(calls), cache=cache or MarketCache(), maxed=maxed)
 
 
 # server: normalisation on the recorded fixture
@@ -138,7 +138,7 @@ ITEM = {"card_detail_id": 349, "name": "Gargoya Lion", "edition": 3, "card_set":
 
 def test_price_and_pp_math():
     row = {"bcx": 100, "buy_price": 1.0, "price_bcx": 0.01, "level": 6, "currency": "USD", "land_base_pp": "250.000", "seller": "x"}
-    out = normalise_listing(row, ITEM, dec_usd=0.0005, player="player0005")
+    out = normalise_listing(row, ITEM, dec_usd=0.0005, player="player0006")
     assert out["price_dec"] == pytest.approx(2000.0)
     assert out["land_base_pp"] == 250.0 and out["pp_per_dec"] == pytest.approx(0.125) and out["dec_per_pp"] == pytest.approx(8.0)
     # max level: the 300 CC still missing at today's cheapest 0.003 USD per CC -> 1.90 USD = 3,800 DEC for 1,000 PP
@@ -180,28 +180,28 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(card_market, "_default_get", _getter())
     monkeypatch.setattr(card_market, "CACHE", MarketCache())
     monkeypatch.setattr(routes_market, "load_details_by_id", lambda: DETAILS)
-    return TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0005")))
+    return TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0006")))
 
 
 def test_route_shape_and_rate_limit(client):
-    response = client.get("/api/market?player=player0005&rarity=common&sort=cost_per_pp")
+    response = client.get("/api/market?player=player0006&rarity=common&sort=cost_per_pp")
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     body = response.json()
-    assert body["player"] == "player0005" and body["filters"] == {"rarity": "common"} and body["read_at"].endswith("Z")
+    assert body["player"] == "player0006" and body["filters"] == {"rarity": "common"} and body["read_at"].endswith("Z")
     assert body["count"] == len(body["listings"]) > 0 and {r["rarity"] for r in body["listings"]} == {"common"}
     assert not UIDISH.search(response.text)
-    assert client.get("/api/market?player=player0005&foil=gold").status_code == 400
-    statuses = [client.get("/api/market?player=player0005").status_code for _ in range(30)]
+    assert client.get("/api/market?player=player0006&foil=gold").status_code == 400
+    statuses = [client.get("/api/market?player=player0006").status_code for _ in range(30)]
     assert statuses[:28] == [200] * 28 and statuses[-1] == 429  # bucket "market" 30 reads a minute per client
 
 
 def test_route_upstream_failure_is_502(client, monkeypatch):
     monkeypatch.setattr(card_market, "_default_get", lambda url: (_ for _ in ()).throw(RuntimeError("down")))
-    assert client.get("/api/market?player=player0005").status_code == 502
+    assert client.get("/api/market?player=player0006").status_code == 502
 
 
 def test_cards_page_has_no_load_button_and_a_maxed_filter(client):
-    page = client.get("/cards?player=player0005")
+    page = client.get("/cards?player=player0006")
     assert page.status_code == 200 and "/api/market" not in page.text  # the read is made by card-market.js, not the HTML
     assert 'id="cm-load"' not in page.text and 'Load market listings' not in page.text and 'id="cb-mode-market"' in page.text
     # removes this pill from My cards; the Level dropdown covers it. Market retains Max.
@@ -254,10 +254,10 @@ const t = cmView(rows, base).tiles[0];
 eq([t.status, t.plot, t.unavailable, t.card.no_pp, Array.isArray(t.card.land_abilities)], ['idle', null, '', false, true], 'a listing tile');
 eq(cmFiltersChanged({ rarity: 'rare' }, { ...base, rarity: 'rare', min_pp: '9' }), true, ': the PP range is a server filter');
 eq(cmFiltersChanged({ min_pp: '3,000' }, { ...base, min_pp: '3000' }), false, 'the same number written two ways');
-eq(cmQuery('player0005', { ...base, min_pp: '3,000', max_pp: 'x' }, 'cost_per_pp'), '/api/market?player=player0005&min_pp=3000&sort=cost_per_pp', 'PP query');
+eq(cmQuery('player0006', { ...base, min_pp: '3,000', max_pp: 'x' }, 'cost_per_pp'), '/api/market?player=player0006&min_pp=3000&sort=cost_per_pp', 'PP query');
 eq(cmFiltersChanged({ rarity: 'rare' }, { ...base, rarity: 'epic' }), true, 'server filter changed');
-eq(cmQuery('player0005', { ...base, rarity: 'rare', foil: '1' }, 'price'), '/api/market?player=player0005&rarity=rare&foil=1&sort=price', 'query');
-eq(cmQuery('player0005', { ...base, maxed: true }, 'cost_per_pp'), '/api/market?player=player0005&maxed=1&sort=cost_per_pp', 'maxed query');
+eq(cmQuery('player0006', { ...base, rarity: 'rare', foil: '1' }, 'price'), '/api/market?player=player0006&rarity=rare&foil=1&sort=price', 'query');
+eq(cmQuery('player0006', { ...base, maxed: true }, 'cost_per_pp'), '/api/market?player=player0006&maxed=1&sort=cost_per_pp', 'maxed query');
 eq(cmFiltersChanged({ maxed: false }, { ...base, maxed: true }), true, 'maxed is a server filter');
 eq(cmView([...rows, r('Maxed one', { maxed: true })], { ...base, maxed: true }).tiles.map((t) => t.card.name), ['Maxed one'], 'maxed only');
 eq([cmFormatRatio(0.3698), cmFormatRatio(0.0823), cmFormatRatio(12.149), cmFormatRatio(2284.79), cmFormatRatio(null)],
@@ -307,13 +307,13 @@ AUTO_JS = r"""
   const filters = { q: '', set: '', rarity: 'common', foil: '', splinter: '', min_pp: '', max_pp: '', maxed: false };
   const drawn = [];
   initMarket({ tileHtml: (tile) => { if (!tile.skeleton) drawn.push(tile); return '<article class="cb-tile"></article>'; }, filters: () => filters,
-    player: () => 'player0005', renderCards() {} });
+    player: () => 'player0006', renderCards() {} });
   await wait(10);
   if (__fetches.length) throw Error('read while in My cards mode: ' + __fetches.join(', '));
   // entering Market mode reads at once
   await __els['cb-mode-market'].fire('click');
   await wait(20);
-  if (__fetches.length !== 1 || !__fetches[0].startsWith('/api/market?player=player0005&rarity=common&sort=cost_per_pp')) throw Error('entry: ' + __fetches.join(', '));
+  if (__fetches.length !== 1 || !__fetches[0].startsWith('/api/market?player=player0006&rarity=common&sort=cost_per_pp')) throw Error('entry: ' + __fetches.join(', '));
   // the tile has the one-click maxed button, no market link
   if (drawn.length !== 1 || !drawn[0].extra || /View on market/.test(drawn[0].extra.after) || /<a /.test(drawn[0].extra.after) || !/data-cm-action="add-max"/.test(drawn[0].extra.after)) throw Error('tile: ' + (drawn[0] && drawn[0].extra.after));
   // the price badge is drawn at the art's bottom edge (extra.bottom), no longer in the foot

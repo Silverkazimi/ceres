@@ -269,9 +269,9 @@ def test_regional_dec_persists_selection_and_fills_the_tray():
     assert "localStorage.setItem(WALLET_SELECTION_KEY, symbol)" in set_fn
     # The tray is filled with one .edge-opt per WALLET_TABS symbol, carrying a Ceres tooltip
     # plus the chevron prepended ahead of them (a non-resource option, no data-symbol).
-    assert "walletTray.innerHTML = chevronHtml + WALLET_TABS.map(symbol =>" in js
+    assert "walletTray.innerHTML = chevron + walletTrayOptionsHtml()" in js
     assert 'class="edge-opt edge-tray-chevron"' in js
-    assert 'class="edge-opt" role="tab" data-symbol="${symbol}"' in js
+    assert 'class="edge-opt" role="tab" data-symbol="${esc(symbol)}"' in js
     assert "data-tip=\"${esc(tokenLabel(symbol))}\"" in js
 
 
@@ -360,7 +360,10 @@ def test_selected_resource_carries_the_iris_chip_everywhere():
     Pre-landing review fix: only the TOGGLE keeps the toggle's own asymmetric radius
     (`5px 0 0 5px`, matching its edge-flush position) -- the mid-tray option and the
     mid-row drawer tab get a symmetric `5px` instead. Non-selected options stay flat
-    at .4 opacity (`.edge-opt`/`.wallet-tab--icon` base rules, unchanged)."""
+    at .4 opacity in the BASE rules (`.edge-opt`/`.wallet-tab--icon`, unchanged). Since
+    IN-1177 (maintainer-approved exception to 's rest opacity) the resource icons
+    rest at 1 via later override rules and fade the others on hover/focus/touch; the
+    chevron stays at .4."""
     css = CERES_CSS.read_text(encoding="utf-8")
     chip_bg = "background: color-mix(in srgb, var(--primary) 22%, transparent);"
     chip_shadow = "box-shadow: 0 8px 22px color-mix(in srgb, var(--shadow) 35%, transparent), inset 0 1px 0 color-mix(in srgb, var(--hi) 6%, transparent);"
@@ -473,3 +476,9 @@ def test_edge_tray_and_edge_opt_match_the_frozen_master_copy():
         ".edge-opt:hover { opacity: .8; }",
     ):
         assert one_liner in frozen_css and one_liner in current_css
+    # IN-1177 (maintainer-approved exception to the frozen rest opacity): the base blocks above stay frozen at .4
+    # resource icons rest at 1 and fade the others on hover/focus/touch through LATER override rules, chevron excluded.
+    assert ".edge-tray .edge-opt:not(.edge-tray-chevron)," in current_css
+    assert ".wallet-tabs--icons .wallet-tab--icon:not([disabled]) { opacity: 1; }" in current_css
+    assert ".edge-opt:not(.edge-tray-chevron):not(:is(:hover, :focus-visible, :active))" in current_css
+    assert "{ opacity: .55; }" in current_css

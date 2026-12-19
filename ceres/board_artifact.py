@@ -10,6 +10,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,7 +25,7 @@ from .notices import format_notice
 
 logger = logging.getLogger("ceres.board_artifact")
 ARTIFACT_SCHEMA = "ceres.board-artifact.v1"
-REPRESENTATION = "lean-v1"
+REPRESENTATION = "lean-v2"  # 1.5.3 projector: future rate and completed tower recognition
 _PLAYER_RE = re.compile(r"^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$")
 _TOKEN_RE = re.compile(r"^[0-9a-f]+-[0-9]+$")
 _identity_locks: dict[tuple[str, str], threading.RLock] = {}
@@ -253,7 +254,7 @@ def _identity_from_dict(value: dict[str, Any]) -> PublicationIdentity | None:
             complete=bool(value.get("complete")),
             artifact_name=str(value["artifact_name"]),
             schema=str(value.get("schema", SCHEMA_BOARD)),
-            representation=str(value.get("representation", REPRESENTATION)),
+            representation=str(value.get("representation", "lean-v1")),
             artifact_sha256=value.get("artifact_sha256"),
             artifact_size=int(value["artifact_size"]) if value.get("artifact_size") is not None else None,
             artifact_gzip_size=int(value["artifact_gzip_size"]) if value.get("artifact_gzip_size") is not None else None,
@@ -470,6 +471,7 @@ def publish(
     details_by_id: dict[int, dict[str, Any]] | None = None,
     *,
     interim: bool = False,
+    timing: dict[str, Any] | None = None,
 ) -> Path | None:
     """Project and atomically publish one immutable artifact (+ its gzip copy), then mark it
     current. : called synchronously by the snapshot save BEFORE the board is announced
@@ -480,8 +482,13 @@ def publish(
     `interim: true` with null snapshot fields. `identity` is ignored then."""
     snapshots_dir = Path(snapshots_dir)
     player = _validate_player(player)
+    projection_started = time.monotonic()
     board = prepare_board(project_board(report, details_by_id or {}, lean=True))
+    if timing is not None:
+        timing["projection_seconds"] = round(time.monotonic() - projection_started, 3)
     encoded = _canonical_json(board)
+    if timing is not None:
+        timing["board_bytes"] = len(encoded)
     compressed = gzip.compress(encoded, compresslevel=5, mtime=0)
     meta = _meta_from_board(board)
     with _lock_for(snapshots_dir, player):
@@ -534,6 +541,24 @@ def publish(
         _prune(snapshots_dir, player, identity.token)
     sps_rate.remember(snapshots_dir, player, board)  # display-only, never fails the publish
     return path
+
+
+def rebuild_obsolete(snapshots_dir: Path, player: str, old: PublicationIdentity,
+                     report: dict[str, Any], details_by_id: dict[int, dict[str, Any]]) -> bool:
+    """Republish an old projection from saved evidence under a new ETag."""
+    with _lock_for(Path(snapshots_dir), player):
+        current = read_identity(snapshots_dir, player)
+        if current is None or current.token != old.token or current.representation == REPRESENTATION or current.interim:
+            return False
+        path = Path(current.snapshot_path) if current.snapshot_path else None
+        if path is None or not _same_snapshot(current, path):
+            return False
+        details_mtime_ns, details_size = details_identity()
+        token, counter, epoch = reserve_identity(snapshots_dir, player)
+        identity = commit_snapshot_identity(snapshots_dir, player, token, counter, epoch,
+            path, path.stat(), details_mtime_ns,
+            snapshot_generated_at=report.get("generated_at"), details_size=details_size)
+        return publish(snapshots_dir, player, identity, report, details_by_id) is not None
 
 
 def _prune(snapshots_dir: Path, player: str, current_token: str) -> None:

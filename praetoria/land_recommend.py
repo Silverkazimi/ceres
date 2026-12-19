@@ -7,7 +7,10 @@ import copy
 from collections import defaultdict
 from typing import Any, Callable
 
+from .land199_switch import active as _land199_active
+
 from .land_reallocate import (
+    _status_adjusted_harvest,
     _level_by_asset_ref,
     _plot_roster,
     _scoring_allocation,
@@ -39,6 +42,14 @@ WORK_PER_HOUR_DIVISOR_BY_RESOURCE: dict[str, float] = {
     "IRON": 2000.0,
     "AURA": 2000.0,
     "RESEARCH": 10000.0,
+    # Land 1.99 Production Rates table: six magical resources and Essence.
+    "VIRTULIUM": 1000.0,
+    "SEED": 1000.0,
+    "SPARKSTONE": 1000.0,
+    "STORM": 1000.0,
+    "SOUL": 1000.0,
+    "HELIO": 1000.0,
+    "ESSENCE": 10000.0,
 }
 
 
@@ -74,6 +85,8 @@ def estimate_card_pp(
     if raw_base is None or after_cap is None or terrain is None:
         return {"estimate_class": "unknown", "value": None, "reason": "base PP or terrain boost is not observed"}
     boost = boost_override if boost_override is not None else sum(value for value in rates.values() if value is not None)
+    if _land199_active():
+        boost -= rates["deed_status_token_boost"] or 0.0
     construction = after_cap * (1.0 + terrain)
     harvest = construction * (1.0 + boost)
     if resource is None:
@@ -180,7 +193,8 @@ def _state(plot: dict[str, Any]) -> dict[str, Any]:
         "total_base_pp": stake.get("total_base_pp"),
         "total_base_pp_after_cap": stake.get("total_base_pp_after_cap"),
         "total_base_pp_cap": stake.get("total_base_pp_cap"),
-        "total_harvest_pp": stake.get("total_harvest_pp"),
+        "total_harvest_pp": _status_adjusted_harvest(stake.get("total_harvest_pp"), stake.get("total_construction_pp"),
+                                                     stake.get("deed_status_token_boost")),
     }
 
 
@@ -233,14 +247,14 @@ def _recommendation(
         after_target["total_harvest_pp"] = None
         after_target["estimate_reason"] = delta_reason
     elif action == "move":
-        after_target["total_harvest_pp"] = (_number(_stake(target).get("total_harvest_pp")) or 0.0) + (_number(target_estimate.get("total_harvest_pp")) or 0.0)
+        after_target["total_harvest_pp"] = (_number(_state(target).get("total_harvest_pp")) or 0.0) + (_number(target_estimate.get("total_harvest_pp")) or 0.0)
     else:
-        after_target["total_harvest_pp"] = (_number(_stake(target).get("total_harvest_pp")) or 0.0) + delta
+        after_target["total_harvest_pp"] = (_number(_state(target).get("total_harvest_pp")) or 0.0) + delta
     if action == "move" and after_source is not None:
         source_workers = _number(after_source.get("worker_count"))
         if source_workers is not None:
             after_source["worker_count"] = int(source_workers - 1)
-        after_source["total_harvest_pp"] = None if opportunity_value is None else (_number(_stake(source).get("total_harvest_pp")) or 0.0) - opportunity_value
+        after_source["total_harvest_pp"] = None if opportunity_value is None else (_number(_state(source).get("total_harvest_pp")) or 0.0) - opportunity_value
     after = {"target": after_target, "source": after_source, "slot": slot, "asset_ref": card.get("asset_ref"), "status": "hypothetical"}
     return {
         "action": action,
@@ -426,7 +440,8 @@ def recommend_land(
             card.get("facts", {}), target, base_pp_after_cap=base_pp_after_cap,
             allocation_reason=allocation_reason,
         )
-        old_harvest = _number((old_card or {}).get("total_harvest_pp")) if old_card else None
+        old_harvest = (_status_adjusted_harvest(old_card.get("total_harvest_pp"), old_card.get("total_construction_pp"),
+                       _stake(target).get("deed_status_token_boost")) if old_card else None)
         new_harvest = _number(target_estimate.get("total_harvest_pp"))
         if action == "add":
             opportunity = 0.0
@@ -435,7 +450,9 @@ def recommend_land(
             opportunity = old_harvest
             opportunity_reason = "observed displaced worker production" if opportunity is not None else "unknown (displaced worker production is not observed)"
         else:
-            opportunity = _number(card.get("facts", {}).get("total_harvest_pp")) if source is not None else None
+            source_facts = card.get("facts", {})
+            opportunity = (_status_adjusted_harvest(source_facts.get("total_harvest_pp"), source_facts.get("total_construction_pp"),
+                           _stake(source).get("deed_status_token_boost")) if source is not None else None)
             opportunity_reason = "observed relocated worker production" if opportunity is not None else "unknown (source worker production is not observed)"
         delta = None
         reason = allocation_reason

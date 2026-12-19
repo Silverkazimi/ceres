@@ -101,7 +101,7 @@ def test_rendered_combine_dialog_has_no_checkbox_control_only_the_quantity_contr
 
     def fulfill_preview(route) -> None:
         route.fulfill(status=200, content_type="application/json", body=json.dumps({
-            "account": "player0005", "uids": [duplicate_one["uid"], duplicate_two["uid"]],
+            "account": "player0006", "uids": [duplicate_one["uid"], duplicate_two["uid"]],
             "predicted_survivor_uid": duplicate_one["uid"], "resulting_bcx": 2,
             "hazard": {"destroyed_uids": [duplicate_two["uid"]]}, "buildable": True,
             "observed_at": "2026-09-02T00:00:00Z",

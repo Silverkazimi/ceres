@@ -94,11 +94,11 @@ class ResumeTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             land_client = CountingLandClient(["I-1-a", "I-1-b"])
             capture = self._capture(land_client, tmp)
-            count = capture.preflight_deed_count("player0005")
+            count = capture.preflight_deed_count("player0006")
             self.assertEqual(count, 2)
             self.assertEqual(land_client.owned_deed_counts_calls, 1)
             self.assertEqual(land_client.bundle_calls, 0, "preflight must not touch the full bundle at all")
-            capture.capture("player0005", resume=True, as_of=AS_OF)
+            capture.capture("player0006", resume=True, as_of=AS_OF)
             # capture() fetches its own bundle -- preflight no longer pre-warms it.
             self.assertEqual(land_client.bundle_calls, 1)
 
@@ -109,7 +109,7 @@ class ResumeTests(unittest.TestCase):
             # dying mid-capture.
             failing_client = CountingLandClient(deed_uids, fail_assets_for=("I-1-c",))
             first = self._capture(failing_client, tmp)
-            first.capture("player0005", resume=True, as_of=AS_OF)
+            first.capture("player0006", resume=True, as_of=AS_OF)
             self.assertEqual(sorted(failing_client.assets_calls), ["I-1-a", "I-1-b", "I-1-c"])
 
             # Second run, brand-new LandCapture (same cache dir), where the client would
@@ -117,7 +117,7 @@ class ResumeTests(unittest.TestCase):
             # actually reads a-and-b from cache rather than hitting the network again.
             resumed_client = CountingLandClient(deed_uids, fail_assets_for=("I-1-a", "I-1-b"))
             second = self._capture(resumed_client, tmp)
-            second.capture("player0005", resume=True, as_of=AS_OF)
+            second.capture("player0006", resume=True, as_of=AS_OF)
             # a and b must NOT appear in this run's own network calls (they were
             # cache-served); only c, which genuinely failed last time, was refetched.
             self.assertNotIn("I-1-a", resumed_client.assets_calls)
@@ -131,7 +131,7 @@ class ResumeTests(unittest.TestCase):
             land_client = CountingLandClient(deed_uids)
             capture = self._capture(land_client, tmp)
             calls: list[tuple[int, int]] = []
-            capture.capture("player0005", as_of=AS_OF, progress=lambda fetched, total: calls.append((fetched, total)))
+            capture.capture("player0006", as_of=AS_OF, progress=lambda fetched, total: calls.append((fetched, total)))
             self.assertEqual(calls, [(1, 3), (2, 3), (3, 3)])
 
     def test_resume_false_still_refetches_every_deed(self):
@@ -142,9 +142,9 @@ class ResumeTests(unittest.TestCase):
             deed_uids = ["I-1-a", "I-1-b"]
             land_client = CountingLandClient(deed_uids)
             capture = self._capture(land_client, tmp)
-            capture.capture("player0005", as_of=AS_OF)
+            capture.capture("player0006", as_of=AS_OF)
             first_calls = list(land_client.assets_calls)
-            capture.capture("player0005", as_of=AS_OF)
+            capture.capture("player0006", as_of=AS_OF)
             # v0.9.27 (): the fan-out's connections come from a shared free-list, so
             # the ORDER two concurrent deeds are fetched in is a scheduling accident. The
             # guarantee under test is that every deed is fetched again -- compare as sets
@@ -170,7 +170,7 @@ class QuickCaptureTests(unittest.TestCase):
             deed_uids = [f"I-1-{i}" for i in range(50)]
             land_client = CountingLandClient(deed_uids)
             capture = self._capture(land_client, tmp)
-            report = capture.capture_quick("player0005", as_of=AS_OF)
+            report = capture.capture_quick("player0006", as_of=AS_OF)
             self.assertEqual(land_client.assets_calls, [])
             self.assertEqual(len(report["plots"]), 50)
             self.assertTrue(all(p["asset_fetch"]["status"] == "not_requested" for p in report["plots"]))
@@ -188,8 +188,8 @@ class QuickCaptureTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             collection_client = FakeCollectionClient(cards=[{"uid": "CARD-1", "card_detail_id": 1, "bcx": 1}])
             capture = self._capture(CountingLandClient(["I-1-a"]), tmp, collection_client)
-            report = capture.capture_quick("player0005", include_asset_ids=True, as_of=AS_OF)
-            self.assertEqual(collection_client.calls, ["player0005"])
+            report = capture.capture_quick("player0006", include_asset_ids=True, as_of=AS_OF)
+            self.assertEqual(collection_client.calls, ["player0006"])
             self.assertEqual(report["cards"][0]["uid"], "CARD-1")
             self.assertIs(report["coverage"]["collection"]["complete"], True)
 
@@ -204,7 +204,7 @@ class QuickCaptureTests(unittest.TestCase):
                 {"uid": "leaving-a", "card_detail_id": 999, "stake_ref_uid": "I-1-a", "stake_end_date": "2026-09-06T00:00:00Z"},
             ])
             land_client = CountingLandClient(["I-1-a"])
-            report = self._capture(land_client, tmp, collection_client).capture_quick("player0005", include_asset_ids=True, as_of=AS_OF)
+            report = self._capture(land_client, tmp, collection_client).capture_quick("player0006", include_asset_ids=True, as_of=AS_OF)
             self.assertEqual(land_client.assets_calls, [])
             self.assertEqual([worker["uid"] for worker in report["workers"]], ["worker-a"])
             # lowered this from 6 to 5: Runi is no longer asked for on the
@@ -221,8 +221,8 @@ class QuickCaptureTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             collection_client = FakeCollectionClient(fail=True)
             capture = self._capture(CountingLandClient(["I-1-a"]), tmp, collection_client)
-            report = capture.capture_quick("player0005", as_of=AS_OF)
-            self.assertEqual(collection_client.calls, ["player0005"])
+            report = capture.capture_quick("player0006", as_of=AS_OF)
+            self.assertEqual(collection_client.calls, ["player0006"])
             self.assertIs(report["coverage"]["collection"]["complete"], False)
             self.assertTrue(any("collection" in warning for warning in report["warnings"]))
 
@@ -244,7 +244,7 @@ class QuickCaptureTests(unittest.TestCase):
 
             land_client.bundle = bundle_with_staking
             capture = self._capture(land_client, tmp)
-            report = capture.capture_quick("player0005", as_of=AS_OF)
+            report = capture.capture_quick("player0006", as_of=AS_OF)
             plot = report["plots"][0]
             self.assertEqual(plot["staking_facts"]["total_harvest_pp"], 42.0)
             self.assertEqual(plot["staking_facts"]["worker_count"], 3)
@@ -265,7 +265,7 @@ class ExpandDeedTests(unittest.TestCase):
             deed_uids = ["I-1-a", "I-1-b", "I-1-c"]
             land_client = CountingLandClient(deed_uids)
             capture = self._capture(land_client, tmp)
-            report = capture.expand_deed("I-1-b", "player0005")
+            report = capture.expand_deed("I-1-b", "player0006")
             self.assertEqual(land_client.assets_calls, ["I-1-b"])
             by_uid = {p["deed_uid"]: p for p in report["plots"]}
             self.assertEqual(by_uid["I-1-b"]["asset_fetch"]["status"], "retrieved")
@@ -277,9 +277,9 @@ class ExpandDeedTests(unittest.TestCase):
             deed_uids = ["I-1-a", "I-1-b"]
             land_client = CountingLandClient(deed_uids)
             capture = self._capture(land_client, tmp)
-            capture.capture_quick("player0005", as_of=AS_OF)
+            capture.capture_quick("player0006", as_of=AS_OF)
             # A positive TTL allows expand_deed to reuse the quick capture's bundle.
-            capture.expand_deed("I-1-a", "player0005", bundle_ttl=300)
+            capture.expand_deed("I-1-a", "player0006", bundle_ttl=300)
             # One bundle fetch total -- expand_deed's own bundle read is a cache hit.
             self.assertEqual(land_client.bundle_calls, 1)
 
@@ -293,12 +293,12 @@ class ExpandDeedTests(unittest.TestCase):
                 cache=JsonCache(Path(tmp)),
                 min_delay=0.0,
             )
-            capture.capture_quick("player0005", as_of=AS_OF)
+            capture.capture_quick("player0006", as_of=AS_OF)
             land_client.deed_uids.append("I-1-c")
-            report = capture.expand_deed("I-1-b", "player0005", bundle_ttl=0, include_collection=True)
+            report = capture.expand_deed("I-1-b", "player0006", bundle_ttl=0, include_collection=True)
 
             self.assertEqual(land_client.bundle_calls, 2)
-            self.assertEqual(collection_client.calls, ["player0005", "player0005"])
+            self.assertEqual(collection_client.calls, ["player0006", "player0006"])
             self.assertEqual({plot["deed_uid"] for plot in report["plots"]}, {"I-1-a", "I-1-b", "I-1-c"})
             self.assertTrue(report["coverage"]["collection"]["complete"])
 

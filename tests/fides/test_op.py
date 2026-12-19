@@ -3,7 +3,7 @@ import unittest
 from fides.op import Op, chunk_ops, op_key_tier, required_account, required_key_tier, requests_for_broadcast
 
 
-def make_op(n=1, account="player0005", posting=True, payload=None):
+def make_op(n=1, account="player0006", posting=True, payload=None):
     return Op(
         operation_id="custom_json_op",
         required_auths=[] if posting else [account],
@@ -14,10 +14,10 @@ def make_op(n=1, account="player0005", posting=True, payload=None):
 
 class OpTests(unittest.TestCase):
     def test_as_custom_json_and_keychain_tuple_shape(self):
-        op = Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=["player0005"], json_payload={"a": 1})
+        op = Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=["player0006"], json_payload={"a": 1})
         cj = op.as_custom_json()
         self.assertEqual(cj["id"], "sm_stake_change")
-        self.assertEqual(cj["required_posting_auths"], ["player0005"])
+        self.assertEqual(cj["required_posting_auths"], ["player0006"])
         self.assertEqual(cj["required_auths"], [])
         import json
         self.assertEqual(json.loads(cj["json"]), {"a": 1})
@@ -61,11 +61,11 @@ class OpTests(unittest.TestCase):
         self.assertTrue(all(r[0] == "custom_json" for r in reqs))
 
     def test_required_account_single_account(self):
-        ops = [make_op(0, account="player0005"), make_op(1, account="player0005")]
-        self.assertEqual(required_account(ops), "player0005")
+        ops = [make_op(0, account="player0006"), make_op(1, account="player0006")]
+        self.assertEqual(required_account(ops), "player0006")
 
     def test_required_account_rejects_mixed_accounts(self):
-        ops = [make_op(0, account="player0005"), make_op(1, account="someoneelse")]
+        ops = [make_op(0, account="player0006"), make_op(1, account="someoneelse")]
         with self.assertRaises(ValueError):
             required_account(ops)
 

@@ -121,7 +121,7 @@ class BuildWaveOpsTests(unittest.TestCase):
         cooling_card = card("B", origin="idle", bucket="stake_expired_or_historical", asset_ref="rb", card_uid="UB", stake_end_date=(NOW - timedelta(hours=1)).isoformat())
         plan = plan_dict(moves=[move(ready_card, destination_uid="deed-D"), move(cooling_card, destination_uid="deed-D")])
         split = waves.classify_plan(plan, now=NOW)
-        wave_ops = waves.build_wave_ops(split, account="player0005", app=TEST_APP, assignments=[], capacity_by_deed={"deed-D": 5})
+        wave_ops = waves.build_wave_ops(split, account="player0006", app=TEST_APP, assignments=[], capacity_by_deed={"deed-D": 5})
         now_slot = split.stake_now["deed-D"][0]["slot"]
         deferred_slot = split.stake_deferred["deed-D"][0]["slot"]
         self.assertNotEqual(now_slot, deferred_slot)
@@ -130,7 +130,7 @@ class BuildWaveOpsTests(unittest.TestCase):
     def test_returns_all_three_wave_keys_even_when_empty(self):
         plan = plan_dict()
         split = waves.classify_plan(plan, now=NOW)
-        wave_ops = waves.build_wave_ops(split, account="player0005", app=TEST_APP, assignments=[], capacity_by_deed={})
+        wave_ops = waves.build_wave_ops(split, account="player0006", app=TEST_APP, assignments=[], capacity_by_deed={})
         self.assertEqual(set(wave_ops), {"unstake", "stake_now", "stake_deferred"})
         self.assertEqual(wave_ops["unstake"], [])
         self.assertEqual(wave_ops["stake_now"], [])
@@ -186,7 +186,7 @@ class IntentWaveTests(unittest.TestCase):
             self.assertEqual(waves.cooldown_class(hypothetical), "cards")
             split = waves.classify_intents([intent])
             self.assertEqual(split["stake_deferred"], [intent])
-            op = land_ops.intents_to_ops([intent], account="player0005", app=TEST_APP)[0]
+            op = land_ops.intents_to_ops([intent], account="player0006", app=TEST_APP)[0]
         self.assertEqual(op.json_payload["stake"]["items"], [{"item_uid": "ASSET-001", "stake_type_uid": hypothetical}])
 
     def test_title_is_immediately_reusable_as_an_item(self):
@@ -221,7 +221,7 @@ class IntentWaveTests(unittest.TestCase):
                 with self.assertRaises(land_ops.LandOpError) as classify_error:
                     waves.classify_intents([intent])
                 with self.assertRaises(land_ops.LandOpError) as ops_error:
-                    land_ops.intents_to_ops([intent], account="player0005", app=TEST_APP)
+                    land_ops.intents_to_ops([intent], account="player0006", app=TEST_APP)
                 self.assertEqual(str(classify_error.exception), str(ops_error.exception))
 
 

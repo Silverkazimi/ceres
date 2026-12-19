@@ -43,7 +43,7 @@ def fixture_report():
         data = fixture(name)["data"]
         if data["cards"]:
             assets[data["cards"][0]["stake_ref_uid"]] = data
-    return analyze_bundle("player0005", fixture("deeds_multi.json"), assets, collection_payload=collection_with_asset_roster(), as_of=AS_OF)
+    return analyze_bundle("player0006", fixture("deeds_multi.json"), assets, collection_payload=collection_with_asset_roster(), as_of=AS_OF)
 
 
 def full_scale_synthetic_report():

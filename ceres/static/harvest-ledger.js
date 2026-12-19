@@ -1,14 +1,15 @@
 import { territorySlug } from './icons.js';
 import { esc } from './format.js';
-import { fmt2, tokenIcon, tokenLabel } from './harvest-state.js';
+import { fmt2, fmtOreRange, tokenIcon, tokenLabel } from './harvest-state.js';
 
 export function batchBadgeHtml(symbol, amount, kind) {
   const icon = tokenIcon(symbol);
   const art = icon ? `<img src="${esc(icon)}" alt="">` : '<span class="hm-batch-icon-fallback" aria-hidden="true"></span>';
   const number = amount == null ? '<span class="spinner spinner-sm" aria-hidden="true"></span>'
+    : typeof amount === 'object' ? `<span aria-label="${esc(fmtOreRange(amount))}">${fmt2(amount.min)}<br>to ${fmt2(amount.max)}</span>`
     : `${kind === 'cost' || amount < 0 ? '−' : '+'}${fmt2(Math.abs(amount))}`;
   const name = tokenLabel(symbol);
-  return `<span class="hm-batch-badge is-${kind}${kind === 'net' && amount < 0 ? ' is-loss' : ''}" data-resource="${esc(symbol)}"><span class="hm-batch-icon">${art}</span><span class="hm-batch-name" title="${esc(name)}">${esc(name)}</span><span class="hm-batch-number">${number}</span></span>`;
+  return `<span class="hm-batch-badge is-${kind}${amount && typeof amount === 'object' ? ' is-range' : ''}${kind === 'net' && amount < 0 ? ' is-loss' : ''}" data-resource="${esc(symbol)}"><span class="hm-batch-icon">${art}</span><span class="hm-batch-name" title="${esc(name)}">${esc(name)}</span><span class="hm-batch-number">${number}</span></span>`;
 }
 
 export function batchLedgerRows(received, costs, net) {
@@ -16,12 +17,12 @@ export function batchLedgerRows(received, costs, net) {
   return `<div class="hm-batch-ledger-line"><span class="hm-batch-ledger-label">received</span>${received}${spacer}</div><div class="hm-batch-ledger-line"><span class="hm-batch-ledger-label">− costs</span>${costs}${spacer}</div><div class="hm-batch-ledger-line is-net"><span class="hm-batch-ledger-label">= net</span>${net}${spacer}</div>`;
 }
 
-export function batchSlotsHtml(resources, values, visibleResources = resources, kind = 'net', loading = false) {
+export function batchSlotsHtml(resources, values, visibleResources = resources, kind = 'net', loading = false, showZero = []) {
   return `<div class="hm-batch-viewport"><div class="hm-batch-slots">${resources.map((symbol) => {
     if (!visibleResources.includes(symbol)) return `<span class="hm-batch-badge is-empty" data-resource="${esc(symbol)}" aria-hidden="true"></span>`;
     if (loading) return batchBadgeHtml(symbol, null, 'skeleton');
     const value = values[symbol];
-    return value == null || value === 0 ? `<span class="hm-batch-badge is-empty" data-resource="${esc(symbol)}" aria-hidden="true"></span>` : batchBadgeHtml(symbol, value, kind);
+    return value == null || (value === 0 && !showZero.includes(symbol)) ? `<span class="hm-batch-badge is-empty" data-resource="${esc(symbol)}" aria-hidden="true"></span>` : batchBadgeHtml(symbol, value, kind);
   }).join('')}</div></div>`;
 }
 

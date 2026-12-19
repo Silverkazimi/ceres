@@ -98,7 +98,7 @@ def _donor_candidate_row() -> dict:
         ],
     ]
     donor_body = rank_candidates(
-        donor_report, "plot-api", "worker", player="player0005", bucket="staked", include_cooling=True,
+        donor_report, "plot-api", "worker", player="player0006", bucket="staked", include_cooling=True,
         include_terrain_penalised=True,  # Red is -50 % on the destination; hidden by default
         limit=100, details_by_id=BASIC_DETAILS,
     )
@@ -122,7 +122,7 @@ def test_g10_plain_add_base_delta_is_point_on_an_over_cap_plot() -> None:
         "facts": {"card_detail_id": 40001, "land_base_pp": 1_000, "level": 1},
     })
     plain_body = rank_candidates(
-        plain_report, "plot-api", "worker", player="player0005", bucket="idle", details_by_id=BASIC_DETAILS,
+        plain_report, "plot-api", "worker", player="player0006", bucket="idle", details_by_id=BASIC_DETAILS,
     )
     plain_row = next(row for row in plain_body["candidates"] if row["asset_ref"] == "plain-over-cap")
     assert plain_row["construction_pp_delta"]["status"] == "point"

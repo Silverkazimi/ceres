@@ -25,6 +25,7 @@ from praetoria.transport import API_ORIGIN, FixedGetTransport
 from .routes_board import _require_same_origin
 from .routes_harvest_routing import _pools
 from . import client_limits
+from . import resources as _res
 from .security import player_for_request
 from .transaction_identity import app_identity
 from .transaction_diagnostics import record_verification
@@ -33,12 +34,13 @@ import time as diagnostic_time
 router = APIRouter()
 
 ACCOUNT_TOKENS = ("DEC", "SPS", "SPSP", "VOUCHER")          # SPSP = staked SPS, as /players/balances names it
-LAND_RESOURCES = ("GRAIN", "WOOD", "STONE", "IRON", "RESEARCH", "AURA")
-SOULBOUND = frozenset({"AURA", "RESEARCH"})                   # never leave their region; no DEC pool exists
+# views of the resource registry (ceres/resources.py); same values and order as the old literals.
+LAND_RESOURCES = _res.symbols("regional")                     # Legacy region resources plus Land 1.99 balances
+SOULBOUND = frozenset(_res.symbols("soulbound"))              # AURA, RESEARCH: never leave their region; no DEC pool exists
 LP_KINDS = ("add", "remove", "swap_sell", "swap_resource", "swap_buy")
 LP_GATE_REASONS: dict[str, str] = {}  # G2 (swap_buy) PROVEN 2026-09-28, tx <tx id>; G1 (remove) PROVEN 2026-10-04 ()
-SWAP_SYMBOLS = ("GRAIN", "WOOD", "STONE", "IRON", "VOUCHER", "SPS")  # every non-soulbound token with a DEC pool
-ACCOUNT_SWAP_SYMBOLS = ("VOUCHER", "SPS")                     # live in the account wallet: no region, region_uid ""
+SWAP_SYMBOLS = _res.symbols("poolable")                      # GRAIN WOOD STONE IRON VOUCHER SPS -- : every non-soulbound token with a DEC pool
+ACCOUNT_SWAP_SYMBOLS = tuple(s for s in SWAP_SYMBOLS if not _res.BY_SYMBOL[s].regional)  # VOUCHER SPS: account wallet, no region, region_uid ""
 TWO_STEP_SELL = ("SPS",)                                      # external pool: selling needs the Active sm_sps transfer after the swap
 SWAP_DIRECTIONS = ("swap_sell", "swap_buy")                   # both ways; a kind listed in LP_GATE_REASONS stays hidden
 SWAP_SLIPPAGE = "2.5"                                         # fixed tolerance; no user slippage field ( lesson)
@@ -53,9 +55,45 @@ def lp_action_capabilities(signing_enabled: bool) -> dict[str, dict[str, object]
 
 
 def _number(value):
+    if value is None:
+        return None
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
         raise ValueError("Wallet figure is unavailable")
     return value
+
+
+def _new_column(value):
+    """A Land 1.99 balance column as the region list sends it: a number, a numeric string, or absent (0)."""
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return value
+    return value
+
+
+def _nested_resource_columns(row: dict) -> dict[str, float]:
+    """Normalize the Land 1.99 resource_balances [{symbol, amount}] shape.
+
+    Unknown symbols remain available to the UI as raw uppercase columns; malformed rows
+    are ignored instead of turning an unfamiliar upstream field into a failed wallet.
+    """
+    result = {}
+    rows = row.get("resource_balances")
+    if not isinstance(rows, list):
+        return result
+    for item in rows:
+        if not isinstance(item, dict) or not isinstance(item.get("symbol"), str):
+            continue
+        symbol = item["symbol"].upper()
+        value = _new_column(item.get("amount"))
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(number) and number >= 0:
+            result[symbol] = number
+    return result
 
 
 def _text(value: Decimal) -> str:
@@ -72,29 +110,35 @@ def _balances(player: str) -> list[dict]:
 
 def account_section(rows: list[dict]) -> dict:
     """Liquid DEC / SPS / VOUCHER plus staked SPS. A token the game does not list is absent from the
-    account's balance list, which the game reports as 0 (observed: GRAIN row with balance 0)."""
+    account's balance list; missing or null wallet figures stay unavailable rather than becoming zero."""
     out = {}
     for token in ACCOUNT_TOKENS:
         matches = [row for row in rows if row.get("token") == token]
         if len(matches) > 1:
             raise ValueError(f"Duplicate {token} balance")
-        out[token] = _number(matches[0].get("balance")) if matches else 0
+        out[token] = _number(matches[0].get("balance")) if matches else None
     return out
 
 
 def regions_section(payload) -> list[dict]:
-    """`/land/liquidity/region/{player}` rows -> per-region balances for all six resources, AURA/RESEARCH included."""
+    """Regional balance rows -> known resources plus numeric unknown symbols, including AURA/RESEARCH."""
     if not isinstance(payload, dict) or payload.get("status") != "success" or not isinstance(payload.get("data"), list):
         raise ValueError("Regional balances are unavailable")
     regions = []
     for row in payload["data"]:
         if not isinstance(row, dict) or not isinstance(row.get("uid"), str):
             raise ValueError("Regional balance row without uid")
-        balances = {symbol: _number(row.get(symbol.lower())) for symbol in LAND_RESOURCES}
+        nested = _nested_resource_columns(row)
+        balances = {symbol: _number(_new_column(row.get(symbol.lower(), 0)) if symbol in _res.NEW_LAND199_SYMBOLS else row.get(symbol.lower())) for symbol in LAND_RESOURCES}
+        balances.update(nested)
         plots = row.get("plots_owned")
         regions.append({"region_uid": row["uid"], "name": str(row.get("name") or ""),
                         "plots_owned": plots if isinstance(plots, int) and not isinstance(plots, bool) else None,
                         "balances": balances})
+        extra = _res.unknown_resource_columns(row, LAND_RESOURCES)  # a new resource column is kept, not dropped
+        if extra:
+            regions[-1]["extra"] = extra
+            regions[-1]["balances"].update(extra)
     regions.sort(key=lambda r: int(r["region_uid"].rsplit("-", 1)[1]) if r["region_uid"].rsplit("-", 1)[1].isdigit() else 0)
     return regions
 
@@ -183,12 +227,12 @@ def pool_section(rows: list[dict] | None, pools: dict) -> dict:
 
 
 def fee_percent(pool) -> str:
-    """The pool's single-leg fee as the card shows it: "10" for the resource/Voucher pools, "0.5" for SPS."""
+    """The pool's single-leg fee as the card shows it: "5" for Land pools, "0.5" for SPS."""
     return format(((1 - pool.factor(False)) * 100).normalize(), "f")
 
 
 def swap_rates(kind: str, symbol: str, pools: dict) -> dict[str, str]:
-    """The game's per-unit lines, from the same pool maths as the quote (single leg, 10 % fee):
+    """The game's per-unit lines, from the same pool maths as the quote (single leg, 5 % fee):
     `unit` = what 1 paid token returns ("Sell 1 GRAIN for 0.008 DEC"), `inverse` = how many paid tokens
     one received token costs at that rate ("Buy 1 DEC for 128.643 GRAIN"). Unrounded until display."""
     pool = pools[symbol]
@@ -273,7 +317,7 @@ def wallet(request: Request, player: str | None = None):
         raise HTTPException(502, "The wallet could not be loaded. Please retry.") from exc
 
 
-# (read side): claimable SPS rewards by type. Evidence 2026-09-19 (player0005)
+# (read side): claimable SPS rewards by type. Evidence 2026-09-19 (player0006)
 # `/players/unclaimed_balances?username=&token_type=SPS` lists one row per reward type
 # (land_mining, wild, modern, brawl, focus, season, land, tax_collection, ...) with a string
 # balance and last_claim_date; the game's own client claims ALL of them with one Posting
@@ -385,12 +429,14 @@ def claim_result(info, player: str, nonce: str, tx: str) -> dict:
     if info.get("id") != tx or info.get("player") != player or info.get("type") != CLAIM_TYPE or not isinstance(data, dict) or data.get("n") != nonce:
         raise ValueError("Game result does not match this claim request")
     if info.get("success") is False:
-        return {"status": "failed", "message": str(info.get("error") or "The game rejected the claim")}
+        reason = str(info.get("error") or "no reason given").strip().rstrip(".")
+        return {"status": "failed", "error": reason, "message": f"The game rejected this claim: {reason}."}
     result = json.loads(info["result"]) if isinstance(info.get("result"), str) else info.get("result")
     if info.get("success") is not True or not isinstance(result, dict):
         return {"status": "pending"}
     if result.get("success") is False:
-        return {"status": "failed", "message": str(result.get("error") or "The game rejected the claim")}
+        reason = str(result.get("error") or "no reason given").strip().rstrip(".")
+        return {"status": "failed", "error": reason, "message": f"The game rejected this claim: {reason}."}
     balances = result.get("balances")
     if not isinstance(balances, list):
         return {"status": "pending"}
@@ -401,7 +447,9 @@ def claim_result(info, player: str, nonce: str, tx: str) -> dict:
         kind = str(row.get("type"))
         claimed.append({"type": kind, "label": REWARD_LABELS.get(kind, kind.replace("_", " ").capitalize()), "balance": _text(_decimal(row.get("balance")))})
     total = sum((Decimal(r["balance"]) for r in claimed), Decimal(0))
-    return {"status": "confirmed", "tx_id": tx, "claimed": claimed, "total": _text(total)}
+    block = info.get("block_num")
+    return {"status": "confirmed", "tx_id": tx, "claimed": claimed, "total": _text(total),
+            "block_num": block if isinstance(block, int) and not isinstance(block, bool) else None}
 
 
 def _settings():
@@ -443,6 +491,8 @@ async def claim_verify(request: Request, player: str | None = None):
         # the game's "Transaction [..] not found." body is "no record" (`not_found`), not an outage (502).
         from .game_lookup import lookup_trx_info
         info = await asyncio.to_thread(lookup_trx_info, FixedGetTransport(timeout=10, retries=1).get_json, tx)
+        # answered as soon as the game confirms (claim total at once); the payout split is asked for separately
+        # (/api/wallet/claim/payout), because the validator shows it only 27-39 s after the claim.
         verdict = claim_result(info, player, nonce, tx)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -453,3 +503,21 @@ async def claim_verify(request: Request, player: str | None = None):
     record_verification(account=player, tx_id=tx, attempt=None, elapsed_ms=(diagnostic_time.monotonic() - started) * 1000,
                         operation_count=1, family="wallet_claim", outcome={"state": verdict["status"]})
     return verdict
+
+
+@router.post("/api/wallet/claim/payout")
+async def claim_payout_read(request: Request, player: str | None = None):
+    """ / IN-1284: one bounded look for a confirmed claim's payout on the SPS validator. The page asks about once a
+    second for up to 60 s after the game confirms; `payout` is null until the validator shows it (never an error, never a
+    guess). `final` is true when the whole payout window was read without finding it (the page then stops asking)."""
+    _require_same_origin(request)
+    client_limits.limit(request, "claim_payout")
+    player = player_for_request(request, player)
+    body = await request.json()
+    tx, block, total = (body.get("tx_id"), body.get("block_num"), body.get("total")) if isinstance(body, dict) else (None, None, None)
+    if (not isinstance(tx, str) or not re.fullmatch(r"[a-fA-F0-9]{40}", tx) or isinstance(block, bool) or not isinstance(block, int)
+            or block <= 0 or not isinstance(total, str) or not re.fullmatch(r"\d{1,12}(\.\d{1,3})?", total)):
+        raise HTTPException(422, "Invalid claim reference")
+    import asyncio
+    from .claim_payout import payout_pass
+    return await asyncio.to_thread(payout_pass, player, block, total)

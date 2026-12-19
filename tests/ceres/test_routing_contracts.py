@@ -36,7 +36,7 @@ def test_transfer_spends_only_receipt_even_with_larger_inventory():
     step = routing.plan_after_harvest(book, [rule()], pools(), "2.5")[0]
     assert D(step["quote"]["input"]) == D(50)
     assert book.allocated[("PR-BRL-41", "GRAIN")] == D(50)
-    assert operations.build("player0005", step, "2.5")["authority"] == "Posting"
+    assert operations.build("player0006", step, "2.5")["authority"] == "Posting"
 
 
 def test_saved_inventory_flag_cannot_route_old_inventory():
@@ -107,10 +107,11 @@ def test_liquidity_adaptive_default_uses_dependent_swap_when_harvest_dec_is_shor
 def test_swap_half_solver_protects_one_more_slippage_bound_for_the_deposit():
     split = routing.liquidity_funding_split(
         routing.Pool(1, "GRAIN", D("1000"), D("1000"), D("100")), D("50"), "2.5")
-    assert split["swap_resource"] == "26.629"
-    assert split["deposit_resource"] == "23.371"
-    assert split["protected_dec"] == "22.819"
-    assert split["required_dec"] == "22.261"
+    # Land 1.99 fee 5% (announced; maintainer ).
+    assert split["swap_resource"] == "25.954"
+    assert split["deposit_resource"] == "24.046"
+    assert split["protected_dec"] == "23.461"
+    assert split["required_dec"] == "22.888"
     assert D(split["protected_dec"]) >= routing.ceiling(D(split["required_dec"]) * D("1.025"))
 
 
@@ -132,9 +133,9 @@ def test_preview_blocks_unfundable_tiny_lp_rule_without_losing_later_sale(tmp_pa
         "ledger": ledger()})
     monkeypatch.setattr(routing_routes, "_receipts", lambda *args: {
         ("PR-BRL-41", "GRAIN"): D("100")})
-    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0005")))
+    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0006")))
 
-    response = client.post("/api/harvest/routing/preview?player=player0005", json=body)
+    response = client.post("/api/harvest/routing/preview?player=player0006", json=body)
 
     assert response.status_code == 200, response.text
     result = response.json()
@@ -259,13 +260,13 @@ def test_harvest_signature_evidence_excludes_rejected_before_send(monkeypatch):
         "unsent": {"state": "rejected_before_send"},
     }
     monkeypatch.setattr(harvest_evidence, "load_attempt", lambda root, player, identifier: attempts[identifier])
-    assert runs.harvest_signature_ids(Path("/unused"), "player0005", ["sent", "unsent"]) == ["a" * 40]
+    assert runs.harvest_signature_ids(Path("/unused"), "player0006", ["sent", "unsent"]) == ["a" * 40]
 
 
 def test_external_c_funding_contract_and_dependency_cascade():
     effects = {"external_transfer_account": "sps.bridge", "external_swap_token": "SPS",
                "pending_swap_id": 123, "pending_external_amount": "1.234"}
-    funding = operations.build_sps_funding("player0005", effects, "liquidity_funding_swap")
+    funding = operations.build_sps_funding("player0006", effects, "liquidity_funding_swap")
     assert funding["payload"]["params"]["memo"] == "lpsid:123"
     steps = runs._materialize_steps(routing.plan_after_harvest(
         routing.Ledger({(routing.INVENTORY, "SPS"): D("100"), (routing.INVENTORY, "DEC"): D("1000")},
@@ -294,13 +295,13 @@ def test_swap_half_fresh_deposit_uses_only_exact_dependency_proceeds(monkeypatch
         ("PR-BRL-41", "GRAIN"): D("50"), (routing.INVENTORY, "DEC"): D("49.999")})
 
     with pytest.raises(routing.RoutingError, match="short by 0.001 DEC"):
-        routing_routes._fresh_step(None, "player0005", record, child, context)
+        routing_routes._fresh_step(None, "player0006", record, child, context)
 
     record["steps"][0]["receipt"]["received"][0]["amount"] = "60.000"
     context["ledger"] = ledger()
     monkeypatch.setattr(routing_routes, "_remaining_harvest", lambda *args: {
         ("PR-BRL-41", "GRAIN"): D("50"), (routing.INVENTORY, "DEC"): D("60")})
-    fresh, _public = routing_routes._fresh_step(None, "player0005", record, child, context)
+    fresh, _public = routing_routes._fresh_step(None, "player0006", record, child, context)
     assert fresh["deposit"]["dec_amount"] == "50.000"
     assert fresh["dec_funding"]["available"] == "60.000"
     assert fresh["dec_funding"]["split"] == {"swap_resource": "50.000"}
@@ -324,13 +325,13 @@ def test_review_auto_skips_short_swap_half_deposit_and_continues(tmp_path, monke
             "quote": {"source_symbol": "GRAIN", "destination_symbol": "DEC",
                       "input": "10.000", "output": "8.000", "minimum": "7.800",
                       "intermediate_dec": "0", "external": False}}
-    record = {"run_id": "d" * 32, "player": "player0005", "created": 1.0, "updated": 1.0,
+    record = {"run_id": "d" * 32, "player": "player0006", "created": 1.0, "updated": 1.0,
               "phase": "after", "state": "ready",
               "scope": {"kind": "regions", "region_uids": ["PR-BRL-41"]},
               "steps": [parent, deposit, sale], "rules": [], "reserves": [], "slippage": "2.5",
               "harvest_attempt_ids": []}
     root = tmp_path / ".ceres"
-    with runs.locked(root, "player0005") as folder:
+    with runs.locked(root, "player0006") as folder:
         runs.write(folder, record)
     pool = routing.Pool(1, "GRAIN", D("1000"), D("902.56"), D("100"))
     monkeypatch.setattr(routing_routes, "_context", lambda request, player: {
@@ -339,10 +340,10 @@ def test_review_auto_skips_short_swap_half_deposit_and_continues(tmp_path, monke
     monkeypatch.setattr(routing_routes, "_remaining_harvest", lambda *args: {
         ("PR-BRL-41", "GRAIN"): D("35"), (routing.INVENTORY, "DEC"): D("22.500")})
     monkeypatch.setattr(routing_routes, "_require_posting_contract", lambda: None)
-    client = TestClient(create_app(CeresConfig(root=root, player="player0005",
+    client = TestClient(create_app(CeresConfig(root=root, player="player0006",
                                                harvest_routing_signing_enabled=True)))
 
-    response = client.post("/api/harvest/routing/review?player=player0005",
+    response = client.post("/api/harvest/routing/review?player=player0006",
                            json={"run_id": "d" * 32})
 
     assert response.status_code == 200, response.text
@@ -365,7 +366,7 @@ def test_fresh_wallet_source_rechecks_the_wallet_budget(monkeypatch):
     monkeypatch.setattr(routing_routes, "_remaining_harvest", lambda *args: {
         ("PR-BRL-41", "GRAIN"): D("50"), (routing.INVENTORY, "DEC"): D("50")})
     wallet = dict(base_step, dec_source="wallet")
-    fresh, _public = routing_routes._fresh_step(None, "player0005", record, wallet, {
+    fresh, _public = routing_routes._fresh_step(None, "player0006", record, wallet, {
         "public": {"blocked": False, "observed_at": "x"}, "pools": pools(), "ledger": ledger()})
     assert fresh["dec_funding"]["available"] == "1000.000"
 def test_remaining_harvest_debits_dec_for_funding_sale_lp(monkeypatch):
@@ -375,11 +376,11 @@ def test_remaining_harvest_debits_dec_for_funding_sale_lp(monkeypatch):
             "symbol": "GRAIN", "dec_source": "wallet",
             "deposit": {"resource_amount": "10.000", "dec_amount": "10.000"}}
     record = {"harvest_attempt_ids": [], "steps": [step]}
-    wallet = routing_routes._remaining_harvest(None, "player0005", record)
+    wallet = routing_routes._remaining_harvest(None, "player0006", record)
     assert wallet[("PR-BRL-41", "GRAIN")] == D("90")
     assert wallet[(routing.INVENTORY, "DEC")] == D("100")
     step["dec_source"] = "swap_half"
-    funding_sale = routing_routes._remaining_harvest(None, "player0005", record)
+    funding_sale = routing_routes._remaining_harvest(None, "player0006", record)
     assert funding_sale[(routing.INVENTORY, "DEC")] == D("90")
 
 
@@ -402,7 +403,7 @@ def test_preview_returns_structured_blocked_liquidity_card(monkeypatch):
         "pools": pools(), "ledger": wallet_book})
     monkeypatch.setattr(routing_routes, "_receipts", lambda *args: {
         ("PR-BRL-41", "GRAIN"): D("100"), (routing.INVENTORY, "DEC"): D("50")})
-    coroutine = routing_routes.preview(None, player="player0005")
+    coroutine = routing_routes.preview(None, player="player0006")
     with pytest.raises(StopIteration) as completed:
         coroutine.send(None)
     result = completed.value.value
@@ -434,11 +435,11 @@ def test_partial_harvest_keeps_only_evidenced_success():
 
 def test_sps_funding_requires_exact_game_reference_and_active_authority():
     effects={"external_transfer_account":"sps.bridge","external_swap_token":"SPS","pending_swap_id":123,"pending_external_amount":"1.234"}
-    result=operations.build_sps_funding("player0005",effects,"sell")
+    result=operations.build_sps_funding("player0006",effects,"sell")
     assert result["authority"] == "Active"
     assert result["payload"]["params"]["memo"] == "lpsid:123"
     for changed in ({"pending_swap_id":True},{"pending_external_amount":"1.2345"},{"external_swap_token":"DEC"}):
-        with pytest.raises((ValueError,routing.RoutingError)):operations.build_sps_funding("player0005",dict(effects,**changed),"sell")
+        with pytest.raises((ValueError,routing.RoutingError)):operations.build_sps_funding("player0006",dict(effects,**changed),"sell")
 
 
 def test_external_sps_sale_rejects_unsupported_resource_to_resource_payload():
@@ -448,7 +449,7 @@ def test_external_sps_sale_rejects_unsupported_resource_to_resource_payload():
                   "input": "100.000", "output": "2.500", "external": True},
     }
     with pytest.raises(routing.RoutingError, match="DEC/resource contract"):
-        operations.build("player0005", step, "2.5")
+        operations.build("player0006", step, "2.5")
 
 
 def test_external_sps_contract_is_reserved_for_dec_resource_swap():
@@ -458,7 +459,7 @@ def test_external_sps_contract_is_reserved_for_dec_resource_swap():
         "quote": {"source_symbol": "DEC", "destination_symbol": "SPS",
                   "input": "100.000", "output": "2.500", "external": True},
     }
-    payload = operations.build("player0005", step, "2.5")["payload"]
+    payload = operations.build("player0006", step, "2.5")["payload"]
     assert payload["resource_symbol"] == "SPS"
     assert payload["dec_amount"] == 100.0
     assert payload["shares_out"] == 2.5
@@ -473,7 +474,7 @@ def test_internal_resource_sale_keeps_two_resource_payload():
                   "input": "100.000", "output": "2.500", "intermediate_dec": "1.000",
                   "external": False},
     }
-    payload = operations.build("player0005", step, "2.5")["payload"]
+    payload = operations.build("player0006", step, "2.5")["payload"]
     assert payload["from_symbol"] == "GRAIN"
     assert payload["to_symbol"] == "WOOD"
 
@@ -533,7 +534,7 @@ def test_two_step_second_leg_reviewed_form_builds_with_its_actual_input():
         "quote": {"source_symbol": "DEC", "destination_symbol": "SPS",
                   "input": "123.456", "output": "1.234", "external": True},
     }
-    payload = operations.build("player0005", step, "2.5")["payload"]
+    payload = operations.build("player0006", step, "2.5")["payload"]
     assert payload["resource_symbol"] == "SPS"
     assert payload["dec_amount"] == 123.456
     assert payload["shares_out"] == 1.234
@@ -544,13 +545,13 @@ def test_two_step_second_leg_reviewed_form_builds_with_its_actual_input():
 
 def _ir6860_record(root: Path, step: dict, slippage: str = "2.5") -> None:
     record = {
-        "run_id": "a" * 32, "player": "player0005", "created": 1.0, "updated": 1.0,
+        "run_id": "a" * 32, "player": "player0006", "created": 1.0, "updated": 1.0,
         "phase": "after", "state": "ready",
         "scope": {"kind": "regions", "region_uids": ["PR-BRL-41"]},
         "steps": [step], "rules": [], "reserves": [], "slippage": slippage,
         "harvest_attempt_ids": [],
     }
-    with runs.locked(root, "player0005") as folder:
+    with runs.locked(root, "player0006") as folder:
         runs.write(folder, record)
 
 
@@ -558,7 +559,7 @@ def _ir6860_step(quote: dict, slippage: str = "2.5") -> dict:
     step = {"step_id": "d" * 32, "state": "reviewed", "kind": "sell",
             "source_region": "PR-BRL-41", "symbol": "WOOD", "quantity": "100.000",
             "slippage": slippage, "quote": dict(quote)}
-    reviewed = operations.build("player0005", step, slippage)
+    reviewed = operations.build("player0006", step, slippage)
     step["review"] = {"payload": reviewed["payload"], "operations": reviewed["operations"],
                        "authority": "Posting", "created": time.time(), "digest": "reviewed-digest"}
     return step
@@ -577,7 +578,7 @@ def _ir6860_client(tmp_path: Path, monkeypatch, fresh_quote: dict):
         return fresh, {"observed_at": "x"}
 
     monkeypatch.setattr(routing_routes, "_fresh_step", fake_fresh_step)
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005", harvest_routing_signing_enabled=True)
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006", harvest_routing_signing_enabled=True)
     return TestClient(create_app(config))
 
 
@@ -591,12 +592,12 @@ def test_handoff_accepts_output_drift_inside_reviewed_slippage(tmp_path: Path, m
     _ir6860_record(tmp_path / ".ceres", step)
     client = _ir6860_client(tmp_path, monkeypatch, fresh_quote)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 200, response.text
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     saved_step = saved["steps"][0]
     assert saved_step["state"] == "awaiting_wallet"
     # The wallet is handed the FRESH payload, not the stale reviewed one.
@@ -612,7 +613,7 @@ def test_close_endpoint_marks_the_run_closed_and_refuses_a_later_handoff(tmp_pat
     client = _ir6860_client(tmp_path, monkeypatch, quote)
 
     with caplog.at_level("ERROR"):
-        closed = client.post("/api/harvest/routing/stop?player=player0005", json={"run_id": "a" * 32})
+        closed = client.post("/api/harvest/routing/stop?player=player0006", json={"run_id": "a" * 32})
 
     assert closed.status_code == 200, closed.text
     assert closed.json()["state"] == "stopped"
@@ -620,7 +621,7 @@ def test_close_endpoint_marks_the_run_closed_and_refuses_a_later_handoff(tmp_pat
     assert closed.json()["failure"]["code"] == "CERES_ROUTING_INTERRUPTED"
     assert any("CERES_ROUTING_INTERRUPTED" in line for line in caplog.messages)
 
-    handoff = client.post("/api/harvest/routing/handoff?player=player0005",
+    handoff = client.post("/api/harvest/routing/handoff?player=player0006",
                           json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
     assert handoff.status_code == 409, handoff.text
     assert handoff.json()["detail"] == "This immediate routing run has ended"
@@ -636,13 +637,13 @@ def test_handoff_rejects_output_drift_beyond_reviewed_slippage(tmp_path: Path, m
     _ir6860_record(tmp_path / ".ceres", step)
     client = _ir6860_client(tmp_path, monkeypatch, fresh_quote)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == "Pool amounts changed. Review the new quote before signing"
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     assert saved["steps"][0]["state"] == "reviewed"
 
 
@@ -656,7 +657,7 @@ def test_handoff_rejects_a_changed_committed_amount_even_with_unchanged_output(t
     _ir6860_record(tmp_path / ".ceres", step)
     client = _ir6860_client(tmp_path, monkeypatch, fresh_quote)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 409, response.text
@@ -670,7 +671,7 @@ def _routing_handoff_error_markup() -> dict[str, str | list[str]]:
 (async () => {
   const stepId = 'b'.repeat(32);
   const review = {digest: 'review-digest', member_ids: [stepId], operations: [], authority: 'Posting'};
-  const run = {run_id: 'a'.repeat(32), player: 'player0005', state: 'ready', phase: 'after',
+  const run = {run_id: 'a'.repeat(32), player: 'player0006', state: 'ready', phase: 'after',
     scope: {kind: 'regions', region_uids: ['PR-BRL-41']}, phase_steps: {before: []},
     signatures_total: 1, signed_signatures: 0, confirmed_signatures: 0,
     steps: [{step_id: stepId, state: 'reviewed', tx_id: '', kind: 'sell', source_region: 'PR-BRL-41',
@@ -683,13 +684,13 @@ def _routing_handoff_error_markup() -> dict[str, str | list[str]]:
     if (text.includes('/state?')) return {ok: true, status: 200, async json() {
       return {regions: [], inventory: {}, pools: [], signing_enabled: true, issues: []};
     }};
-    if (text.includes('/runs?')) return {ok: true, status: 200, async json() { return {player: 'player0005', runs: [run]}; }};
+    if (text.includes('/runs?')) return {ok: true, status: 200, async json() { return {player: 'player0006', runs: [run]}; }};
     if (text.includes('/handoff?')) return {ok: false, status: 409, async json() {
       return {detail: 'Pool amounts changed. Review the new quote before signing'};
     }};
     return {ok: true, status: 200, async json() { return {logged: true}; }};
   };
-  const routing = createHarvestRouting({player: 'player0005', scope: run.scope, activeRunId: run.run_id,
+  const routing = createHarvestRouting({player: 'player0006', scope: run.scope, activeRunId: run.run_id,
     onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent: () => true});
   await routing.load();
   await routing.action('sign');
@@ -731,15 +732,15 @@ def _routing_footer_markup(step_state: str = "reviewed", queue_state: str | None
     body_js = r"""
 (async () => {
   const review = {digest: 'review-digest', member_ids: ['b'.repeat(32)], operations: [], authority: 'Posting'};
-  const run = {run_id: 'a'.repeat(32), player: 'player0005', state: 'ready', phase: 'after',
+  const run = {run_id: 'a'.repeat(32), player: 'player0006', state: 'ready', phase: 'after',
     scope: {kind: 'regions', region_uids: ['PR-BRL-41']}, phase_steps: {before: []},
     steps: [{step_id: 'b'.repeat(32), state: '__STEP_STATE__', tx_id: '__TX_ID__', kind: 'sell', source_region: 'PR-BRL-41',
       symbol: 'GRAIN', review}], group_review: review};
   __QUEUE_SETUP__
   globalThis.fetch = window.fetch = async url => ({ok: true, json: async () => String(url).includes('/state?')
     ? {regions: [], inventory: {}, pools: [], signing_enabled: true, issues: []}
-    : {player: 'player0005', runs: [run]}});
-  const routing = createHarvestRouting({player: 'player0005', scope: run.scope, activeRunId: run.run_id,
+    : {player: 'player0006', runs: [run]}});
+  const routing = createHarvestRouting({player: 'player0006', scope: run.scope, activeRunId: run.run_id,
     onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent: () => true});
   await routing.load();
   process.stdout.write(routing.footerHtml());
@@ -870,7 +871,7 @@ def _ir6860_liquidity_step(deposit: dict) -> dict:
     step = {"step_id": "d" * 32, "state": "reviewed", "kind": "liquidity",
             "source_region": "PR-BRL-41", "symbol": "WOOD", "quantity": "100.000",
             "deposit": dict(deposit)}
-    reviewed = operations.build("player0005", step, "2.5")
+    reviewed = operations.build("player0006", step, "2.5")
     step["review"] = {"payload": reviewed["payload"], "operations": reviewed["operations"],
                        "authority": "Posting", "created": time.time(), "digest": "reviewed-digest"}
     return step
@@ -888,7 +889,7 @@ def _ir6860_liquidity_client(tmp_path: Path, monkeypatch, fresh_deposit: dict):
         return fresh, {"observed_at": "x"}
 
     monkeypatch.setattr(routing_routes, "_fresh_step", fake_fresh_step)
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005", harvest_routing_signing_enabled=True)
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006", harvest_routing_signing_enabled=True)
     return TestClient(create_app(config))
 
 
@@ -903,12 +904,12 @@ def test_handoff_accepts_liquidity_dec_amount_rise_inside_run_slippage(tmp_path:
     _ir6860_record(tmp_path / ".ceres", step)
     client = _ir6860_liquidity_client(tmp_path, monkeypatch, fresh_deposit)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 200, response.text
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     payload = saved["steps"][0]["review"]["payload"]
     assert payload["dec_amount"] == 51.0
     # The player's committed resource input never drifts.
@@ -922,7 +923,7 @@ def test_handoff_rejects_liquidity_dec_amount_rise_beyond_run_slippage(tmp_path:
     _ir6860_record(tmp_path / ".ceres", step)
     client = _ir6860_liquidity_client(tmp_path, monkeypatch, fresh_deposit)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 409, response.text
@@ -936,7 +937,7 @@ def test_handoff_accepts_any_liquidity_dec_amount_fall_no_upper_bound_needed(tmp
     _ir6860_record(tmp_path / ".ceres", step)
     client = _ir6860_liquidity_client(tmp_path, monkeypatch, fresh_deposit)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 200, response.text
@@ -950,7 +951,7 @@ def test_handoff_refuses_liquidity_dec_source_not_carried_by_review(tmp_path: Pa
     _ir6860_record(tmp_path / ".ceres", step)
     client = _ir6860_liquidity_client(tmp_path, monkeypatch, _LIQUIDITY_REVIEWED)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 409, response.text
@@ -968,7 +969,7 @@ def test_handoff_preserves_the_reviewed_floor_when_signing_a_drifted_swap(tmp_pa
     _ir6860_record(tmp_path / ".ceres", step)
     client = _ir6860_client(tmp_path, monkeypatch, fresh_quote)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 200, response.text
@@ -989,7 +990,7 @@ def _ir6860_group_member(step_id: str, symbol: str, output: str) -> dict:
     step = {"step_id": step_id, "state": "reviewed", "kind": "sell",
             "source_region": "PR-BRL-41", "symbol": symbol, "quantity": "100.000",
             "slippage": "2.5", "quote": quote}
-    reviewed = operations.build("player0005", step, "2.5")
+    reviewed = operations.build("player0006", step, "2.5")
     step["review"] = {"payload": reviewed["payload"], "operations": reviewed["operations"], "authority": "Posting"}
     return step
 
@@ -1001,12 +1002,12 @@ def test_handoff_group_rejects_as_one_unit_when_any_member_drifts_beyond_toleran
     group_review = {"member_ids": [m1["step_id"], m2["step_id"], m3["step_id"]],
                      "digest": "group-digest", "created": time.time(), "authority": "Posting",
                      "operations": m1["review"]["operations"] + m2["review"]["operations"] + m3["review"]["operations"]}
-    record = {"run_id": "a" * 32, "player": "player0005", "created": 1.0, "updated": 1.0,
+    record = {"run_id": "a" * 32, "player": "player0006", "created": 1.0, "updated": 1.0,
               "phase": "after", "state": "ready",
               "scope": {"kind": "regions", "region_uids": ["PR-BRL-41"]},
               "steps": [m1, m2, m3], "rules": [], "reserves": [], "slippage": "2.5",
               "harvest_attempt_ids": [], "group_review": group_review}
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
         runs.write(folder, record)
 
     fake_context = {"public": {"blocked": False}, "ledger": None, "pools": None}
@@ -1023,15 +1024,15 @@ def test_handoff_group_rejects_as_one_unit_when_any_member_drifts_beyond_toleran
         return fresh, {"observed_at": "x"}
 
     monkeypatch.setattr(routing_routes, "_fresh_step", fake_fresh_step)
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005", harvest_routing_signing_enabled=True)
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006", harvest_routing_signing_enabled=True)
     client = TestClient(create_app(config))
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "group-digest"})
 
     assert response.status_code == 409, response.text
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     assert [s["state"] for s in saved["steps"]] == ["reviewed", "reviewed", "reviewed"]
 
 
@@ -1046,12 +1047,12 @@ def _reviewed_sale_group(root: Path, *, age: float = 0):
                     "digest": "group-digest", "created": created, "authority": "Posting",
                     "operations": [op for member in members for op in member["review"]["operations"]],
                     "step": members[0]}
-    record = {"run_id": "a" * 32, "player": "player0005", "created": 1.0, "updated": 1.0,
+    record = {"run_id": "a" * 32, "player": "player0006", "created": 1.0, "updated": 1.0,
               "phase": "after", "state": "ready",
               "scope": {"kind": "regions", "region_uids": ["PR-BRL-41"]},
               "steps": members, "rules": [], "reserves": [], "slippage": "2.5",
               "harvest_attempt_ids": [], "group_review": group_review}
-    with runs.locked(root, "player0005") as folder:
+    with runs.locked(root, "player0006") as folder:
         runs.write(folder, record)
     return members, group_review
 
@@ -1069,7 +1070,7 @@ def _sale_group_client(tmp_path: Path, monkeypatch, fresh_outputs: dict[str, str
         return fresh, {"observed_at": "fresh-observation"}
 
     monkeypatch.setattr(routing_routes, "_fresh_step", fake_fresh_step)
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005", harvest_routing_signing_enabled=True)
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006", harvest_routing_signing_enabled=True)
     return TestClient(create_app(config))
 
 
@@ -1077,14 +1078,14 @@ def test_expired_sale_group_inside_tolerance_refreshes_and_hands_off_atomically(
     members, old_review = _reviewed_sale_group(tmp_path / ".ceres", age=61)
     client = _sale_group_client(tmp_path, monkeypatch, {"WOOD": "49.900", "STONE": "40.100", "IRON": "30.000"})
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005", json={
+    response = client.post("/api/harvest/routing/handoff?player=player0006", json={
         "run_id": "a" * 32, "review_digest": "group-digest",
         "member_ids": [member["step_id"] for member in members],
     })
 
     assert response.status_code == 200, response.text
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     assert [member["state"] for member in saved["steps"]] == ["awaiting_wallet"] * 3
     assert saved["group_review"]["created"] > old_review["created"]
     assert saved["group_review"]["digest"] != "group-digest"
@@ -1096,15 +1097,15 @@ def test_expired_sale_group_beyond_tolerance_rejects_without_partial_refresh(tmp
     members, old_review = _reviewed_sale_group(tmp_path / ".ceres", age=61)
     client = _sale_group_client(tmp_path, monkeypatch, {"WOOD": "49.900", "STONE": "36.000", "IRON": "30.500"})
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005", json={
+    response = client.post("/api/harvest/routing/handoff?player=player0006", json={
         "run_id": "a" * 32, "review_digest": "group-digest",
         "member_ids": [member["step_id"] for member in members],
     })
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == "Pool amounts changed. Review the new quote before signing"
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     assert [member["state"] for member in saved["steps"]] == ["reviewed"] * 3
     assert saved["group_review"] == old_review
     assert all("created" not in member["review"] for member in saved["steps"])
@@ -1114,7 +1115,7 @@ def test_sale_group_older_than_hard_ceiling_keeps_expiry_rejection(tmp_path: Pat
     members, _old_review = _reviewed_sale_group(tmp_path / ".ceres", age=901)
     client = _sale_group_client(tmp_path, monkeypatch, {"WOOD": "50.000", "STONE": "40.000", "IRON": "30.000"})
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005", json={
+    response = client.post("/api/harvest/routing/handoff?player=player0006", json={
         "run_id": "a" * 32, "review_digest": "group-digest",
         "member_ids": [member["step_id"] for member in members],
     })
@@ -1128,13 +1129,13 @@ def test_handoff_subset_moves_only_selected_members_and_excludes_the_rest(tmp_pa
     client = _sale_group_client(tmp_path, monkeypatch, {"WOOD": "50.000", "STONE": "40.000", "IRON": "30.000"})
     selected = [members[1]["step_id"], members[2]["step_id"]]
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005", json={
+    response = client.post("/api/harvest/routing/handoff?player=player0006", json={
         "run_id": "a" * 32, "review_digest": "group-digest", "member_ids": selected,
     })
 
     assert response.status_code == 200, response.text
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     by_id = {member["step_id"]: member for member in saved["steps"]}
     assert [member["step_id"] for member in saved["steps"][:2]] == selected
     assert [by_id[identifier]["state"] for identifier in selected] == ["awaiting_wallet", "awaiting_wallet"]
@@ -1149,7 +1150,7 @@ def test_handoff_empty_subset_skips_the_whole_reviewed_group(tmp_path: Path, mon
     members, _old_review = _reviewed_sale_group(tmp_path / ".ceres")
     client = _sale_group_client(tmp_path, monkeypatch, {"WOOD": "50.000", "STONE": "40.000", "IRON": "30.000"})
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005", json={
+    response = client.post("/api/harvest/routing/handoff?player=player0006", json={
         "run_id": "a" * 32, "review_digest": "group-digest", "member_ids": [],
     })
 
@@ -1164,20 +1165,20 @@ def test_handoff_empty_subset_skips_the_whole_reviewed_group(tmp_path: Path, mon
 
 def test_handoff_empty_subset_cannot_skip_a_non_optional_operation(tmp_path: Path, monkeypatch):
     members, _old_review = _reviewed_sale_group(tmp_path / ".ceres")
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        record = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        record = runs.read(folder, "a" * 32, "player0006")
         record["steps"][0]["two_step"] = {"role": "first", "final_symbol": "SPS"}
         runs.write(folder, record)
     client = _sale_group_client(tmp_path, monkeypatch, {"WOOD": "50.000", "STONE": "40.000", "IRON": "30.000"})
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005", json={
+    response = client.post("/api/harvest/routing/handoff?player=player0006", json={
         "run_id": "a" * 32, "review_digest": "group-digest", "member_ids": [],
     })
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == "Only optional reviewed sales can be excluded"
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     assert [member["state"] for member in saved["steps"]] == ["reviewed"] * len(members)
 
 
@@ -1186,13 +1187,13 @@ def test_handoff_refuses_outside_member_selection(tmp_path: Path, monkeypatch, m
     _members, _old_review = _reviewed_sale_group(tmp_path / ".ceres")
     client = _sale_group_client(tmp_path, monkeypatch, {"WOOD": "50.000", "STONE": "40.000", "IRON": "30.000"})
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005", json={
+    response = client.post("/api/harvest/routing/handoff?player=player0006", json={
         "run_id": "a" * 32, "review_digest": "group-digest", "member_ids": member_ids,
     })
 
     assert response.status_code == 409, response.text
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     assert [member["state"] for member in saved["steps"]] == ["reviewed"] * 3
 
 
@@ -1207,14 +1208,14 @@ def test_handoff_at_floor_slippage_rejects_any_downward_drift(tmp_path: Path, mo
     fresh_quote = dict(reviewed_quote, output="49.999")  # any fall at all, even tiny
     client = _ir6860_client(tmp_path, monkeypatch, fresh_quote)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
         "Pool amounts fell and the 0.5% minimum leaves no room. Review the new quote before signing")
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     assert saved["steps"][0]["state"] == "reviewed"
 
 
@@ -1227,14 +1228,14 @@ def test_handoff_at_floor_slippage_accepts_upward_or_equal_drift(tmp_path: Path,
     fresh_quote = dict(reviewed_quote, output="50.000")  # unchanged — equal drift accepted
     client = _ir6860_client(tmp_path, monkeypatch, fresh_quote)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 200, response.text
     signed = json.loads(response.json()["operations"][0][1]["json"])
     assert signed["max_slippage"] == 0.5
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     assert saved["steps"][0]["state"] == "awaiting_wallet"
 
 
@@ -1249,13 +1250,13 @@ def test_handoff_refreshed_minimum_reflects_the_preserved_floor(tmp_path: Path, 
     _ir6860_record(tmp_path / ".ceres", step)
     client = _ir6860_client(tmp_path, monkeypatch, fresh_quote)
 
-    response = client.post("/api/harvest/routing/handoff?player=player0005",
+    response = client.post("/api/harvest/routing/handoff?player=player0006",
                            json={"run_id": "a" * 32, "review_digest": "reviewed-digest"})
 
     assert response.status_code == 200, response.text
     signed = json.loads(response.json()["operations"][0][1]["json"])
-    with runs.locked(tmp_path / ".ceres", "player0005") as folder:
-        saved = runs.read(folder, "a" * 32, "player0005")
+    with runs.locked(tmp_path / ".ceres", "player0006") as folder:
+        saved = runs.read(folder, "a" * 32, "player0006")
     saved_quote = saved["steps"][0]["review"]["step"]["quote"]
     # The step card's "Minimum received" must be recomputed from the SHRUNK slippage
     # actually signed, not the stale reviewed-tolerance figure _fresh_step first computed.
@@ -1389,7 +1390,7 @@ def test_routing_review_defaults_all_sales_selected_and_updates_counts_when_dese
     { runs: [run] },
   ];
   walletReady = () => true;
-  const routing = createHarvestRouting({ player: 'player0005', scope: run.scope, activeRunId: run.run_id,
+  const routing = createHarvestRouting({ player: 'player0006', scope: run.scope, activeRunId: run.run_id,
     onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent() { return true; } });
   await routing.load();
   let html = routing.html();
@@ -1449,7 +1450,7 @@ def test_routing_review_count_includes_sps_legs_funding_and_harvest_chunks():
     {runs: [run]},
   ];
   walletReady = () => true;
-  const routing = createHarvestRouting({player: 'player0005', scope: run.scope, activeRunId: run.run_id,
+  const routing = createHarvestRouting({player: 'player0006', scope: run.scope, activeRunId: run.run_id,
     onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent() { return true; }});
   await routing.load();
   let footer = routing.footerHtml();
@@ -1537,7 +1538,7 @@ def _rendered_routing_review_html() -> str:
     { regions: [{ region_uid: 'PR-BRL-41', region_number: 41 }], inventory: {}, pools: [], issues: [], signing_enabled: true },
     { runs: [run] },
   ];
-  const routing = createHarvestRouting({ player: 'player0005', scope: run.scope, activeRunId: run.run_id,
+  const routing = createHarvestRouting({ player: 'player0006', scope: run.scope, activeRunId: run.run_id,
     onRender() {}, onBack() {}, onDone() {}, onHarvest() {}, isCurrent() { return true; } });
   await routing.load();
   process.stdout.write(routing.html() + '\\u0000' + routing.footerHtml());

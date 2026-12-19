@@ -19,6 +19,7 @@ import json
 import logging
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -40,7 +41,7 @@ from praetoria.transport import ResponseData
 from mnemosyne.accounting import active_context
 
 from .config import CeresConfig
-from . import card_pool_index, security
+from . import aura_lab_state, card_pool_index, security
 
 logger = logging.getLogger("ceres.capture")
 
@@ -58,7 +59,7 @@ def _shared_capture() -> LandCapture:
     capture.budget_for_deeds = derive_request_budget  # sized from the live deed list, first read included
     # (2026-09-14): Ceres fetches the collection live on every read (ttl=0, ) and
     # never reads `collection_<player>.json` back, yet each whale read wrote it to the praetoria
-    # cache (162.8 MB per read on player0017). Skip the write; `land_deeds_<player>` stays persisted
+    # cache (162.8 MB per read on player0022). Skip the write; `land_deeds_<player>` stays persisted
     # for `previous_bundle` in capture_quick. Ordinary plot expand now uses narrow live reads.
     capture.persist_cache = lambda key: not key.startswith("collection_")
     return capture
@@ -96,21 +97,33 @@ def _snapshot_write_lock(player: str) -> threading.Lock:
         return lock
 
 
-def _publish_board_artifact(snapshots_dir: Path, player: str, identity: Any, report: dict[str, Any]) -> None:
+def _publish_board_artifact(snapshots_dir: Path, player: str, identity: Any, report: dict[str, Any], timing: dict[str, Any] | None = None) -> None:
     """: project and write the lean artifact (+ gzip) synchronously, inside the snapshot
     save and BEFORE the board is announced ready. Nothing is left running after "ready"."""
     from . import board_artifact
     from .board import load_details_by_id
 
     try:
-        board_artifact.publish(snapshots_dir, player, identity, report, load_details_by_id())
+        # disk snapshots omit the collection. A plot-only refresh can
+        # therefore arrive without cards even though its paired pool is complete.
+        # Hydrate only for publication; the lean artifact still omits card rows.
+        projection_report = report
+        if not isinstance(report.get("cards"), list):
+            try:
+                projection_report = load_card_pool({
+                    **report,
+                    "_cards_sidecar_path": str(snapshots_dir / f"land-{player}-cards-latest.json"),
+                })
+            except LookupError:
+                pass  # publish honest not-loaded metadata when the pool is unavailable
+        board_artifact.publish(snapshots_dir, player, identity, projection_report, load_details_by_id(), timing=timing)
     except Exception as exc:
         logger.warning("lean board artifact publish failed for %s: %s", player, exc)
 
 
 # Parsed-snapshot cache keyed by path -> (mtime_ns, parsed report), 2026-08-21
 # (`work/ceres-plot-expand-bug.md`). `latest_snapshot()` used to re-read and
-# re-`json.loads()` the on-disk snapshot on EVERY call -- 18.5 MB for player0005's
+# re-`json.loads()` the on-disk snapshot on EVERY call -- 18.5 MB for player0006's
 # live account, measured at ~1.2s per `GET /api/plots/{deed_uid}` call because
 # that cost was paid fresh per request. Read-only caching of a read-only board
 # invalidated purely by the file's own mtime, so a capture refresh that writes a
@@ -123,7 +136,7 @@ _snapshot_cache_bytes: dict[str, int] = {}
 _snapshot_cache_total_bytes = 0
 _plot_overlay_cache: OrderedDict[str, tuple[tuple[Any, ...], dict[str, Any]]] = OrderedDict()
 _plot_overlay_lock = threading.Lock()
-# Byte budget, not just an entry cap: one parsed whale report (player0017, 6,303 deeds)
+# Byte budget, not just an entry cap: one parsed whale report (player0022, 6,303 deeds)
 # retains 105.6 MB, so a handful of distinct players already exhausts a 1.5GB production
 # cgroup (). 200MB fits roughly two whale-sized reports at once, which is the
 # realistic worst case for a small public deployment.
@@ -286,7 +299,7 @@ def _put_snapshot_cache_locked(
 # rather than fetched, , so it costs no request), plus a 10% margin
 # for short pages/retries. Derived, not a raised constant -- a fixed budget the size of
 # `DEFAULT_REQUEST_BUDGET` (200) fails outright for a whale account (e.g. 6,303 deeds
-# measured live for "player0017" on 2026-08-21).
+# measured live for "player0022" on 2026-08-21).
 _REQUEST_OVERHEAD = 6
 _BUDGET_MARGIN = 1.10
 
@@ -338,7 +351,7 @@ _QUICK_TIMING_FILENAME = "quick-timing.json"
 # seed -- MEASURED, not invented (). Each value names its measurement.
 # Both rig runs 2026-09-14: refresh -> first board read, worktree ir5340 code, one pytest queue
 # running concurrently on the same machine.
-# player0005, 129 plots: 4.8 s -> base_seconds (the floor, from the smaller account)
+# player0006, 129 plots: 4.8 s -> base_seconds (the floor, from the smaller account)
 # player0001, 461 plots: 6.6 s -> seconds_per_deed (the per-plot ratio, from the larger account)
 # estimate = max(base, per_deed * n), so a 4357-plot account seeds at ~62 s.
 QUICK_TIMING_SEED: dict[str, float] = {"base_seconds": 4.8, "seconds_per_deed": 6.6 / 461}
@@ -503,6 +516,7 @@ class _RunState:
     # BEFORE the `gaps` self-heal batch runs. The board was already readable ~2.5 s
     # before the run reported idle; the browser can render on this and re-read once.
     board_ready: bool = False
+    board_load_diagnostic: dict[str, Any] | None = None
     run_token: object | None = field(default=None, repr=False, compare=False)
 
 
@@ -552,6 +566,7 @@ class CaptureStatus:
     # true while the current publication is the interim (bulk-only) artifact
     # the board is drawn, the collection sweep and final publish are still running.
     interim: bool = False
+    board_load_diagnostic: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -577,10 +592,11 @@ class CaptureStatus:
             "phase": self.phase,
             # follow-up (2026-09-07): the field was added to both dataclasses in
             # v0.9.18 and NOT to this hand-written dict, so the status route never carried
-            # it and the browser's early render never fired. Found by a player0017 reproduction
+            # it and the browser's early render never fired. Found by a player0022 reproduction
             # that printed `board_ready: None` from the live status endpoint.
             "board_ready": self.board_ready,
             "interim": self.interim,
+            "board_load_diagnostic": self.board_load_diagnostic,
             "assets_complete": self.assets_complete,
             "oldest_observed_at": self.oldest_observed_at,
             "assets_retrieved": self.assets_retrieved,
@@ -971,6 +987,7 @@ def _save_snapshot_and_refresh_cache(
 
 def _save_snapshot_and_refresh_cache_locked(
     report: dict[str, Any], path: Path, *, pool_may_have_changed: bool = True, before_pool_write: Any = None,
+    timing: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any], dict[str, Any], Path | None, str | None]:
     """Write a new card pool before the snapshot that names it, then push the snapshot into
     `_snapshot_cache` ourselves rather than relying on a later `stat()` to notice
@@ -1039,7 +1056,9 @@ def _save_snapshot_and_refresh_cache_locked(
         # `before_pool_write` callback runs, so `board_ready` is never true without a servable
         # artifact. also requires its card sidecar to be present by this point.
         if identity is not None:
-            _publish_board_artifact(path.parent, player, identity, snapshot_report)
+            # The disk snapshot omits cards; publication needs the full collection
+            # to project picker readiness/counts before trimming the lean output.
+            _publish_board_artifact(path.parent, player, identity, report, timing)
         for patch_path in path.parent.glob(f"land-{player}-plot-*.json"):
             try:
                 patch = fastjson.loads(patch_path.read_bytes())
@@ -1128,6 +1147,7 @@ def freshness(config: CeresConfig, player: str) -> CaptureStatus:
         estimated_seconds=run.estimated_seconds,
         phase=run.phase,
         board_ready=run.board_ready,
+        board_load_diagnostic=run.board_load_diagnostic,
         interim=interim is not None,
         queue_position=run.queue_position,
         assets_complete=assets_complete,
@@ -1604,7 +1624,7 @@ def merge_reports(
         if base_retrieved:
             # (2026-09-11): carry the prior per-deed ASSET detail only. The bulk sections
             # (facts, staking, worksite, metrics, diagnostics) come from THIS capture's live bulk
-            # read; carrying them made the board keep a days-old worksite record (065-04-029 said
+            # read; carrying them made the board keep a days-old worksite record (039-30-057 said
             # last harvest Sep 6 07:13 while the live bulk said 11 Sep 13:34), which the harvest
             # box then painted as a far-too-high capacity.
             carried = dict(base_plot)
@@ -1897,6 +1917,14 @@ class _RunStateDriver:
             if self.external:
                 self._invalidate_parent_caches()
             logger.info("self-heal repaired %s deeds for %s", fields.get("repaired_deeds"), player)
+        elif event == "board_load_diagnostic":
+            diagnostic = fields.get("diagnostic")
+            if isinstance(diagnostic, dict):
+                with _lock:
+                    state = _run_state.get(player)
+                    if state is not None and state.run_token is self.run_token:
+                        state.board_load_diagnostic = diagnostic
+                logger.info("board load diagnostic %s", json.dumps(diagnostic, separators=(",", ":")))
         elif event == "done":
             self.finished = True
             if self.external:
@@ -2255,9 +2283,22 @@ def _finish_run(
             started_at=started_at,
             finished_at=_now_iso(),
             requests_made=report.get("capture", {}).get("requests"),
+            board_load_diagnostic=current.board_load_diagnostic,
             total_deeds=total_deeds,
             fetched_deeds=total_deeds,
         )
+
+
+def record_board_delivery(player: str, seconds: float, size_bytes: int) -> None:
+    """Keep the most recent response-build measurement beside this capture's diagnostic."""
+    with _lock:
+        state = _run_state.get(player)
+        if state is not None and state.board_load_diagnostic is not None:
+            state.board_load_diagnostic = {
+                **state.board_load_diagnostic,
+                "delivery_seconds": round(seconds, 3),
+                "delivery_bytes": size_bytes,
+            }
 
 
 def _fail_run(
@@ -2284,7 +2325,7 @@ def _fail_run(
 _board_ready_hooks: dict[str, Any] = {}
 
 
-def _save_merged(config: CeresConfig, player: str, report: dict[str, Any]) -> dict[str, Any]:
+def _save_merged(config: CeresConfig, player: str, report: dict[str, Any], timing: dict[str, Any] | None = None) -> dict[str, Any]:
     """Merge with whatever snapshot is already on disk (never regress coverage a prior
     full capture or lazy expand already earned) and persist the latest copy only --
     snapshots/ never accumulates more than one file per player (2026-08-21 cleanup).
@@ -2300,7 +2341,7 @@ def _save_merged(config: CeresConfig, player: str, report: dict[str, Any]) -> di
     permanently 503/failed.
 
     : ONLY those two. A `MemoryError` (orjson could not get its parse buffer under
-    the worker's cap -- a 98.7 MB player0017 board) or any other failure while READING the
+    the worker's cap -- a 98.7 MB player0022 board) or any other failure while READING the
     existing snapshot aborts the save without writing anything and fails the run; the
     old blanket catch overwrote a good 6303-plot board with a 0-of-6303 one."""
     with _snapshot_write_lock(player):
@@ -2326,7 +2367,7 @@ def _save_merged(config: CeresConfig, player: str, report: dict[str, Any]) -> di
             on_board_ready = _board_ready_hooks.pop(player, None)
         _save_snapshot_and_refresh_cache_locked(
             merged, _latest_path(config, player), pool_may_have_changed=incoming_has_pool,
-            before_pool_write=on_board_ready,
+            before_pool_write=on_board_ready, timing=timing,
         )
     try:
         _append_coverage_journal(config, player, merged, _latest_path(config, player))
@@ -2469,7 +2510,7 @@ def _self_heal_refetches(
         uid for uid in merged.get("coverage", {}).get("assets", {}).get("needs_refetch", [])
         if uid not in unfetched
     ][:_MAX_SELF_HEAL_DEEDS]
-    # history: v0.9.83 sent all 6,300 never-fetched player0017 plots in one batch and wedged the 1-vCPU
+    # history: v0.9.83 sent all 6,300 never-fetched player0022 plots in one batch and wedged the 1-vCPU
     # webserver; v0.9.84 capped it at 200 per read; v0.9.359 skipped it above 1000 plots; v0.9.360 ()
     # skips it for every account -- only retries are queued.
     if unfetched:
@@ -2573,6 +2614,20 @@ def _run_capture_quick(config: CeresConfig, player: str) -> None:
         driver("failed", error="the read ran out of memory", outcome={"code": "memory_limit"})
 
 
+_GAME_DOWN_RE = re.compile(r"HTTP(?: Error)? (?:502|503|504)\b")
+
+
+def _game_unavailable_outcome(exc: BaseException) -> dict[str, Any] | None:
+    """: a read whose every try met HTTP 502/503/504 from the game API (praetoria's TransportError after its
+    retries) is marked, so the page can say the game is not answering instead of showing a generic failure. Timeouts,
+    refused connections, 4xx and every other error stay unmarked (None) and keep their existing handling."""
+    from praetoria.errors import TransportError
+
+    if isinstance(exc, TransportError) and _GAME_DOWN_RE.search(str(exc)):
+        return {"code": "game_unavailable"}
+    return None
+
+
 def _run_capture_body(config: CeresConfig, player: str, mode: str, emit: Any, *, known_plots: int | None = None) -> None:
     """: run one capture to completion, reporting ONLY through `emit(event, **fields)` --
     never touching `_run_state`. Runs unchanged in this process (`_RunStateDriver`) or in the
@@ -2585,17 +2640,17 @@ def _run_capture_body(config: CeresConfig, player: str, mode: str, emit: Any, *,
     except MemoryError:
         raise
     except Exception as exc:  # keep serving the previous snapshot; report failure loudly
-        emit("failed", error=str(exc), outcome=None)
+        emit("failed", error=str(exc), outcome=_game_unavailable_outcome(exc))
 
 
-def _publish_interim_artifact(config: CeresConfig, player: str, report: dict[str, Any]) -> Any:
+def _publish_interim_artifact(config: CeresConfig, player: str, report: dict[str, Any], timing: dict[str, Any] | None = None) -> Any:
     """: project the bulk report into an interim artifact (+ .gz) with its own token and an
     `interim: true` identity; returns the identity, or None when the publish was refused."""
     from . import board_artifact
     from .board import load_details_by_id
 
     with _snapshot_write_lock(player):
-        published = board_artifact.publish(config.snapshots_dir, player, None, report, load_details_by_id(), interim=True)
+        published = board_artifact.publish(config.snapshots_dir, player, None, report, load_details_by_id(), interim=True, timing=timing)
     if published is None:
         return None
     return board_artifact.read_identity(config.snapshots_dir, player)
@@ -2624,6 +2679,15 @@ def _capture_quick_body(config: CeresConfig, player: str, emit: Any, *, known_pl
     # board reads. `_refresh_card_details` stays for the full capture.
     emit("phase", phase="plots")
     capture = _shared_capture()
+    capture_started = time.monotonic()
+    bundle_diagnostics = None
+    try:
+        bundle_diagnostics = getattr(getattr(capture, "land_client", None), "bundle_diagnostics", None)
+        if isinstance(bundle_diagnostics, list):
+            bundle_diagnostics.clear()
+    except Exception:
+        bundle_diagnostics = None  # optional instrumentation must not stop a capture
+    diagnostic: dict[str, Any] = {}
     # the quick read kept praetoria's flat 200-request budget, so a 474-plot account (player0001)
     # exhausted it after 216 reads -- 200 plots failed, 258 never requested. Size it from the plot count the
     # last stored board already knows (a local read: no extra network wait on page load).
@@ -2647,8 +2711,10 @@ def _capture_quick_body(config: CeresConfig, player: str, emit: Any, *, known_pl
             # THIS run (never a stored snapshot); the final publish supersedes it by token.
             try:
                 emit("phase", phase="publishing")
-                identity = _publish_interim_artifact(config, player, interim)
+                interim_timing: dict[str, Any] = {}
+                identity = _publish_interim_artifact(config, player, interim, interim_timing)
                 if identity is not None:
+                    diagnostic["interim"] = interim_timing
                     emit("board_ready", token=identity.token, generated_at=identity.artifact_generated_at, interim=True)
                 emit("phase", phase="cards")
             except Exception as exc:
@@ -2662,10 +2728,16 @@ def _capture_quick_body(config: CeresConfig, player: str, emit: Any, *, known_pl
             emit("deed_count", total=int(count), estimated_seconds=estimate_quick_seconds(int(count), config, player))
 
         capture.on_deed_count = _publish_deed_count
+        read_started_at = time.time()  # L20-1-7: a re-typed Aura Lab plot counts as read only from here
         try:
             report = capture.capture_quick(player, include_asset_ids=True)
         finally:
             capture.on_deed_count = None  # closes over `player`; the shared object outlives this run
+        try:
+            diagnostic["capture_seconds"] = round(time.monotonic() - capture_started, 3)
+            diagnostic["deed_bundles"] = list(bundle_diagnostics) if isinstance(bundle_diagnostics, list) else []
+        except Exception:
+            pass
         if report.get("status") == "response_too_large":
             _finish_optional_balances(balance_executor, balance_future, player)
             balance_resolved = True
@@ -2676,16 +2748,33 @@ def _capture_quick_body(config: CeresConfig, player: str, emit: Any, *, known_pl
         balance_resolved = True
         report["tc_balance"] = _tc_balance(_balances)
         report["permit_balance"] = _permit_balance(_balances)
+        # L20-1-4/1-7: a building or a blueprint turns the Aura Lab worksite to "ended" (best effort
+        # never fails the capture); once ended, a missing PERMIT.AL reads "ended", not unknown or zero.
+        aura_lab_state.observe_capture(report, _balances, read_started_at)
+        report["permit_balance"] = aura_lab_state.permit_balance_view(report["permit_balance"])
         emit("phase", phase="merging")
         # The interim live artifact has already made the board renderable. The final
         # snapshot is announced only after its card-pool sidecar is paired ().
         with _lock:
             _board_ready_hooks[player] = _board_ready_hook(emit, report)
         try:
-            merged = _save_merged(config, player, report)
+            final_timing: dict[str, Any] = {}
+            # Keep the original three-argument call shape for injected capture
+            # implementations. Timing is optional and cannot change the save.
+            try:
+                inspect.signature(_save_merged).bind(config, player, report, final_timing)
+            except (TypeError, ValueError):
+                merged = _save_merged(config, player, report)
+            else:
+                merged = _save_merged(config, player, report, final_timing)
         finally:
             with _lock:
                 _board_ready_hooks.pop(player, None)
+        try:
+            diagnostic["final"] = final_timing
+            emit("board_load_diagnostic", diagnostic=diagnostic)
+        except Exception:
+            logger.warning("board load diagnostic could not be recorded for %s", player, exc_info=True)
         # no wait-for-first-read and no picker prewarm -- the self-heal retries are
         # the only work left, and the run ends right after them.
         emit("phase", phase="gaps")

@@ -11,7 +11,7 @@ api.splinterlands.com (the same host and transport as every other Ceres read, pr
 2. ``/settings`` -- ``dec_price`` (USD per DEC), to show every price in DEC as well.
 3. ``/market/market_query_grouped?card_ids=..&foil=F&limit=N`` -- the real listings (sorted by price per CC,
    cheapest first, measured 2026-10-14) for the best prints of step 1, one call per foil class present, at most
-   100 card ids per call. Each listing carries its own bcx, level, buy_price and ``land_base_pp``.
+   20 card ids per call (upstream maximum since 2026-11, IN-1447). Each listing carries its own bcx, level, buy_price and ``land_base_pp``.
 
 Land PP. A listing's ``land_base_pp`` is the game's own figure and wins. When it is missing, PP is derived from the
 same rules as the Cards page: the print's max-level PP (``card_browser.max_level_land_pp``) times
@@ -33,7 +33,8 @@ shows only the offers between two such bounds, so no print left unread can beat 
 slice of the grouped query (``level_slice``) and in depth where the rows read cannot prove them best (``_certified``), at
 most PAGE_DEEP_BUDGET uncached deep reads per market read (best rank first); a print past it keeps the offers of its grouped
 rows and is counted in ``uncertain``. A page reads further blocks of prints until its window holds MIN_PAGE_OFFERS offers, at
-most MAX_PAGE_BLOCKS blocks and PAGE_CALL_BUDGET upstream GETs.
+most MAX_PAGE_BLOCKS blocks. IN-1447-F2: the upstream GETs of one read never pass PAGE_CALL_CEILING (counted at each GET,
+inside a block too); a further block is started only when its worst case fits under the ceiling.
 
 No uid, market id, seller or card id leaves this module: a listing is shown by card name, level and CC. The one exception
 is : ``read_print`` (the card
@@ -73,7 +74,9 @@ LISTINGS_PATH = "/market/market_query_grouped"
 SETTINGS_PATH = "/settings"
 CACHE_SECONDS = 60.0
 MAX_PRINTS = 100            # prints whose real listings are read per market read
-IDS_PER_CALL = 100          # card ids per market_query_grouped call
+# IN-1447: upstream market_query_grouped answers HTTP 400 ("Card ids must contain at most 20 positive integers.") above 20 ids
+# Ceres sent 100 until 1.3.16 and the whole market read failed with 502. 20 is the upstream maximum, not a tuning knob.
+IDS_PER_CALL = 20           # card ids per market_query_grouped call
 LISTINGS_PER_PRINT = 3      # listings kept per print (cheapest per CC first)
 # (maintainer: "When searched by name show only one copy per foil/set ... All below folds into a container tile opening the
 # menu wth all copies"): with a name filter a print keeps up to this many listings, read in depth, so the page can fold the small
@@ -101,7 +104,7 @@ CHECK_PRINTS = 12           # prints re-read per cart check
 OVER_CHEAPEST_FLAG = 0.25   # a listing 25 % or more over the print's cheapest price per CC is marked
 
 # Print identity for a market row. Listings carry only (card_detail_id, edition, foil); card_details carries
-# `tier` (the set a card was first released in). Measured on player0005's 2026-10-14 snapshot (7,968 copies)
+# `tier` (the set a card was first released in). Measured on player0006's 2026-10-14 snapshot (7,968 copies)
 # card_set is the tier's set, except Gladius (edition 6) and the tier-less Alpha/Beta prints (editions 0/1).
 _TIER_SET = {0: "alpha", 1: "beta", 3: "untamed", 4: "untamed", 7: "chaos", 9: "other", 12: "rebellion",
              14: "conclave", 15: "foundations", 19: "land"}
@@ -1007,13 +1010,48 @@ class MarketCache:
 
 CACHE = MarketCache()
 _FAILED = object()
+_SKIPPED = object()  # IN-1447-F2/F3: a deep or grouped read not sent because the read reached PAGE_CALL_CEILING
 
 
 MIN_PAGE_OFFERS = 60   # a page reads further blocks of MAX_PRINTS prints until its window holds this many offers
 MAX_PAGE_BLOCKS = 15   # ... or this many new blocks were read (grouped reads are cheap; deep reads have their own budget)
 PAGE_DEEP_BUDGET = 60   # ... without Maxed, deep reads per market read (best-ranked doubtful prints first)
-PAGE_CALL_BUDGET = 150  # ... or this many upstream GETs were made by this read (a further block is not started past it; the
-# api answers 429 to a burst of a few hundred deep reads, measured 2026-10-15 under PP + Max PP 200)
+# IN-1447-F2: hard ceiling on the uncached upstream GETs of one market read, counted at every GET (inside a block too). A
+# further block is started only when its worst case (its uncached grouped URLs plus the deep reads it may make) fits under
+# it; inside a block the ceiling is a backstop: a grouped or deep read past it is not sent and its prints are counted
+# uncertain and "skipped" (IN-1447-F3), never an error. Earlier pages' prints are re-read under a share of it that leaves the
+# page's first block its worst case. It replaced PAGE_CALL_BUDGET = 150 (checked only between blocks).
+# IN-1447-F3: 220, set from measurement, not from a synthetic sum (work/notes/IN-1447-market/f3-report.md, 2026-11-26, real
+# upstream, cold cache). The most GETs a first page made is 108 (PP 500-501 by PP; Maxed 106, Min PP 3000 53, default 26)
+# the most any real read made is 204 (Maxed Load more at start=100 with the 60 s cache expired, which re-reads page 1 in
+# depth), so 220 keeps every real read whole with a small margin. It stays well under the 285-GET burst of one read that
+# the api answered with 429 (2026-10-15, PP + Max PP 200). It is per read: the market bucket's 30 reads a minute is per
+# client and there is no limit across clients (a run of ~1,300 GETs in a few minutes was answered 429 on 2026-11-26).
+# DEEP_WORKERS caps 8 in flight. A deeper Maxed Load more with a cold cache skips some earlier prints and the page says so.
+PAGE_CALL_CEILING = 220
+
+
+class _CeilingReached(Exception):
+    """IN-1447-F2: this market read has sent PAGE_CALL_CEILING upstream GETs; no further GET is sent."""
+
+
+class _CallMeter:
+    """IN-1447-F2: the getter of one market read, counting the GETs it sends (cache misses only) against the ceiling."""
+
+    def __init__(self, getter: Getter, ceiling: int) -> None:
+        self.getter, self.ceiling, self.sent = getter, ceiling, 0
+        self._lock = threading.Lock()
+
+    def __call__(self, url: str) -> Any:
+        with self._lock:
+            if self.sent >= self.ceiling:
+                raise _CeilingReached(url.split("?", 1)[0])
+            self.sent += 1
+        return self.getter(url)
+
+    def left(self) -> int:
+        with self._lock:
+            return self.ceiling - self.sent
 
 
 def _deep_levels(info: dict[str, Any], sort: str) -> tuple[int | None, int | None] | None:
@@ -1028,11 +1066,8 @@ def _deep_levels(info: dict[str, Any], sort: str) -> tuple[int | None, int | Non
     return levels
 
 
-def _read_prints(block: list[dict[str, Any]], filters: dict[str, Any], sort: str, maxed: bool, dec_usd: float | None,
-                 player: str | None, getter: Getter, cache: MarketCache, calls: list[str],
-                 budget: list[int] | None = None) -> dict[str, Any]:
-    """: one block of prints (at most MAX_PRINTS) read and turned into offers, each print's own: the unsliced grouped
-    read, without Maxed a level-sliced grouped read per slice, and deep reads where they are needed."""
+def _block_urls(block: list[dict[str, Any]], filters: dict[str, Any], sort: str, maxed: bool) -> tuple:
+    """The grouped URLs of one block: (base URLs, each print's slice, (slice URL, levels) pairs, all URLs once)."""
     base_urls = listing_urls(block, GROUPED_ROWS_CAP)
     slices = {} if maxed else {_ident(p): level_slice(p, filters, sort) for p in block}
     by_slice: dict[tuple, list[dict[str, Any]]] = {}
@@ -1040,9 +1075,41 @@ def _read_prints(block: list[dict[str, Any]], filters: dict[str, Any], sort: str
         if slices.get(_ident(p)) is not None:
             by_slice.setdefault(slices[_ident(p)], []).append(p)
     slice_urls = [(u, levels) for levels, members in by_slice.items() for u in listing_urls(members, GROUPED_ROWS_CAP, levels)]
-    urls = list(dict.fromkeys(base_urls + [u for u, _ in slice_urls]))
+    return base_urls, slices, slice_urls, list(dict.fromkeys(base_urls + [u for u, _ in slice_urls]))
+
+
+def block_worst_case(block: list[dict[str, Any]], filters: dict[str, Any], sort: str, maxed: bool, cache: MarketCache,
+                     deep_left: int) -> int:
+    """IN-1447-F2: the most upstream GETs reading `block` can send: its uncached grouped URLs, plus with Maxed one deep read
+    per print whose deep URL is not cached, without Maxed at most the deep reads left in the read's budget."""
+    grouped = sum(1 for u in _block_urls(block, filters, sort, maxed)[3] if not cache.fresh(u))
+    if maxed:
+        return grouped + sum(1 for p in block if not cache.fresh(deep_url(p)))
+    return grouped + min(max(0, deep_left), len(block))
+
+
+def _read_prints(block: list[dict[str, Any]], filters: dict[str, Any], sort: str, maxed: bool, dec_usd: float | None,
+                 player: str | None, getter: Getter, cache: MarketCache, calls: list[str],
+                 budget: list[int] | None = None) -> dict[str, Any]:
+    """: one block of prints (at most MAX_PRINTS) read and turned into offers, each print's own: the unsliced grouped
+    read, without Maxed a level-sliced grouped read per slice, and deep reads where they are needed."""
+    base_urls, slices, slice_urls, urls = _block_urls(block, filters, sort, maxed)
+
+    def grouped_read(url: str) -> Any:
+        try:
+            return cache.get(url, getter, calls)
+        except _CeilingReached:  # IN-1447-F3: past the read's call ceiling; its prints are counted uncertain, never an error
+            return _SKIPPED
     with ThreadPoolExecutor(max_workers=DEEP_WORKERS) as pool:
-        fetched = dict(zip(urls, pool.map(lambda u: cache.get(u, getter, calls), urls)))
+        fetched = dict(zip(urls, pool.map(grouped_read, urls)))
+    # IN-1447-F3: a print whose grouped read (unsliced, or its level slice) was not sent has no offers on this read; it is
+    # counted uncertain and skipped, never read in depth and never shown as having no listings
+    lost = {(levels, key) for url, levels in [(u, None) for u in base_urls] + slice_urls if fetched[url] is _SKIPPED
+            for key in _url_prints(url)}
+    skipped = [p for p in block if (None, (p["card_detail_id"], p["foil"])) in lost
+               or (slices.get(_ident(p)) is not None and (slices[_ident(p)], (p["card_detail_id"], p["foil"])) in lost)]
+    skipped_ids = {_ident(p) for p in skipped}
+    block = [p for p in block if _ident(p) not in skipped_ids]
     base = _groups_by_print([fetched[u] for u in base_urls], GROUPED_ROWS_CAP)
     sliced: dict[tuple, dict[tuple, dict[str, Any]]] = {}
     for url, levels in slice_urls:
@@ -1080,19 +1147,30 @@ def _read_prints(block: list[dict[str, Any]], filters: dict[str, Any], sort: str
                     continue
                 budget[0] -= 1
             deep.append((p, levels))
-    failed = uncertain = 0
+    failed, uncertain = 0, len(skipped)
+    ceiling_skips = len(skipped)
     if not maxed:
         uncertain += len(doubtful) - len(deep)
+    deep_skipped = 0  # deep reads not sent (ceiling): reported under "skipped", not under "deep"
     if deep:
         def deep_read(job: tuple) -> Any:
             try:
                 return cache.get(deep_url(job[0], job[1]), getter, calls)
+            except _CeilingReached:  # IN-1447-F2: past the read's call ceiling; not a failure, the print is uncertain
+                return _SKIPPED
             except Exception:  # noqa: BLE001 -- one failed print is left out, never shown from its 10 grouped rows
                 return _FAILED
         with ThreadPoolExecutor(max_workers=DEEP_WORKERS) as pool:
             answers = list(pool.map(deep_read, deep))
         for (p, levels), answer in zip(deep, answers):
             ident = _ident(p)
+            if answer is _SKIPPED:
+                deep_skipped += 1
+                if maxed:
+                    raw[ident] = []  # a maxed price is never built from the 10 grouped rows alone
+                uncertain += 1
+                ceiling_skips += 1
+                continue
             if answer is _FAILED:
                 raw[ident] = []  # a price from incomplete data is never shown
                 failed += 1
@@ -1108,21 +1186,29 @@ def _read_prints(block: list[dict[str, Any]], filters: dict[str, Any], sort: str
             i.update({"slice": levels, "slice_full": full, "slice_last": last} if levels else {"base_full": full, "base_last": last})
             if not _certified(p, print_offers(p, raw[ident], sort, filters, dec_usd, player), sort, filters, i):
                 uncertain += 1
-    offers: dict[tuple, list[dict[str, Any]]] = {}
+    offers: dict[tuple, list[dict[str, Any]]] = {ident: [] for ident in skipped_ids}
     for p in block:
         rows = raw[_ident(p)]
         if maxed:
             offers[_ident(p)] = [o for o in maxed_offers(p, rows, dec_usd, player) if pp_in_range(o["land_base_pp"], filters)]
         else:
             offers[_ident(p)] = print_offers(p, rows, sort, filters, dec_usd, player)
-    return {"offers": offers, "deep": len(deep), "failed": failed, "uncertain": uncertain}
+    return {"offers": offers, "deep": len(deep) - deep_skipped, "failed": failed, "uncertain": uncertain, "skipped": ceiling_skips}
+
+
+def _url_prints(url: str) -> list[tuple[int | None, int | None]]:
+    """IN-1447-F3: the (card_detail_id, foil) pairs one grouped URL asks for (as listing_urls built it)."""
+    query = urllib.parse.parse_qs(url.split("?", 1)[1] if "?" in url else "")
+    foil = _int((query.get("foil") or [None])[0])
+    return [(_int(i), foil) for i in (query.get("card_ids") or [""])[0].split(",") if i]
 
 
 def read_market(details_by_id: dict[int, dict[str, Any]], filters: dict[str, Any], *, sort: str = "cost_per_pp",
                 player: str | None = None, getter: Getter | None = None, cache: MarketCache | None = None,
                 maxed: bool = False, page: int = 1, start: int | None = None) -> dict[str, Any]:
-    getter = getter or _default_get
     cache = cache or CACHE
+    meter = _CallMeter(getter or _default_get, PAGE_CALL_CEILING)  # IN-1447-F2: every GET of this read counts
+    getter = meter
     calls: list[str] = []
     grouped = cache.get(API_ORIGIN + GROUPED_PATH, getter, calls)
     settings = cache.get(API_ORIGIN + SETTINGS_PATH, getter, calls)
@@ -1140,18 +1226,24 @@ def read_market(details_by_id: dict[int, dict[str, Any]], filters: dict[str, Any
     start = max(0, int(start)) if start is not None else (page - 1) * MAX_PRINTS
     start = min(start, len(ranked))
     key_lo = rank_key(ranked[start], filters, sort, maxed) if start > 0 and start < len(ranked) else None
-    totals = {"deep": 0, "failed": 0, "uncertain": 0}
+    totals = {"deep": 0, "failed": 0, "uncertain": 0, "skipped": 0}
     offers: dict[tuple, list[dict[str, Any]]] = {}
     deep_budget = [PAGE_DEEP_BUDGET]
 
-    def read(block: list[dict[str, Any]]) -> None:
-        got = _read_prints(block, filters, sort, maxed, dec_usd, player, getter, cache, calls, deep_budget)
+    def read(block: list[dict[str, Any]], via: Getter = getter) -> None:
+        got = _read_prints(block, filters, sort, maxed, dec_usd, player, via, cache, calls, deep_budget)
         offers.update(got["offers"])
         for k in totals:
             totals[k] += got[k]
 
-    for i in range(0, 0 if start >= len(ranked) else start, MAX_PRINTS):  # the earlier pages' prints: their later offers may belong here
-        read(ranked[i:min(start, i + MAX_PRINTS)])
+    if 0 < start < len(ranked):
+        # the earlier pages' prints: their later offers may belong here. IN-1447-F3: they are re-read (from the 60 s cache when
+        # it is warm) under a share of the ceiling that leaves this page's first block its worst case, so a cold cache never
+        # spends the whole read on earlier pages; what does not fit is not sent and its prints are counted uncertain.
+        reserve = block_worst_case(ranked[start:start + MAX_PRINTS], filters, sort, maxed, cache, PAGE_DEEP_BUDGET)
+        earlier = _CallMeter(meter, max(0, meter.left() - reserve))
+        for i in range(0, start, MAX_PRINTS):
+            read(ranked[i:min(start, i + MAX_PRINTS)], earlier)
 
     def in_window(key: tuple | None, key_hi: tuple | None) -> bool:
         return key is not None and (key_lo is None or key >= key_lo) and (key_hi is None or key < key_hi)
@@ -1165,7 +1257,10 @@ def read_market(details_by_id: dict[int, dict[str, Any]], filters: dict[str, Any
             blocks += 1
             key_hi = rank_key(ranked[end], filters, sort, maxed) if end < len(ranked) else None
             count = sum(1 for mine in offers.values() for seq, o in enumerate(mine) if in_window(offer_key(o, sort, seq), key_hi))
-            if end >= len(ranked) or count >= MIN_PAGE_OFFERS or blocks >= MAX_PAGE_BLOCKS or len(calls) >= PAGE_CALL_BUDGET:
+            if end >= len(ranked) or count >= MIN_PAGE_OFFERS or blocks >= MAX_PAGE_BLOCKS:
+                break
+            # IN-1447-F2: the next block starts only when its worst case fits under the read's call ceiling
+            if block_worst_case(ranked[end:end + MAX_PRINTS], filters, sort, maxed, cache, deep_budget[0]) > meter.left():
                 break
     shown: list[tuple[tuple, dict[str, Any]]] = []
     unknown: list[dict[str, Any]] = []
@@ -1202,6 +1297,8 @@ def read_market(details_by_id: dict[int, dict[str, Any]], filters: dict[str, Any
         "deep_reads": totals["deep"],
         "deep_failed": totals["failed"],  # prints left out because their deep read failed
         "uncertain": totals["uncertain"],  # prints read in depth whose kept offers still could not be proven best
+        # IN-1447-F3: of them, prints not read (or not read in depth) because the read reached PAGE_CALL_CEILING; the page says so
+        "skipped": totals["skipped"],
         "upstream_calls": calls,  # paths only; [] when every answer came from the 60 s cache
     }
 

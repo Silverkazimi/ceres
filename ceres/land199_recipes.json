@@ -1,0 +1,392 @@
+{
+  "Mill": [
+    {
+      "name": "Lathemeal",
+      "level": 1,
+      "pp": 400.0,
+      "inputs": {
+        "Food (Grain)": "2",
+        "Grain": "5",
+        "Wood": "0.5",
+        "Magical Resource": "3 Virtulium",
+        "Essence": "0.05"
+      }
+    },
+    {
+      "name": "Elana Bread",
+      "level": 1,
+      "pp": 400.0,
+      "inputs": {
+        "Food (Grain)": "2",
+        "Grain": "5",
+        "Wood": "0.5",
+        "Magical Resource": "3 Ulana Seeds",
+        "Essence": "0.05"
+      }
+    },
+    {
+      "name": "Froxmash",
+      "level": 1,
+      "pp": 400.0,
+      "inputs": {
+        "Food (Grain)": "2",
+        "Grain": "5",
+        "Wood": "0.5",
+        "Magical Resource": "3 Sparkstone",
+        "Essence": "0.05"
+      }
+    },
+    {
+      "name": "Wrul Stew",
+      "level": 1,
+      "pp": 400.0,
+      "inputs": {
+        "Food (Grain)": "2",
+        "Grain": "5",
+        "Wood": "0.5",
+        "Magical Resource": "3 Bottled Storms",
+        "Essence": "0.05"
+      }
+    },
+    {
+      "name": "Dekku Pie",
+      "level": 1,
+      "pp": 400.0,
+      "inputs": {
+        "Food (Grain)": "2",
+        "Grain": "5",
+        "Wood": "0.5",
+        "Magical Resource": "3 Reclaimed Souls",
+        "Essence": "0.05"
+      }
+    },
+    {
+      "name": "Dreidak Bites",
+      "level": 1,
+      "pp": 400.0,
+      "inputs": {
+        "Food (Grain)": "2",
+        "Grain": "5",
+        "Wood": "0.5",
+        "Magical Resource": "3 Heliostones",
+        "Essence": "0.05"
+      }
+    },
+    {
+      "name": "Karn Mix",
+      "level": 1,
+      "pp": 400.0,
+      "inputs": {
+        "Food (Grain)": "2",
+        "Grain": "5",
+        "Wood": "0.5",
+        "Essence": "0.35"
+      }
+    }
+  ],
+  "Sawmill": [
+    {
+      "name": "Planks",
+      "level": 1,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Wood": "30"
+      }
+    }
+  ],
+  "Blast Furnace": [
+    {
+      "name": "Quartz",
+      "level": 1,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Wood": "1",
+        "Stone": "20",
+        "Magical Resource": "2 Virtulium",
+        "Essence": "0.03"
+      }
+    },
+    {
+      "name": "Limestone",
+      "level": 1,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Wood": "1",
+        "Stone": "20",
+        "Magical Resource": "2 Ulana Seeds",
+        "Essence": "0.03"
+      }
+    },
+    {
+      "name": "Granite",
+      "level": 1,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Wood": "1",
+        "Stone": "20",
+        "Magical Resource": "2 Sparkstone",
+        "Essence": "0.03"
+      }
+    },
+    {
+      "name": "Sandstone",
+      "level": 1,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Wood": "1",
+        "Stone": "20",
+        "Magical Resource": "2 Bottled Storms",
+        "Essence": "0.03"
+      }
+    },
+    {
+      "name": "Hematite",
+      "level": 1,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Wood": "1",
+        "Stone": "20",
+        "Magical Resource": "2 Reclaimed Souls",
+        "Essence": "0.03"
+      }
+    },
+    {
+      "name": "Obsidian",
+      "level": 1,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Wood": "1",
+        "Stone": "20",
+        "Magical Resource": "2 Heliostones",
+        "Essence": "0.03"
+      }
+    },
+    {
+      "name": "Basalt",
+      "level": 1,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Wood": "1",
+        "Stone": "20",
+        "Essence": "0.2"
+      }
+    }
+  ],
+  "Foundry": [
+    {
+      "name": "Iron Bars",
+      "level": 1,
+      "pp": 1000.0,
+      "inputs": {
+        "Elemental Food": "2.5",
+        "Wood": "1",
+        "Ore": "10 Iron Ore"
+      }
+    },
+    {
+      "name": "Tin Bars",
+      "level": 2,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Wood": "1",
+        "Ore": "10 Tin Ore"
+      }
+    },
+    {
+      "name": "Copper Bars",
+      "level": 3,
+      "pp": 4000.0,
+      "inputs": {
+        "Elemental Food": "10",
+        "Wood": "1",
+        "Ore": "10 Copper Ore"
+      }
+    },
+    {
+      "name": "Rhodium Bars",
+      "level": 4,
+      "pp": 10000.0,
+      "inputs": {
+        "Elemental Food": "25",
+        "Wood": "1",
+        "Ore": "10 Rhodium Ore"
+      }
+    },
+    {
+      "name": "Vanadium Bars",
+      "level": 5,
+      "pp": 20000.0,
+      "inputs": {
+        "Elemental Food": "50",
+        "Wood": "1",
+        "Ore": "10 Vanadium Ore"
+      }
+    }
+  ],
+  "Aura Lab": [
+    {
+      "name": "Aura",
+      "level": 1,
+      "pp": 400.0,
+      "inputs": {
+        "Elemental Food": "1",
+        "Magical Resource": "0.1 each of the 6 non-neutral types",
+        "Essence": "0.04",
+        "Trifoil Shards": "0.15"
+      }
+    }
+  ],
+  "Runology Tower": [
+    {
+      "name": "Research",
+      "level": 1,
+      "pp": 800.0,
+      "inputs": {
+        "Elemental Food": "2",
+        "Magical Resource": "1 (none for neutral affinity)",
+        "Essence": "0.1 (0.2 for neutral affinity)",
+        "Trifoil Shards": "0.3"
+      }
+    }
+  ],
+  "Artifice Assembly": [
+    {
+      "name": "Time Crystal",
+      "level": 1,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Cinder": "125"
+      }
+    },
+    {
+      "name": "Phoenix Ash",
+      "level": 1,
+      "pp": 1000.0,
+      "inputs": {
+        "Elemental Food": "2.5",
+        "Aura": "10"
+      }
+    },
+    {
+      "name": "Capacity Flux",
+      "level": 2,
+      "pp": 1000.0,
+      "inputs": {
+        "Elemental Food": "2.5",
+        "Aura": "1,000"
+      }
+    },
+    {
+      "name": "Fortune Ticket",
+      "level": 3,
+      "pp": 10000.0,
+      "inputs": {
+        "Elemental Food": "25",
+        "Aura": "200",
+        "Vouchers": "10",
+        "DEC": "200"
+      }
+    },
+    {
+      "name": "Auction Mark",
+      "level": 4,
+      "pp": 25000.0,
+      "inputs": {
+        "Elemental Food": "62.5",
+        "Aura": "1,000",
+        "Vouchers": "50",
+        "DEC": "500"
+      }
+    },
+    {
+      "name": "Wagon Kit",
+      "level": 5,
+      "pp": 100000.0,
+      "inputs": {
+        "Elemental Food": "250",
+        "Planks": "350",
+        "Elemental Stone": "350",
+        "Iron Bars": "350"
+      }
+    }
+  ],
+  "Arcane Dispensary": [
+    {
+      "name": "Midnight Potion",
+      "level": 1,
+      "pp": 2000.0,
+      "inputs": {
+        "Elemental Food": "5",
+        "Aura": "40"
+      }
+    },
+    {
+      "name": "Lustrous Potion",
+      "level": 1,
+      "pp": 25000.0,
+      "inputs": {
+        "Elemental Food": "62.5",
+        "Aura": "100"
+      }
+    },
+    {
+      "name": "Polymorph Potion",
+      "level": 1,
+      "pp": 25000.0,
+      "inputs": {
+        "Elemental Food": "62.5",
+        "Aura": "400"
+      }
+    },
+    {
+      "name": "Unbinding Scroll (C)",
+      "level": 2,
+      "pp": 1000.0,
+      "inputs": {
+        "Elemental Food": "2.5",
+        "Aura": "100",
+        "Cinder": "5"
+      }
+    },
+    {
+      "name": "Unbinding Scroll (R)",
+      "level": 3,
+      "pp": 5000.0,
+      "inputs": {
+        "Elemental Food": "12.5",
+        "Aura": "500",
+        "Cinder": "25"
+      }
+    },
+    {
+      "name": "Unbinding Scroll (E)",
+      "level": 4,
+      "pp": 15000.0,
+      "inputs": {
+        "Elemental Food": "37.5",
+        "Aura": "2,000",
+        "Cinder": "100"
+      }
+    },
+    {
+      "name": "Unbinding Scroll (L)",
+      "level": 5,
+      "pp": 25000.0,
+      "inputs": {
+        "Elemental Food": "62.5",
+        "Aura": "10,000",
+        "Cinder": "500"
+      }
+    }
+  ]
+}

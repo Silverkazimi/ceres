@@ -16,6 +16,14 @@ export const CARDS_WALLET_ICON = {
   DEC: 'land/token-dec.png', SPS: 'resources/sps.png', VOUCHER: 'resources/voucher.svg', GRAIN: 'resources/grain.png',
   WOOD: 'resources/wood_200.webp', STONE: 'resources/stone_200.webp', IRON: 'resources/iron_200.webp',
   RESEARCH: 'resources/research.png', AURA: 'resources/aura_200.webp',
+  TIN: 'resources/tin_200.webp', COPPER: 'resources/copper_200.webp', RHODIUM: 'resources/rhodium_200.webp', VANADIUM: 'resources/vanadium_200.webp',
+  VIRTULIUM: 'resources/virtulium_200.webp', SEED: 'resources/seed_200.webp', SPARKSTONE: 'resources/sparkstone_200.webp', STORM: 'resources/storm_200.webp',
+  SOUL: 'resources/soul_200.webp', HELIO: 'resources/helio_200.webp', ESSENCE: 'resources/essence_200.webp',
+  IBAR: 'resources/ibar_200.webp', TBAR: 'resources/tbar_200.webp', CBAR: 'resources/cbar_200.webp', RBAR: 'resources/rbar_200.webp', VBAR: 'resources/vbar_200.webp',
+  PLANK: 'resources/plank_200.webp', LATHEMEAL: 'resources/lathemeal_200.webp', BREAD: 'resources/bread_200.webp', FROXMASH: 'resources/froxmash_200.webp',
+  STEW: 'resources/stew_200.webp', PIE: 'resources/pie_200.webp', DREIDAK: 'resources/dreidak_200.webp', KARNMIX: 'resources/karnmix_200.webp',
+  QUARTZ: 'resources/quartz_200.webp', LIMESTONE: 'resources/limestone_200.webp', GRANITE: 'resources/granite_200.webp', SANDSTONE: 'resources/sandstone_200.webp',
+  HEMATITE: 'resources/hematite_200.webp', OBSIDIAN: 'resources/obsidian_200.webp', BASALT: 'resources/basalt_200.webp', TRIFOIL: 'resources/trifoil_200.webp',
 };
 
 let mounted = null;

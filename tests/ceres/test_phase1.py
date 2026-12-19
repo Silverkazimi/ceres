@@ -52,7 +52,7 @@ def _capture(tmp_path: Path) -> tuple[LandCapture, _AssetsOnlyLandClient, _NoCol
         min_delay=0.0,
     )
     capture._asset_repair_context = AssetRepairContext(
-        player="player0005",
+        player="player0006",
         bundle=_complete_bundle(),
         bundle_observed_at="2037-01-01T00:00:01Z",
         collection={"cards": []},
@@ -69,10 +69,10 @@ def _capture(tmp_path: Path) -> tuple[LandCapture, _AssetsOnlyLandClient, _NoCol
 def test_asset_repair_deduplicates_in_queue_order_and_reads_assets_only(tmp_path):
     """Mutation: route repair through expand_deed or add per-deed bundle/collection reads; this must fail."""
     capture, land_client, collection_client = _capture(tmp_path)
-    land_client.bundle("player0005")
-    collection_client.collection("player0005")
+    land_client.bundle("player0006")
+    collection_client.collection("player0006")
 
-    repaired = capture.repair_assets(["deed-2", "deed-1", "deed-2"], "player0005")
+    repaired = capture.repair_assets(["deed-2", "deed-1", "deed-2"], "player0006")
 
     assert land_client.asset_calls == ["deed-2", "deed-1"]
     assert land_client.bundle_calls == 1
@@ -84,7 +84,7 @@ def test_asset_repair_deduplicates_in_queue_order_and_reads_assets_only(tmp_path
 def test_asset_repair_merge_preserves_account_sections(tmp_path, monkeypatch):
     """Mutation: replace the report wholesale or blank an account section; this must fail."""
     capture, _, _ = _capture(tmp_path)
-    base = capture.repair_assets([], "player0005")
+    base = capture.repair_assets([], "player0006")
     base["item_catalogue"] = [{"id": 11, "name": "Ancient Totem"}]
     base["unassigned_items"] = {"totem": {"items": [{"uid": "totem-1"}]}}
     base["coverage"]["assets"]["needs_refetch"] = ["deed-1"]
@@ -101,7 +101,7 @@ def test_asset_repair_merge_preserves_account_sections(tmp_path, monkeypatch):
 
     monkeypatch.setattr(capture_mod, "_publish_asset_repair", publish_once)
     merged = capture_mod._self_heal_refetches(
-        CeresConfig(root=tmp_path / "ceres"), "player0005", base, capture=capture,
+        CeresConfig(root=tmp_path / "ceres"), "player0006", base, capture=capture,
     )
 
     assert len(published) == 1
@@ -118,7 +118,7 @@ def test_quick_capture_repairs_with_one_bulk_read_and_one_publication(tmp_path, 
     monkeypatch.setattr(capture, "_fetch_item_catalogue", lambda *args, **kwargs: [{"id": 7, "name": "Power Core"}])
     monkeypatch.setattr(capture, "_capture_unassigned_items", lambda *args, **kwargs: {"power_core": {"items": [{"uid": "core-1"}]}})
 
-    report = capture.capture_quick("player0005", include_asset_ids=True)
+    report = capture.capture_quick("player0006", include_asset_ids=True)
     report.setdefault("coverage", {}).setdefault("assets", {})["needs_refetch"] = ["deed-2", "deed-1"]
     # only genuinely failed/stale reads enter self-heal; never-requested deeds stay on demand.
     retry_statuses = {"deed-1": "failed", "deed-2": "dropped_stale"}
@@ -135,7 +135,7 @@ def test_quick_capture_repairs_with_one_bulk_read_and_one_publication(tmp_path, 
     monkeypatch.setattr(capture_mod, "_save_snapshot_and_refresh_cache_locked", save_locked)
     monkeypatch.setattr(capture_mod, "_append_coverage_journal", lambda *args: None)
 
-    capture_mod._self_heal_refetches(CeresConfig(root=tmp_path / "ceres"), "player0005", report, capture=capture)
+    capture_mod._self_heal_refetches(CeresConfig(root=tmp_path / "ceres"), "player0006", report, capture=capture)
 
     assert land_client.bundle_calls == 1
     assert collection_client.calls == 1

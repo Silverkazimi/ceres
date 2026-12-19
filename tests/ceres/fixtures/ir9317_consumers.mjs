@@ -51,4 +51,4 @@ async function verify(name, scope, count, setBusy, assets, readCount = 1) {
     refreshBoardTotals: () => { reads++; } }, () => reads,
     busy => { boardLoadController = busy ? {} : null; }, ['DEC']);
 }
-console.log('public consumer event, debounce, busy and player checks passed');
+console.log('consumer event, debounce, busy and player checks passed');

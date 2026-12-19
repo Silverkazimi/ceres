@@ -198,7 +198,7 @@ def test_incomplete_badge_no_longer_exists():
 
 
 def test_never_cleared_plot_gets_no_worksite_not_generic_incomplete(details_by_id):
-    """Live-measured 2026-08-25: all 8 currently-affected plots on player0005's board
+    """Live-measured 2026-08-25: all 8 currently-affected plots on player0006's board
     carry BOTH `no_worksite` and the deed-level `construction_incomplete` flag
     together, and none carry a bare `unfinished_worksite`. Per the worksite ruling
     (`no_worksite` = never cleared, open-ended) that specific fact wins."""
@@ -345,7 +345,7 @@ def test_rank_candidates_resolves_real_plot_numbers_end_to_end(details_by_id):
     report = build_report()
     deed = next(p["deed_uid"] for p in report["plots"] if p["deed_uid"] != "I-294-62529e285ddcf0")
     body = rank_candidates(
-        report, deed, "worker", player="player0005", now=datetime(2026, 8, 25, tzinfo=tz.utc),
+        report, deed, "worker", player="player0006", now=datetime(2026, 8, 25, tzinfo=tz.utc),
         bucket="staked", include_cooling=True, limit=50, details_by_id=details_by_id,
     )
     staked = [c for c in body["candidates"] if c["bucket"] == "staked"]

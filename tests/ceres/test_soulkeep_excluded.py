@@ -57,7 +57,7 @@ def _report():
 
 def _rank(report, group_id):
     return rank_candidates(
-        report, "plot-1", group_id, player="player0005", now=NOW,
+        report, "plot-1", group_id, player="player0006", now=NOW,
         bucket="idle", details_by_id=DETAILS,
     )
 
@@ -85,7 +85,7 @@ def test_nightmare_is_not_an_auto_fill_choice(monkeypatch):
     result = fill_plot.propose_fill(
         report,
         "plot-1",
-        player="player0005",
+        player="player0006",
         settings=fill_plot.clean_settings({
             "workers": True, "land_cards": False, "runis": False,
             "totems": False, "titles": False, "power_cores": False,

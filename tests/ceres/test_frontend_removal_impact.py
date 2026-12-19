@@ -57,8 +57,8 @@ const rowA = {
   ],
   bonus: {},
 };
-BOARD = { plots: [rowA], player: 'player0005' };
-CURRENT_PLAYER = 'player0005';
+BOARD = { plots: [rowA], player: 'player0006' };
+CURRENT_PLAYER = 'player0006';
 BOARD_GENERATION = 1;
 const fetchCallsA = [];
 fetch = (url, opts) => {
@@ -114,7 +114,7 @@ fetch = (url, opts) => {
     ],
     bonus: {},
   };
-  BOARD = { plots: [rowB], player: 'player0005' };
+  BOARD = { plots: [rowB], player: 'player0006' };
   BOARD_GENERATION = 2;
   // Stage two unstake entries directly (bypassing the network) to reach the state
   // removeCheckoutStage(entry) operates on: at least one OTHER staged removal remains
@@ -279,12 +279,12 @@ const row1 = {
   deed_uid: 'plot-h', capacity: { potential_card_capacity: 1, runi_staked: false }, staking_facts: {},
   workers: [{ slot: 1, asset_ref: 'h1', name: 'H1', land_abilities: [], sole_holder_for: [] }], bonus: {},
 };
-BOARD = { plots: [row1], player: 'player0005' };
-CURRENT_PLAYER = 'player0005';
+BOARD = { plots: [row1], player: 'player0006' };
+CURRENT_PLAYER = 'player0006';
 BOARD_GENERATION = 10;
 
 const ctx = removalBoardContext(row1);
-if (ctx.generation !== 10 || ctx.player !== 'player0005' || ctx.row !== row1) process.exit(10);
+if (ctx.generation !== 10 || ctx.player !== 'player0006' || ctx.row !== row1) process.exit(10);
 
 if (currentRemovalRow('plot-h', ctx) !== row1) process.exit(11);
 
@@ -296,14 +296,14 @@ BOARD_GENERATION = 10;
 // Stale player.
 CURRENT_PLAYER = 'someone-else';
 if (currentRemovalRow('plot-h', ctx) !== null) process.exit(13);
-CURRENT_PLAYER = 'player0005';
+CURRENT_PLAYER = 'player0006';
 
 // Row identity: a NEW object with the same deed_uid (a board reload) must not match --
 // `currentRow === context.row`, never a deed_uid equality check.
 const row1Reloaded = { ...row1 };
-BOARD = { plots: [row1Reloaded], player: 'player0005' };
+BOARD = { plots: [row1Reloaded], player: 'player0006' };
 if (currentRemovalRow('plot-h', ctx) !== null) process.exit(14);
-BOARD = { plots: [row1], player: 'player0005' };
+BOARD = { plots: [row1], player: 'player0006' };
 if (currentRemovalRow('plot-h', ctx) !== row1) process.exit(15);
 
 // The mutation this quote gates: mutateEditorSlot(currentRow, spec.group, spec.index, null).
@@ -352,7 +352,7 @@ def test_incoming_candidate_ability_metadata_reaches_the_staged_slot(monkeypatch
     monkeypatch.setattr(routes_candidates.capture_mod, "latest_snapshot", lambda config, player: ({"plots": [{"deed_uid": "plot"}]}, "fixture"))
     monkeypatch.setattr(routes_candidates, "load_details_by_id", lambda: details)
     monkeypatch.setattr(routes_candidates, "rank_candidates", lambda *args, **kwargs: {"candidates": [candidate.copy()], "returned": 1})
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=SimpleNamespace(player="player0005"))))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=SimpleNamespace(player="player0006"))))
 
     response = routes_candidates.get_candidates("plot", request, group_id="worker")
     body = json.loads(response.body)

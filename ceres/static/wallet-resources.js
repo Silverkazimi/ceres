@@ -5,8 +5,25 @@ import { esc, regionLabel } from './format.js';
 import { countdownText } from './countdown.js';
 import { tokenIcon, tokenLabel } from './harvest-state.js';
 import { territorySlug } from './icons.js';
+import { resourceOrder } from './resources.js';
 
-export const WALLET_TABS = ['DEC', 'SPS', 'VOUCHER', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'RESEARCH', 'AURA'];
+// from the resource registry (resources.js, generated from ceres/resources.py); same tabs, same order.
+const REGISTRY_WALLET_TABS = resourceOrder('wallet_tabs');
+const land199Enabled = typeof document !== 'undefined' && document.documentElement?.dataset?.land199 === 'true';
+const LAND199_REGISTRY_TABS = REGISTRY_WALLET_TABS.slice(9);
+export const WALLET_TABS = land199Enabled ? [...REGISTRY_WALLET_TABS] : REGISTRY_WALLET_TABS.slice(0, 9);
+const LAND199_TABS = LAND199_REGISTRY_TABS;
+export function syncWalletTabs(wallet) {
+  const registered = REGISTRY_WALLET_TABS.slice(0, 9).concat(land199Enabled ? LAND199_TABS : []);
+  // Keep the registry's zero-balance tiles, and add upstream symbols with an actual
+  // holding. Land may publish resources before this client has a registry entry.
+  const held = land199Enabled ? Array.from(new Set((wallet?.regions || []).flatMap(region =>
+    Object.entries(region?.balances || {}).filter(([, amount]) => Number(amount) > 0).map(([symbol]) => symbol.toUpperCase()))))
+    .filter(symbol => !registered.includes(symbol)) : [];
+  WALLET_TABS.splice(0, WALLET_TABS.length, ...registered, ...held);
+}
+// Preserve the original icon order; all additional resources continue in the same row.
+export const walletTabsGrouped = () => WALLET_TABS;
 const territories = { PNW: 'Pristine Northwest', BRL: 'Broken Lands', LOP: 'Land of Prosperity', CEF: 'Central Fire', WNE: 'Wild Northeast', GLL: 'Great Lowlands', SHC: 'Shimmering Coasts' };
 const fmt = value => Number(value).toLocaleString(undefined, { maximumFractionDigits: 3 });
 const icon = (symbol, cls = 'wallet-token-icon') => tokenIcon(symbol) ? `<img src="${esc(tokenIcon(symbol))}" alt="" class="${cls}">` : '';
@@ -20,11 +37,10 @@ export function plaque(uid) {
 
 // (a): `allowed`, when given, is the set of tab symbols exempt from `busy` — used so the DEC
 // and SPS tabs stay switchable while only a pending DEC receipt or a pending claim blocks them.
-// (maintainer): the tab row is now icon-only, mirroring the edge picker's tray look -- no text
-// label, a Ceres tooltip (data-tip) carries the resource name instead.
+// every registry resource has a named, balanced tile in the grouped picker.
 export function walletTabsHtml(active, busy, allowed) {
   return `<nav class="ceres-tabs wallet-tabs wallet-tabs--icons" role="tablist" aria-label="Wallet resource">${WALLET_TABS.map(symbol =>
-    `<button type="button" class="wallet-tab wallet-tab--icon" role="tab" aria-selected="${symbol === active}" data-dec="tab:${symbol}" data-tip="${esc(tokenLabel(symbol))}" aria-label="${esc(tokenLabel(symbol))}"${busy && !(allowed && allowed.includes(symbol)) ? ' disabled' : ''}>${icon(symbol)}</button>`).join('')}</nav>`;
+    `<button type="button" class="wallet-tab wallet-tab--icon" role="tab" aria-selected="${symbol === active}" data-dec="tab:${symbol}" data-tip="${esc(tokenLabel(symbol))}" aria-label="${esc(tokenLabel(symbol))}"${busy && !(allowed && allowed.includes(symbol)) ? ' disabled' : ''}>${icon(symbol) || esc(symbol)}</button>`).join('')}</nav>`;
 }
 
 // (read side): claimable SPS by reward type; the game pays every type in one claim.
@@ -46,6 +62,55 @@ function rewardsHtml(wallet) {
 // default. An opened fold stays open across wallet re-renders for this page only (page memory, ).
 const OPEN_ZERO_FOLDS = new Set();
 if (typeof document !== 'undefined') {
+  // desktop mouse users can drag the existing resource strip. Keep the
+  // click path intact unless movement crossed the drag threshold.
+  let resourceDrag = null;
+  const suppressResourceClick = new WeakSet();
+  // The desktop picker renders edge-opt buttons, not walletTabsHtml's tabs.
+  // Delegate from document so replacing its tiles after a wallet refresh is safe.
+  const resourceRow = target => target?.closest?.('#wallet-picker .edge-tray, .wallet-tabs--icons');
+  document.addEventListener('pointerdown', event => {
+    const row = resourceRow(event.target);
+    if (!row || event.pointerType !== 'mouse' || !event.isPrimary || event.button !== 0) return;
+    resourceDrag = { row, id: event.pointerId, x: event.clientX, scroll: row.scrollLeft, dragging: false };
+  }, true);
+  document.addEventListener('pointermove', event => {
+    const drag = resourceDrag;
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x;
+    if (!drag.dragging && Math.abs(dx) > 5) {
+      drag.dragging = true;
+      drag.row.classList.add('is-dragging');
+      drag.row.setPointerCapture?.(event.pointerId);
+    }
+    if (drag.dragging) {
+      drag.row.scrollLeft = drag.scroll - dx;
+      event.preventDefault();
+    }
+  }, true);
+  const endResourceDrag = event => {
+    if (!resourceDrag || resourceDrag.id !== event.pointerId) return;
+    if (resourceDrag.dragging) {
+      resourceDrag.row.classList.remove('is-dragging');
+      const row = resourceDrag.row;
+      suppressResourceClick.add(row);
+      setTimeout(() => suppressResourceClick.delete(row), 0);
+    }
+    resourceDrag = null;
+  };
+  document.addEventListener('pointerup', endResourceDrag, true);
+  document.addEventListener('pointercancel', endResourceDrag, true);
+  document.addEventListener('click', event => {
+    const row = resourceRow(event.target);
+    if (row && suppressResourceClick.has(row)) {
+      suppressResourceClick.delete(row);
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  document.addEventListener('dragstart', event => {
+    if (resourceRow(event.target)) event.preventDefault();
+  }, true);
   document.addEventListener('toggle', (event) => {
     const fold = event.target;
     if (!fold?.matches?.('details.wallet-zero-regions')) return;
@@ -67,17 +132,19 @@ function regionsHtml(symbol, wallet) {
 export function walletResourceHtml(symbol, wallet, busy) {
   if (!wallet) return busy ? '' : '<p class="wallet-unavailable">Wallet data unavailable. Refresh to retry.</p>';
   const soulbound = wallet.soulbound?.includes(symbol);
-  const land = wallet.resources?.includes(symbol);
+  const land = wallet.resources?.includes(symbol) || wallet.regions?.some(r => r.balances?.[symbol] != null) || wallet.account?.[symbol] != null;
   let head = '';
   if (symbol === 'SPS') {
     head = `<section class="wallet-card"><h3>SPS</h3>${balanceRow('Liquid SPS', wallet.account?.SPS, 'SPS')}${balanceRow('Staked SPS', wallet.account?.SPSP, 'SPS')}<p class="wallet-meta">SPS staking rewards are claimed in the game.</p></section>${rewardsHtml(wallet)}`;
   } else if (symbol === 'VOUCHER') {
     head = `<section class="wallet-card"><h3>Vouchers</h3>${balanceRow('Available Vouchers', wallet.account?.VOUCHER, 'VOUCHER')}</section>`;
   } else if (land) {
-    const total = wallet.regions ? wallet.regions.reduce((sum, r) => sum + Number(r.balances[symbol] || 0), 0) : null;
-    head = `<section class="wallet-card"><h3>${esc(tokenLabel(symbol))}</h3>${balanceRow(`All regions`, total, symbol)}${soulbound ? '<p class="wallet-meta">Soulbound: stays in the region where it was produced; it cannot be moved, sold or pooled.</p>' : ''}</section>`;
+    const useAccount = WALLET_TABS.indexOf(symbol) >= 9 && wallet.account?.[symbol] != null && !wallet.regions?.some(r => Number(r.balances?.[symbol]) > 0);
+    const hasRegion = !useAccount && wallet.regions?.some(r => r.balances?.[symbol] != null);
+    const total = hasRegion ? wallet.regions.reduce((sum, r) => sum + Number(r.balances[symbol] || 0), 0) : wallet.account?.[symbol] ?? null;
+    head = `<section class="wallet-card"><h3>${esc(tokenLabel(symbol))}</h3>${balanceRow(hasRegion ? `All regions` : `Available`, total, symbol)}${soulbound ? '<p class="wallet-meta">Soulbound: stays in the region where it was produced; it cannot be moved, sold or pooled.</p>' : ''}</section>`;
   }
   // the LP position and pool-wide reward cards are removed ("unusable and 100% noise"); the swap
   // card (wallet-lp.js) follows the regions card on Grain/Wood/Stone/Iron only, appended by regional-dec.js.
-  return head + (land ? regionsHtml(symbol, wallet) : '');
+  return head + (land && wallet.regions?.some(r => Number(r.balances?.[symbol]) > 0) ? regionsHtml(symbol, wallet) : '');
 }

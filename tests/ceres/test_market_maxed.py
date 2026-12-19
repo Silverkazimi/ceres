@@ -55,8 +55,8 @@ def _row(bcx, price, seller="x", **over):
 
 
 def test_maxed_offers_singles_and_one_combined_tile():
-    rows = [_row(338, 1.0), _row(60, 0.3), _row(1, 0.01), _row(1, 0.01), _row(400, 2.0), _row(420, 1.9), _row(300, 0.1, seller="player0005")]
-    out = maxed_offers(ITEM, rows, dec_usd=0.0005, player="player0005")
+    rows = [_row(338, 1.0), _row(60, 0.3), _row(1, 0.01), _row(1, 0.01), _row(400, 2.0), _row(420, 1.9), _row(300, 0.1, seller="player0006")]
+    out = maxed_offers(ITEM, rows, dec_usd=0.0005, player="player0006")
     # sequential -- 1st the cheapest way to one maxed card (338 + 60 + 1 + 1 CC, $1.32), then, with those listings
     # taken out, the 420 CC listing ($1.90), then the 400 CC one ($2.00); the maintainer's own listing is never in the sequence
     assert [(o["maxed_seq"], o["combined"], o["price_usd"]) for o in out] == [(1, 4, pytest.approx(1.32)), (2, 1, 1.9), (3, 1, 2.0)]
@@ -110,7 +110,7 @@ def _getter(calls, full_ids=(), maxed=True):
 
 def test_maxed_read_returns_only_maxed_offers_and_bounds_deep_reads():
     calls: list[str] = []
-    body = read_market(DETAILS, {}, player="player0005", getter=_getter(calls, full_ids={349}), cache=MarketCache(), maxed=True)
+    body = read_market(DETAILS, {}, player="player0006", getter=_getter(calls, full_ids={349}), cache=MarketCache(), maxed=True)
     assert body["maxed"] and body["listings"] and all(r["maxed"] for r in body["listings"])
     paths = [urllib.parse.urlsplit(u).path for u in calls]
     deep = paths.count("/market/market_query_by_card")
@@ -121,7 +121,7 @@ def test_maxed_read_returns_only_maxed_offers_and_bounds_deep_reads():
     assert any(r["combined"] == 4 and r["price_usd"] == pytest.approx(1.32) for r in gargoya)
     # without Maxed a full group is read in depth only when its kept offers cannot be proven best (); here they can
     plain: list[str] = []
-    other = read_market(DETAILS, {}, player="player0005", getter=_getter(plain, full_ids={349}, maxed=False), cache=MarketCache())
+    other = read_market(DETAILS, {}, player="player0006", getter=_getter(plain, full_ids={349}, maxed=False), cache=MarketCache())
     assert other["deep_reads"] == 0 and not other["maxed"] and "/market/market_query_by_card" not in " ".join(plain)
 
 
@@ -149,11 +149,11 @@ def test_route_passes_maxed(monkeypatch, tmp_path):
         return real(details, filters, getter=_getter([]), cache=MarketCache(), **{k: v for k, v in kw.items() if k not in ("getter", "cache")})
     monkeypatch.setattr(card_market, "read_market", spy)
     monkeypatch.setattr(routes_market, "load_details_by_id", lambda: DETAILS)
-    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0005")))
-    response = client.get("/api/market?player=player0005&maxed=1")
+    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0006")))
+    response = client.get("/api/market?player=player0006&maxed=1")
     assert response.status_code == 200 and seen["maxed"] is True and response.json()["maxed"] is True
     assert all(r["maxed"] for r in response.json()["listings"])
-    client.get("/api/market?player=player0005")
+    client.get("/api/market?player=player0006")
     assert seen["maxed"] is False
 
 
@@ -216,7 +216,7 @@ def test_maxed_price_is_the_same_under_every_sort():
     # whose group came back full gets the same deep read, whatever the sort, so a card's maxed offers never change with it.
     def offers(sort: str) -> dict:
         calls: list[str] = []
-        body = read_market(DETAILS, {}, sort=sort, player="player0005", getter=_getter(calls, full_ids={349}), cache=MarketCache(), maxed=True)
+        body = read_market(DETAILS, {}, sort=sort, player="player0006", getter=_getter(calls, full_ids={349}), cache=MarketCache(), maxed=True)
         return {(r["card_detail_id"], r["edition"], r["foil"], r.get("combined")): r["price_usd"] for r in body["listings"]}
     by_rate, by_price, by_pp = offers("cost_per_pp"), offers("price"), offers("pp")
     shared = set(by_rate) & set(by_price) & set(by_pp)

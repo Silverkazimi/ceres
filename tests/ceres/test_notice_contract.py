@@ -159,7 +159,7 @@ def test_power_and_sole_power_reachability_keep_distinct_axes() -> None:
     report["plots"].append(_plot("powered-peer", powered=True, workers=0))
     report["workers"] = []
     report["unassigned_items"]["power_core"] = {"uids": ["core-ref"]}
-    warning = build_preview(report, [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0}], account="player0005")
+    warning = build_preview(report, [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0}], account="player0006")
     assert warning["notices"][0]["code"] == "workers_staged_without_power"
     assert warning["notices"][0]["blocking"] == "none"
 
@@ -172,7 +172,7 @@ def test_power_and_sole_power_reachability_keep_distinct_axes() -> None:
         "asset_ref": "old-ref", "uid": "CARD-OLD", "stake_type_uid": "STK-LND-WKR",
         "stake_ref_uid": "deed-1", "slot": 1, "asset_kind": "worker_card", "name": "Old",
     }]
-    hazard = build_preview(report, [{"deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref"}], account="player0005")
+    hazard = build_preview(report, [{"deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref"}], account="player0006")
     assert hazard["notices"][0]["code"] == "sole_power_source_removed"
     assert hazard["notices"][0]["kind"] == "hazard"
     assert hazard["notices"][0]["blocking"] == "confirm"
@@ -186,7 +186,7 @@ def test_sole_power_warning_is_silent_for_empty_unpowered_plot() -> None:
         "asset_ref": "core-ref", "uid": "ITEM-CORE", "stake_type_uid": "STK-LND-PCR",
         "stake_ref_uid": "deed-1", "asset_kind": "power_core",
     }]
-    result = build_preview(report, [{"deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref"}], account="player0005")
+    result = build_preview(report, [{"deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref"}], account="player0006")
     assert result["hazards"] == []
     assert result["notices"] == []
 
@@ -221,7 +221,7 @@ def test_cooldown_refusal_reaches_preview_error_with_structured_notice() -> None
         "stake_end_date": "2099-01-01T00:00:00Z", "name": "New",
     }]
     with pytest.raises(PreviewValidationError) as caught:
-        build_preview(report, [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0}], account="player0005")
+        build_preview(report, [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0}], account="player0006")
     assert caught.value.errors[0]["notice"]["code"] == "cooldown_refusal"
     assert caught.value.errors[0]["notice"]["blocking"] == "stage"
 

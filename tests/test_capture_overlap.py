@@ -44,7 +44,7 @@ class _OverlappingCollectionClient:
         self.land_client.collection_started.set()
         self.land_client.bundle_started.wait(timeout=1.0)
         self.land_client.stamps["collection_end"] = time.monotonic()
-        return _response({"player": "player0005", "cards": []})
+        return _response({"player": "player0006", "cards": []})
 
     def details(self):
         return _response([])
@@ -62,7 +62,7 @@ def test_quick_bundle_and_collection_reads_overlap(tmp_path: Path):
         min_delay=0.0,
     )
 
-    capture.capture_quick("player0005")
+    capture.capture_quick("player0006")
 
     # RED MUTATION: move the bundle read back before the pool; one of these strict
     # start/end relationships must turn red because the reads no longer overlap.
@@ -71,7 +71,7 @@ def test_quick_bundle_and_collection_reads_overlap(tmp_path: Path):
 
 
 def test_failed_optional_balances_do_not_discard_the_board(tmp_path, monkeypatch):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
     saved: dict[str, dict] = {}
     report = {
         "capture": {"requests": 1, "cache_hits": 0},
@@ -106,8 +106,8 @@ def test_failed_optional_balances_do_not_discard_the_board(tmp_path, monkeypatch
     monkeypatch.setattr(capture_module, "_self_heal_refetches", lambda *_args, **_kwargs: _args[2])
     monkeypatch.setattr(capture_module, "_run_state", {})
 
-    assert capture_module._begin_run("player0005", "quick") is True
-    capture_module._run_capture_quick(config, "player0005")
+    assert capture_module._begin_run("player0006", "quick") is True
+    capture_module._run_capture_quick(config, "player0006")
 
     # RED MUTATION: make a failed optional balance future raise through the capture
     # path; the board report must still be saved, with only its footer degraded.

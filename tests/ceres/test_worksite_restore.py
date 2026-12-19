@@ -39,7 +39,7 @@ context.fetch = async (url) => {{
       ? {{ ok: true, status: 200, json: async () => ({{ state: 'running', board_ready: true, latest_snapshot: {{ token: 'capture-1' }} }}) }}
       : {{ ok: true, status: 200, json: async () => ({{ state: 'idle', latest_snapshot: {{ token: 'capture-1' }} }}) }};
   }}
-  if (path.includes('/api/board')) return {{ ok: true, status: 200, json: async () => ({{ player: 'player0005', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}], totals: {{}}, notices: [], sortable: [], notice_catalog: {{}} }}) }};
+  if (path.includes('/api/board')) return {{ ok: true, status: 200, json: async () => ({{ player: 'player0006', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}], totals: {{}}, notices: [], sortable: [], notice_catalog: {{}} }}) }};
   if (path.includes('/api/plots/D-1')) {{
     context.__worksiteDetailCalls += 1;
     if (context.__worksiteDetailCalls <= 3) return {{ ok: false, status: 503, json: async () => ({{}}) }};
@@ -50,6 +50,7 @@ context.fetch = async (url) => {{
 context.window.scrollTo = () => {{}};
 context.window.scrollBy = () => {{}};
 context.document.documentElement.classList = {{ contains: () => false, add() {{}}, remove() {{}}, toggle() {{}} }};
+context.document.documentElement.dataset = {{}};
 context.document.documentElement.style.setProperty = () => {{}};
 context.history = {{ replaceState() {{}} }};
 context.__vmElements = {{}};
@@ -77,9 +78,9 @@ def test_worksite_restore_retries_transient_read_with_success_toast_and_restores
     run_in_module_context(
         f"""
         (async () => {{
-        CURRENT_PLAYER = 'player0005';
-        BOARD = {{ player: 'player0005', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
-        localStorage.setItem('ceres:stage-plan:v1:player0005', JSON.stringify({{
+        CURRENT_PLAYER = 'player0006';
+        BOARD = {{ player: 'player0006', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
+        localStorage.setItem('ceres:stage-plan:v1:player0006', JSON.stringify({{
           version: 1, revision: 1, plans: {{}}, dropped: {{}},
           worksites: {{ 'D-1': {{ deed_uid: 'D-1', target: 'stone', targetLabel: 'Quarry', firstClear: false, timeCrystals: 0 }} }}
         }}));
@@ -103,9 +104,9 @@ def test_worksite_restore_keeps_failed_read_pending_then_rechecks_on_board_revea
     run_in_module_context(
         f"""
         (async () => {{
-        CURRENT_PLAYER = 'player0005';
-        BOARD = {{ player: 'player0005', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
-        localStorage.setItem('ceres:stage-plan:v1:player0005', JSON.stringify({{
+        CURRENT_PLAYER = 'player0006';
+        BOARD = {{ player: 'player0006', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
+        localStorage.setItem('ceres:stage-plan:v1:player0006', JSON.stringify({{
           version: 1, revision: 1, plans: {{}}, dropped: {{}},
           worksites: {{ 'D-1': {{ deed_uid: 'D-1', target: 'stone', targetLabel: 'Quarry', firstClear: false, timeCrystals: 0 }} }}
         }}));
@@ -132,9 +133,9 @@ def test_worksite_restore_drops_only_a_successful_contradiction() -> None:
     run_in_module_context(
         """
         (async () => {
-        CURRENT_PLAYER = 'player0005';
-        BOARD = { player: 'player0005', generated_at: 'capture-1', plots: [{ deed_uid: 'D-1' }] };
-        localStorage.setItem('ceres:stage-plan:v1:player0005', JSON.stringify({
+        CURRENT_PLAYER = 'player0006';
+        BOARD = { player: 'player0006', generated_at: 'capture-1', plots: [{ deed_uid: 'D-1' }] };
+        localStorage.setItem('ceres:stage-plan:v1:player0006', JSON.stringify({
           version: 1, revision: 1, plans: {}, dropped: {},
           worksites: { 'D-1': { deed_uid: 'D-1', target: 'stone', targetLabel: 'Quarry', firstClear: false, timeCrystals: 0 } }
         }));
@@ -158,9 +159,9 @@ def test_worksite_restore_rechecks_after_final_capture_settles() -> None:
     run_in_module_context(
         f"""
         (async () => {{
-        CURRENT_PLAYER = 'player0005';
-        BOARD = {{ player: 'player0005', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
-        localStorage.setItem('ceres:stage-plan:v1:player0005', JSON.stringify({{
+        CURRENT_PLAYER = 'player0006';
+        BOARD = {{ player: 'player0006', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
+        localStorage.setItem('ceres:stage-plan:v1:player0006', JSON.stringify({{
           version: 1, revision: 1, plans: {{}}, dropped: {{}},
           worksites: {{ 'D-1': {{ deed_uid: 'D-1', target: 'stone', targetLabel: 'Quarry', firstClear: false, timeCrystals: 0 }} }}
         }}));
@@ -186,8 +187,8 @@ def test_board_emits_the_final_capture_signal_after_settle() -> None:
           for (const listener of (__ceresListeners[event.type] || [])) listener(event);
           return true;
         }};
-        CURRENT_PLAYER = 'player0005';
-        localStorage.setItem('ceres:stage-plan:v1:player0005', JSON.stringify({{
+        CURRENT_PLAYER = 'player0006';
+        localStorage.setItem('ceres:stage-plan:v1:player0006', JSON.stringify({{
           version: 1, revision: 1, plans: {{}}, dropped: {{}},
           worksites: {{ 'D-1': {{ deed_uid: 'D-1', target: 'stone', targetLabel: 'Quarry', firstClear: false, timeCrystals: 0 }} }}
         }}));

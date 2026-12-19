@@ -18,7 +18,7 @@ def test_confirmed_plot_refresh_rejects_stale_response_but_updates_current_row()
     """
     body_js = """
 BOARD_GENERATION = 1;
-CURRENT_PLAYER = 'player0005';
+CURRENT_PLAYER = 'player0006';
 const mountedUpdates = [];
 playerQueryAppend = (url) => url;
 updateMountedRow = (deedUid) => { mountedUpdates.push(deedUid); };

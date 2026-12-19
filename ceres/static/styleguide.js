@@ -60,7 +60,7 @@ const CARD = {
 
 // My cards tiles: the copy states of the card browser (, , , , ).
 const MY_TILES = [
-  { note: 'Staked on a plot: the full-width badge with the region plaque, linked to /?plot=<label> (public, public)', card: CARD.goblin, status: 'staked', plot: { label: '065-09-083', territory: 'Central Fire' } },
+  { note: 'Staked on a plot: the full-width badge with the region plaque, linked to /?plot=<label> (public, public)', card: CARD.goblin, status: 'staked', plot: { label: '039-90-020', territory: 'Broken Lands' } },
   { note: 'Maxed gold foil, Toil & Kin and a resource ability below the name (public, public)', card: CARD.kobold, status: 'idle' },
   { note: 'Cooling down: the centred waiting badge with a live timer (public)', card: CARD.frost, status: 'cooling', readyAt: iso(41 * 3600e3) },
   { note: 'Not available: the red status badge', card: CARD.lord, status: 'idle', unavailable: 'Listed on the market' },
@@ -312,7 +312,7 @@ function typeSection() {
   const rows = steps.map(([name, value, text, family, weight]) => `<div class="sg-type-row"><code>${name}</code><code class="sg-type-value">${esc(value)}</code><span style="font-size:${value};font-family:${family};font-weight:${weight};color:var(--heading)">${esc(text)}</span></div>`).join('');
   const weights = [[400, 'body'], [600, 'dropdown value, text inputs, emphasis'], [700, 'buttons, table header, labels'], [800, 'display numerals']]
     .map(([w, use]) => `<div class="sg-type-row is-two"><code>${w}</code><span style="font-weight:${w}">Ceres ${w} — ${esc(use)}</span></div>`).join('');
-  const fonts = `<div class="sg-type-row is-two"><code>--font-body</code><span style="font-family:var(--font-body)">Inter — body face (T-1)</span></div><div class="sg-type-row is-two"><code>--font-display</code><span style="font-family:var(--font-display);font-size:1.25rem">Display — panel headings only</span></div><div class="sg-type-row is-two"><code>--font-mono</code><span style="font-family:var(--font-mono)">065-09-083 · only ids, plot numbers, tx hashes</span></div>`;
+  const fonts = `<div class="sg-type-row is-two"><code>--font-body</code><span style="font-family:var(--font-body)">Inter — body face (T-1)</span></div><div class="sg-type-row is-two"><code>--font-display</code><span style="font-family:var(--font-display);font-size:1.25rem">Display — panel headings only</span></div><div class="sg-type-row is-two"><code>--font-mono</code><span style="font-family:var(--font-mono)">039-90-020 · only ids, plot numbers, tx hashes</span></div>`;
   const numbers = `<div class="sg-num-demo"><span>Base PP</span><b>584,325.00</b><span>DEC/hr</span><b>1,015.42</b><span>No such value</span><b>—</b></div>`;
   return specimen('T-3 type scale (names are the planned tokens)', rows, { wide: true })
     + specimen('T-2 weights', weights, { wide: true })
@@ -366,7 +366,7 @@ function filterSection() {
 
 function glassSection() {
   const rows = [
-    ['065-09-083', 'central-fire', 'plains', 'Plains', 'grain.png', 'Grain', '584,325', '5.30x', '11,687'],
+    ['039-90-020', 'central-fire', 'plains', 'Plains', 'grain.png', 'Grain', '584,325', '5.30x', '11,687'],
     ['112-41-007', 'shimmering-coasts', 'lake', 'Lake', 'wood_200.webp', 'Wood', '211,040', '3.10x', '2,940'],
     ['018-02-151', 'broken-lands', 'caldera', 'Caldera', 'stone_200.webp', 'Stone', '98,500', '1.85x', '702'],
   ].map(([label, terr, terrain, terrainName, res, resName, pp, boost, rate]) => `<tr class="plot-row"><td class="plot-cell territory-${terr}">${label}</td><td class="terrain-cell terrain-${terrain}"><img class="terrain-emblem" src="${ASSET_BASE}/land/terrain-emblem-${terrain}.svg" alt="">${terrainName}</td><td class="resource-cell"><img class="resource-icon" src="${ASSET_BASE}/resources/${res}" alt="${resName}"></td><td class="col-num">${pp}</td><td class="col-num">${boost}</td><td class="col-num"><span>${rate}</span> <img class="resource-icon" src="${ASSET_BASE}/resources/${res}" alt="${resName}"></td><td class="col-num">—</td></tr>`).join('');

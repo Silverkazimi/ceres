@@ -10,7 +10,7 @@ from ceres.config import CeresConfig
 
 @pytest.fixture
 def config(tmp_path) -> CeresConfig:
-    return CeresConfig(root=tmp_path / ".ceres", player="player0005")
+    return CeresConfig(root=tmp_path / ".ceres", player="player0006")
 
 
 def _report(player: str) -> dict:
@@ -38,7 +38,7 @@ def test_full_capture_estimate_exposes_truthful_copy_and_cost(monkeypatch):
             return 129
 
     monkeypatch.setattr(capture, "LandCapture", FakePreflight)
-    result = capture.estimate_capture("player0005")
+    result = capture.estimate_capture("player0006")
 
     assert result["estimated_seconds"] == round(capture.estimate_capture_seconds(129), 1)
     # Q9: the Full capture control is gone, so the estimate carries no user copy any more -- only numbers.

@@ -21,7 +21,7 @@ from ceres import card_market, client_limits, routes_combinables
 from ceres.card_market import MarketCache
 from ceres.config import CeresConfig
 
-PLAYER = "player0005"
+PLAYER = "player0006"
 RARE, LEGEND, GOLD_RARE = 10, 11, 12
 DETAILS = {
     RARE: {"id": RARE, "name": "Test Rare", "rarity": 2, "type": "Monster", "color": "Red", "tier": None, "no_pp": False},

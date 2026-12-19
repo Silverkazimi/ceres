@@ -37,7 +37,7 @@ def _report():
                      "stake_ref_uid": deed, "slot": 1, "asset_kind": "worker_card", "name": "Old",
                      "delegated_to": None, "rental_type": None}],
         "cards": [{"asset_ref": "new-ref", "uid": "CARD-NEW", "facts": {"uid": "CARD-NEW",
-                   "player": "player0005", "market_id": None, "delegated_to": None, "rental_type": None,
+                   "player": "player0006", "market_id": None, "delegated_to": None, "rental_type": None,
                    "unlock_date": None}}],
         "bonus_assets": [], "unassigned_items": {},
     }
@@ -54,7 +54,7 @@ def _preview_chunk_limit(monkeypatch):
     monkeypatch.setattr(op_preview_mod, "chunk_ops", capture)
     op_preview_mod.build_preview(_report(), [{"deed_uid": "deed-1", "group_id": "worker",
                               "action": "stake", "asset_ref": "new-ref", "slot_index": 1}],
-                                account="player0005")
+                                account="player0006")
     return seen
 
 

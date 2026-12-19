@@ -4,6 +4,7 @@ import { prefetchIdleCardsCache } from './combine.js';
 import { EXPANDED_HEIGHTS, EXPANDED_ROWS, renderRow, renderTotalsStrip, attachMountedPlot, handoffPlotContent, plotCardHtml } from './rows.js';
 // render() resets S.IDLE_CARDS_CACHE ( reland: dropping this import broke ).
 import { PLOT_TABLE_COLUMN_COUNT, S } from './state.js';
+import { pickerTilesTop, tilesScrollGoal } from './picker-tiles-scroll.js';
 
 // Measured (never hardcoded) sticky-header offset for the main table's `th`
 // (board-polish batch 19, item 16 -- see ceres.css's `.table-scroll`
@@ -76,6 +77,35 @@ export function updateHeaderHeightVar() {
   const thead = document.getElementById('table-head-sticky');
   const theadHeight = thead?.getBoundingClientRect().height; // V
   if (theadHeight > 0) document.documentElement.style.setProperty('--ceres-thead-height', `${theadHeight}px`); // V
+}
+
+// 9840: one reversible maintainer for page chrome on both picker tiers.
+// Inert removes hidden controls from keyboard navigation as well as pointer use.
+const BUILDING_PICKER_CHROME = 'header.board-header, .controls-row, #header, #edge-tabs, #scroll-top, #badge-flag, #badge-filter-tray';
+const buildingPickerChromeInert = new Map();
+export function syncBuildingPickerChrome(forceClosed = false) {
+  const picker = S.CERES_PICKER;
+  const active = !forceClosed && Boolean(picker?.buildingDock || picker?.mobileBuildingDock);
+  if (active && !document.body.classList.contains?.('ir9830-building-picker')) {
+    const focused = document.activeElement;
+    if (focused && [...document.querySelectorAll(BUILDING_PICKER_CHROME)].some((node) => node.contains?.(focused))) {
+      focused.blur?.();
+      queueMicrotask(() => {
+        if (S.CERES_PICKER !== picker || !document.body.classList.contains?.('ir9830-building-picker')) return;
+        document.querySelector('.inline-picker[data-picker="1"] button, #mobile-plot-sheet-close, .slot-editor button')?.focus?.({ preventScroll: true });
+      });
+    }
+  }
+  document.body.classList.toggle('ir9830-building-picker', active);
+  if (active) {
+    for (const node of document.querySelectorAll(BUILDING_PICKER_CHROME)) {
+      if (!buildingPickerChromeInert.has(node)) buildingPickerChromeInert.set(node, node.inert);
+      node.inert = true;
+    }
+  } else {
+    for (const [node, wasInert] of buildingPickerChromeInert) node.inert = wasInert;
+    buildingPickerChromeInert.clear();
+  }
 }
 
 // Wrapped badges make plot rows unequal. Measure mounted rows in one batch and
@@ -170,7 +200,14 @@ export function maybeRenderOnBoardPresentationChange() {
 // the window.scrollTo() call below; (S3) whether the row-height and opened-plot
 // height caches are reset.
 export function render(isNewDataset) {
-  if (!BOARD) return;
+  syncBuildingPickerChrome(!BOARD);
+  if (!BOARD) {
+    if (isNewDataset) document.body.style.minHeight = '';
+    return;
+  }
+  if (!S.CERES_PICKER) {
+    if (isNewDataset) document.body.style.minHeight = '';
+  }
   syncSortAriaState();
   const boardNotices = document.getElementById('board-notices');
   if (boardNotices) boardNotices.innerHTML = renderNotices(BOARD.notices);
@@ -213,15 +250,17 @@ export function render(isNewDataset) {
   }
 
   // Idle cards ( board-fix batch, item 3 follow-on): GET /api/board no longer
-  // embeds the idle_cards array at all -- measured live against player0005's
+  // embeds the idle_cards array at all -- measured live against player0006's
   // fully-captured account, 2026-08-21: it was 89% of the ENTIRE board payload
   // (3.04 MB of 3.4 MB), bigger by far than every plot row's own `workers` field
   // combined. The "Idle cards"/"Unassigned bonus assets" sections that used to
   // render IDLE_CARDS_CACHE
   // are gone, but every combine door still reads the cache directly, so it is
   // reset and refetched here exactly as before.
-  S.IDLE_CARDS_CACHE = null;
-  prefetchIdleCardsCache();
+  if (isNewDataset) {
+    S.IDLE_CARDS_CACHE = null;
+    prefetchIdleCardsCache();
+  }
   // Review fix: no second `ceres:table-layout` here -- renderVirtualWindow(true) already
   // notifies with reason 'layout' on every render, and app.js recentres the picker on that.
 }
@@ -456,9 +495,21 @@ export function plotRowScrollGoal(deedUid) {
   const top = row ? row.getBoundingClientRect().top : index !== undefined && table ? table.getBoundingClientRect().top + rowOffset(index) : null; // V
   return top === null ? null : Math.max(0, window.scrollY + top - plotHeaderLine()); // V
 }
-export function scrollPlotUnderHeader(deedUid, { animate = false, owner = null, onDone = null } = {}) {
+// Measure the table head so the selected row and its open plot dock together.
+export function buildingPickerScrollGoal(deedUid) {
+  const row = document.querySelector(`tr.plot-row[data-deed-uid="${CSS.escape(deedUid)}"]`);
+  const head = document.getElementById('table-head-sticky');
+  if (!row || !head) return null;
+  return Math.max(0, window.scrollY + row.getBoundingClientRect().top - head.getBoundingClientRect().height); // V
+}
+// where the open picker docks the plot -- its slot tiles (highest painted point) on the same line, like Echo.
+export function plotTilesScrollGoal(deedUid) {
+  const host = document.querySelector(`tr.expand-row[data-deed-uid="${CSS.escape(deedUid)}"]`);
+  return tilesScrollGoal(window.scrollY, pickerTilesTop(host), plotHeaderLine()); // V
+}
+export function scrollPlotUnderHeader(deedUid, { animate = false, owner = null, onDone = null, tiles = false, buildingPicker = false } = {}) {
   const done = () => { onDone?.(); };
-  const goal = () => plotRowScrollGoal(deedUid);
+  const goal = () => (buildingPicker ? buildingPickerScrollGoal(deedUid) : tiles ? plotTilesScrollGoal(deedUid) ?? plotRowScrollGoal(deedUid) : plotRowScrollGoal(deedUid));
   const first = goal();
   if (first === null) { done(); return; }
   const reduced = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -558,7 +609,7 @@ export function onTableScroll() {
   if (isMobileBoardTier()) return;
   // Below VIRTUALIZE_THRESHOLD, tableWindow() always returns [0, total]
   // there is never a window change to react to. Bailing here (measured
-  // regression, player0005 59.5fps -> 15.0fps) skips captureTableAnchor()'s
+  // regression, player0006 59.5fps -> 15.0fps) skips captureTableAnchor()'s
   // per-node getBoundingClientRect() scan, which otherwise runs on every
   // scroll frame for a plot count that will never actually re-window.
   if (CURRENT_ROWS.length <= VIRTUALIZE_THRESHOLD) return;

@@ -46,7 +46,7 @@ def _minimal_plot(deed_uid: str, workers: list[dict]) -> dict:
 def _report(plots_and_workers: list[tuple[dict, list[dict]]], cards: list[dict]) -> dict:
     plots = [p for p, _ in plots_and_workers]
     workers = [w for _, ws in plots_and_workers for w in ws]
-    return {"query": {"player": "player0005"}, "generated_at": "2026-08-20T00:00:00Z",
+    return {"query": {"player": "player0006"}, "generated_at": "2026-08-20T00:00:00Z",
             "plots": plots, "workers": workers, "cards": cards, "bonus_assets": [], "warnings": [], "coverage": {}}
 
 

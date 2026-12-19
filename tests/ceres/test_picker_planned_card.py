@@ -12,7 +12,7 @@ def test_expected_card_priced_without_mutating_snapshot(report, details_by_id):
     plan = {'id': 'cc-test', 'card': {'name': 'Worker', 'card_detail_id': 2, 'edition': 0},
             'expected': {'bcx': 150, 'bcx_max': 115, 'level': 8, 'base_pp': 1100, 'base_pp_capped': True},
             'ready_at': '2026-10-08T00:00:00Z'}
-    row = planned_card(report, report['plots'][0]['deed_uid'], plan, player='player0005', slot=0, details_by_id=details_by_id)
+    row = planned_card(report, report['plots'][0]['deed_uid'], plan, player='player0006', slot=0, details_by_id=details_by_id)
     assert row['planned'] and row['chain_id'] == 'cc-test'
     assert row['base_pp'] == 1100 and row['bcx'] == 150 and row['base_pp_capped']
     assert row['construction_pp']['status'] == 'point'
@@ -20,7 +20,7 @@ def test_expected_card_priced_without_mutating_snapshot(report, details_by_id):
     assert row['cooldown'] == {'ready': False, 'state': 'planned', 'ready_at': None, 'reason': 'after the combine'}
     assert report == before
     plan['expected']['base_pp'] = None
-    row = planned_card(report, report['plots'][0]['deed_uid'], plan, player='player0005', slot=0, details_by_id=details_by_id)
+    row = planned_card(report, report['plots'][0]['deed_uid'], plan, player='player0006', slot=0, details_by_id=details_by_id)
     assert row['construction_pp']['value'] is None and row['construction_pp']['reason']
 
 
@@ -51,14 +51,14 @@ def test_route_injects_before_filters_and_keeps_normal_page_offsets(monkeypatch,
     import json
     from types import SimpleNamespace
     import ceres.routes_candidates as routes
-    monkeypatch.setattr(routes, 'player_for_request', lambda *_: 'player0005')
+    monkeypatch.setattr(routes, 'player_for_request', lambda *_: 'player0006')
     monkeypatch.setattr(routes.capture_mod, 'latest_snapshot', lambda *_: (report, None))
     monkeypatch.setattr(routes, 'with_live_slots', lambda _config, _player, _deed, snapshot: snapshot)
     monkeypatch.setattr(routes, 'load_details_by_id', lambda: details_by_id)
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=object())))
     plan = {'id': 'cc-test', 'card': {'name': 'Worker', 'card_detail_id': 2, 'edition': 0},
             'expected': {'level': 8, 'bcx': 150, 'base_pp': 1100}}
-    common = dict(group_id='worker', player='player0005', q='never matches any real card', min_pp=None, max_pp=None,
+    common = dict(group_id='worker', player='player0006', q='never matches any real card', min_pp=None, max_pp=None,
                   edition=None, slot=0, limit=25, staged_moves=None, staged_worksite=None, staged_worksite_type=None,
                   planned_cards=json.dumps([plan]))
     first = json.loads(routes.get_candidates(report['plots'][0]['deed_uid'], request, offset=0, **common).body)

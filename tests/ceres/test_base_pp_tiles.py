@@ -13,9 +13,8 @@ from playwright.sync_api import Browser, Page
 from ceres.candidates import rank_candidates
 
 from .conftest import spawn_live_ceres
-from .vm_context import read_entry_source
 
-APP_JS = Path(__file__).parents[2] / "ceres" / "static" / "app.js"
+EDITOR_JS = Path(__file__).parents[2] / "ceres" / "static" / "editor.js"
 NOW = datetime(2026, 8, 24, tzinfo=timezone.utc)
 
 
@@ -133,14 +132,14 @@ def test_worker_tile_footer_guard_actually_guards(live_browser: tuple[Browser, s
     `is-filled` regardless of `column.figure` (the shape of a regression that silently
     drops the footer figure back to nothing, with no per-tile figure to fall back on
     either -- exactly the dead end v0.7.132's move would create if the footer broke).
-    Injection served via `page.route` on `**/static/app.js*`; watched red: no
+    Injection served via `page.route` on `**/static/editor.js*`; watched red: no
     `.is-filled` footer cell is left to find."""
-    real_source = read_entry_source()
-    anchor = "    const classes = ['editor-base-pp-cell', ...(column.figure ? ['is-filled'] : []), ...column.flags];"
+    real_source = EDITOR_JS.read_text(encoding="utf-8")
+    anchor = "  const classes = ['editor-base-pp-cell', ...(column.figure ? ['is-filled'] : []), ...column.flags];"
     assert real_source.count(anchor) == 1, "renderEditorBasePpRow's cell-class line moved; update this test's injection string"
     broken_source = real_source.replace(
         anchor,
-        "    const classes = ['editor-base-pp-cell', ...column.flags];",
+        "  const classes = ['editor-base-pp-cell', ...column.flags];",
     )
     assert broken_source != real_source
 
@@ -153,13 +152,13 @@ def test_worker_tile_footer_guard_actually_guards(live_browser: tuple[Browser, s
         injection_seen = True
         route.fulfill(status=200, content_type="application/javascript", body=broken_source)
 
-    page.route("**/static/app.js*", fulfill_injected_app)
+    page.route("**/static/editor.js*", fulfill_injected_app)
     deed_uid = _worker_plot_with_occupant(base_url)
     page.goto(base_url)
     page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=30_000)
     page.locator(f"tr.plot-row[data-deed-uid='{deed_uid}']").click()
     page.locator(".slot-editor:visible").wait_for(timeout=30_000)
-    assert injection_seen, "injected app.js response was not intercepted"
+    assert injection_seen, "injected editor.js response was not intercepted"
     footer_cell = page.locator(".slot-editor:visible .editor-base-pp-row .editor-base-pp-cell.is-filled")
     with pytest.raises(Exception):
         footer_cell.first.wait_for(timeout=5_000)
@@ -200,12 +199,12 @@ def test_candidate_row_promotes_base_pp_and_terrain_toggle_changes_the_request(l
 
 
 def test_terrain_penalty_is_hidden_by_default_but_toggle_reveals_it() -> None:
-    body = rank_candidates(_report(), "base-pp-plot", "worker", player="player0005", now=NOW, details_by_id=DETAILS)
+    body = rank_candidates(_report(), "base-pp-plot", "worker", player="player0006", now=NOW, details_by_id=DETAILS)
     refs = {row["asset_ref"] for row in body["candidates"]}
     assert "blue" not in refs
     assert body["excluded_counts"]["terrain_penalty"] == 1
     shown = rank_candidates(
-        _report(), "base-pp-plot", "worker", player="player0005", now=NOW,
+        _report(), "base-pp-plot", "worker", player="player0006", now=NOW,
         include_terrain_penalised=True, details_by_id=DETAILS,
     )
     assert "blue" in {row["asset_ref"] for row in shown["candidates"]}
@@ -219,7 +218,7 @@ def test_terrain_penalty_stays_hidden_when_best_unpenalized_card_wastes_headroom
     Injection: restore the `_base_pp_waste(...) > 0` disjunct; the penalised card
     would reappear and this assertion would go red."""
     body = rank_candidates(
-        _report(current_base=98000), "base-pp-plot", "worker", player="player0005", now=NOW,
+        _report(current_base=98000), "base-pp-plot", "worker", player="player0006", now=NOW,
         include_terrain_penalised=False,
         details_by_id=DETAILS,
     )
@@ -233,7 +232,7 @@ def test_terrain_penalty_stays_hidden_when_only_penalized_cards_exist() -> None:
     Injection: restore the `best_unpenalized_base is None` disjunct; the blue card
     would reappear and this assertion would go red."""
     body = rank_candidates(
-        _report(candidates=(("blue", 2000, 2),)), "base-pp-plot", "worker", player="player0005", now=NOW,
+        _report(candidates=(("blue", 2000, 2),)), "base-pp-plot", "worker", player="player0006", now=NOW,
         include_terrain_penalised=False,
         details_by_id=DETAILS,
     )

@@ -67,11 +67,13 @@ class LandVerificationSpec:
         ready_at_by_unit: dict[str, str] | None = None,
         fetch_worksite_facts: WorksiteFactsFetcher | None = None,
         worksite_completion_accepted: bool = False,
+        paired_construction_accepted: bool = False,
     ):
         self.fetch_assets = fetch_assets
         self.ready_at_by_unit = ready_at_by_unit or {}
         self.fetch_worksite_facts = fetch_worksite_facts
         self.worksite_completion_accepted = worksite_completion_accepted is True
+        self.paired_construction_accepted = paired_construction_accepted is True
 
     def check_domain(
         self,
@@ -95,6 +97,16 @@ class LandVerificationSpec:
         mismatches: list[str] = []
         unverifiable: list[str] = []
         pending: list[str] = []
+        # A game-accepted transaction containing both the stake and its construction
+        # has already applied the stake. Its live assets roster can still predate it.
+        # Keep checking the worksite fact: game acceptance alone is not confirmation.
+        paired_deeds: set[str] = set()
+        if self.paired_construction_accepted:
+            for raw_op in ops:
+                raw = raw_op.get("json")
+                payload = json.loads(raw) if isinstance(raw, str) else (raw or {})
+                if str(payload.get("op") or "").endswith("_construction"):
+                    paired_deeds.update(str(uid) for uid in payload.get("deed_uids") or [])
         for raw_op in ops:
             payload = json.loads(raw_op["json"]) if isinstance(raw_op.get("json"), str) else (raw_op.get("json") or {})
             # `sm_land_operation` worksite-change ops ( Phase 4) are a structurally
@@ -125,6 +137,10 @@ class LandVerificationSpec:
             deed_uid = payload.get("deed_uid")
             if not deed_uid:
                 mismatches.append(f"op has no deed_uid: {raw_op!r}")
+                continue
+            if raw_op.get("id") == "sm_stake_change" and str(deed_uid) in paired_deeds:
+                # Only this transaction's paired deed is exempt; unrelated stakes
+                # and standalone stake transactions still need live asset evidence.
                 continue
             try:
                 observed = interpret_assets_response(self.fetch_assets(deed_uid))

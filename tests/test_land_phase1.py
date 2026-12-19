@@ -32,7 +32,7 @@ def report_with_assets():
         data = fixture(name)["data"]
         if data["cards"]:
             assets[data["cards"][0]["stake_ref_uid"]] = data
-    return analyze_bundle("player0005", bundle, assets, collection_payload=fixture("collection_sample.json"), as_of=AS_OF)
+    return analyze_bundle("player0006", bundle, assets, collection_payload=fixture("collection_sample.json"), as_of=AS_OF)
 
 
 def r107_roster_inputs():
@@ -139,7 +139,7 @@ class LandPhase1Tests(unittest.TestCase):
         defect `raw["stake_ref_uid"]` -> `raw["stake_plot"]` in the collection join, or
         dropping `and not card.get("stake_end_date")`, makes this assertion fail."""
         bundle, collection, assets = r107_roster_inputs()
-        report = analyze_bundle("player0005", bundle, assets, collection_payload=collection, as_of=AS_OF, include_asset_ids=True)
+        report = analyze_bundle("player0006", bundle, assets, collection_payload=collection, as_of=AS_OF, include_asset_ids=True)
         actual = {}
         for worker in report["workers"]:
             actual.setdefault(worker["stake_ref_uid"], set()).add(worker["uid"])
@@ -159,7 +159,7 @@ class LandPhase1Tests(unittest.TestCase):
         `for collection_worker in asset_cards` in place of `for collection_worker in
         collection_workers` makes the roster empty when `assets={}` and turns this guard red."""
         bundle, collection, _assets = r107_roster_inputs()
-        report = analyze_bundle("player0005", bundle, {}, collection_payload=collection, as_of=AS_OF, include_asset_ids=True)
+        report = analyze_bundle("player0006", bundle, {}, collection_payload=collection, as_of=AS_OF, include_asset_ids=True)
         by_uid = {worker["uid"]: worker for worker in report["workers"]}
         active = {card["uid"] for card in collection["cards"] if not card["stake_end_date"]}
         runi_uid = next(card["uid"] for card in collection["cards"] if card["card_detail_id"] == 505 and not card["stake_end_date"])
@@ -176,7 +176,7 @@ class LandPhase1Tests(unittest.TestCase):
 
     def test_classifier_is_total_and_missing_stake_evidence_is_not_confident(self):
         cards = fixture("collection_sample.json")["cards"]
-        results = [classify_card(card, AS_OF, "player0005") for card in cards]
+        results = [classify_card(card, AS_OF, "player0006") for card in cards]
         self.assertEqual(len(results), len(cards))
         self.assertTrue(all(result.bucket and result.confidence in {"confident", "uncertain", "blocked"} for result in results))
         self.assertTrue(all(result.branch in range(1, 12) for result in results))
@@ -184,18 +184,18 @@ class LandPhase1Tests(unittest.TestCase):
         self.assertEqual(missing.confidence, "uncertain")
 
     def test_rented_in_card_is_free_but_rented_out_card_stays_blocked(self):
-        """A card rented IN (maintainer player0011, delegated to the player) keeps the rental's market_id and a past listing
-        expiration_date; it is the renter's to stake. Shape recorded from player0018's collection on 2026-10-18."""
+        """A card rented IN (maintainer player0013, delegated to the player) keeps the rental's market_id and a past listing
+        expiration_date; it is the renter's to stake. Shape recorded from player0023's collection on 2026-10-18."""
         rented_in = {
-            "uid": "C2-1053-15A6V5Z4HS", "player": "player0011", "delegated_to": "player0018", "rental_type": "season",
+            "uid": "C2-1053-15A6V5Z4HS", "player": "player0013", "delegated_to": "player0023", "rental_type": "season",
             "market_id": "718dd69c05cf5afb6312f62cf3eab2f79440e482-0", "unlock_date": None,
             "expiration_date": "2025-04-24T18:47:09.000Z", "stake_ref_uid": None, "stake_start_date": None, "stake_end_date": None,
         }
-        self.assertEqual(classify_card(rented_in, AS_OF, "player0018").bucket, "unstaked_apparent")
-        rented_out = dict(rented_in, player="player0018", delegated_to="someone")
-        self.assertEqual(classify_card(rented_out, AS_OF, "player0018").reason, "delegated to someone")
-        listed_for_rent = dict(rented_in, player="player0018", delegated_to=None)
-        self.assertEqual(classify_card(listed_for_rent, AS_OF, "player0018").branch, 2)
+        self.assertEqual(classify_card(rented_in, AS_OF, "player0023").bucket, "unstaked_apparent")
+        rented_out = dict(rented_in, player="player0023", delegated_to="someone")
+        self.assertEqual(classify_card(rented_out, AS_OF, "player0023").reason, "delegated to someone")
+        listed_for_rent = dict(rented_in, player="player0023", delegated_to=None)
+        self.assertEqual(classify_card(listed_for_rent, AS_OF, "player0023").branch, 2)
 
     def test_checked_deed_absence_marks_future_stake_as_cooling_at_exact_end(self):
         """: renamed from `stake_expired_or_historical` to `stake_cooling_down` --
@@ -208,7 +208,7 @@ class LandPhase1Tests(unittest.TestCase):
             "stake_ref_uid": "I-294-5ee4a78c89c096", "stake_start_date": "2026-08-09T18:57:51Z",
             "stake_end_date": end,
         }
-        result = classify_card(card, AS_OF, "player0005", assigned=None, assets_checked=True)
+        result = classify_card(card, AS_OF, "player0006", assigned=None, assets_checked=True)
         self.assertEqual(result.bucket, "stake_cooling_down")
         self.assertEqual(result.confidence, "confident")
         self.assertIn(end, result.reason)
@@ -225,7 +225,7 @@ class LandPhase1Tests(unittest.TestCase):
             "unlock_date": None, "expiration_date": None, "stake_ref_uid": "I-1-a",
             "stake_start_date": "2026-08-01T00:00:00Z", "stake_end_date": "2026-08-20T00:00:00Z",
         }
-        result = classify_card(card, AS_OF, "player0005", assigned=None, assets_checked=False)
+        result = classify_card(card, AS_OF, "player0006", assigned=None, assets_checked=False)
         self.assertEqual(result.bucket, "stake_cooling_down")
         self.assertEqual(result.confidence, "confident")
         self.assertIn("2026-08-20T00:00:00Z", result.reason)
@@ -236,7 +236,7 @@ class LandPhase1Tests(unittest.TestCase):
             "unlock_date": None, "expiration_date": None, "stake_ref_uid": None,
             "stake_start_date": "2026-08-01T00:00:00Z", "stake_end_date": "2026-08-08T00:00:00Z",
         }
-        result = classify_card(card, AS_OF, "player0005", assigned=None, assets_checked=True)
+        result = classify_card(card, AS_OF, "player0006", assigned=None, assets_checked=True)
         self.assertEqual(result.bucket, "stake_expired_or_historical")
         self.assertEqual(result.confidence, "confident")
 
@@ -247,7 +247,7 @@ class LandPhase1Tests(unittest.TestCase):
             "unlock_date": None, "expiration_date": None, "stake_ref_uid": None,
             "stake_start_date": "2026-08-01T00:00:00Z", "stake_end_date": end,
         }
-        result = classify_card(card, AS_OF, "player0005", assigned=None, assets_checked=True)
+        result = classify_card(card, AS_OF, "player0006", assigned=None, assets_checked=True)
         self.assertEqual(result.bucket, "stake_cooling_down")
         self.assertEqual(result.confidence, "confident")
         self.assertIn(end, result.reason)
@@ -260,7 +260,7 @@ class LandPhase1Tests(unittest.TestCase):
             "unlock_date": None, "expiration_date": None, "stake_ref_uid": "I-1-a",
             "stake_start_date": "2026-08-01T00:00:00Z", "stake_end_date": None,
         }
-        result = classify_card(card, AS_OF, "player0005", assigned=None, assets_checked=False)
+        result = classify_card(card, AS_OF, "player0006", assigned=None, assets_checked=False)
         self.assertEqual(result.bucket, "stake_active_unconfirmed")
         self.assertEqual(result.confidence, "uncertain")
 
@@ -279,7 +279,7 @@ class LandPhase1Tests(unittest.TestCase):
     def test_partial_coverage_is_explicit_at_top_of_every_surface(self):
         bundle = fixture("deeds_multi.json")
         deed_uid = bundle["data"]["deeds"][0]["deed_uid"]
-        report = analyze_bundle("player0005", bundle, {deed_uid: {"cards": [], "items": []}}, [{"deed_uid": "other", "reason": "fixture failure"}])
+        report = analyze_bundle("player0006", bundle, {deed_uid: {"cards": [], "items": []}}, [{"deed_uid": "other", "reason": "fixture failure"}])
         self.assertFalse(report["coverage"]["assets"]["complete"])
         self.assertTrue(report["warnings"][0].startswith("PARTIAL DATA:"))
         self.assertTrue(render_land_analysis(report, "table").splitlines()[0].startswith("PARTIAL DATA:"))
@@ -299,7 +299,7 @@ class LandPhase1Tests(unittest.TestCase):
         self.assertIn("base_cap_utilization_after_cap_base_pp_over_base_pp_cap", csv_text.splitlines()[0])
         self.assertNotIn("E84897343D", json.dumps(report))
         self.assertEqual(len(stable_asset_ref("same")), 24)
-        private = analyze_bundle("player0005", fixture("deeds_multi.json"), {}, include_asset_ids=True)
+        private = analyze_bundle("player0006", fixture("deeds_multi.json"), {}, include_asset_ids=True)
         self.assertNotEqual(private["schema_version"], "")
 
     def test_renderer_views_are_distinct_and_show_their_own_rows(self):
@@ -375,13 +375,13 @@ class LandPhase1Tests(unittest.TestCase):
                 self.assertEqual(cli.main(["land", "recommend", "--load-snapshot", "fixture.json", "--all", "--no-card-abilities"]), 0)
         self.assertNotIn("delta=None", stderr.getvalue())
         self.assertIn("delta=unknown (above cap)", stderr.getvalue())
-        raw = analyze_bundle("player0005", fixture("deeds_multi.json"), {}, include_raw=True)
+        raw = analyze_bundle("player0006", fixture("deeds_multi.json"), {}, include_raw=True)
         raw_output = render_land_analysis(raw, "json", view="status")
         self.assertIn('"raw"', raw_output)
 
     def test_safety_allows_only_https_fixed_hosts_and_get_transport(self):
         validate_fixed_url(API_ORIGIN + "/cards/get_details")
-        validate_fixed_url(LAND_ORIGIN + "/land/deeds?player=player0005")
+        validate_fixed_url(LAND_ORIGIN + "/land/deeds?status=collection&player=player0006")
         for url in ("http://api.splinterlands.com/cards/get_details", "https://evil.example/cards", "https://api.splinterlands.com.evil.example/cards"):
             with self.assertRaises(UpstreamError):
                 validate_fixed_url(url)
@@ -405,7 +405,7 @@ class LandPhase1Tests(unittest.TestCase):
         follow-up recorded alongside the Ceres Phase 1 landing, 2026-08-20) -- kept
         verbatim from the deed, and a malformed `stats` string degrades to `{}` rather
         than raising."""
-        report = analyze_bundle("player0005", fixture("deeds_multi.json"), {}, as_of=AS_OF)
+        report = analyze_bundle("player0006", fixture("deeds_multi.json"), {}, as_of=AS_OF)
         row = next(p for p in report["plots"] if p["deed_uid"] == "I-296-b0dbc1ebc5ef75")
         facts = row["facts"]
         self.assertEqual(facts["terrain"], "Tundra")
@@ -417,7 +417,7 @@ class LandPhase1Tests(unittest.TestCase):
         bundle = fixture("deeds_multi.json")
         mutated = next(d for d in bundle["data"]["deeds"] if d["deed_uid"] == "I-296-b0dbc1ebc5ef75")
         mutated["stats"] = "not valid json{{"
-        malformed_report = analyze_bundle("player0005", bundle, {}, as_of=AS_OF)
+        malformed_report = analyze_bundle("player0006", bundle, {}, as_of=AS_OF)
         malformed_row = next(p for p in malformed_report["plots"] if p["deed_uid"] == "I-296-b0dbc1ebc5ef75")
         self.assertEqual(malformed_row["facts"]["deed_stats"], {})
 

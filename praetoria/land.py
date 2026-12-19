@@ -78,7 +78,7 @@ def normalize_plots(payload: dict[str, Any]) -> list[LandPlot]:
     data = payload.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("deeds"), list) or not isinstance(data.get("staking_details"), list):
         raise SchemaError("Land deeds response must contain deeds and staking_details arrays")
-    deeds = {str(item.get("deed_uid")): item for item in data["deeds"] if isinstance(item, dict) and item.get("deed_uid")}
+    deeds = {record.deed_uid: record.facts for record in normalize_bundle(payload)[0]}
     plots: list[LandPlot] = []
     for stake in data["staking_details"]:
         if not isinstance(stake, dict) or not stake.get("deed_uid"):

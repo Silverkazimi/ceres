@@ -58,7 +58,8 @@ def test_hiveauth_request_is_visible_while_the_sps_transfer_waits():
 
 
 def test_balances_are_read_again_when_a_swap_is_done():
-    lp = (STATIC / "wallet-lp.js").read_text()
-    assert "balancesChanged({ player: ctx.player" in lp
-    assert "if (st.stage === 'done') ctx.reload()" not in lp
-    assert "onBalancesChanged(({ assets })" in (STATIC / 'regional-dec.js').read_text()
+    # Run the real listener; a callback gaining an `ids` argument must not break this test.
+    import subprocess
+    result = subprocess.run(["node", "--experimental-vm-modules", "tests/ceres/wallet-refresh.mjs"],
+                            cwd=STATIC.parents[1], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

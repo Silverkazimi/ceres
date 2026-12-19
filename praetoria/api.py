@@ -99,7 +99,7 @@ class SplinterlandsClient:
         return result
 
     def balances(self, player: str) -> ResponseData:
-        """Unauthenticated per-token balance list, e.g. `{"player": "player0005",
+        """Unauthenticated per-token balance list, e.g. `{"player": "player0006",
         "token": "TC", "balance": 0.98, "last_update_date": "..."}`. Confirmed live
         2026-08-26 (`work/ceres-worksite-phase2/recon-notes.md`)."""
         encoded = urllib.parse.quote(player, safe="")

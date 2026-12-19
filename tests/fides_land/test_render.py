@@ -25,8 +25,8 @@ def clean_land_ops():
     unstake_payload = {"unstake": {"cards": [{"card_uid": "UOLD"}], "items": []}, "stake": {"cards": [], "items": []}, "deed_uid": "deed-1", "auto_buy_grain": False, "app": TEST_APP, "n": "abc1234567"}
     stake_payload = {"unstake": {"cards": [], "items": []}, "stake": {"cards": [{"card_uid": "UNEW", "stake_type_uid": "STK-LND-WKR", "slot": "1"}], "items": []}, "deed_uid": "deed-1", "auto_buy_grain": False, "app": TEST_APP, "n": "xyz9876543"}
     return [
-        Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=["player0005"], json_payload=unstake_payload),
-        Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=["player0005"], json_payload=stake_payload),
+        Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=["player0006"], json_payload=unstake_payload),
+        Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=["player0006"], json_payload=stake_payload),
     ]
 
 
@@ -34,7 +34,7 @@ def clean_worksite_op():
     return Op(
         operation_id="sm_land_operation",
         required_auths=[],
-        required_posting_auths=["player0005"],
+        required_posting_auths=["player0006"],
         json_payload={
             "op": "worksite_aura_construction",
             "region_uid": "PR-BRL-41",
@@ -53,7 +53,7 @@ def build_clean_bundle(ops=None):
         [("wave-1", ops)],
         consumer="fides_land",
         renderer=renderer,
-        allowlist=allowlist_rules("player0005", app=TEST_APP),
+        allowlist=allowlist_rules("player0006", app=TEST_APP),
         wave_summarizer=wave_summarizer,
     )
 
@@ -65,7 +65,7 @@ class RenderRowTests(unittest.TestCase):
         uid_index = build_uid_index(plan)
         labels = build_deed_labels({"deed-S": {"plot": "41-8-13", "rarity": "common", "mult": 1.10}})
         renderer = build_renderer(uid_index, labels)
-        unstake_op = Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=["player0005"],
+        unstake_op = Op(operation_id="sm_stake_change", required_auths=[], required_posting_auths=["player0006"],
                          json_payload={"unstake": {"cards": [{"card_uid": "UX"}], "items": []}, "stake": {"cards": [], "items": []}, "deed_uid": "deed-S"})
         row = renderer(unstake_op)
         self.assertIn("Tireless Farmhand", row["text"])
@@ -149,7 +149,7 @@ class AllowlistAttemptedViolationTests(unittest.TestCase):
 
     def test_refuses_active_authority(self):
         ops = clean_land_ops()
-        ops[0].required_auths = ["player0005"]  # Active-tier auth injected -- must never be allowed
+        ops[0].required_auths = ["player0006"]  # Active-tier auth injected -- must never be allowed
         result = evaluate_allowlist(build_clean_bundle(ops))
         self.assertFalse(result["ok"])
         self.assertTrue(any("required_auths" in v for v in result["violations"]))
@@ -248,7 +248,7 @@ class AllowlistAttemptedViolationTests(unittest.TestCase):
         # Auth tier is read from the op itself, not inferred from the op id: a Posting-family op
         # carrying an Active-shaped auth set must be refused even though its id is recognized.
         ops = clean_land_ops()
-        ops[1].required_auths = ["player0005"]
+        ops[1].required_auths = ["player0006"]
         ops[1].required_posting_auths = []
         result = evaluate_allowlist(build_clean_bundle(ops))
         self.assertFalse(result["ok"])
@@ -258,7 +258,7 @@ class AllowlistAttemptedViolationTests(unittest.TestCase):
         ops = clean_land_ops()
         ops[0].required_posting_auths = ["someoneelse"]
         # account is derived from ops -- force a mixed-account bundle by making one op differ
-        # from the header's derived account (built from the OTHER op still saying player0005)
+        # from the header's derived account (built from the OTHER op still saying player0006)
         with self.assertRaises(ValueError):
             build_clean_bundle(ops)  # required_account() itself refuses mixed-account batches
 
@@ -305,7 +305,7 @@ class RefusalSetIsEmptyTests(unittest.TestCase):
                     slot = 1 if stake_type == STAKE_TYPE_WORKER and direction == "stake" else None
                     intent = StakeIntent("deed-A", stake_type, direction, "ASSET-001", None, slot)
                     try:
-                        op = intents_to_ops([intent], account="player0005", app=TEST_APP)[0]
+                        op = intents_to_ops([intent], account="player0006", app=TEST_APP)[0]
                         bundle = build_clean_bundle([op])
                         result = evaluate_allowlist(bundle)
                         if not result["ok"]:
