@@ -6,6 +6,34 @@ The words *measured*, *code reading* and *estimated* mark how each claim was est
 
 ---
 
+## 0. Re-check on `main` @ `314f3f2` (Ceres 1.6.6), 2026-12-21
+
+`main` now holds the newest code (548 files changed since `42349e0`). I re-ran the same scripts and the CI timing pull, and re-read the code for every item. The browser changed from Chromium 153 to 158, so compare the absolute milliseconds with care; the node counts and request counts compare exactly. 400-plot figures use `SCALE=10`.
+
+| # | Status | Today's evidence |
+|---|---|---|
+| 1 `:has()` style invalidation | **Still valid** | `:has(` rules grew from 127 to 196. At 400 plots, staging one worker (no filter) costs 1,403 ms of style recalc, and opening a plot costs 902 ms. Without the 55 `html`/`body`-anchored rules: 293 ms and 130 ms. Without all 146 rules in the loaded sheets: 161 ms and 63 ms. Without the 34 mobile-tier rules only: 470 ms and 263 ms. |
+| 2 CI shard balance | **Still valid, worse** | Core shards took 74–628 s (mean 226 s, max/mean 2.78; CI run 50475437120). `browser_durations.json` is still per file and untouched since 2026-10-23. The heaviest shard (11, 628 s) holds `test_in1268_sps_claim_refresh_browser.py` (400 s), which is not in that file and so is weighted at about 40 s. `test_claim_window_fits_browser.py` (116 s) is not listed either. |
+| 3 module revalidation | **Still valid, worse** | 98 conditional requests per load or reload (91 scripts, 7 stylesheets, all 304). Still `no-cache` (`app.py:108`), and still 90 unversioned `modulepreload` links with no import map. Warm reload at 60 ms RTT: DCL 1.31 s. |
+| 4 badge-filter restage | **Still valid** | `rows.js:1050-1055` is unchanged. ±1,600 `<tr>` per stage at 400 plots: 684 ms script, 256 ms layout, 2,059 ms style. At 40 plots: ±160 `<tr>`. |
+| 5 fixture pacing + long-poll sleep | **Still valid** | A capture settles in 0.61 s, or 0.21 s with pacing off. The pacing interval is still 0.10 s (`land_analysis.py:96`), and the long-poll still sleeps 0.20 s per check (`routes_board.py:1104`, `:1159`). |
+| 6 sort/filter rebuild | **Still valid (smaller)** | Sort replaces ±15,080 nodes at 400 plots: 212 ms script, 63 ms layout, 85 ms style. The first text-filter keystroke costs 359 ms, 54 ms and 245 ms. Still no debounce (`app.js:797`). |
+| 7 comment stripping / pre-gzip | **Still valid, more** | JS 784 KB gzip → 554 KB without comments (451 KB minified). CSS 210 KB gzip → 95 KB without comments. |
+| 8 early capture start | **Still valid** | `app.js` finishes at 545 ms and `POST /api/capture/refresh` starts at 547 ms; nothing in `index.html` starts it earlier. |
+| 9 parallel non-browser tests | **Still valid, more** | The non-browser step now takes 437 s on 3.12 and 610 s on 3.11 (was about 310 s). `pytest-xdist` is still not used. |
+| 10 r117 extended ids | **Resolved** | The r117 tests were rewritten and no longer call `git show` on the missing baseline. All 8 extended shards pass (about 141 passed, 2 skipped). What remains is housekeeping: by the CI's own rule these ids should now leave `browser_extended.txt`, which would let the 8-shard job be dropped. |
+| 11 redundant re-reads | **Partly fixed** | `/api/idle-cards` is now re-fetched only on a new dataset (`table.js:260-263`). Still open: `refreshBoardTotals` GETs all of `/api/board` for `.totals` (`rows.js:1519-1523`), and an undo re-fetches picker candidates (`checkout.js:1176`, `staging.js:327`). |
+| 12 Changes-panel batching | **Still valid** | Undo-all calls `refreshStageImpactForRow` per deed (`checkout.js:1100`), and each call renders the panel (`staging.js:389`, `:413`). `dropInvalidChanges` removes one entry at a time (`checkout.js:1114-1116`). |
+| 13 transport reuse | **Still valid** (code reading) | Still 25 `FixedGetTransport(` construction sites in `ceres/*.py`, with no shared instance. |
+| 14 wallet/DEC read cache | **Still valid** | Two requests produce 2× balances, decstaked, dec/overall, liquidity/region and liquidity/pools for `/api/wallet`, and 2× balances, decstaked and deeds/owned for `/api/dec`. Still single-flight only (`routes_wallet.py:104`, `routes_dec.py:62`). |
+| 15 per-test Chromium | **Still valid** | `test_live_plot_reveal.py:431-432` still launches one browser per test; that file took 268 s on shard 14. |
+
+**Changes to the ranking.** #10 drops out. #11 shrinks to its two remaining re-reads. #2 should now include refreshing the durations file and switching it to per-test, per-set keys; without that, any new heavy test file lands unweighted. #9 has roughly doubled in value. The rest stand as ranked below.
+
+During the warm-reload run, the fixture server tried to download missing card art from the CDN for icons not in the checkout. The sandbox network refused it. No game API was contacted.
+
+---
+
 ## 1. Top 15, ranked by gain × effort
 
 | # | Item | Level | Gain | Effort | Evidence |
