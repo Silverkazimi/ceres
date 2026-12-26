@@ -1,0 +1,5 @@
+{
+ "_note": "Answer when the player owns no suitable building: data is null, not an empty list. Recorded 2026-12-24.",
+ "status": "success",
+ "data": null
+}

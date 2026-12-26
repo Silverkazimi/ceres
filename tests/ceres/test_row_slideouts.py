@@ -73,15 +73,15 @@ def test_live_badge_controls_receive_real_clicks_without_a_flag_delay(
         iris.click()
         assert not page.locator(".theme-picker").evaluate("node => node.classList.contains('is-open')")
 
-        wallet = page.locator("#wallet-edge-tab")
+        wallet = page.locator("#regional-dec-button")
         _assert_click_target(wallet)
         wallet.click()
-        assert page.locator("#wallet-picker").get_attribute("data-open") == "true"
-        wallet.click()
-        assert page.locator("#wallet-picker").get_attribute("data-open") == "false"
+        page.wait_for_function("document.getElementById('regional-dec-drawer').open")
+        page.keyboard.press("Escape")
+        page.wait_for_function("!document.getElementById('regional-dec-drawer').open")
 
         flag = page.locator("#badge-flag")
-        # The wallet drawer is still sliding out over the flag for a moment after it
+        # The wallet is still closing over the flag for a moment after it
         # closes (the same on master); wait for that close to finish, never longer than
         # 1.5 s, before asking whether the flag is reachable.
         page.wait_for_function(

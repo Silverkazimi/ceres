@@ -14,6 +14,7 @@ from playwright.sync_api import Browser, Locator, Page
 
 from .conftest import settle, spawn_live_ceres, wait_for_board
 from . import board_basic_recording as recording
+from .stage_harness import changes_result, hide_running_constructions
 
 
 SCREEN_DIR = Path(__file__).parents[2] / "work" / "ceres-fr1698-items"
@@ -440,14 +441,14 @@ def test_real_board_slot_editor_contract(live_browser: tuple[Browser, str]) -> N
         empty.click()
     assert "group_id=worker" in candidate_request.value.url
     page.locator(".inline-picker").wait_for(timeout=30_000)
-    page.locator(".candidate-row").first.wait_for(timeout=30_000)
+    page.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     assert "candidates" in candidate_request.value.url
     # The first page holds up to the picker's page size of 25. The synthetic recording has
     # fewer idle workers than that (22), so the page shows all of them: min(25, total).
-    showing = re.search(r"Showing (\d+) of (\d+)", page.locator(".picker-footer").inner_text())
-    assert showing, page.locator(".picker-footer").inner_text()
-    assert int(showing.group(1)) == min(25, int(showing.group(2)))
-    assert page.locator(".inline-picker .candidate-row").count() == int(showing.group(1))
+    # The worker picker prints no "Showing N of M" line, so the total is the answer's own.
+    total = candidate_request.value.response().json()["total"]
+    assert total > 0
+    assert page.locator(".inline-picker .candidate-row").count() == min(25, total)
 
     load_more = page.locator(".inline-picker [data-picker-action='more']")
     if load_more.count():
@@ -470,7 +471,7 @@ def test_real_board_slot_editor_contract(live_browser: tuple[Browser, str]) -> N
     # (<PP>) · ..."; it used to read "Replacing"), and the plot's change per candidate is the
     # Harvest /hr metric (the former "Plot change" column, whose explanation is its tooltip).
     assert f"Replace {occupant_name}" in replace_picker.inner_text()
-    replace_picker.locator(".candidate-row").first.wait_for(timeout=30_000)
+    replace_picker.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     assert replace_picker.locator(".candidate-row").count() == replace_picker.locator(".candidate-row .candidate-harvest-change").count()
     assert "harvest /hr" in replace_picker.inner_text().lower()
     replace_picker.locator(".picker-close").click()
@@ -498,7 +499,7 @@ def test_real_board_slot_editor_contract(live_browser: tuple[Browser, str]) -> N
     with page.expect_request("**/api/plots/*/candidates*"):
         zero_worker.locator(".slot-grid > .slot-tile-cell > .slot-tile.is-empty").first.click()
     zero_picker = page.locator("tr.expand-row").nth(zero_index).locator(".inline-picker")
-    zero_picker.locator(".candidate-row").first.wait_for(timeout=30_000)
+    zero_picker.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     assert page.locator("tr.expand-row").nth(zero_index).locator('.plot-warning-row[data-plot-warning-kind="power"]').count() == 0
 
     for width in (1920, 1440, 900, 480):
@@ -557,6 +558,7 @@ def test_preview_requires_explicit_keychain_confirmation(live_browser: tuple[Bro
         }};"""
     )
     page.route("**/api/op-verify*", lambda route: route.fulfill(status=200, content_type="application/json", body='{"state":"domain-confirmed"}'))
+    hide_running_constructions(page)  # this run signs the staged card alone
     page.goto(f"{base_url}/?player=sample01")  # no ?player= opens the start page
     wait_for_board(page)
 
@@ -572,7 +574,7 @@ def test_preview_requires_explicit_keychain_confirmation(live_browser: tuple[Bro
     empty = expanded.locator(".slot-group[data-group-id='worker'] .slot-grid > .slot-tile-cell > .slot-tile.is-empty").first
     with page.expect_request("**/api/plots/*/candidates*"):
         empty.click()
-    expanded.locator(".candidate-row").first.wait_for(timeout=30_000)
+    expanded.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     expanded.locator(".candidate-row").first.click()
     page.locator("#checkout-btn").wait_for(state="visible", timeout=30_000)
     assert page.locator("#checkout-btn").is_enabled()
@@ -593,12 +595,8 @@ def test_preview_requires_explicit_keychain_confirmation(live_browser: tuple[Bro
     call = page.evaluate("window.__broadcastCalls[0]")
     assert call["key"] == "Posting"
     assert call["operations"][0][0] == "custom_json"
-    # The success surface is the durable banner, not `.op-state`: the confirmed
-    # branch re-renders the row synchronously and removes that element in the
-    # same tick.
-    banner = page.locator("#ceres-confirmation-banner")
-    banner.wait_for(timeout=30_000)
-    assert "Confirmed in game" in banner.inner_text()
+    # A signature given from Changes reports its result there, not in the pop-up.
+    changes_result(page, "Transaction confirmed")
     page.close()
 
     absent = browser.new_page(viewport={"width": 1400, "height": 900})
@@ -608,7 +606,7 @@ def test_preview_requires_explicit_keychain_confirmation(live_browser: tuple[Bro
     empty = absent.locator("tr.expand-row").nth(powered_index).locator(".slot-group[data-group-id='worker'] .slot-grid > .slot-tile-cell > .slot-tile.is-empty").first
     with absent.expect_request("**/api/plots/*/candidates*"):
         empty.click()
-    absent.locator(".candidate-row").first.wait_for(timeout=30_000)
+    absent.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     absent.locator(".candidate-row").first.click()
     absent.locator("#checkout-btn").wait_for(state="visible", timeout=30_000)
     # Without a wallet the preview is still prepared (the operations can be reviewed), but

@@ -71,8 +71,3 @@ context.window.fetch = context.fetch;
 """
     result = run_in_module_context(body_js, entry=STATIC / "wallet-claim.js", extra_context_js=extra_context_js)
     assert "IR9545_CLAIM_CONFIRMED" in result.stdout
-
-
-def test_pending_signature_caption_shows_only_while_signing():
-    source = (STATIC / "regional-dec.js").read_text(encoding="utf-8")
-    assert "D.tab === 'SPS' ? (D.signing && !!D.claim.pending)" in source

@@ -45,12 +45,13 @@ def test_desktop_plot_table_cancels_both_board_gutters():
     assert "margin-inline: -0.5rem;" in rule
     assert "inline-size: calc(100% + 1rem);" in rule
     assert "max-width: none;" in rule
+    assert "--board-table-extra-width: 8.5px;" in rule
     assert "padding-inline-end" not in rule
     table_selector = "html:not(.ceres-lw-le-1279) #plot-table-scroll > table.plot-table {"
     assert table_selector in css
     table_rule = _rule_body(css, table_selector)
     assert "margin-inline: -0.5px;" in table_rule
-    assert "inline-size: calc(100% + 8.5px);" in table_rule
+    assert "inline-size: calc(100% + var(--board-table-extra-width));" in table_rule
 
 
 def test_last_column_padding_rule_exists_for_th_and_plot_row_td():

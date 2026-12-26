@@ -200,7 +200,7 @@ export function accountWalletChoices() { return { keychain: keychainAvailable(),
 export function selectAccountWallet(account, kind) { if (kind === 'keychain' || kind === 'hiveauth') { rememberWallet(account, kind); notify(); } }
 export function accountWalletRequest(account) {
   if (requestView?.account !== account || !pending || !['connect', 'challenge'].includes(pending.action)) return null;
-  return { status: requestView.status, link: requestView.link || '', svg: requestView.svg || '', action: pending.action };
+  return { status: requestView.status, link: requestView.link || '', svg: requestView.svg || '', action: pending.action, again: Boolean(pending.rescans) };
 }
 export function cancelAccountWalletRequest(account) {
   if (pending?.account !== account || !['connect', 'challenge'].includes(pending.action)) return;
@@ -221,10 +221,18 @@ export function walletName(account = walletAccount()) { return walletKind(accoun
 const SWITCH_TX = 'Switch to the Hive Keychain app and confirm the transaction.';
 const SWITCH_AUTH = 'Switch to the Hive Keychain app and confirm the authentication.';
 // the relay answered the sign request with sign_wait, so it reached HiveAuth; the approval in the app is still open.
+// The Keychain app that a link opens while it is locked answers before it has loaded its accounts: it says to add an account it
+// already holds, and refuses (its unlock() announces the key first and the accounts second). Ceres cannot tell that from a real
+// refusal, so it shows a new code, at most RESCANS times. Now the app is unlocked, so the next scan works.
+const RESCANS = 2;
+const NEW_CODE = 'Not connected yet. Keep the Keychain app unlocked and use this new code.';
+const SCAN_HINT = 'Unlock the Keychain app before you scan. If it asks you to add an account it already has, scan again.';
+export const walletScanHintHtml = () => `<p class="wallet-scan-hint">${esc(SCAN_HINT)}</p>`;
 const RELAY_CONFIRMED = 'The HiveAuth relay confirmed the request. Switch to the Hive Keychain app and confirm the transaction.';
 const RELAY_CONFIRMED_NOTE = 'Relay confirmed: the request reached HiveAuth.';
+const UNREACHABLE = 'HiveAuth cannot be reached right now. Nothing was sent. Check your connection and try again.';
 const TOO_LARGE = 'This request is too large for HiveAuth. It was not sent. Sign it with Hive Keychain or in smaller parts.';
-const actionClass = (text) => (text === SWITCH_TX || text === SWITCH_AUTH || text === RELAY_CONFIRMED ? ' is-action' : '');
+const actionClass = (text) => (text === SWITCH_TX || text === SWITCH_AUTH || text === NEW_CODE || text === RELAY_CONFIRMED ? ' is-action' : '');
 export function walletSigningStatus(account = walletAccount()) {
   if (requestView?.account === account && requestView.signing) return requestView.status;
   return walletKind(account) === 'hiveauth' ? SWITCH_TX : 'Waiting for wallet approval';
@@ -318,19 +326,37 @@ function connectionFailure(reason) {
   return {
     expired: 'The HiveAuth approval request expired. Connect again for a new QR code.',
     declined: 'The wallet declined the connection request.',
+    refused: 'The Keychain app did not connect. Unlock it first, then connect again.',
     'invalid-session': 'The wallet response did not contain a valid session. Connect again.',
     transport: 'The HiveAuth connection was interrupted. Connect again.',
     'wallet-error': 'The wallet could not complete the connection request.',
   }[reason] || 'HiveAuth could not confirm the connection. Connect again.';
 }
+// An error the phone or the relay sent back ended the request. Its text is theirs: one short plain line, always escaped where shown.
+const NO_SESSION = 'the Keychain app no longer has this HiveAuth session. Connect HiveAuth again';
+function walletErrorText(message) {
+  if (message.reason === 'invalid-session') return NO_SESSION;
+  if (message.reason !== 'wallet-error' && message.reason !== 'relay-error') return null;
+  const said = String(message.detail || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160);
+  return said || (message.reason === 'relay-error' ? 'HiveAuth refused the request' : 'an error without a reason');
+}
+// The relay's `error` names no request, so the phone may still show this one: it counts as open for its whole lifetime.
+const stillOpen = message => (message.reason === 'relay-error' ? { openForMs: WALLET_REQUEST_MS.hiveauth } : {});
 function finishPending(message) {
   const request = pending;
   if (!request) return;
   pending = null;
   clearTimeout(request.timer);
+  if (request.action === 'connect' && message.reason === 'refused' && (request.rescans || 0) < RESCANS && request.account === walletAccount()) {
+    const host = requestHostId;
+    disposeSession(false);
+    connectHiveAuth(request.account, host, request.message, request.callback, request.retryWithQr);
+    if (pending) { pending.rescans = (request.rescans || 0) + 1; return; }
+  }
   // Keep the callback for every ambiguous relay answer, including expiry. A late
   // signed id is still useful after the finder has started or the page resumed.
-  if (request.action === 'broadcast' && message.type === 'uncertain') {
+  const walletError = message.type === 'uncertain' ? walletErrorText(message) : null;
+  if (request.action === 'broadcast' && message.type === 'uncertain' && !walletError) {
     lateBroadcasts.set(request.id, request);
     session?.worker.postMessage({ id: request.id, action: 'release' });
   }
@@ -352,12 +378,12 @@ function finishPending(message) {
         } else request.callback({ success: false, error: 'HiveAuth did not return a signature.' });
       }
     } else {
-      if (request.callback) request.callback({ success: false, declined: message.reason === 'declined', error: message.type === 'cancelled' ? 'cancelled' : connectionFailure(message.reason) });
+      if (request.callback) request.callback({ success: false, declined: message.reason === 'declined' || message.reason === 'refused', error: message.type === 'cancelled' ? 'cancelled' : connectionFailure(message.reason) });
       // cancelling a re-authentication of a stored session keeps that session (nothing proved it invalid).
-      const keepStored = message.type === 'cancelled' && request.reauth;
+      const keepStored = (message.type === 'cancelled' || message.reason === 'refused') && request.reauth;
       disposeSession(!keepStored);
       if (keepStored && request.account === walletAccount()) restoreHiveAuth(request.account);
-      if (message.type !== 'cancelled') requestView = { title: 'HiveAuth', account: request.account, status: connectionFailure(message.reason), failed: true, retry: message.reason === 'expired' };
+      if (message.type !== 'cancelled') requestView = { title: 'HiveAuth', account: request.account, status: connectionFailure(message.reason), failed: true, retry: message.reason === 'expired' || message.reason === 'refused' };
       else closeDialog();
     }
   } else if (request.action === 'challenge') {   // a working saved session signs without reconnecting
@@ -379,6 +405,7 @@ function finishPending(message) {
       request.callback({ success: false, notSent: true, error: message.reason === 'busy'
         ? 'The wallet is still handling the earlier request. This request was not sent.'
         : message.reason === 'too-large' ? TOO_LARGE
+        : message.reason === 'unreachable' ? UNREACHABLE
         : 'HiveAuth session expired before signing.' });
     } else {
       const stillChecking = message.reason === 'watchdog' || message.reason === 'expired';
@@ -390,10 +417,10 @@ function finishPending(message) {
       // request expired unsigned; `walletNoAnswer` = nothing came back at all (Ceres' watchdog fired). Neither is a wallet
       // answer that ended a signature: the shared confirmer decides what they mean.
       request.callback({ success: false, ambiguousBroadcast: true, stillChecking,
-        relayConfirmed: request.relayConfirmed === true,
+        relayConfirmed: request.relayConfirmed === true, ...(walletError ? { walletError, ...stillOpen(message) } : {}),
         ...(message.reason === 'expired' ? { walletExpired: true } : {}), ...(message.reason === 'watchdog' ? { walletNoAnswer: true } : {}),
         error: stillChecking ? `Ceres is still checking whether the wallet sent this (${message.reason}${Number.isFinite(message.waited) ? `, ${message.waited} s${message.reached ? '' : ', request never confirmed'}` : ''})`
-          : invalidSession ? 'The Keychain app no longer has this HiveAuth session. Connect HiveAuth again.'
+          : walletError ? `The wallet reported: ${walletError}`
           : 'HiveAuth did not return a verified transaction id. The request may have been broadcast.' });
     }
   }
@@ -457,6 +484,11 @@ function createHiveAuthWorker(account, expire = 0) {
           late.callback({ success: false, late: true, ambiguousBroadcast: true, stillChecking: true, walletExpired: true,
             relayConfirmed: late.relayConfirmed === true,
             error: 'Ceres is still checking whether the wallet sent this (expired)' });
+        } else if (data.type === 'uncertain' && walletErrorText(data)) {
+          lateBroadcasts.delete(data.id);
+          late.callback({ success: false, late: true, ambiguousBroadcast: true, walletError: walletErrorText(data), ...stillOpen(data),
+            relayConfirmed: late.relayConfirmed === true, error: `The wallet reported: ${walletErrorText(data)}` });
+          if (data.reason === 'invalid-session' && !pending) { disposeSession(); notify(); return; }
         } else if (data.type === 'declined') {
           // A late refusal ends the request: the confirmer may then prove it was not sent (the server times the closure).
           lateBroadcasts.delete(data.id);
@@ -467,12 +499,14 @@ function createHiveAuthWorker(account, expire = 0) {
       }
       if (pending.action === 'connect' && account !== walletAccount()) { finishPending({ type: 'cancelled' }); closeDialog(); return; }
       if (data.type === 'auth-wait') {
-        requestView = { title: 'HiveAuth', account, signing: pending.action === 'broadcast', status: pending.action === 'broadcast' ? SWITCH_TX : SWITCH_AUTH, link: data.link, svg: data.svg };
+        requestView = { title: 'HiveAuth', account, signing: pending.action === 'broadcast', status: pending.action === 'broadcast' ? SWITCH_TX : pending.rescans ? NEW_CODE : SWITCH_AUTH, link: data.link, svg: data.svg };
         notify();
       } else if (data.type === 'sign-wait') {
         if (pending.action !== 'broadcast') return;
         // the relay holds the request now; say so. (Nothing is ever resent: removed the resend.)
         pending.relayConfirmed = true;
+        pending.expire = data.expire;
+        walletClockTick();
         if (requestView?.account === pending.account && requestView.signing) requestView.status = RELAY_CONFIRMED;
         notify();
       } else finishPending(data);
@@ -536,8 +570,13 @@ export function walletMethodHtml(account = walletAccount()) {
 // outcome is unknown and Ceres asks the game; nothing is signed again. walletClockTick() keeps the clock running.
 export const WALLET_REQUEST_MS = Object.freeze({ keychain: 120000, hiveauth: 110000 });
 export const WALLET_EXPIRY_TEXT = 'If the time runs out, Ceres asks the game whether it went through. Do not sign it again.';
+// HiveAuth says when its own request ends; until then (or when its clock makes no sense) Ceres' own wait counts.
+function requestTtl(since, ttl) {
+  const own = pending?.action === 'broadcast' ? Number(pending.expire) - Number(since) : NaN;
+  return own > 0 && own < ttl ? own : ttl;
+}
 export function walletClockText(since, ttl, now = Date.now()) {
-  const left = Math.max(0, Math.ceil((Number(since) + Number(ttl) - now) / 1000));
+  const left = Math.max(0, Math.ceil((Number(since) + requestTtl(since, Number(ttl)) - now) / 1000));
   return left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left` : 'Time is up';
 }
 export function walletWaitHtml(account = walletAccount(), authority = 'Posting', options = {}) {
@@ -555,8 +594,30 @@ export function walletWaitHtml(account = walletAccount(), authority = 'Posting',
 export function walletClockTick(root = typeof document !== 'undefined' ? document : null, now = Date.now()) {
   for (const el of root?.querySelectorAll?.('[data-wallet-clock]') || []) el.textContent = walletClockText(el.dataset.since, el.dataset.ttl, now);
 }
+// What a screen says while the wallet is asked to sign `what` ("the order"; empty where the step is already named). HiveAuth asks on the phone, so the screen says so.
+export function walletAsk(what = '', authority = 'Posting', account = walletAccount()) {
+  const approve = ['Approve', what].filter(Boolean).join(' ');
+  return walletKind(account) === 'hiveauth'
+    ? { title: `${approve} on your phone`, text: `${walletRelayConfirmed(account) ? 'HiveAuth has the request. ' : ''}Open the Hive Keychain app and approve with your ${authority} key.` }
+    : { title: `${approve} in your wallet`, text: `Your wallet asks you to sign with your ${authority} key.` };
+}
+// The time left to approve on the phone, counting down by itself for as long as it is on the page. Keychain opens its own window: no clock.
+let clockTimer = null;
+export function walletClockHtml(since, account = walletAccount()) {
+  if (!since || walletKind(account) !== 'hiveauth') return '';
+  clockTimer ??= setInterval(() => {
+    if (document.querySelector('[data-wallet-clock]')) walletClockTick();
+    else { clearInterval(clockTimer); clockTimer = null; }
+  }, 1000);
+  return `<b class="wallet-wait-clock" data-wallet-clock data-since="${Number(since)}" data-ttl="${WALLET_REQUEST_MS.hiveauth}" aria-live="off">${esc(walletClockText(since, WALLET_REQUEST_MS.hiveauth))}</b>`;
+}
 export function walletSignLabelHtml(prefix = 'Sign with', account = walletAccount()) {
   return `<span class="wallet-sign-label">${decorateResourceMentions(esc(prefix))} ${walletMethodHtml(account)}</span>`;
+}
+// A faded sign button says why: Ceres is still checking, or no wallet is connected.
+export function walletGateLabelHtml(label, checking = false, account = walletAccount()) {
+  if (checking) return '<span class="wallet-sign-label"><span class="spinner spinner-sm" aria-hidden="true"></span>Checking…</span>';
+  return walletReady(account) ? label : 'Connect wallet first';
 }
 const secondary = 'hm-btn ceres-btn ceres-btn--secondary';
 const choice = 'hm-btn ceres-btn ceres-btn--choice';
@@ -583,8 +644,8 @@ export function walletControlsHtml(account = walletAccount(), controlId = null, 
   // while a HiveAuth connect request is shown, the box is about that request only; the Hive Keychain choice is not part of it (the close button cancels).
   const providers = connectRequest && !compactRequest ? '' : `<div class="wallet-providers">${connectRequest ? '' : `<button type="button" class="${choice}" data-control-density="touch" data-wallet-select="keychain" aria-pressed="${selected('keychain')}"${busy ? ' disabled' : ''}>${check}${walletLogo('keychain')}<span>Hive Keychain</span></button>`}${connectRequest ? '' : `<button type="button" class="${choice}" data-control-density="touch" data-wallet-select="hiveauth" aria-pressed="${selected('hiveauth')}"${busy ? ' disabled' : ''}>${check}${walletLogo('hiveauth')}<span>${kind === 'hiveauth' && ready ? 'HiveAuth' : 'Connect HiveAuth'}</span></button>`}${connection}${close}</div>`;
   const request = requestView?.account === account && hostsRequest ? compactRequest
-    ? `<div class="wallet-request${requestView.link ? ' is-pairing' : ''}${requestView.failed ? ' is-failed' : ''}" data-wallet-request>${requestView.signing ? '' : `<div class="wallet-status${actionClass(requestView.status)}" role="status" aria-live="polite">${pending ? '<span class="spinner" aria-hidden="true"></span>' : ''}${esc(requestView.status)}</div>`}${requestView.link ? `<div class="wallet-pairing" data-wallet-pairing><div class="wallet-qr" role="img" aria-label="HiveAuth connection QR code">${requestView.svg}</div><a class="${secondary}" data-control-density="touch" data-wallet-open-keychain rel="noreferrer" href="${esc(requestView.link)}" aria-label="Open the Hive Keychain app on this device to approve HiveAuth">${walletLogo('keychain')}<span>Open Keychain app to approve</span></a></div>` : ''}${pairAgain}${requestView.retry ? `<button type="button" class="${secondary}" data-control-density="touch" data-wallet-retry>Retry HiveAuth</button>` : ''}</div>`
-    : `<div class="wallet-request${requestView.link ? ' is-pairing' : ''}" data-wallet-request><div class="wallet-request-head">${requestView.signing ? '' : `<div class="wallet-status${actionClass(requestView.status)}" role="status" aria-live="polite">${pending ? '<span class="spinner" aria-hidden="true"></span>' : ''}${esc(requestView.status)}</div>`}<button type="button" class="harvest-x ceres-btn ceres-btn--secondary wallet-request-close" data-control-density="comfortable" data-control-mode="icon" data-control-case="destructive" data-wallet-close aria-label="${pending?.action === 'connect' ? 'Cancel HiveAuth request' : 'Close HiveAuth request'}">${X_ICON}</button></div>${requestView.link ? `<div class="wallet-pairing" data-wallet-pairing><div class="wallet-qr" role="img" aria-label="HiveAuth connection QR code">${requestView.svg}</div><a class="${secondary}" data-control-density="touch" data-wallet-open-keychain rel="noreferrer" href="${esc(requestView.link)}" aria-label="Open the Hive Keychain app on this device to approve HiveAuth">${walletLogo('keychain')}<span>Open Keychain app to approve</span></a></div>` : ''}${pairAgain}${requestView.retry ? `<button type="button" class="${secondary}" data-control-density="touch" data-wallet-retry>Retry HiveAuth</button>` : ''}</div>` : '';
+    ? `<div class="wallet-request${requestView.link ? ' is-pairing' : ''}${requestView.failed ? ' is-failed' : ''}" data-wallet-request>${requestView.signing ? '' : `<div class="wallet-status${actionClass(requestView.status)}" role="status" aria-live="polite">${pending ? '<span class="spinner" aria-hidden="true"></span>' : ''}${esc(requestView.status)}</div>`}${requestView.link ? `${walletScanHintHtml()}<div class="wallet-pairing" data-wallet-pairing><div class="wallet-qr" role="img" aria-label="HiveAuth connection QR code">${requestView.svg}</div><a class="${secondary}" data-control-density="touch" data-wallet-open-keychain rel="noreferrer" href="${esc(requestView.link)}" aria-label="Open the Hive Keychain app on this device to approve HiveAuth">${walletLogo('keychain')}<span>Open Keychain app to approve</span></a></div>` : ''}${pairAgain}${requestView.retry ? `<button type="button" class="${secondary}" data-control-density="touch" data-wallet-retry>Retry HiveAuth</button>` : ''}</div>`
+    : `<div class="wallet-request${requestView.link ? ' is-pairing' : ''}" data-wallet-request><div class="wallet-request-head">${requestView.signing ? '' : `<div class="wallet-status${actionClass(requestView.status)}" role="status" aria-live="polite">${pending ? '<span class="spinner" aria-hidden="true"></span>' : ''}${esc(requestView.status)}</div>`}<button type="button" class="harvest-x ceres-btn ceres-btn--secondary wallet-request-close" data-control-density="comfortable" data-control-mode="icon" data-control-case="destructive" data-wallet-close aria-label="${pending?.action === 'connect' ? 'Cancel HiveAuth request' : 'Close HiveAuth request'}">${X_ICON}</button></div>${requestView.link ? `${walletScanHintHtml()}<div class="wallet-pairing" data-wallet-pairing><div class="wallet-qr" role="img" aria-label="HiveAuth connection QR code">${requestView.svg}</div><a class="${secondary}" data-control-density="touch" data-wallet-open-keychain rel="noreferrer" href="${esc(requestView.link)}" aria-label="Open the Hive Keychain app on this device to approve HiveAuth">${walletLogo('keychain')}<span>Open Keychain app to approve</span></a></div>` : ''}${pairAgain}${requestView.retry ? `<button type="button" class="${secondary}" data-control-density="touch" data-wallet-retry>Retry HiveAuth</button>` : ''}</div>` : '';
   // ( on closing): the direction must survive the close
   // dropping `is-upward` together with `is-open` moved the still-collapsing chooser from above the button to below it.
   return `<section class="wallet-controls${state.drawerUpward ? ' is-upward' : ''}" data-wallet-account="${esc(account)}" data-wallet-controls-id="${esc(stateId)}"><button type="button" class="${secondary} wallet-toggle" data-control-density="touch" data-wallet-toggle aria-expanded="${expanded}" aria-controls="${id}" aria-label="${ready ? esc(walletName(account)) + ' connected. Wallet options' : remembered ? esc(walletName(account)) + ' selected. Wallet options' : 'Choose wallet'}"><span class="wallet-indicator${ready ? ' is-ready' : ''}" aria-hidden="true"></span>${ready || remembered ? walletLogo(kind) : ''}<span>${ready || remembered ? esc(walletName(account)) : 'Wallet'}</span><span class="wallet-chevron ceres-chevron" aria-hidden="true"></span></button><div class="wallet-drawer${expanded ? ' is-open' : ''}" data-wallet-drawer data-wallet-drawer-anchor data-wallet-drawer-arrow id="${id}"${expanded ? '' : ' inert'}><div class="wallet-drawer-body" data-wallet-drawer-content>${providers}${notice ? `<p class="wallet-status" role="status">${esc(notice)}</p>` : ''}${request}</div></div></section>`;

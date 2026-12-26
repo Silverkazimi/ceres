@@ -26,7 +26,7 @@ _DESKTOP = {"width": 1440, "height": 900}
 _BAND_READY = '.slot-editor .editor-band:is([data-plot-state="ready"],[data-plot-state="degraded"])'
 
 
-_ENERGIZED_BADGE_BODY = r"""
+_ENERGIZED_BODY = r"""
 const row = {
   deed_uid: 'energized-plot',
   capacity: { potential_card_capacity: 2, runi_staked: false },
@@ -44,24 +44,24 @@ const starts = [...html.matchAll(/<div class="slot-tile-cell[ "]/g)].map((match)
 if (starts.length !== 2) process.exit(30);
 const first = html.slice(starts[0], starts[1]);
 const second = html.slice(starts[1]);
-if (!first.includes('slot-energized-satellite')) process.exit(31);
-if (second.includes('slot-energized-satellite')) process.exit(32);
-const badge = first.slice(first.indexOf('slot-energized-satellite'));
-if (badge.includes('data-slot-action')) process.exit(33);
-// The approved copy is now a titled tooltip: "Energized" over the sentence below,
-// with the Energized ability icon (editor.js renderEnergizedBadge).
-if (!badge.includes('data-tip="Energized"')) process.exit(34);
-if (!badge.includes('data-tip-body="Powers this plot&#39;s worker slots, like a Power Core."')) process.exit(34);
-if (!badge.includes('ability_energized.png')) process.exit(35);
+const icons = (cell) => cell.match(/<img class="ability-icon"[^>]*ability_energized\.png"[^>]*>/g) || [];
+if (icons(first).length !== 1) process.exit(31);
+if (icons(second).length !== 0) process.exit(32);
+const footStart = first.indexOf('<div class="slot-foot">');
+const captionStart = first.indexOf('<span class="slot-caption');
+if (footStart < 0 || captionStart <= footStart) process.exit(36);
+const foot = first.slice(footStart, captionStart);
+if (icons(foot).length !== 1) process.exit(36);
+if (foot.includes('data-slot-action')) process.exit(33);
+if (!foot.includes('data-tip="Energized"')) process.exit(34);
+if (!foot.includes('data-tip-body="Powers this plot&#39;s worker slots"')) process.exit(34);
+// Inside the card: exactly the card's own <div> is still open where the row starts.
 const tileStart = first.indexOf('<div class="slot-tile ');
-const badgeStart = first.indexOf('<div class="slot-energized-satellite');
-if (tileStart < 0 || badgeStart < 0 || badgeStart <= tileStart) process.exit(36);
 let depth = 0;
-for (const match of first.slice(tileStart, badgeStart).matchAll(/<\/?div\b[^>]*>/g)) {
+for (const match of first.slice(tileStart, footStart).matchAll(/<\/?div\b[^>]*>/g)) {
   depth += match[0].startsWith('</') ? -1 : 1;
 }
-if (depth !== 0) process.exit(37);
-if (!badge.includes('<span class="power-satellite is-filled" role="img"')) process.exit(38);
+if (tileStart < 0 || depth !== 1) process.exit(37);
 """
 
 
@@ -90,109 +90,42 @@ def _is_runi(worker: dict) -> bool:
             or str(worker.get("card_name") or worker.get("name") or "").strip().lower() == "runi")
 
 
-def _assert_mismatch_red(body_js: str, mutated_source: str) -> None:
-    with pytest.raises(subprocess.CalledProcessError):
+def _assert_mismatch_red(body_js: str, mutated_source: str, code: int) -> None:
+    """The mutation must trip its own check (`code`), not merely crash the page."""
+    with pytest.raises(subprocess.CalledProcessError) as error:
         run_in_module_context(body_js, source=mutated_source)
+    assert error.value.returncode == code
 
 
-def test_energized_badge_is_card_specific_display_only_and_exact_tooltip() -> None:
-    """Guards 1–4: the worker's own `land_abilities` entry selects one sibling
-    badge, the badge has no delegation key, and its tooltip is the approved copy.
-    The badge is a `.slot-tile-cell` sibling so `.slot-tile` overflow cannot clip it,
-    and the inner span exposes its accessible name as an image. Injections: use a
-    non-card-specific predicate, add `data-slot-action`, reword the tooltip, or move
-    the badge inside the tile; each mutation makes this real whole-module render
-    assertion red."""
-    run_in_module_context(_ENERGIZED_BADGE_BODY)
-
-
-def test_energized_badge_is_red_when_the_predicate_stops_reading_the_card() -> None:
-    """Guard 1 injection: replacing the card-level `land_abilities` predicate
-    with `const energized = true;` badges every worker, so the ordinary worker
-    assertion must fail. The name records the actual mutation; this function does
-    not claim to inject the plot-level `is_energized` flag, which is not in scope
-    for `renderEnergizedBadge(occupant)`."""
+def _mutated(old: str, new: str) -> str:
     source = read_entry_source()
-    mutated = source.replace(
-        "const energized = (occupant?.land_abilities || []).some((entry) => Array.isArray(entry) && entry[0] === 'ENERGIZED');",
-        "const energized = true;",
-        1,
-    )
-    assert mutated != source
-    _assert_mismatch_red(_ENERGIZED_BADGE_BODY, mutated)
+    assert source.count(old) == 1, old
+    return source.replace(old, new)
 
 
-def test_energized_badge_inertness_guard_is_red_when_action_is_added() -> None:
-    """Guard 2 injection: adding a `data-slot-action` to the display-only power
-    core makes the badge eligible for delegated staging, so the no-action assertion
-    must fail."""
-    source = read_entry_source()
-    mutated = source.replace(
-        "<span class=\"power-satellite is-filled\" role=\"img\"${tipAttrs({ title: 'Energized'",
-        "<span class=\"power-satellite is-filled\" role=\"img\" data-slot-action=\"remove\"${tipAttrs({ title: 'Energized'",
-        1,
-    )
-    assert mutated != source
-    _assert_mismatch_red(_ENERGIZED_BADGE_BODY, mutated)
+def test_energized_icon_is_card_specific_display_only_and_inside_the_card() -> None:
+    """Energized is an ordinary ability icon in the card's own ability row; the round badge
+    over the card is gone since 2026-12-21. Only the worker that has the ability shows it, once, above the
+    name; its tooltip says what it does; and it stages nothing."""
+    run_in_module_context(_ENERGIZED_BODY)
 
 
-def test_energized_badge_tooltip_guard_is_red_when_copy_changes() -> None:
-    """Guard 3 injection: changing the approved tooltip sentence makes the exact
-    copy assertion fail."""
-    source = read_entry_source()
-    mutated = source.replace(
-        "body: \"Powers this plot's worker slots, like a Power Core.\"",
-        "body: \"Powers this plot.\"",
-        1,
-    )
-    assert mutated != source
-    _assert_mismatch_red(_ENERGIZED_BADGE_BODY, mutated)
+_ROW_ABILITIES = "const ordered = orderLandAbilities(occupant?.land_abilities || []);"
+_ROW_ITEM = '`<span class="slot-ability-item">${abilityIconHtml('
 
 
-def test_energized_badge_placement_guard_is_red_when_badge_is_inside_tile() -> None:
-    """Guard 4 injection: moving the badge into the tile template leaves a div
-    open at the badge index, so the sibling-depth assertion must fail."""
-    source = read_entry_source()
-    # The cell template may carry other siblings between the tile and the badge (the tile's Combine
-    # chip), so the badge is moved into the tile wherever it follows it in that template.
-    mutated = re.sub(
-        r"\$\{tile\}((?:\$\{[^}]*\})*?)\$\{energizedBadge\}",
-        lambda match: "${tile.slice(0, tile.lastIndexOf('</div>'))}${energizedBadge}</div>" + match.group(1),
-        source,
-        count=1,
-    )
-    assert mutated != source
-    _assert_mismatch_red(_ENERGIZED_BADGE_BODY, mutated)
+@pytest.mark.parametrize(("old", "new", "code"), (
+    (_ROW_ABILITIES, "const ordered = [];", 31),
+    (_ROW_ABILITIES, "const ordered = [['ENERGIZED']];", 32),
+    (_ROW_ITEM, _ROW_ITEM.replace('item"', 'item" data-slot-action="remove"'), 33),
+    ("return \"Powers this plot's worker slots\"", 'return "Powers this plot"', 34),
+    ('`<div class="slot-foot">${abilityHtml}</div>`', '`</div><div class="slot-foot">${abilityHtml}`', 37),
+), ids=("missing", "on-every-worker", "clickable", "tooltip", "outside-the-card"))
+def test_energized_icon_guard_is_red_when_broken(old: str, new: str, code: int) -> None:
+    _assert_mismatch_red(_ENERGIZED_BODY, _mutated(old, new), code)
 
 
-def _assert_energized_badge_css_guard(source: str) -> None:
-    shared_rule = source[source.index('.slot-power-satellite, .slot-energized-satellite {'):]
-    shared_rule = shared_rule[:shared_rule.index('}')]
-    energized_start = source.index('\n.slot-energized-satellite {') + 1
-    energized_rule = source[energized_start:]
-    energized_rule = energized_rule[:energized_rule.index('}')]
-    assert 'top: calc(var(--power-satellite-size)' in shared_rule
-    assert '--power-satellite-size: 2.3rem;' in energized_rule
-
-
-def test_energized_badge_css_guard_keeps_the_overhang_variable_and_selector() -> None:
-    """Guard 5: the Energized satellite gets its own size variable because the
-    shared top calculation otherwise becomes invalid, and the shared selector
-    includes the Energized satellite."""
-    _assert_energized_badge_css_guard(CSS.read_text(encoding='utf-8'))
-
-
-def test_energized_badge_css_guard_is_red_when_size_variable_is_removed() -> None:
-    """Guard 5 injection: deleting the Energized satellite's size declaration
-    silently removes the overhang, so the CSS-text guard must fail."""
-    source = CSS.read_text(encoding='utf-8')
-    mutated = source.replace('--power-satellite-size: 2.3rem; }', '} ', 1)
-    assert mutated != source
-    with pytest.raises(AssertionError):
-        _assert_energized_badge_css_guard(mutated)
-
-
-_STAGED_ENERGIZED_BADGE_BODY = r"""
+_STAGED_ENERGIZED_BODY = r"""
 const row = {
   deed_uid: 'staged-energized-plot',
   capacity: { potential_card_capacity: 1, runi_staked: false },
@@ -214,22 +147,25 @@ const candidate = {
 };
 const incoming = editorOccupant(candidate, 'worker');
 mutateEditorSlot(row, group, 0, incoming);
+// The move is in the staged list, so the plot counts as powered by its new Energized worker.
+CERES_STAGE.push({ deed_uid: row.deed_uid, group_id: 'worker', slot_index: 0, action: 'stake', _asset: incoming });
 const stagedGroup = editorGroups(row).find((item) => item.id === 'worker');
 const html = renderEditorGroup(row, stagedGroup);
-if (!html.includes('slot-energized-satellite')) process.exit(40);
+if (!/<img class="ability-icon"[^>]*ability_energized\.png"/.test(html)) process.exit(40);
+if (html.includes('Not powered')) process.exit(42);
 if (!row.workers[0]?.land_abilities?.some((entry) => Array.isArray(entry) && entry[0] === 'ENERGIZED')) process.exit(41);
 """
 
 
-def test_energized_badge_staged_picker_candidate_renders_from_its_ability_data() -> None:
+def test_energized_icon_staged_picker_candidate_renders_from_its_ability_data() -> None:
     """Guard 6: the picker-to-slot occupant projection preserves a candidate's
-    `land_abilities`, and the resulting staged worker tile renders the badge."""
-    run_in_module_context(_STAGED_ENERGIZED_BADGE_BODY)
+    `land_abilities`, and the resulting staged worker card shows the Energized icon."""
+    run_in_module_context(_STAGED_ENERGIZED_BODY)
 
 
-def test_energized_badge_staged_candidate_guard_is_red_when_abilities_are_dropped() -> None:
+def test_energized_icon_staged_candidate_guard_is_red_when_abilities_are_dropped() -> None:
     """Guard 6 injection: replacing the occupant projection's copied
-    `land_abilities` with `[]` removes the badge from a staged candidate tile, so
+    `land_abilities` with `[]` removes the icon from a staged candidate tile, so
     the rendered assertion must fail."""
     source = read_entry_source()
     mutated = source.replace(
@@ -238,7 +174,7 @@ def test_energized_badge_staged_candidate_guard_is_red_when_abilities_are_droppe
         1,
     )
     assert mutated != source
-    _assert_mismatch_red(_STAGED_ENERGIZED_BADGE_BODY, mutated)
+    _assert_mismatch_red(_STAGED_ENERGIZED_BODY, mutated, 40)
 
 
 def test_power_slot_is_one_fact_driven_surface_with_four_states() -> None:

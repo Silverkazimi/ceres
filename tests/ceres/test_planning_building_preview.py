@@ -31,7 +31,7 @@ def test_planning_preview_is_independent_of_live_preview():
 
 def test_worksite_planning_paths_use_planning_store():
     source = (ROOT / "worksite.js").read_text()
-    assert "if (boardPlanningActive()) return planningBuildingPreview(row);" in source
+    assert "const picked = boardPlanningActive() ? planningBuildingPreview(row)" in source
     assert "const buildingChoice = planningBuildingPreview(row) ||" in source
     assert "(boardPlanningActive() ? previewPlanningBuildingPick : previewBuildingPick)(row," in source
     assert "if (row && name && previewPlanningBuildingPick(row, name, level))" in source

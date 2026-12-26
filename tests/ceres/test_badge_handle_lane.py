@@ -23,14 +23,11 @@ def test_rendered_badge_handle_guard() -> None:
         try:
             page.goto(f"{base_url}/?player=sample01", wait_until="networkidle")
             page.locator("#plot-table").wait_for(timeout=30_000)
-            page.locator("#wallet-edge-tab img").wait_for(timeout=30_000)
+            page.locator("#badge-flag.badge-flag-revealed").wait_for(timeout=30_000)
 
             flag = _rect(page, "#badge-flag")
-            # `#wallet-edge-tab` is now the picker's inner toggle chip (test_edge_tabs.py)
-            # the handle that matches the flag and the Iris pill is the picker itself.
-            wallet = _rect(page, "#wallet-picker")
             iris = _rect(page, ".theme-picker")
-            for name, rect in (("wallet", wallet), ("Iris", iris)):
+            for name, rect in (("Iris", iris),):
                 assert abs(_center(rect) - _center(flag)) <= 1, (
                     f"{name} handle centre {_center(rect)} must match flag {_center(flag)}"
                 )
@@ -38,8 +35,6 @@ def test_rendered_badge_handle_guard() -> None:
                     f"{name} handle width {rect['width']} must match flag {flag['width']}"
                 )
 
-            wallet_image = _rect(page, "#wallet-edge-tab img")
-            assert abs(_center(wallet_image) - _center(_rect(page, "#wallet-edge-tab"))) <= 1
             glyph = page.locator("#badge-bar .badge-bar-row .badge-status-glyph").first
             glyph.wait_for(timeout=30_000)
             row = glyph.locator("xpath=ancestor::div[contains(@class, 'badge-bar-row')]")

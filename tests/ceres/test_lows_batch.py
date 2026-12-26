@@ -36,35 +36,10 @@ def _close_fn():
     return match.group(0)
 
 
-def test_close_clears_the_inline_desktop_panel_styles():
-    body = _close_fn()
-    assert "drawer.style.top = '';" in body
-    assert "drawer.style.right = '';" in body
-    assert "drawer.style.maxHeight = '';" in body
-    # The clear happens after drawer.close(), not before (so it doesn't affect the closing
-    # animation, which reads the panel's current transform, not these dialog-level styles).
-    close_call = body.index("drawer.close();")
-    top_clear = body.index("drawer.style.top = '';")
-    assert close_call < top_clear
-
-
-def test_position_desktop_panel_clears_styles_on_a_stay_open_desktop_to_mobile_resize():
-    # review fix: a resize that crosses into the mobile tier WHILE the panel stays
-    # open (never closed) still runs positionDesktopPanel() via the 'resize' listener
-    # it must clear the styles itself in that case, not only leave it to close(). This is
-    # a DIFFERENT path from close(): here the drawer is still open when we get here.
-    fn_match = re.search(r"function positionDesktopPanel\(\) \{.*?\n\}\n", REGIONAL_DEC_JS, re.S)
-    assert fn_match, "positionDesktopPanel source shape changed -- update this test's slice"
-    body = fn_match.group(0)
-    assert "if (!drawer || !drawer.open) return;" in body
-    assert "if (!isDesktopPanel()) {" in body
-    not_desktop_branch = body[body.index("if (!isDesktopPanel()) {"):]
-    assert "drawer.style.top = '';" in not_desktop_branch
-    assert "drawer.style.right = '';" in not_desktop_branch
-    assert "drawer.style.maxHeight = '';" in not_desktop_branch
-    # The clear-and-return happens BEFORE any read off #wallet-picker's live rect (that
-    # element/positioning math is desktop-only and must never run on the mobile tier).
-    assert not_desktop_branch.index("return;") < not_desktop_branch.index("getElementById('wallet-picker')")
+def test_the_wallet_is_placed_by_its_stylesheet_and_redrawn_when_the_tier_changes():
+    # The desktop wallet is a centred window, so no inline position can stay behind on a phone-sized screen.
+    assert "drawer.style" not in REGIONAL_DEC_JS
+    assert re.search(r"addEventListener\('resize', redrawOnTierChange", REGIONAL_DEC_JS)
 
 
 def test_lean_board_row_drops_input_costs_per_hour_source_guard():
@@ -113,13 +88,13 @@ def test_index_html_column_count_comment_matches_the_table():
     assert "back to 15 columns" not in INDEX_HTML and "back to 17 columns" not in INDEX_HTML
 
 
-def test_index_html_material_column_breakpoint_comment_says_1760():
+def test_index_html_material_column_breakpoint_comment_says_1900():
     # review fix raised this from 1680 to 1760 (inline sort chevron's extra
-    # header width pushed the material-columns overflow point out).
+    # header width pushed the material-columns overflow point out); the Production column to 1900.
     assert "hide below 1440" not in INDEX_HTML
-    assert "hide below 1760" in INDEX_HTML
+    assert "hide below 1900" in INDEX_HTML
 
 
-def test_state_js_column_count_comment_names_the_1759_tier():
+def test_state_js_column_count_comment_names_the_1899_tier():
     assert "ceres-lw-le-1439" not in STATE_JS
-    assert "ceres-lw-le-1759" in STATE_JS
+    assert "ceres-lw-le-1899" in STATE_JS

@@ -43,7 +43,7 @@ def test_picker_close_button_is_icon_only_chevron():
     assert "CHEVRON_CLOSE_ICON" in candidates
     assert 'class="picker-close chevron-close"' in candidates
     assert 'aria-label="Close picker"' in candidates
-    assert 'data-tip="Close"' in candidates
+    assert 'data-tip="Close picker"' in candidates
     assert '"picker-close ceres-btn ceres-btn--secondary"' not in candidates
     assert 'data-picker-action="close">Close</button>' not in candidates
 

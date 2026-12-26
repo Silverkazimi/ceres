@@ -12,7 +12,7 @@ from .security import validate_player
 from .transaction_identity import app_identity
 
 OP_ID = "sm_land_operation"
-RESOURCE_SYMBOLS = frozenset(_res.symbols_all("regional", "transferable"))  # wallet transfer operations stay on the four proven transferable resources
+RESOURCE_SYMBOLS = frozenset(_res.symbols_all("regional", "transferable"))  # every land resource with a DEC pool can be sent to another player (maintainer, 26 Dec 2026)
 POOL_RESOURCE_SYMBOLS = frozenset(_res.symbols_all("regional", "poolable"))  # a pool swap is distinct from a player transfer
 # the two DEC pools whose token lives in the account wallet, not in a region. The game swaps them with
 # `region_uid: ""` (maintainer txs 2026-09-28: DEC->SPS <tx id>, DEC->VOUCHER <tx id>, VOUCHER->DEC <tx id>
@@ -123,6 +123,16 @@ def transfer(player: str, from_region_uid: str, to_player: str, to_region_uid: s
                            "to_player": recipient}, nonce=nonce)
 
 
+def move(player: str, from_region_uid: str, to_region_uid: str, symbol: str,
+         in_amount, out_amount_1, out_amount_2, slippage, *, nonce: str | None = None) -> dict:
+    """One land resource from one of the player's regions to another (maintainer, 26 Dec 2026): the routing step's own
+    region-to-region swap, two pool legs, with no `to_player` -- the game names a recipient only for another player."""
+    from .harvest_routing_operations import region_swap_fields
+    fields = region_swap_fields(_symbol(symbol), symbol, _region(from_region_uid), _region(to_region_uid),
+                                _amount(in_amount), _amount(out_amount_1), _amount(out_amount_2))
+    return _build(player, {"op": "swap_tokens", "max_slippage": float(routing.validate_slippage(slippage)), **fields}, nonce=nonce)
+
+
 def remove(player: str, region_uid: str, symbol: str, fraction, *, nonce: str | None = None) -> dict:
     """, G1 proven: `shares_out` is the fraction of the player's OWN position, three decimals -- the game's
     client sends `parseFloat((percent / 100).toFixed(3))` (Manage view, splinterlands.com bundle 2026-10-04), and
@@ -194,8 +204,8 @@ def validate_payload(payload: dict, *, current_app: bool = True) -> None:
     if set(payload) == swap_keys:
         _region(payload["from_region_uid"]); _region(payload["to_region_uid"])
         _symbol(payload["from_symbol"]); _symbol(payload["to_symbol"])
-        if payload["from_symbol"] == payload["to_symbol"]:
-            raise routing.RoutingError("Resource swap must use two different resources")
+        if payload["from_symbol"] == payload["to_symbol"] and payload["from_region_uid"] == payload["to_region_uid"]:
+            raise routing.RoutingError("Choose another region or another resource")
         for key in ("in_amount", "out_amount_1", "out_amount_2"):
             _amount(payload[key])
         routing.validate_slippage(payload["max_slippage"])

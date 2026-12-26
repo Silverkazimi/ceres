@@ -296,7 +296,7 @@ def test_stage_reservation_reaches_every_picker_on_the_same_plot_and_releases_on
     assert empty_tiles.count() >= 2, "need 2 real open worker slots on this plot to prove cross-slot reservation"
 
     empty_tiles.nth(0).click()
-    page.locator(".candidate-row").first.wait_for(timeout=30_000)
+    page.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     page.locator(".candidate-row").first.click()
     page.wait_for_function("document.querySelectorAll('.slot-group[data-group-id=\\'worker\\'] .slot-tile.is-staged').length > 0", timeout=30_000)
 

@@ -28,9 +28,9 @@ BADGE_OVERLAY_JS = STATIC / "badge-overlay.js"
 # longer a table column at all (see #badge-bar in index.html/ceres-badge-overlay.md
 # v3) -- the table now ends at DEC stake, no trailing header.
 EXPECTED_KEY_ORDER = [
-    "plot", "rarity_rank", "plot_status_rank", "terrain", "resource",
+    "plot", "rarity_rank", "plot_status_rank", "terrain", "structure", "production",
     "harvest_pp", "construction_pp", "base_pp", "totem_boost", "title_boost",
-    "multiplier", "work_per_hour", "food_per_hour",
+    "multiplier", "food_per_hour",
     # three material-input columns after Food/hr (see test_material_columns.py).
     "wood_cost_per_hour", "stone_cost_per_hour", "iron_cost_per_hour",
     "worker_count", "dec_needed",
@@ -79,9 +79,9 @@ def test_plot_row_cells_html_emits_cells_in_the_same_order():
     # Field-identifying substrings in the order they must appear as <td> content.
     markers = [
         "formatPlotLabel(row.plot)", "plotRarityCellHtml(row)", "typeMarkHtml(",
-        "terrainCell.html", "worksiteCellHtml(row)", "num(row.harvest_pp", "num(row.construction_pp", "fmtBasePp(row)",
+        "terrainCell.html", "worksiteCellHtml(row)", "plotRate(row)", "num(row.harvest_pp", "num(row.construction_pp", "fmtBasePp(row)",
         '<td class="totem-cell">', '<td class="title-cell"',
-        "row.multiplier", "plotRate(row)", "foodCell.html", "row.capacity.display",
+        "row.multiplier", "foodCell.html", "row.capacity.display",
         "decStake.html", 'class="lock-cell col-w-lock"', 'class="count-cell col-w-count"',
     ]
     positions = [rendered.index(marker) for marker in markers]

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" class="start-page" data-land199="{{CERES_LAND199}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ceres — Land Board</title>
+<link rel="icon" type="image/png" sizes="100x100" href="/static/favicon.png">
+<script>(function(){try{var t=localStorage.getItem('ceres:theme');document.documentElement.setAttribute('data-theme',t||'dark');}catch(_){document.documentElement.setAttribute('data-theme','dark');}}());</script>
+<link rel="stylesheet" href="/static/ceres.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" href="/static/ceres-phone.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" href="/static/buttons.css?v={{CERES_VERSION}}">
+</head>
+<body class="start-page">
+<main id="board-main">
+  <section id="start-page" aria-labelledby="start-page-title" data-view-ready>
+    <h1 id="start-page-title" class="start-title">Your Land, at a glance</h1>
+    <p class="start-lead">Enter a Splinterlands account to open its plots, workers and harvest.</p>
+    <img class="start-logo" src="/static/assets/logos/ceres-logo-alchemical-1080.webp" width="1080" height="720" alt="Ceres">
+    <form class="start-form" action="/" method="get">
+      <input type="text" class="ceres-wide-input start-input" data-control-density="comfortable" name="player" placeholder="Account name" autocomplete="off" spellcheck="false" aria-label="Account name" pattern=".*\S.*" required>
+      <button type="submit" class="start-go ceres-btn ceres-btn--primary" data-control-density="comfortable">Open board</button>
+    </form>
+  </section>
+</main>
+</body>
+</html>

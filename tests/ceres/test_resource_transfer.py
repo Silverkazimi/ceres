@@ -67,10 +67,11 @@ def test_transfer_shape_is_refused_when_it_is_not_one_resource_to_another_player
     for wrong in ({**payload, "to_symbol": "WOOD"}, {**payload, "to_player": "x"}, {**payload, "extra": 1}, {**payload, "to_region_uid": "PR-BRL-0"}):
         with pytest.raises(RoutingError):
             operations.validate_payload(wrong)
-    # a same-player two-resource swap still validates and still needs two different resources
+    # without a player it stays in the account: one resource may move to another own region, never into the region it is in
     same = {key: value for key, value in payload.items() if key != "to_player"}
-    with pytest.raises(RoutingError):
-        operations.validate_payload(same)
+    operations.validate_payload(same)
+    with pytest.raises(RoutingError, match="another region"):
+        operations.validate_payload({**same, "to_region_uid": same["from_region_uid"]})
     operations.validate_payload({**same, "to_symbol": "WOOD"})
 
 
@@ -154,6 +155,21 @@ def _app(monkeypatch, tmp_path, *, signing=True, pools=None):
 
 
 BODY = {"resource_symbol": "GRAIN", "from_region_uid": "PR-CEF-65", "to_player": "player0005", "to_region_uid": "PR-BRL-41", "in_amount": "10"}
+
+
+def test_a_move_between_own_regions_is_reviewed_then_signed_without_a_player(monkeypatch, tmp_path):
+    app, _ = _app(monkeypatch, tmp_path)
+    monkeypatch.setattr(transfer_routes, "_regions", lambda name: _regions([("PR-CEF-65", "065 - Mandar Camden", 101, 50), ("PR-BRL-41", "041 - Pandon Reach", 3, 0)]))
+    own = {**BODY, "to_player": "player0006"}
+    with TestClient(app) as client:
+        review = client.post("/api/wallet/transfer/preview", json=own).json()
+        assert "to_player" not in review["payload"] and review["payload"]["to_region_uid"] == "PR-BRL-41"
+        signed = client.post("/api/wallet/transfer/preview", json={**own, "sign": True, "reviewed_payload": review["payload"]})
+        assert signed.status_code == 200 and signed.json()["payload"] == review["payload"]
+        # a reviewed move never becomes a transfer to somebody else, nor the other way round
+        assert client.post("/api/wallet/transfer/preview", json={**BODY, "sign": True, "reviewed_payload": review["payload"]}).status_code in (409, 422)
+        for wrong in ({"to_region_uid": "PR-CEF-65"}, {"to_region_uid": "PR-PNW-1"}, {"in_amount": "51"}):
+            assert client.post("/api/wallet/transfer/preview", json={**own, **wrong}).status_code == 422, wrong
 
 
 def test_routes_read_on_demand_with_counted_calls_and_sign_needs_the_review(monkeypatch, tmp_path):
@@ -276,7 +292,7 @@ for (const tab of ['VOUCHER', 'SPS', 'DEC', 'WOOD']) if (swapHtml(tab, wallet, '
 const st = swapState('player0006', 'GRAIN');
 st.tab = 'transfer';
 let html = swapHtml('GRAIN', wallet, 'player0006');
-if (!html.includes('data-lp-tab="transfer"') || !html.includes('To player') || !html.includes('data-lp-transfer-to') || !html.includes('You send')) throw new Error('empty form: ' + html);
+if (!html.includes('data-lp-tab="transfer"') || !html.includes('data-dec="lp:transfer-who:player"') || !html.includes('data-dec="lp:transfer-who:self"') || !html.includes('data-lp-transfer-to') || !html.includes('You send')) throw new Error('empty form: ' + html);
 if (!/data-dec="lp:transfer-find"[^>]*disabled/.test(html) || !/data-dec="lp:transfer-review"[^>]*disabled/.test(html) || !html.includes('Find the player first')) throw new Error('nothing can be reviewed yet: ' + html);
 st.xfer.to = 'player0005';
 st.xfer.recipient = { status: 'ok', account: 'player0005', regions: [{ region_uid: 'PR-BRL-41', name: '041 - Pandon Reach', plots_owned: 0 }, { region_uid: 'PR-CEF-65', name: '065 - Mandar Camden', plots_owned: 3 }] };
@@ -426,4 +442,4 @@ def test_regional_dec_binds_the_transfer_fields_and_css_uses_tokens_only():
     css = (STATIC / "wallet.css").read_text(encoding="utf-8")
     block = css[css.index(".wallet-transfer"):]
     import re
-    assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\bwhite\b", block)
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\bwhite\b(?!-space)", block)

@@ -2,12 +2,14 @@
 
 from bisect import bisect_left, bisect_right
 from dataclasses import replace
+from itertools import accumulate
 
-from .board import _worker_row
-from .candidates import _eligible_card_rows_cached, _stage_asset_record, _time, candidate_has_card_type, serialize_candidate
+from .board import _worker_row, card_splinters
+from .candidates import _eligible_card_rows_cached, _stage_asset_record, _time, candidate_edition, candidate_has_card_type, serialize_candidate
 from .land199 import active as land199_active
 from .land199_buildings import BUILDINGS, LEVELS, building_identity, building_level_limits, foreman_cap
 from .metrics import land_ability_row
+from praetoria.land_reallocate import bloodline_holder
 
 
 def building_limits(plot_row):
@@ -44,8 +46,47 @@ def _seated_workers(report, plot, occupied):
             current.append(current_by_ref[ref])
         else:
             record = _stage_asset_record(report, ref) or {}
-            current.append({"asset_ref": ref, "base": record.get("land_base_pp") or record.get("base_pp") or 0})
+            current.append({"asset_ref": ref, "base": record.get("land_base_pp") or record.get("base_pp") or 0,
+                            "card_detail_id": record.get("card_detail_id"), "level": record.get("level")})
     return current
+
+
+def unpaired_staked_bloodlines(report, plot, occupied, details):
+    """Find staked holders who remain in the proposal and lack a matching companion."""
+    roster = _seated_workers(report, plot, occupied)
+    live_refs = {card["asset_ref"] for card in plot.cards}
+    bloodlines = {}
+    for card in roster:
+        ref = card["asset_ref"]
+        if ref not in live_refs:
+            continue
+        ability = bloodline_holder(card.get("card_detail_id"), card.get("level"), details)
+        if not ability or not ability[1]:
+            continue
+        sub_type = ability[1]
+        if not any(other is not card and details.get(other.get("card_detail_id"), {}).get("sub_type") == sub_type
+                   for other in roster):
+            bloodlines.setdefault(sub_type, set()).add(ref)
+    return bloodlines
+
+
+def protected_roster_workers(report, plot, occupied, details, *, building):
+    """Keep the Foreman and the live workers that activate a bloodline bonus."""
+    roster = _seated_workers(report, plot, occupied)
+    protected = set()
+    if building:
+        _, foreman = foreman_cap(_roster_records(report, roster, details))
+        if foreman:
+            protected.add(str(foreman["asset_ref"]))
+    for holder in roster:
+        ability = bloodline_holder(holder.get("card_detail_id"), holder.get("level"), details)
+        if not ability or not ability[0] or not ability[1]:
+            continue
+        companion = next((worker for worker in roster if worker is not holder
+                          and details.get(worker.get("card_detail_id"), {}).get("sub_type") == ability[1]), None)
+        if companion:
+            protected.update((str(holder["asset_ref"]), str(companion["asset_ref"])))
+    return protected
 
 
 def building_land_refs(report, plot, occupied, details):
@@ -109,8 +150,46 @@ def _choose_worker_indices(points, count, target):
     return best
 
 
+def _choose_preferred_workers(points, boosted, neutral, count, target):
+    """Fill seats and reach the cap where possible, using the fewest other splinters."""
+    groups = (
+        [ref for ref in points if ref in boosted],
+        [ref for ref in points if ref in neutral and ref not in boosted],
+        [ref for ref in points if ref not in boosted and ref not in neutral],
+    )
+    count = min(count, len(points))
+    if not count:
+        return []
+    reach = [list(accumulate((points[ref] for ref in reversed(refs[-count:])), initial=0))
+             for refs in groups]
+    best = None
+    for other_count in range(min(count, len(groups[2])) + 1):
+        for boosted_count in range(min(count - other_count, len(groups[0])) + 1):
+            neutral_count = count - other_count - boosted_count
+            if neutral_count > len(groups[1]):
+                continue
+            seats = (boosted_count, neutral_count, other_count)
+            maximums = tuple(totals[n] for totals, n in zip(reach, seats))
+            maximum = sum(maximums)
+            meets_cap = maximum >= target
+            key = (meets_cap, -other_count, boosted_count if meets_cap else maximum, boosted_count)
+            if best is None or key > best[0]:
+                best = (key, seats, maximums)
+    if best is None:
+        return []
+    _, seats, maximums = best
+    selected = []
+    remaining = min(target, sum(maximums))
+    for index, (refs, n) in enumerate(zip(groups, seats)):
+        picked = [refs[i] for i in _choose_worker_indices([points[ref] for ref in refs], n,
+                                                         remaining - sum(maximums[index + 1:]))]
+        selected.extend(picked)
+        remaining -= sum(points[ref] for ref in picked)
+    return selected
+
+
 def choose_building_workers(report, deed_uid, *, plots, details, player, now, settings,
-                            occupied, open_slots, reserved, planning, level_cap, card_types):
+                            occupied, open_slots, reserved, planning, level_cap, card_types, companion_types=()):
     if not open_slots:
         return [], 0
     plot = plots[deed_uid]
@@ -123,11 +202,16 @@ def choose_building_workers(report, deed_uid, *, plots, details, player, now, se
     rows, _ = _eligible_card_rows_cached(report, details, player, now, "worker", bucket, plots)
     min_pp, max_pp = settings["min_pp"], settings["max_pp"]
     pool, land_refs, foremen = {}, set(), {}
+    neutral_refs = set()
+    editions = set(settings.get("editions", ()))
+    selected = settings.get("splinter")
+    splinters = None if selected is None else set(selected.split(",")) - {""}
+    boosted, neutral = settings["terrain_bonus_only"], settings["terrain_neutral"]
     for row in rows:
         ref = str(row.card.asset_ref or "")
         if not ref or ref in reserved or row.rental_kind:
             continue
-        if not candidate_has_card_type(row, card_types):
+        if not candidate_has_card_type(row, card_types) or editions and candidate_edition(row) not in editions:
             continue
         if (min_pp is not None and row.card.base < min_pp) or (max_pp is not None and row.card.base > max_pp):
             continue
@@ -142,7 +226,13 @@ def choose_building_workers(report, deed_uid, *, plots, details, player, now, se
         ):
             continue
         terrain = plot.terrain(row.card.color, row.card.secondary_color)
-        if settings["terrain_bonus_only"] and terrain <= 0:
+        card_elements = [value.lower() for value in card_splinters(row.details, row.facts)]
+        if splinters is not None and not splinters.intersection(card_elements[:1]):
+            continue
+        neutral_card = "neutral" in card_elements
+        if (boosted and not neutral and terrain <= 0
+                or neutral and not boosted and not neutral_card
+                or terrain < 0 and not settings["allow_terrain_penalised"]):
             continue
         ability = land_ability_row(row.card.card_detail_id, row.card.level, details)
         if not settings["land_cards" if ability else "workers"]:
@@ -154,42 +244,88 @@ def choose_building_workers(report, deed_uid, *, plots, details, player, now, se
             land_refs.add(ref)
             if limit:
                 foremen[ref] = limit
+        if neutral_card:
+            neutral_refs.add(ref)
         pool[ref] = (row, terrain)
 
-    refs = sorted(pool, key=lambda ref: (pool[ref][0].card.base, not pool[ref][0].cooldown.get("ready"), ref))
+    refs = sorted(pool, key=lambda ref: (pool[ref][0].card.base, pool[ref][1] < 0, not pool[ref][0].cooldown.get("ready"), ref))
     picks = []
+
+    def terrain_priority(ref):
+        return 0 if pool[ref][1] > 0 else 1 if ref in neutral_refs else 2
+
     if not current_foreman and foremen:
-        foreman = min(foremen, key=lambda ref: (-min(foremen[ref], level_cap), pool[ref][0].card.base, ref))
+        foreman = min(foremen, key=lambda ref: (
+            boosted and neutral and terrain_priority(ref) == 2, -min(foremen[ref], level_cap),
+            pool[ref][1] < 0, terrain_priority(ref) if boosted and neutral else 0, pool[ref][0].card.base, ref,
+        ))
         current_limit = foremen[foreman]
         picks.append(foreman)
         refs.remove(foreman)
     elif not land_is_seated and not extra_land and land_refs:
         # A land card with incomplete BCX data can still occupy the one land-card seat.
-        land_ref = next(ref for ref in refs if ref in land_refs)
+        land_ref = min((ref for ref in refs if ref in land_refs),
+                       key=terrain_priority if boosted and neutral else lambda ref: pool[ref][1] < 0)
         picks.append(land_ref)
         refs.remove(land_ref)
     if not extra_land:
         refs = [ref for ref in refs if ref not in land_refs]
 
-    def select(limit):
+    def select(limit, fixed, available):
         target = min(limit, level_cap) - sum(float(card.get("base") or 0) for card in current)
-        target -= sum(pool[ref][0].card.base for ref in picks)
-        indices = _choose_worker_indices([pool[ref][0].card.base for ref in refs], len(open_slots) - len(picks), target)
-        return [refs[i] for i in indices]
+        target -= sum(pool[ref][0].card.base for ref in fixed)
+        slots_left = len(open_slots) - len(fixed)
+        if slots_left <= 0:
+            return []
+        if boosted and neutral:
+            points = {ref: pool[ref][0].card.base for ref in available}
+            return _choose_preferred_workers(points, {ref for ref in available if pool[ref][1] > 0},
+                                             neutral_refs, slots_left, target)
+        preferred = [ref for ref in available if pool[ref][1] >= 0]
+        if len(preferred) >= slots_left and sum(pool[ref][0].card.base for ref in preferred[-slots_left:]) >= target:
+            eligible = preferred
+        else:
+            eligible = available
+        indices = _choose_worker_indices([pool[ref][0].card.base for ref in eligible], slots_left, target)
+        return [eligible[i] for i in indices]
 
-    selected = select(current_limit)
-    # An opted-in land card can become the foreman. Retarget if that changes the cap
-    # keeping that card in the proposal so the new target still applies.
-    stronger = max(selected, key=lambda ref: foremen.get(ref, 0), default=None)
-    if stronger and min(foremen.get(stronger, 0), level_cap) > min(current_limit, level_cap):
-        picks.append(stronger)
-        limit = min(foremen[stronger], level_cap)
-        refs = [ref for ref in refs if ref != stronger and min(foremen.get(ref, 0), level_cap) <= limit]
-        selected = select(foremen[stronger])
-    picks.extend(selected)
+    def complete_roster(fixed, available):
+        limit = max([current_limit, *(foremen.get(ref, 0) for ref in fixed)])
+        selected = select(limit, fixed, available)
+        # A newly selected land card can raise the cap. Retarget around that Foreman.
+        stronger = max(selected, key=lambda ref: foremen.get(ref, 0), default=None)
+        if stronger and min(foremen.get(stronger, 0), level_cap) > min(limit, level_cap):
+            fixed = [*fixed, stronger]
+            limit = foremen[stronger]
+            available = [ref for ref in available if ref != stronger and min(foremen.get(ref, 0), level_cap) <= min(limit, level_cap)]
+            selected = select(limit, fixed, available)
+        return [*fixed, *selected], limit
+
+    def sub_type(ref):
+        return pool[ref][0].details.get("sub_type")
+
+    companions = [ref for ref in refs if sub_type(ref) in companion_types]
+    existing_companion = next((sub_type(ref) for ref in picks if sub_type(ref) in companion_types), None)
+    if existing_companion:
+        roster, _ = complete_roster(picks, [ref for ref in refs if sub_type(ref) != existing_companion])
+    elif companions and len(picks) < len(open_slots):
+        def companion_roster(companion):
+            # Compare a complete roster in both cases. Extra cards of the selected
+            # bloodline would obscure whether the smaller companion is sufficient.
+            available = [ref for ref in refs if sub_type(ref) != sub_type(companion)]
+            roster, limit = complete_roster([*picks, companion], available)
+            base = sum(float(card.get("base") or 0) for card in current) + sum(pool[ref][0].card.base for ref in roster)
+            key = (len(roster), min(level_cap, limit, base), -pool[companion][0].card.base)
+            return key, roster
+
+        weakest = min(companions, key=lambda ref: (pool[ref][0].card.base, terrain_priority(ref), ref))
+        strongest = min(companions, key=lambda ref: (-pool[ref][0].card.base, terrain_priority(ref), ref))
+        _, roster = max((companion_roster(ref) for ref in dict.fromkeys((weakest, strongest))), key=lambda case: case[0])
+    else:
+        roster, _ = complete_roster(picks, refs)
     plot_numbers = {str(row.get("deed_uid")): (row.get("facts") or {}).get("plot") for row in report.get("plots", [])}
     candidates = []
-    for ref in picks:
+    for ref in roster:
         row, terrain = pool[ref]
         candidates.append(serialize_candidate(replace(row, terrain=terrain, score=None), plot_numbers))
     return candidates, len(pool)
@@ -213,7 +349,7 @@ def building_fill_figures(report, cards, details, slots, level_cap):
         "base_after": base, "after_cap": allocation, "base_cap": cap,
         "cap_room": max(0.0, cap - used), "cap_reached": bool(cap and used >= cap - 1e-6),
         "empty_slots_left": slots - len(cards),
-        "building_fill": {"foreman": foreman.get("name") if foreman else None,
+        "building_fill": {"foreman": (foreman.get("name") or foreman.get("card_name") or "Assigned") if foreman else None,
                           "foreman_cap": foreman_limit, "level_cap": level_cap,
                           "base_pp_used": used, "slots_filled": len(cards), "slots_total": slots},
     }

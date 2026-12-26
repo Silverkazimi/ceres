@@ -127,7 +127,7 @@ def test_worker_row_actions_render_inside_the_rows_own_container(live_browser: t
     empty_slot = page.locator(".slot-editor .slot-group[data-group-id='worker'] .slot-tile[data-slot-action='add']").first
     empty_slot.wait_for(timeout=30_000)
     empty_slot.click()
-    page.locator(".candidate-row").first.wait_for(timeout=30_000)
+    page.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
 
     def actions_nested_inside_row(row_locator) -> bool:
         """Real DOM ancestor-chain check via the browser's own layout engine --

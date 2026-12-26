@@ -149,8 +149,13 @@ def test_search_field_scroll_does_not_close_an_open_dropdown(live_browser: tuple
     }""")
     assert list_el.is_visible()
 
+    page.wait_for_timeout(300)  # past the moment in which a late scroll event is ignored
     page.evaluate("document.body.dispatchEvent(new Event('scroll'))")
     assert not list_el.is_visible()
+
+    # Opened, and in the same instant the late event of a scroll that ended before the click: it stays open.
+    trigger.evaluate("el => { el.click(); document.dispatchEvent(new Event('scroll')); }")
+    assert list_el.is_visible()
     page.close()
 
 

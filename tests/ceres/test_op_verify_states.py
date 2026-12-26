@@ -101,6 +101,32 @@ def test_work_order_uses_game_result_without_deed_uid(monkeypatch, tmp_path, gam
     assert json.loads(response.body)["state"] == expected
 
 
+@pytest.mark.parametrize(("game_status", "chain_status", "expected"), [
+    ("game_accepted", "chain_verified", "domain-confirmed"),
+    ("game_accepted", "chain_absent", "domain-pending"),
+    ("game_unknown", "chain_verified", "domain-pending"),
+    ("game_rejected", "chain_verified", "game-refused"),
+])
+def test_boxed_construction_uses_game_verdict_before_worker_slots_unlock(
+    monkeypatch, tmp_path, game_status, chain_status, expected,
+):
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
+    monkeypatch.setattr(routes_op_preview_mod, "verify_chain", lambda *args: {
+        "status": chain_status, "evidence": {},
+    })
+    monkeypatch.setattr(routes_op_preview_mod, "game_verdict", lambda *args, **kwargs: {
+        "status": game_status, "evidence": {},
+    })
+    monkeypatch.setattr(capture_mod, "MnemosyneEvidence", _Evidence)
+    operation = ["custom_json", {"id": "sm_land_operation",
+        "required_auths": [], "required_posting_auths": ["player0006"],
+        "json": json.dumps({"op": "building_construction", "bldg_type": "mill", "target_level": 1,
+                            "region_uid": "R-41", "deed_uids": ["I-001-example"], "time_crystals": 0,
+                            "bib": 1, "app": "ceres/1.5.18", "n": "abcdefghij"})}]
+    response = op_verify({"tx_id": "1" * 40, "operations": [operation]}, _request(config))
+    assert json.loads(response.body)["state"] == expected
+
+
 def test_stale_worksite_read_is_pending_not_mismatch(monkeypatch, tmp_path):
     """Mutation evidence: apply the stake/unstake terminal rule to `sm_land_operation` too;
     expected red: a chain-confirmed worksite whose `project_type` remains the prior value becomes

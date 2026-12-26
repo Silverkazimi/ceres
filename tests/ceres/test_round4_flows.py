@@ -69,18 +69,18 @@ __mark({{ state: confirmationState('alice', ops)?.state, claims: claims.length }
 def test_aletheia2_hiveauth_expiry_waits_for_the_browsers_lead_over_the_server_clock():
     """HiveAuth reports its own expiry at 60 s, but this browser's clock is 60 s ahead of the server's (measured from the
     server's answers). The ending is applied only once that lead (plus a margin) has passed: still pending at 100 s,
-    ended by 140 s. Before: ended at 60 s."""
+    ended by 195 s (the second history read must be 60 s past the end). Before: ended at 60 s."""
     out = run(f"""
 {EXPIRED_HIVEAUTH}
 const ops = {OPS('skew', 1)};
 __world.route = async (path, body) => path === '/api/confirm/find'
-  ? __world.reply({{ status: 'wait', next_in_s: 1, server_now: __now() - 60000 }}) : null;
+  ? __world.reply({{ status: 'wait', covered: true, next_in_s: 1, server_now: __now() - 60000 }}) : null;
 __world.scenario = {{ hiveAuthExpires: true, neverSent: true }};
 const start = __now();
 BroadcastGate.broadcast('alice', ops).catch(() => {{}});
 await __advance(100000);
 const at100 = confirmationState('alice', ops)?.state;
-await __advance(40000);
+await __advance(95000);
 const row = confirmationState('alice', ops);
 __mark({{ at100, state: row?.state, error: row?.error }});
 """)
@@ -91,7 +91,7 @@ __mark({{ at100, state: row?.state, error: row?.error }});
 # HiveAuth's own expiry after the watchdog reaches the confirmer
 def test_r2_the_gate_ends_the_attempt_on_a_late_hiveauth_expiry():
     """Control for  (the gate side): once wallet.js forwards the late expiry (test above), the gate ends the attempt
-    "never asked" within seconds, also after the 120 s watchdog, not after the hour. Passed before too: the round-3
+    "never asked" within minutes, also after the 120 s watchdog, not after the hour. Passed before too: the round-3
     gap was only in wallet.js, which dropped the message."""
     out = run(f"""
 const ops = {OPS('late', 1)};
@@ -103,7 +103,7 @@ __world.scenario = {{ neverSent: true }};
 BroadcastGate.broadcast('alice', ops).catch(() => {{}});
 await __advance(125000);
 const at125 = confirmationState('alice', ops)?.state;
-await __advance(20000);
+await __advance(90000);
 const row = confirmationState('alice', ops);
 __mark({{ at125, state: row?.state, error: row?.error }});
 """)
@@ -126,7 +126,7 @@ __world.route = async (path, body) => {{
   if (path === '/api/confirm/find') {{
     asked.push(body.attempt);
     if (body.attempt === attemptA && aVisible && !(body.exclude_tx_ids || []).includes(txA)) return __world.reply({{ status: 'found', tx_id: txA, server_now: __now() }});
-    if (body.attempt === attemptA) return __world.reply({{ status: 'wait', next_in_s: 30, server_now: __now() }});
+    if (body.attempt === attemptA) return __world.reply({{ status: 'wait', covered: true, next_in_s: 15, server_now: __now() }});
   }}
   if (path === '/api/confirm/verdict' && body.tx_id === txA)
     return __world.reply({{ tx_id: txA, operations: body.operations.map((_, index) => ({{ index, state: 'confirmed' }})) }});
@@ -134,7 +134,7 @@ __world.route = async (path, body) => {{
 }};
 __world.scenario = {{ hiveAuthExpires: true, neverSent: true }};
 BroadcastGate.broadcast('alice', ops).catch(() => {{}});
-await __advance(70000);
+await __advance(150000);
 attemptA = confirmationState('alice', ops)?.attemptId;
 const first = confirmationState('alice', ops)?.state;
 __world.scenario = {{ lag: 0 }};
@@ -262,4 +262,4 @@ def test_aletheia6_the_begin_overlaps_the_preparation_and_precedes_the_wallet():
     gate = (STATIC / "broadcast-gate.js").read_text(encoding="utf-8")
     queued = gate[gate.index("export async function requestSignatureThroughGate("):]
     assert queued.index("startBegin(account, operations)") < queued.index("prepareQueueBatch(account")
-    assert queued.index("await (begun || startBegin(account, operations))") < queued.index("signQueuedTransaction(envelope)")
+    assert queued.index("await (begun || startBegin(account, operations))") < queued.index("signQueuedTransaction(envelope, {")

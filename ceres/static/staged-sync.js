@@ -3,6 +3,7 @@
 // does not come back from the other device. Without a sign-in nothing here runs and staged changes stay on this device.
 import { hasSession, stagedDigest, stagedSyncedDigest, syncStaged } from './account-space.js';
 import { CURRENT_PLAYER, BOARD } from './board.js';
+import { readyState } from './ceres-ready.js';
 import { onPlansChanged, persistStagePlans, restoreStagePlans } from './stage-plans.js';
 
 const PUSH_DELAY_MS = 2000;
@@ -35,7 +36,8 @@ export async function syncStagedNow() {
       read: () => { const latest = readLocal(name); if (!latest.ok) throw new Error('Unreadable staged plans'); return latest.data; },
       write: merged => { localStorage.setItem(storeKey(name), JSON.stringify({ ...merged, revision: (Number(readLocal(name).data.revision) || 0) + 1, account: name, dropped: [] })); },
     });
-    if (result.ok && result.changed && account() === name) await restoreStagePlans();   // adopt what the other device staged, checked against the live board like any kept plan
+    // During a reload, the full board will restore from the merged store after it arrives.
+    if (result.ok && result.changed && account() === name && readyState().board === 'full') await restoreStagePlans();
     return result;
   } catch (_) { return { ok: false, reason: 'failed' }; } finally {
     running = false;

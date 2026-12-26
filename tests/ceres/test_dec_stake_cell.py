@@ -19,6 +19,8 @@ const records = {
   runi: decStakeCell({dec: {needed: 0, needed_discount: -0.5}, capacity: {runi_staked: true}, workers: [], dec_discount_cards: ['Tireless Farmhand']}),
   idle: decStakeCell({dec: {needed: 0, needed_discount: 0}, capacity: {runi_staked: false}, workers: [], dec_discount_cards: []}),
   plain: decStakeCell({dec: {needed: 331, needed_discount: 0}, capacity: {runi_staked: false}, workers: [], dec_discount_cards: []}),
+  building: decStakeCell({building: {name: "Sawmill"}, dec: {needed: 45000, building_staked: 50000}}),
+  planned: decStakeCell({planned_building: {name: "Sawmill"}, dec: {needed: 45000}}),
   missing: decStakeCell({dec: {needed: null}, capacity: {}, workers: []}),
 };
 console.log('__DEC__' + JSON.stringify(records));
@@ -46,4 +48,13 @@ def test_each_cause_is_named_and_icon_follows_the_number() -> None:
     assert records['plain']['html'].startswith('331<img class="dec-stake-icon"')
     assert 'land/dark-energy.png' in records['plain']['html']
     assert records['missing']['html'] == '—'
+    # A building shows the DEC the game locked in it, with the crystal instead of the dark energy icon.
+    assert records['building']['html'].startswith('50,000<img') and 'land/token-dec.png' in records['building']['html']
+    assert records['planned']['html'].startswith('45,000<img')
+    assert 'will be locked inside this building' in _label(records['planned']['tip'])
+    assert 'is locked inside this building' in _label(records['building']['tip'])
+    assert 'dark-energy' not in records['building']['html'] + records['building']['tip']
+    assert 'only get it back by deconstructing the building' in _label(records['building']['tip'])
+    assert 'does not change how fast the building works' in _label(records['building']['tip'])
+    assert records['runi']['html'].startswith('0<img')
     assert all('{{ic:' not in _label(record['tip']) for record in records.values())

@@ -17,7 +17,6 @@ function functionSource(name) {
 }
 const registry = await import('../../ceres/static/resources.js');
 const resources = registry.CERES_RESOURCES;
-const magical = resources.filter(r => r.kind === 'magical');
 const buildings = ['Arcane Dispensary', 'Artifice Assembly', 'Aura Lab', 'Sawmill', 'Blast Furnace', 'Runology Tower', 'Foundry', 'Mill'];
 const plots = [
   { plot: '1-1-1', plot_status: 'occupied', resource: 'VIRTULIUM' },
@@ -26,19 +25,21 @@ const plots = [
 const selects = new Map();
 function el(id) {
   if (!selects.has(id)) selects.set(id, { options: [], dataset: {}, value: '', checked: false,
-    appendChild(o) { this.options.push(o); }, get selectedOptions() { return this.options.filter(o => o.selected); } });
+    appendChild(o) { this.options.push(o); o.remove = () => this.options.splice(this.options.indexOf(o), 1); },
+    get selectedOptions() { return this.options.filter(o => o.selected); } });
   return selects.get(id);
 }
 const document = { documentElement: { dataset: { land199: 'true' } }, getElementById: el,
   createElement: () => ({ value: '', textContent: '', selected: false }) };
 const context = vm.createContext({ document, BOARD: { plots }, CERES_RESOURCES: resources, LAND199_BUILDINGS: buildings,
-  populateRegionOptions() {}, orderRarityOptions() {}, populateBadgeOptions() {},
+  populateRegionOptions() {}, orderRarityOptions() {}, populateBadgeOptions() {}, restoreBoardFilterChoices() {},
   boardFilterLabel: value => value, boardFilterValues: id => el(id).options.filter(o => o.selected).map(o => o.value),
-  boardPlanningViewRow: row => row, rowHasBadge: () => false, plotRegion: () => '',
+  boardPlanningViewRow: row => row, stagedWorksitePresentation: () => null, rowHasBadge: () => false, plotRegion: () => '',
   S: { CERES_NAV_INCLUDE: null }, plotHasStagedChange: () => false });
 vm.runInContext(`${functionSource('populateFilterOptions')}\n${functionSource('filterWorksiteName')}\n${functionSource('matchesFilters')}`, context);
 context.populateFilterOptions();
-const expected = [...resources.filter(r => r.worksite_name).map(r => r.worksite_name), ...buildings.filter(n => n !== 'Aura Lab')];
+const expected = [...resources.filter(r => r.worksite_name && !['RESEARCH', 'AURA'].includes(r.symbol)).map(r => r.worksite_name),
+  'Mill', 'Sawmill', 'Foundry', 'Blast Furnace', 'Runology Tower', 'Aura Lab', 'Artifice Assembly', 'Arcane Dispensary'];
 assert.deepEqual(el('resource-filter').options.map(o => o.textContent), expected);
 assert.equal(el('status-filter').options.some(o => expected.includes(o.textContent)), false);
 function selected(value) { for (const o of el('resource-filter').options) o.selected = o.value === value; }
@@ -56,9 +57,9 @@ assert.equal(context.matchesFilters({planned_building: {name: 'Mill'}, resource:
 selected('GRAIN');
 assert.equal(context.matchesFilters({resource: 'GRAIN'}), true);
 assert.equal(context.matchesFilters({resource: 'GRAIN', building: {name: 'Mill'}}), false);
-selected('AURA');
+selected('Aura Lab');
 assert.equal(context.matchesFilters({building: {name: 'Aura Lab'}}), true);
-assert.equal(context.matchesFilters({resource: 'AURA'}), true);
+assert.equal(context.matchesFilters({resource: 'AURA'}), false);
 context.populateFilterOptions();
 assert.deepEqual(el('resource-filter').options.map(o => o.textContent), expected);
 selects.clear(); document.documentElement.dataset.land199 = 'false';

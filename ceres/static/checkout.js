@@ -1,3 +1,4 @@
+import { loadMissingOrderFunding, orderPlansHtml, orderSigningStatus, readOrderPlans, signStagedOrders } from './order-plans.js';
 import { readyPlanCombines, preparePlanCombineRun, signPlanCombine } from './combine-chain-sign.js';
 import { registerReview } from './shared-confirmer.js';
 import { chainReturn, chainPlacementReady, chainStageBackSource } from './combine-chain.js';
@@ -8,24 +9,29 @@ import { armReadyTimer, collectReadyItems } from './ready-feed.js';
 import { activeChainPlans, leaveChainUnstake } from './stage-plans.js';
 import { bindCountdowns, countdownText } from './countdown.js';
 import { COMMIT_ICON } from './button-icons.js';
-import { walletSignLabelHtml, walletReady, walletCanSignTransaction, walletControlsHtml, walletKind } from './wallet.js';
-import { BOARD, NOTICE_CATALOG, catalogNotice, noticeMessage, playerQueryAppend, renderNotices } from './board.js';
-import { combineEstimates, cooldownReasonFragment, estimateBadge, signedPp } from './candidates.js';
+import { walletAsk, walletClockHtml, walletGateLabelHtml, walletSignLabelHtml, walletReady, walletCanSignTransaction, walletControlsHtml, walletKind } from './wallet.js';
+import { BOARD, NOTICE_CATALOG, catalogNotice, loadBoard, noticeMessage, playerQueryAppend, renderNotices } from './board.js';
+import { cooldownReasonFragment, signedPp } from './candidates.js';
 import { editorGroups, editorOccupant, renderPreviewSatellite, renderPreviewTile } from './editor.js';
 import { esc, formatPlotLabel, humanizeInstant, num } from './format.js';
 import { territoryCellHtml } from './icons.js';
-import { CERES_BROADCAST_ACTIVE, CERES_PREVIEWS, FINISH_TRANSACTION_FIRST, confirmOperationBroadcast, operationSignButtonHtml, renderOperationReview, requestOperationPreview, serverNoticeHtml, signingFocusHtml } from './operations.js';
+import { CERES_BROADCAST_ACTIVE, CERES_PREVIEWS, FINISH_TRANSACTION_FIRST, changesTransactionReceipt, changesTransactionStatusHtml, confirmOperationBroadcast, operationSignButtonHtml, renderOperationReview, requestOperationPreview, retryChangesTransactionStatus, serverNoticeHtml, signingFocusHtml } from './operations.js';
 import { EXPANDED_DATA_LOADED, EXPAND_ERRORS, loadPlotDetail, refreshChangeBadges, updateMountedRow } from './rows.js';
 import { applyStageToRow, stageForSlot, stageMovePayload } from './staging.js';
 import { CERES_PORTFOLIO_KEY, CERES_REMOVAL_PENDING, CERES_STAGE, CERES_STAGED_WORKSITES, applyRemovalImpactToStage, currentRemovalRow, deedHasBothDirectionsStaged, hasStagedWorksiteBuilds, refreshStageImpactForRow, releasePendingStageBroadcasts, removalBoardContext, removalImpact, restoreStagedMove, sameRefSet, setWorksiteBuildBlocked, stageImpactForRow, stageToast, stagedRemovalRefs, unstageWorksiteBuild } from './staging.js';
 import { S } from './state.js';
 import { holdTooltipsUntilPointerMoves, tipAttrs } from './tooltip.js';
-import { clearDroppedPlans, discardPendingStagePlans, dropReasonText, mintTransactionRunId, pendingStagePlanCount, pendingWorksitePlanCount, persistStagePlans, stagePlansReady } from './stage-plans.js';
+import { clearDroppedPlans, discardPendingStagePlans, dropReasonText, mintTransactionRunId, pendingStagePlanCount, persistStagePlans, savedChangeCheckText, stagePlansReady } from './stage-plans.js';
 import { boardReadHtml, plannerCounts, plannerDroppedHtml } from './planner.js';
 import { buildChangesModel } from './changes-model.js';
+import { constructionCardHtml } from './construction-card.js';
 import { fetchPickerPage, handleSlotEditorClick } from './picker-actions.js';
-import { signStagedWorksiteBuild, prepareStagedWorksiteBuild, prepareWorksiteCompletion } from './worksite.js';
-import { FEED_STATE, checkFeedPreviews, constructionModel, constructionRowHtml, forgetFeedErrors, markFeedAside, markFeedSent } from './feed-changes.js';
+import { signStagedWorksiteBuild, prepareStagedWorksiteBuild, readStagedBuildingQuote, signStagedBuilding, buildingBoxCountHtml, currentBuildingBoxCount, refreshBuildingBoxCount } from './worksite.js';
+import { alreadyStakedBuildingWorkers, buildingConstructionStarted, buildingPhaseLabel, buildingPrerequisites, buildingStageReady, readyBeforeUpgrade, removesBuildingNeed, stagedBuildingPhase, waitsForBuilding } from './building-stage.js';
+import { stagedStructureUndoHtml } from './staged-worksite-view.js';
+import { buildingCostEntries, buildingDecFundingHtml, buildingDecShortfallMessage, buildingMaterialFundingHtml } from './building-preview.js';
+import { constructionModel, constructionRowHtml } from './feed-changes.js';
+import { closeConstructionReview, constructionReviewHtml, currentConstructionReview, openConstructionReview, signConstructionStep } from './construction-review.js';
 import { prepareSigningBatch } from './broadcast-gate.js';
 import { STAGED_PLOT_LOCKS, clearPlotLockPlans, plotLockSvg, signPlotLockReview, signedPlotLockText } from './plot-lock.js';
 
@@ -33,14 +39,269 @@ import { STAGED_PLOT_LOCKS, clearPlotLockPlans, plotLockSvg, signPlotLockReview,
 // can be sent -- NEVER the board's own (possibly stale-by-now) row, and never staged data.
 // (never draw from cache) applies here too: eligibility for the worksite op is
 // decided from this live read, not from what was staged earlier in this same checkout.
-async function freshRowForWorksiteSigning(deedUid) {
+async function freshRowForWorksiteSigning(deedUid, { live = false, signal } = {}) {
   try {
-    const resp = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}`), { cache: 'no-store' });
+    const path = `/api/plots/${encodeURIComponent(deedUid)}${live ? '/expand' : ''}`;
+    const resp = await fetch(playerQueryAppend(path), { method: live ? 'POST' : 'GET', cache: 'no-store', signal });
     if (!resp.ok) return null;
     return await resp.json();
   } catch (error) {
     return null;
   }
+}
+
+async function freshBuildingRow(deedUid, confirmedPhase, isCurrent) {
+  const signal = AbortSignal.timeout(20_000);
+  for (const delay of [0, 750, 1500]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    if (!isCurrent() || signal.aborted) return null;
+    const row = await freshRowForWorksiteSigning(deedUid, { live: true, signal });
+    if (!row) continue;
+    const evidence = buildingPrerequisites(row, []);
+    if (confirmedPhase === 'power' && !evidence.powered) continue;
+    if (confirmedPhase === 'foreman' && !evidence.hasForeman) continue;
+    return row;
+  }
+  return null;
+}
+
+function reconcileLiveBuildingRow(deedUid, fresh, build) {
+  const index = BOARD?.plots.findIndex(plot => plot.deed_uid === deedUid) ?? -1;
+  if (index >= 0) BOARD.plots[index] = fresh;
+  const moves = CERES_STAGE.filter(move => move.deed_uid === deedUid);
+  const applied = alreadyStakedBuildingWorkers(fresh, moves);
+  if (applied.length) {
+    for (const move of applied) CERES_STAGE.splice(CERES_STAGE.indexOf(move), 1);
+    CERES_PREVIEWS.delete(deedUid);
+    CERES_PREVIEWS.delete(CERES_PORTFOLIO_KEY);
+    build.blockedReason = null;
+    build.fundingQuote = null;
+    build.fundingChecked = false;
+    persistStagePlans();
+  }
+  const remaining = moves.filter(move => !applied.includes(move));
+  const phase = stagedBuildingPhase(fresh, build, remaining);
+  applyStageToRow(fresh);
+  if (applied.length) updateMountedRow(deedUid);
+  return { moves: remaining, phase };
+}
+
+export function buildingMoveDeferred(entry, row) {
+  const build = CERES_STAGED_WORKSITES.get(entry.deed_uid);
+  if (build?.kind !== 'building') return false;
+  const plot = row ?? BOARD?.plots.find(item => item.deed_uid === entry.deed_uid);
+  return waitsForBuilding(entry, plot, build, CERES_STAGE.filter(move => move.deed_uid === entry.deed_uid));
+}
+
+// Signed with the other card changes, not in the building's own steps.
+function signedBesideUpgrade(entry) {
+  return readyBeforeUpgrade(entry, BOARD?.plots.find(plot => plot.deed_uid === entry.deed_uid), CERES_STAGED_WORKSITES.get(entry.deed_uid),
+    CERES_STAGE.filter(move => move.deed_uid === entry.deed_uid));
+}
+
+function constructionFundingBlocker(quote) {
+  if (quote?.construction_ready !== false) return '';
+  const materials = quote.material_funding || [];
+  return buildingDecShortfallMessage(quote.dec_funding)
+    || (materials.some(item => item.shortfall > 0) ? 'Construction materials are short. See the amounts below.' : '')
+    || quote.construction_blockers?.[0] || '';
+}
+
+function waitingForForemanQuote(row, moves, quote) {
+  if (quote?.requires_foreman !== true || !buildingPrerequisites(row, moves).hasForeman) return false;
+  return !buildingDecShortfallMessage(quote.dec_funding)
+    && !quote.material_funding?.some(item => item.shortfall > 0)
+    && (quote.construction_blockers || []).every(blocker => blocker === 'Stake an eligible Foreman before starting construction.');
+}
+
+function buildingPlanState(deedUid, build) {
+  const row = BOARD?.plots.find(plot => plot.deed_uid === deedUid);
+  const moves = CERES_STAGE.filter(move => move.deed_uid === deedUid);
+  const next = stagedBuildingPhase(row, build, moves);
+  const checkingPrerequisite = build.awaitingPrerequisite;
+  const needsQuote = !build.fundingQuote && !build.fundingError && (next.phase === 'build' || next.phase === 'check');
+  const checkingPlot = S.CERES_CHECKOUT_OPEN && !CERES_WORKSITE_SIGNING && (!build.fundingChecked || needsQuote)
+    && !build.txId && !build.pendingOperations && !build.confirmed;
+  const readyMove = move => {
+    const aside = stageSetAside(move);
+    return !move.txId && (!aside || aside === 'elsewhere' && !move._unstake_tx);
+  };
+  return {
+    reason: checkingPrerequisite ? 'Waiting for the game to update the plot after the last signature.' : next.reason,
+    phase: next.phase,
+    move: next.move,
+    checkingPlot,
+    ready: !checkingPlot && !build.fundingChecking && !checkingPrerequisite && (Boolean(build.pendingOperations && !build.confirmed)
+      || next.phase === 'build' && build.fundingChecked && !build.fundingError
+        && build.fundingQuote?.construction_ready === true
+      || (next.move ? readyMove(next.move) : next.phase === 'staff' && moves.some(readyMove))),
+  };
+}
+
+let checkingStagedBuildingCosts = false;
+
+async function refreshStagedBuildingCosts(deedUid) {
+  const build = CERES_STAGED_WORKSITES.get(deedUid);
+  const account = BOARD?.player;
+  if (build?.kind !== 'building' || build.fundingChecking || build.txId || build.pendingOperations || build.confirmed) return;
+  const isCurrent = () => !CERES_WORKSITE_SIGNING && BOARD?.player === account && CERES_STAGED_WORKSITES.get(deedUid) === build;
+  build.fundingChecking = true;
+  renderCheckoutSurface();
+  try {
+    const row = await freshBuildingRow(deedUid, build.awaitingPrerequisite, isCurrent);
+    if (!isCurrent()) return;
+    if (!row && build.awaitingPrerequisite) return;
+    if (!row) throw new Error('Current plot data is unavailable. Reopen Changes to try again.');
+    build.awaitingPrerequisite = null;
+    build.fundingQuote = null;
+    build.fundingError = null;
+    build.blockedReason = null;
+    const { moves, phase } = reconcileLiveBuildingRow(deedUid, row, build);
+    if (phase.phase === 'build' || phase.phase === 'check') {
+      const quote = await readStagedBuildingQuote(deedUid, build, {
+        retryForeman: buildingPrerequisites(row, moves).hasForeman,
+      });
+      if (isCurrent()) {
+        if (waitingForForemanQuote(row, moves, quote)) build.awaitingPrerequisite = 'foreman';
+        else build.fundingQuote = quote;
+      }
+    }
+  } catch (error) {
+    if (isCurrent()) build.fundingError = error.message || 'Construction costs are unavailable.';
+  } finally {
+    build.fundingChecking = false;
+    if (isCurrent()) {
+      build.fundingChecked = true;
+      renderCheckoutSurface();
+    }
+  }
+}
+
+async function checkStagedBuildingCosts() {
+  if (checkingStagedBuildingCosts || CERES_WORKSITE_SIGNING) return;
+  checkingStagedBuildingCosts = true;
+  const account = BOARD?.player;
+  try {
+    for (const [id, build] of CERES_STAGED_WORKSITES) {
+      if (!S.CERES_CHECKOUT_OPEN || BOARD?.player !== account || CERES_WORKSITE_SIGNING) break;
+      if (build.kind === 'building' && !build.awaitingPrerequisite && buildingPlanState(id, build).checkingPlot) {
+        await refreshStagedBuildingCosts(id);
+      }
+    }
+  } finally {
+    checkingStagedBuildingCosts = false;
+  }
+}
+
+async function advanceStagedBuildings(deedUid, runId) {
+  const account = BOARD?.player;
+  const failures = [];
+  for (const [id, build] of CERES_STAGED_WORKSITES) {
+    if (build.kind !== 'building' || (deedUid && id !== deedUid)) continue;
+    const label = build.targetLabel || build.target;
+    const isCurrent = () => BOARD?.player === account && CERES_STAGED_WORKSITES.get(id) === build;
+    let confirmedPhase = build.awaitingPrerequisite;
+    const show = (phase, message, asked = null) => {
+      build.signingPhase = phase;
+      build.signingAsked = asked;
+      build.signingMessage = message;
+      renderCheckoutSurface();
+    };
+    for (let step = 0; step < 4 && isCurrent(); step += 1) {
+      try {
+        if (!build.signingMessage) show(null, 'Checking the live plot before signing…');
+        const fresh = await freshBuildingRow(id, confirmedPhase, isCurrent);
+        if (!isCurrent()) break;
+        if (!fresh && confirmedPhase) {
+          build.awaitingPrerequisite = confirmedPhase;
+          break;
+        }
+        if (!fresh) throw new Error('Current plot data is unavailable. Reopen Changes to try again.');
+        build.awaitingPrerequisite = null;
+        confirmedPhase = null;
+        if (build.fundingQuote?.requires_foreman === false && !buildingPrerequisites(fresh, []).hasForeman) {
+          build.fundingQuote = null;
+        }
+        const { moves, phase: livePhase } = reconcileLiveBuildingRow(id, fresh, build);
+        let phase = livePhase;
+        let quote;
+        if (phase.phase === 'check') {
+          quote = await readStagedBuildingQuote(id, build);
+          if (!isCurrent()) break;
+          build.fundingQuote = quote;
+          build.fundingChecked = true;
+          phase = stagedBuildingPhase(fresh, build, moves);
+        }
+        const nextLabel = buildingPhaseLabel(phase.phase, label);
+        build.blockedReason = null;
+        if (phase.phase === 'build' || (build.pendingOperations && !build.confirmed)) {
+          if (!build.pendingOperations) {
+            quote ??= await readStagedBuildingQuote(id, build, { retryForeman: buildingPrerequisites(fresh, moves).hasForeman });
+            if (!isCurrent()) break;
+            if (waitingForForemanQuote(fresh, moves, quote)) {
+              build.awaitingPrerequisite = 'foreman';
+              build.fundingQuote = null;
+              break;
+            }
+            // Short of resources: it stays staged with its reason and holds back nothing else.
+            if (!deedUid && constructionFundingBlocker(quote)) {
+              build.fundingQuote = quote;
+              build.fundingChecked = true;
+              break;
+            }
+          }
+          show('build', build.pendingOperations ? 'Checking the construction signature with the game…' : `Preparing to build ${label}…`);
+          const save = () => { build.attemptUpdatedAt = new Date().toISOString(); persistStagePlans(); };
+          if (await signStagedBuilding(fresh, build, save, runId(), (message, asked) => show('build', message, asked),
+            { quote, retryForeman: buildingPrerequisites(fresh, moves).hasForeman }) !== 'confirmed') break;
+          show(null, 'Construction confirmed. Checking which worker slots are unlocked…');
+          continue;
+        }
+        if (phase.phase === 'wait') break;
+        const eligible = phase.move ? [phase.move] : moves;
+        const ready = eligible.filter(move => !move.txId && !stageSetAside(move));
+        if (!ready.length) {
+          if (phase.phase === 'staff' && !moves.length) {
+            CERES_STAGED_WORKSITES.delete(id);
+            persistStagePlans();
+          }
+          break;
+        }
+        show(phase.phase, `Preparing signature · ${nextLabel}`);
+        await requestOperationPreview(fresh);
+        const review = CERES_PREVIEWS.get(id);
+        if (!review?.payload?.chunks?.length) throw new Error(review?.error || `Could not prepare the next signature: ${nextLabel}.`);
+        await confirmOperationBroadcast(fresh, { runId: runId(), runKind: 'plan',
+          onProgress: state => state === 'wallet' ? show(phase.phase, `${walletAsk().title} · ${nextLabel}`, Date.now()) : show(phase.phase, `Waiting for game confirmation · ${nextLabel}`) });
+        if (BOARD?.player !== account) break;
+        const remaining = ready.filter(move => CERES_STAGE.some(current => current.deed_uid === id
+          && current.group_id === move.group_id && current.slot_index === move.slot_index
+          && current.asset_ref === move.asset_ref && current.action === move.action));
+        if (remaining.length) {
+          const refusal = remaining.find(move => move.refused_at);
+          if (refusal) throw new Error(refusal.refusal_reason || `The game refused this step: ${nextLabel}.`);
+          const pending = remaining.some(move => move.txId) || CERES_PREVIEWS.get(id)?.broadcastPending;
+          if (!pending) throw new Error(`The signature for this step did not finish: ${nextLabel}.`);
+          break;
+        }
+        if (phase.phase === 'power' || phase.phase === 'foreman') {
+          confirmedPhase = phase.phase;
+          build.fundingQuote = null;
+          build.fundingChecked = false;
+        }
+        show(phase.phase, `Confirmed · ${nextLabel}. Checking the next step…`);
+      } catch (error) {
+        build.blockedReason = error.message || String(error);
+        failures.push(build.blockedReason);
+        break;
+      }
+    }
+    build.signingPhase = null;
+    build.signingMessage = null;
+    if (BOARD?.player === account) updateMountedRow(id);
+    renderCheckoutSurface();
+  }
+  return failures;
 }
 
 // first clears are included in the stake preview and one Keychain transaction.
@@ -64,13 +325,19 @@ export function mintCheckoutRunId(now = new Date()) { return mintTransactionRunI
 
 // `deedUid` scopes the whole run to ONE plot (the worksite window's Sign): only that plot's staged moves are
 // signed, then only its build. Without it, the checkout's portfolio Sign runs everything, as before.
-export async function confirmCheckoutWithWorksites({ deedUid = null } = {}) {
+export async function confirmCheckoutWithWorksites({ deedUid = null, ordersOnly = false } = {}) {
   if (duplicateUnsignedStakeRef()) return { ok: false, reason: 'The same card or item is staged to more than one plot or slot. Move or undo one change before signing.' };
   if (CERES_WORKSITE_SIGNING) return { ok: false, reason: 'Signing is in progress.' };
   let runId = null;
   const checkoutRunId = () => runId || (runId = mintCheckoutRunId());
+  const account = BOARD?.player;
+  const stagedOrders = !deedUid && S.CERES_CHECKOUT_OPEN ? readOrderPlans(account).drafts : [];
   CERES_WORKSITE_SIGNING = true;
   try {
+    if (ordersOnly) {
+      await signStagedOrders(account, stagedOrders);
+      return { ok: true, reason: null };
+    }
     const combineRun = deedUid ? { choice: 'without', reviews: [] } : await preparePlanCombineRun();
     for (const review of combineRun.reviews) if (review.build?.operation) {
       review.actionId = (await registerReview(review.build.preview?.account || BOARD?.player,
@@ -80,6 +347,10 @@ export async function confirmCheckoutWithWorksites({ deedUid = null } = {}) {
     const previewKey = deedUid || CERES_PORTFOLIO_KEY;
     const plotRow = deedUid ? BOARD?.plots?.find((plot) => plot.deed_uid === deedUid) : null;
     if (deedUid && !plotRow) return { ok: false, reason: 'This plot is no longer on the current board. Reopen it before signing.' };
+    // Signing one plot takes its cards and its worksite together, so a card that has to stay elsewhere holds back the whole plot.
+    const held = deedUid && CERES_STAGED_WORKSITES.get(deedUid)?.kind !== 'building'
+      && CERES_STAGE.find((entry) => entry.deed_uid === deedUid && !entry.txId && stageSetAside(entry) === 'needed');
+    if (held) return { ok: false, reason: `${held._asset_name || held._asset?.name || 'A card'} has to stay on plot ${formatPlotLabel(BOARD?.plots.find((plot) => plot.deed_uid === held._source_deed_uid)?.plot || '')} until the building staged there is signed. Sign or undo that building first.` };
     const signable = checkoutSignableEntries();
     const stagedMoveDeeds = new Set(signable.map((entry) => entry.deed_uid));
     const operationTarget = deedUid ? plotRow : { scope: 'portfolio' };
@@ -94,7 +365,8 @@ export async function confirmCheckoutWithWorksites({ deedUid = null } = {}) {
       }
       combinedWorksiteDeeds = new Set(preview.payload.combined_worksite_deeds || []);
       if (preview.payload.chunks?.length) await confirmOperationBroadcast(operationTarget, { runId: checkoutRunId(), runKind: 'plan' });
-      if (checkoutSignableEntries().some((entry) => !entry.txId)) return { ok: false, reason: 'The staged asset signatures did not finish. Deed locks were left unsigned.' };
+      if (checkoutSignableEntries().some((entry) => !entry.txId && (!deedUid || entry.deed_uid === deedUid)
+          && (CERES_STAGED_WORKSITES.get(entry.deed_uid)?.kind !== 'building' || signedBesideUpgrade(entry)))) return { ok: false, reason: 'The staged asset signatures did not finish. Deed locks were left unsigned.' };
       const unsignedCombined = [...combinedWorksiteDeeds].find((combinedDeedUid) => {
         const current = CERES_STAGED_WORKSITES.get(combinedDeedUid);
         return current && !current.txId;
@@ -110,13 +382,13 @@ export async function confirmCheckoutWithWorksites({ deedUid = null } = {}) {
       for (const review of combineRun.reviews) await signPlanCombine(review);
     }
     const deedUids = deedUid ? [deedUid] : [...CERES_STAGED_WORKSITES.keys()];
-    const failures = [];
+    const failures = await advanceStagedBuildings(deedUid, checkoutRunId);
     const worksitePlans = [];
     for (const currentDeedUid of deedUids) {
       if (!CERES_STAGED_WORKSITES.has(currentDeedUid)) continue;
       if (combinedWorksiteDeeds.has(currentDeedUid)) continue;
       const build = CERES_STAGED_WORKSITES.get(currentDeedUid);
-      if (build.txId || build.parkedReason) continue;
+      if (build.kind === 'building' || build.txId || build.parkedReason) continue;
       if (build.firstClear && stagedMoveDeeds.has(currentDeedUid)) {
         const reason = CERES_PREVIEWS.get(previewKey)?.error || 'Power Core, workers, and the first worksite must be signed in one transaction.';
         setWorksiteBuildBlocked(currentDeedUid, reason);
@@ -147,31 +419,7 @@ export async function confirmCheckoutWithWorksites({ deedUid = null } = {}) {
         failures.push(error.message);
       }
     }
-    // each finished construction's "Feed the workers", batched with the builds. Built by the worksite
-    // window's own request; one that is not ready or fails to prepare is set aside with its reason, never a veto.
-    if (!deedUid) {
-      for (const item of constructionModel().signable) {
-        try {
-          const plan = await prepareWorksiteCompletion(item.row);
-          worksitePlans.push({ currentDeedUid: item.deedUid, feed: item, fresh: item.row, plan });
-        } catch (error) {
-          markFeedAside(item.deedUid, error instanceof Error ? error.message : error);
-        }
-      }
-    }
-    for (const [index, { currentDeedUid, build, feed, fresh, plan }] of worksitePlans.entries()) {
-      if (feed) {
-        const result = await signStagedWorksiteBuild(fresh, null, 0, plan);
-        if (result.ok) {
-          markFeedSent(currentDeedUid, result.txId);
-          stageToast(`Feed the workers (${feed.toLabel}) was sent for signing.`);
-          continue;
-        }
-        const reason = result.reason || 'Could not sign Feed the workers.';
-        markFeedAside(currentDeedUid, reason);
-        failures.push(reason);
-        break;
-      }
+    for (const { currentDeedUid, build, fresh, plan } of worksitePlans) {
       build.pendingAccount = plan.account;
       build.pendingOperations = plan.chunk.operations;
       const result = await signStagedWorksiteBuild(fresh, build.target, build.timeCrystals || 0, plan);
@@ -196,6 +444,9 @@ export async function confirmCheckoutWithWorksites({ deedUid = null } = {}) {
         } catch (error) { failures.push(error instanceof Error ? error.message : String(error)); break; }
       }
     }
+    if (!failures.length && BOARD?.player === account && S.CERES_CHECKOUT_OPEN && stagedOrders.length) {
+      await signStagedOrders(account, stagedOrders);
+    }
     return failures.length ? { ok: false, reason: failures.join(' ') } : { ok: true, reason: null };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -207,18 +458,115 @@ export async function confirmCheckoutWithWorksites({ deedUid = null } = {}) {
   }
 }
 
-function worksiteBuildHtml(deedUid, build) {
+function buildingSigningStepsHtml(plot, build, moves, state, checking) {
+  const evidence = buildingPrerequisites(plot, moves);
+  const completed = buildingStageReady(plot, build);
+  const constructionStarted = completed || buildingConstructionStarted(plot, build);
+  const pendingWorkers = moves.filter(move => move.group_id === 'worker' && move !== state.move && !signedBesideUpgrade(move));
+  const slots = Number(plot?.capacity?.powered_slots ?? plot?.capacity?.max_workers_allowed);
+  const workersReady = pendingWorkers.filter(move => move.slot_index < slots && !move.txId && !stageSetAside(move)).length;
+  const rows = [
+    ['power', 'Power Core', evidence.powered ? 'Power active on plot' : state.phase === 'power' ? 'Stake Power Core' : 'Waiting for power', evidence.powered],
+    ['foreman', 'Foreman', evidence.hasForeman ? `${evidence.foreman?.name || 'Foreman'} staked on plot`
+      : state.move?.group_id === 'worker' ? `Stake ${state.move._asset?.name || 'Foreman'}` : 'Waiting for an eligible Foreman', evidence.hasForeman],
+    ['build', 'Build', completed ? 'Building complete' : constructionStarted ? 'Confirmed · waiting for slots'
+      : build.pendingOperations ? 'Checking submitted signature' : checking ? 'Checking live costs' : `Build ${build.targetLabel || build.target}`, constructionStarted],
+    ['staff', 'Remaining workers', completed && workersReady ? `Stake ${workersReady} in unlocked slots`
+      : `${pendingWorkers.length} staged · waiting for slots`, false],
+  ].filter(([phase]) => {
+    if (phase === 'power' || phase === 'foreman') return Number(build.level) <= 1;
+    return phase !== 'staff' || pendingWorkers.length > 0;
+  });
+  if (rows.length < 2) return '';
+  const constructing = constructionStarted && !completed;
+  const confirmingBuild = Boolean(build.pendingOperations && !build.confirmed);
+  const submittedMove = state.move?.txId || (state.phase === 'staff' && pendingWorkers.some(move => move.txId));
+  const activePhase = build.signingPhase || build.awaitingPrerequisite
+    || (confirmingBuild || constructing ? 'build' : submittedMove ? state.phase : null);
+  const currentPhase = activePhase || state.phase;
+  return `<ol class="ch-building-steps" aria-label="Building signing steps">${rows.map(([phase, label, detail, done], index) => {
+    const running = build.signingPhase === phase;
+    const active = activePhase === phase;
+    const current = currentPhase === phase;
+    const next = current && state.ready && !active && !done;
+    const blocked = current && !active
+      && !checking && Boolean(build.blockedReason || phase === 'build' && (build.fundingError || constructionFundingBlocker(build.fundingQuote)));
+    const [style, status] = active ? ['active', constructing && !running ? 'Building' : 'In progress']
+      : done ? ['confirmed', 'Confirmed']
+      : blocked ? ['blocked', 'Needs attention']
+      : current && checking ? ['waiting', 'Checking']
+      : next ? ['next', 'Up next']
+      : ['waiting', 'Waiting'];
+    const stepDetail = running && build.signingMessage ? build.signingMessage
+      : active && (submittedMove || build.awaitingPrerequisite === phase) ? 'Waiting for the game to update the plot' : detail;
+    return `<li class="is-${style}" data-ch-key="${phase}"${current ? ' aria-current="step"' : ''}>
+      <span class="ch-building-step-number">${index + 1}</span><span class="ch-building-step-copy">
+        <b>${label}</b><span class="ch-building-step-status">${status}</span><small title="${esc(stepDetail)}">${esc(stepDetail)}</small></span>
+      <span class="spinner spinner-sm" aria-hidden="true"${active ? '' : ' style="visibility:hidden"'}></span></li>`;
+  }).join('')}</ol>`;
+}
+
+function worksiteBuildHtml(deedUid, build, plot, plotBadge = plotBadgeHtml(plot, deedUid)) {
   if (!build) return '';
   const label = esc(build.targetLabel || build.target);
-  const status = build.parkedReason
-    ? `<span class="checkout-move-status ch-status is-waiting">${esc(build.parkedReason)}</span>`
-    : build.blockedReason
-    ? `<span class="checkout-move-status ch-status is-bad">Blocked: ${esc(build.blockedReason)}</span>`
+  const state = build.kind === 'building' ? buildingPlanState(deedUid, build) : null;
+  const waitingMove = CERES_PREVIEWS.get(deedUid)?.broadcastPending || state?.move?.txId || (state?.phase === 'staff'
+    && CERES_STAGE.some(move => move.deed_uid === deedUid && move.txId));
+  const waiting = waitingMove ? 'Signature submitted. Waiting for the game to confirm.'
+    : state?.phase === 'staff' && !state.ready ? 'Construction complete. Remaining moves are waiting for an unlocked slot or another staffing requirement.'
+    : state?.move && !state.ready && !state.reason ? 'The next move is waiting. See its status below.'
+    : state?.reason || build.parkedReason;
+  const quote = state?.phase === 'build' && !build.fundingChecking ? build.fundingQuote : null;
+  const checking = Boolean(state && (build.fundingChecking || state.checkingPlot || state.phase === 'check' && !build.fundingError));
+  const blocker = build.blockedReason || build.fundingError || constructionFundingBlocker(quote);
+  const status = build.signingMessage
+    ? `<span class="checkout-move-status ch-status is-waiting">${esc(build.signingMessage)} ${walletClockHtml(build.signingAsked)}</span>`
+    : checking
+    ? '<span class="checkout-move-status ch-status is-waiting">Checking signing steps and costs…</span>'
+    : blocker
+    ? `<span class="checkout-move-status ch-status is-bad">Blocked: ${esc(blocker)}</span>`
+    : waiting
+    ? `<span class="checkout-move-status ch-status is-waiting">${esc(waiting)}</span>`
+    : state && !state.ready
+    ? '<span class="checkout-move-status ch-status is-waiting">Waiting for signing requirements to be verified.</span>'
+    : state
+    ? `<span class="checkout-move-status ch-status is-ok">Next signature · ${esc(buildingPhaseLabel(state.phase, build.targetLabel || build.target))}</span>`
     : build.firstClear
     ? `<span class="checkout-move-status ch-status is-ok">Signing order: Power Core → workers + Runi → Totem + Title → Build ${label}; empty steps are omitted</span>`
     : `<span class="checkout-move-status ch-status is-ok">Signs staged assets first, then Build ${label}</span>`;
-  return `<div class="ch-worksite-build-row"><span><strong>Build ${label}</strong> · ${status}</span>`
-    + `<button type="button" class="hm-btn is-ghost ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-checkout-action="undo-worksite" data-deed-uid="${esc(deedUid)}"${CERES_WORKSITE_SIGNING || build.txId ? ' disabled' : ''}>Undo</button></div>`;
+  const undo = CERES_WORKSITE_SIGNING || build.txId || build.pendingOperations || build.confirmed ? '' :
+    stagedStructureUndoHtml(deedUid, build.targetLabel || build.target, { checkout: true });
+  const boxes = build.construction?.bib;
+  const showBoxBalance = boxes && !build.confirmed && !build.pendingOperations;
+  if (showBoxBalance) refreshBuildingBoxCount();
+  const availableBoxes = quote?.material_funding?.find(cost => cost.symbol === 'BIB')?.available;
+  const boxCount = showBoxBalance ? buildingBoxCountHtml(availableBoxes ?? currentBuildingBoxCount()) : '';
+  const method = !state ? '' : boxes ? `Building in a Box ×${esc(boxes)} ${boxCount}` : 'Standard construction';
+  const target = plot?.building_targets?.find(item => item.name === build.building?.name && item.level === build.level);
+  const estimate = boxes ? [{ symbol: 'BIB', required: boxes }]
+    : buildingCostEntries(target, plot?.terrain).map(item => ({ symbol: item.symbol, required: item.qty }));
+  const funding = quote?.dec_funding;
+  const items = quote ? [...(quote.material_funding || [])] : estimate;
+  if (funding?.construction_dec > 0) {
+    items.unshift({
+      symbol: 'DEC', source: 'wallet', required: funding.construction_dec,
+      shortfall: Math.min(funding.construction_dec, funding.shortfall),
+    });
+  }
+  const materials = buildingMaterialFundingHtml(items, quote?.construction_blockers, { compact: true });
+  const stake = funding?.top_up > 0 ? buildingDecFundingHtml(funding, { includeConstructionCharge: false })
+    : !funding && Number(build.level) <= 1 && target?.dec_stake != null ? `<small>Estimated plot stake · ${num(target.dec_stake, 0)} DEC</small>` : '';
+  const steps = state ? buildingSigningStepsHtml(plot, build, CERES_STAGE.filter(move => move.deed_uid === deedUid), state, checking) : '';
+  const costs = state && !build.confirmed && !build.pendingOperations
+    ? `<div class="ch-building-cost-review">${materials}${stake}</div>` : '';
+  const isUpgrade = state && plot?.building?.name === build.building?.name && Number(plot?.building?.level) < Number(build.level);
+  const action = isUpgrade ? 'Upgrade building' : state ? 'Build structure' : plot?.building || plot?.resource ? 'Switch worksite' : 'Build worksite';
+  return constructionCardHtml({
+    row: plot, label: build.targetLabel || build.target, building: state ? { ...target, ...build.building } : null,
+    resource: state ? null : build.target, action, controls: undo, plotBadge, checkoutKey: 'worksite-build',
+    status: (method ? `<span class="ch-construction-method">${method}</span>` : '') + status,
+    detail: steps + costs,
+  });
 }
 
 export function checkoutBlockedInFlightEntries() {
@@ -233,8 +581,10 @@ export function checkoutBlockedInFlightEntries() {
 export function stageSetAside(entry) {
   if (entry?._plan_invalid_reason) return 'invalid';
   if (entry?.refused_at) return 'refused'; // phase 4 (K6): a game refusal is set aside, never a veto
+  if (buildingMoveDeferred(entry)) return 'building';
   if (entry?.action === 'unstake') return null;
   if (entry?._asset?.planned || (entry?.chain_id && !chainPlacementReady(chainPlans()[entry.chain_id], BOARD?.generated_at))) return 'blocked'; // verified result and newer capture only.
+  if (entry?._source_deed_uid && !entry._unstake_tx && neededByBuildingThere(entry)) return 'needed';
   if (entry?._source_deed_uid && !['totem', 'title', 'power_core'].includes(entry.group_id)) return 'elsewhere'; // from another plot -- its unstake there first, whatever its cooldown
   if (entry?.cooldown && entry.cooldown.ready === false) return 'blocked';
   if (entry?.group_id === 'worker' && waitsForPlannedPower(entry)) return 'power';
@@ -250,7 +600,16 @@ function waitsForPlannedPower(entry) {
   const power = CERES_STAGE.filter((item) => item.deed_uid === entry.deed_uid && !item._synthetic && !item.txId
     && (item.group_id === 'power_core' || item.group_id === 'runi') && item.action !== 'unstake');
   if (!power.length) return false;
-  return power.every((item) => item._plan_invalid_reason || item.refused_at || (item._source_deed_uid && item.group_id !== 'power_core') || (item.cooldown && item.cooldown.ready === false));
+  return power.every((item) => item._plan_invalid_reason || item.refused_at || neededByBuildingThere(item) || (item._source_deed_uid && item.group_id !== 'power_core') || (item.cooldown && item.cooldown.ready === false));
+}
+
+// A card staged from another plot stays there while a building or upgrade staged on that plot still needs it.
+function neededByBuildingThere(entry) {
+  const build = CERES_STAGED_WORKSITES.get(entry._source_deed_uid);
+  const row = BOARD?.plots.find(plot => plot.deed_uid === entry._source_deed_uid);
+  if (build?.kind !== 'building' || !row || buildingStageReady(row, build) || buildingConstructionStarted(row, build)) return false;
+  return removesBuildingNeed({ group_id: entry.group_id, action: 'unstake', asset_ref: entry.asset_ref, _asset: entry._asset }, row,
+    CERES_STAGE.filter(move => move.deed_uid === entry._source_deed_uid));
 }
 
 export function checkoutSignableEntries(includeParked = false) {
@@ -258,7 +617,7 @@ export function checkoutSignableEntries(includeParked = false) {
   for (const entry of CERES_STAGE) {
     if (!includeParked && entry._worksite_parked_reason) continue;
     const aside = stageSetAside(entry);
-    if (!aside) { out.push(entry); continue; }
+    if (!aside && (CERES_STAGED_WORKSITES.get(entry.deed_uid)?.kind !== 'building' || signedBesideUpgrade(entry))) { out.push(entry); continue; }
     if (aside === 'elsewhere' && !entry._unstake_tx) {
       out.push({
         deed_uid: entry._source_deed_uid, group_id: entry.group_id, slot_index: null, action: 'unstake',
@@ -330,21 +689,18 @@ function checkoutGroups(model, plotsById) {
     const impact = stageImpactForRow(deedUid);
     const delta = items.every(({ entry }) => entry.action !== 'unstake' && entry._asset?.planned) ? 0
       : impact?.status === 'point' && Number.isFinite(impact.harvest_pp_delta) ? impact.harvest_pp_delta : null;
-    // Base-PP-stage (construction) total per plot -- combined separately from `delta`
-    // (Total/harvest-stage) above, never blended into it. See the internal rules's two-stage chain.
-    const base = combineEstimates(items.map(({ entry }) => entry.base));
-    groups.set(deedUid, { row, deedUid, impact, delta, base, items: items.map((item) => ({ ...item, name: checkoutEntryName(item.entry, row) })), worksiteBuild: null, hasUndone: false });
+    groups.set(deedUid, { row, deedUid, impact, delta, items: items.map((item) => ({ ...item, name: checkoutEntryName(item.entry, row) })), worksiteBuild: null, hasUndone: false });
   });
   for (const [deedUid, build] of CERES_STAGED_WORKSITES) {
-    if (!groups.has(deedUid)) groups.set(deedUid, { row: plotsById.get(deedUid), deedUid, impact: null, delta: null, base: null, items: [], worksiteBuild: build, hasUndone: false });
+    if (!groups.has(deedUid)) groups.set(deedUid, { row: plotsById.get(deedUid), deedUid, impact: null, delta: null, items: [], worksiteBuild: build, hasUndone: false });
     else groups.get(deedUid).worksiteBuild = build;
   }
   for (const item of model.constructions?.items || []) {
-    if (!groups.has(item.deedUid)) groups.set(item.deedUid, { row: plotsById.get(item.deedUid), deedUid: item.deedUid, impact: null, delta: null, base: null, items: [], worksiteBuild: null, hasUndone: false });
+    if (!groups.has(item.deedUid)) groups.set(item.deedUid, { row: plotsById.get(item.deedUid), deedUid: item.deedUid, impact: null, delta: null, items: [], worksiteBuild: null, hasUndone: false });
     groups.get(item.deedUid).construction = item;
   }
   for (const [deedUid, lock] of STAGED_PLOT_LOCKS) {
-    if (!groups.has(deedUid)) groups.set(deedUid, { row: plotsById.get(deedUid), deedUid, impact: null, delta: null, base: null, items: [], worksiteBuild: null, hasUndone: false });
+    if (!groups.has(deedUid)) groups.set(deedUid, { row: plotsById.get(deedUid), deedUid, impact: null, delta: null, items: [], worksiteBuild: null, hasUndone: false });
     groups.get(deedUid).plotLock = lock;
   }
   // An undone tile is useful only while another change keeps its plot in the modal.
@@ -378,7 +734,7 @@ function waitUntil(cooldown) {
 function waitTimerHtml(cooldown) {
   const until = waitUntil(cooldown);
   if (!until) return '';
-  const when = humanizeInstant(until)?.absolute;
+  const when = humanizeInstant(until, { compactDate: true })?.absolute;
   return `can be signed in <span data-countdown-until="${esc(until)}" data-countdown-ended="now">${esc(countdownText(until))}</span>${when ? ` · ${esc(when)}` : ''}${cooldown.state === 'survival_locked' ? ' (dead from Survival; sooner at the season reset)' : ''}`;
 }
 
@@ -396,7 +752,7 @@ function statusHtml(entry, status, plotsById) {
     return `<span class="checkout-move-status ch-status is-warn">${entry._unstake_tx ? `Unstake from ${link} sent` : `Signs the unstake from ${link} now`} · the stake here waits for its 72-hour cooldown</span>`;
   }
   // waiting = its own gold label with the time until it can be signed (the pending clock's colour).
-  if (status === 'waiting') return `<span class="checkout-move-status ch-status is-waiting">Waiting · ${stageSetAside(entry) === 'power' ? 'signable once this plot\'s staged Power Core or Runi is signed' : waitTimerHtml(entry.cooldown) || (entry.cooldown?.state === 'cooling' ? `can be signed after ${esc(cooldownReasonFragment(entry.cooldown).replace(/^cooling until /, ''))}` : esc(cooldownReasonFragment(entry.cooldown)))}</span>`;
+  if (status === 'waiting') return `<span class="checkout-move-status ch-status is-waiting">Waiting · ${stageSetAside(entry) === 'building' ? 'building prerequisites or construction' : stageSetAside(entry) === 'needed' ? 'the building on its present plot needs it until its construction is signed' : stageSetAside(entry) === 'power' ? 'signable once this plot\'s staged Power Core or Runi is signed' : waitTimerHtml(entry.cooldown) || (entry.cooldown?.state === 'cooling' ? `can be signed after ${esc(cooldownReasonFragment(entry.cooldown).replace(/^cooling until /, ''))}` : esc(cooldownReasonFragment(entry.cooldown)))}</span>`;
   if (entry._source_deed_uid && ['totem', 'title', 'power_core'].includes(entry.group_id)) {
     return `<span class="checkout-move-status ch-status is-ok">Move from ${plotBadgeHtml(plotsById.get(entry._source_deed_uid), entry._source_deed_uid)} · unstake then stake</span>`;
   }
@@ -505,14 +861,14 @@ function plotStripHtml(group, plotsById) {
   // (2): an undone tile is dashed and dim; a click brings the change back.
   const wrapUndone = (html, undone) => {
     const ids = `data-deed-uid="${esc(undone.deed_uid)}" data-group-id="${esc(undone.group_id)}" data-slot-index="${esc(undone.slot_index)}"`;
-    return `<span class="fp-slot ch-slot is-fp-excluded" data-checkout-action="restore-undone" role="button" tabindex="0" ${ids}${tipAttrs({ title: undone._asset_name || 'Undone', body: 'Undone. Click to bring this change back.' })}>${html}</span>`;
+    return `<span class="fp-slot ch-slot is-fp-excluded" data-ch-key="${esc(undoneKey(undone.deed_uid, undone.group_id, undone.slot_index))}" data-checkout-action="restore-undone" role="button" tabindex="0" ${ids}${tipAttrs({ title: undone._asset_name || 'Undone', body: 'Undone. Click to bring this change back.' })}>${html}</span>`;
   };
   const wrap = (html, item) => {
     const { entry, status, name } = item;
     const ids = `data-deed-uid="${esc(entry.deed_uid)}" data-group-id="${esc(entry.group_id)}" data-slot-index="${esc(entry.slot_index)}"`;
     const inFlight = status === 'working';
     const tip = tipAttrs({ title: name, body: `${statusText(entry, status, plotsById)}${inFlight ? '' : ' Click to undo.'}` });
-    return `<span class="fp-slot ch-slot${inFlight ? ' is-in-flight' : ''}" ${inFlight ? '' : 'data-checkout-action="strip-undo" role="button" tabindex="0"'} ${ids}${tip}>${html}</span>`;
+    return `<span class="fp-slot ch-slot${inFlight ? ' is-in-flight' : ''}" data-ch-key="${esc(undoneKey(entry.deed_uid, entry.group_id, entry.slot_index))}" ${inFlight ? '' : 'data-checkout-action="strip-undo" role="button" tabindex="0"'} ${ids}${tip}>${html}</span>`;
   };
   const tileOpts = (item) => (item
     ? { highlight: item.entry.action !== 'unstake' && item.entry._asset?.planned ? 'planned' : STRIP_STATE[item.status] || 'ready', returnMarker: plannedReturnChip(item.entry._asset, item.entry.deed_uid, item.entry.slot_index), tip: false, extraClass: item.entry.action === 'unstake' ? 'is-pending-removal' : '' }
@@ -598,7 +954,7 @@ function plotListHtml(group, plotsById) {
   group.items.forEach(({ entry, status, name }) => {
     const inFlight = status === 'working';
     const undo = inFlight ? '' : `<button type="button" class="ceres-btn ceres-btn--secondary ch-mrow-undo" data-control-density="compact" data-checkout-action="strip-undo" ${ids(entry)} aria-label="Undo ${esc(name)}">Undo</button>`;
-    ranked.push({ rank: changeRowRank(entry), html: `<li class="ch-mrow is-${entry.action !== 'unstake' && entry._asset?.planned ? 'planned' : esc(CH_ROW_TONE[status] || 'ok')}"><span class="ch-mrow-thumb" aria-hidden="true">${changeThumbHtml(entry, row)}</span>`
+    ranked.push({ rank: changeRowRank(entry), html: `<li class="ch-mrow is-${entry.action !== 'unstake' && entry._asset?.planned ? 'planned' : esc(CH_ROW_TONE[status] || 'ok')}" data-ch-key="${esc(undoneKey(entry.deed_uid, entry.group_id, entry.slot_index))}"><span class="ch-mrow-thumb" aria-hidden="true">${changeThumbHtml(entry, row)}</span>`
       + `<span class="ch-mrow-text"><strong>${esc(name)}</strong><span class="ch-mrow-what">${esc(stripStateLabel(entry, status).split(' · ')[0])} · ${esc(changeSlotLabel(entry))}</span>${statusHtml(entry, status, plotsById)}</span>${undo}</li>` });
   });
   for (const [key, undone] of CH_UNDONE) {
@@ -634,15 +990,17 @@ function invalidPlanRowsHtml(group, plotsById) {
 
 // phase 2: the Changes button says how many intentions there are, or why it shows without any; null hides it.
 function changesButtonState(model, extra) {
-  const n = activeChainPlans().length + model.intents.length + CERES_STAGED_WORKSITES.size + STAGED_PLOT_LOCKS.size + pendingStagePlanCount() + (model.constructions?.signable.length || 0);
+  const n = activeChainPlans().length + model.intents.length + (model.orderPlanCount || 0) + CERES_STAGED_WORKSITES.size + STAGED_PLOT_LOCKS.size + pendingStagePlanCount();
   if (n) return { count: n, suffix: '' };
-  const building = model.constructions?.items.length || 0; // a running build still shows, as waiting
+  const building = model.constructions?.waiting.length || 0;
+  const toReview = (model.constructions?.items.length || 0) - building;
+  if (toReview && !extra.dropped) return { count: 0, suffix: `${toReview} to review` };
   if (building && !extra.dropped) return { count: 0, suffix: `${building} building` };
   if (extra.dropped) return { count: 0, suffix: `${extra.dropped} need${extra.dropped === 1 ? 's' : ''} attention` };
   return null; // nothing staged, nothing dropped -> no button
 }
 function changesDescription(model, extra) {
-  const parts = [`${activeChainPlans().length + model.intents.length + CERES_STAGED_WORKSITES.size + STAGED_PLOT_LOCKS.size + (model.constructions?.signable.length || 0)} staged`];
+  const parts = [`${activeChainPlans().length + model.intents.length + (model.orderPlanCount || 0) + CERES_STAGED_WORKSITES.size + STAGED_PLOT_LOCKS.size} staged`];
   if (model.constructions?.items.length) parts.push(`${model.constructions.items.length} worksite construction${model.constructions.items.length === 1 ? '' : 's'}`);
   if (pendingStagePlanCount()) parts.push(pendingStagePlanCount() + ' awaiting validation');
   if (extra.dropped) parts.push(`${extra.dropped} dropped`);
@@ -660,6 +1018,30 @@ function changesOverlay() {
   el.hidden = true;
   el.innerHTML = '<div class="harvest-panel changes-panel" id="checkout-panel" role="dialog" aria-modal="true" aria-labelledby="checkout-title"></div>';
   el.addEventListener('click', handleSlotEditorClick);
+  el.addEventListener('click', (event) => {
+    if (event.target.closest('[data-ch-transaction-retry]')) retryChangesTransactionStatus();
+    const completion = event.target.closest('[data-construction-review]');
+    const step = event.target.closest('[data-construction-step]');
+    if (completion) {
+      const item = constructionModel().byDeed.get(completion.dataset.constructionReview);
+      if (item?.kind !== 'feed' || CERES_WORKSITE_SIGNING || CERES_BROADCAST_ACTIVE) return;
+      openConstructionReview(item, freshRowForWorksiteSigning, renderCheckoutSurface);
+      el.querySelector('[data-construction-step="back"]')?.focus();
+    } else if (step?.dataset.constructionStep === 'back') {
+      const id = currentConstructionReview()?.deedUid;
+      if (closeConstructionReview()) {
+        renderCheckoutSurface();
+        [...el.querySelectorAll('[data-construction-review]')]
+          .find(button => button.dataset.constructionReview === id)?.focus();
+      }
+    } else if (step?.dataset.constructionStep === 'sign' && walletReady()) {
+      if (!CERES_WORKSITE_SIGNING && !CERES_BROADCAST_ACTIVE) signConstructionStep(freshRowForWorksiteSigning, renderCheckoutSurface);
+    } else if (step?.dataset.constructionStep === 'retry') {
+      const state = currentConstructionReview();
+      if (state) openConstructionReview({ deedUid: state.deedUid, row: state.row, toLabel: state.title },
+        freshRowForWorksiteSigning, renderCheckoutSurface);
+    }
+  });
   el.addEventListener('keydown', (event) => {
     if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[role="button"][data-checkout-action]')) {
       event.preventDefault();
@@ -678,22 +1060,47 @@ function changesOverlay() {
   return el;
 }
 
-function swapCheckoutRegion(currentRegion, nextRegion) {
-  if (!currentRegion || !nextRegion) return nextRegion;
-  currentRegion.innerHTML = nextRegion.innerHTML;
-  return currentRegion;
+function checkoutNodeKey(node) {
+  return node.nodeType === 1 ? node.getAttribute('data-ch-key') : null;
+}
+
+function patchCheckoutChildren(parent, nextParent) {
+  const keyed = new Map(Array.from(parent.childNodes, node => [checkoutNodeKey(node), node]).filter(([key]) => key !== null));
+  let cursor = parent.firstChild;
+  for (const next of [...nextParent.childNodes]) {
+    const key = checkoutNodeKey(next);
+    const current = key !== null ? keyed.get(key)
+      : cursor && checkoutNodeKey(cursor) === null ? cursor : null;
+    if (!current || current.nodeName !== next.nodeName) {
+      parent.insertBefore(next, cursor);
+      continue;
+    }
+    if (current !== cursor) parent.insertBefore(current, cursor);
+    cursor = current.nextSibling;
+    if (current.isEqualNode(next)) continue;
+    if (current.nodeType !== 1) {
+      current.nodeValue = next.nodeValue;
+      continue;
+    }
+    for (const attr of Array.from(current.attributes)) {
+      if (!next.hasAttributeNS(attr.namespaceURI, attr.localName)) current.removeAttributeNS(attr.namespaceURI, attr.localName);
+    }
+    for (const attr of next.attributes) {
+      if (current.getAttributeNS(attr.namespaceURI, attr.localName) !== attr.value) current.setAttributeNS(attr.namespaceURI, attr.name, attr.value);
+    }
+    patchCheckoutChildren(current, next);
+  }
+  while (cursor) {
+    const following = cursor.nextSibling;
+    cursor.remove();
+    cursor = following;
+  }
 }
 
 function replaceCheckoutPanelHtml(panel, html) {
   const template = document.createElement('template');
   template.innerHTML = html;
-  // These reserved boxes keep their identity while only their status text changes.
-  ['.ch-signing-status', '.ch-signing-note'].forEach((selector) => {
-    const currentRegion = panel.querySelector(selector);
-    const nextRegion = template.content.querySelector(selector);
-    if (currentRegion && nextRegion) nextRegion.replaceWith(swapCheckoutRegion(currentRegion, nextRegion));
-  });
-  panel.replaceChildren(template.content);
+  patchCheckoutChildren(panel, template.content);
 }
 
 const CHANGES_ICON = COMMIT_ICON;
@@ -722,6 +1129,50 @@ export function batchCheckoutRenders(fn) {
   }
 }
 
+let constructionRefreshTimer = null;
+let constructionRefreshDelay = null;
+let constructionRefreshing = false;
+
+function watchConstructionSlots() {
+  const account = BOARD?.player;
+  const waitingPrerequisites = () => [...CERES_STAGED_WORKSITES]
+    .filter(([, build]) => build.kind === 'building' && build.awaitingPrerequisite);
+  const waitingForSlots = () => [...CERES_STAGED_WORKSITES].some(([id, build]) => build.kind === 'building'
+    && build.confirmed && buildingPlanState(id, build).phase === 'wait');
+  const waiting = () => S.CERES_CHECKOUT_OPEN && BOARD?.player === account
+    && (waitingPrerequisites().length || waitingForSlots());
+  if (!waiting()) {
+    clearTimeout(constructionRefreshTimer);
+    constructionRefreshTimer = null;
+    return;
+  }
+  const delay = waitingPrerequisites().length ? 5_000 : 120_000;
+  if (constructionRefreshing || constructionRefreshTimer && constructionRefreshDelay === delay) return;
+  clearTimeout(constructionRefreshTimer);
+  constructionRefreshDelay = delay;
+  constructionRefreshTimer = setTimeout(async () => {
+    constructionRefreshTimer = null;
+    if (!waiting()) return;
+    if (!document.hidden && !CERES_WORKSITE_SIGNING && !CERES_BROADCAST_ACTIVE) {
+      constructionRefreshing = true;
+      try {
+        const prerequisites = waitingPrerequisites();
+        if (prerequisites.length) {
+          for (const [id] of prerequisites) {
+            if (!waiting() || CERES_WORKSITE_SIGNING) break;
+            await refreshStagedBuildingCosts(id);
+          }
+        } else {
+          await loadBoard({ quiet: true });
+        }
+      }
+      catch { /* try again while the plan is still waiting */ }
+      finally { constructionRefreshing = false; }
+    }
+    watchConstructionSlots();
+  }, delay);
+}
+
 export function renderCheckoutSurface() {
   if (CHECKOUT_BATCH_DEPTH) { CHECKOUT_BATCH_DIRTY = true; return; }
   // every render replaces or clears the one local readiness deadline.
@@ -732,6 +1183,7 @@ export function renderCheckoutSurface() {
   const button = document.getElementById('checkout-btn');
   const count = document.getElementById('checkout-count');
   if (!button || !count) return;
+  watchConstructionSlots();
   const overlay = changesOverlay();
   const panel = overlay.querySelector('#checkout-panel');
   const mobileButton = document.getElementById('mobile-changes-btn');
@@ -752,7 +1204,6 @@ export function renderCheckoutSurface() {
     if (suffix) { suffix.hidden = true; suffix.textContent = ''; }
     button.classList.toggle('is-icon-only', !checking);
     button.classList.toggle('is-checking', !!checking);
-    for (const el of [button, mobileButton]) { el?.classList.remove('is-changes-ready'); el?.classList.toggle('is-changes-waiting', !!checking); } // checking is a wait
     button.setAttribute('aria-label', checkingLabel);
     const open = S.CERES_CHECKOUT_OPEN;  // a click during the check always opens; the window says it is checking
     button.setAttribute('aria-expanded', String(open));
@@ -768,29 +1219,45 @@ export function renderCheckoutSurface() {
       panel.replaceChildren();
       return;
     }
-    panel.innerHTML = `<div class="ch-checking" role="status"><span class="spinner" aria-hidden="true"></span><span>${checkingLabel}…</span></div>`;
+    replaceCheckoutPanelHtml(panel, changesHeaderHtml('') + `<div class="hm-body"><div class="ch-checking" role="status"><span class="spinner" aria-hidden="true"></span><span>${checkingLabel}…</span></div></div>`);
     overlay.hidden = false;
     return;
   }
   button.classList.remove('is-checking'); // the check is done
   if (button.getAttribute('data-tip')?.startsWith('Checking ')) button.removeAttribute('data-tip');
+  if (!CERES_WORKSITE_SIGNING && !pendingStagePlanCount()) {
+    let completed = false;
+    for (const [id, build] of CERES_STAGED_WORKSITES) {
+      if (build.kind !== 'building' || !build.confirmed || CERES_STAGE.some(move => move.deed_uid === id)) continue;
+      if (!buildingStageReady(BOARD?.plots.find(plot => plot.deed_uid === id), build)) continue;
+      CERES_STAGED_WORKSITES.delete(id);
+      completed = true;
+    }
+    if (completed) persistStagePlans();
+  }
   const model = buildChangesModel(CERES_STAGE, (entry) => stageSetAside(entry) || (entry._worksite_parked_reason ? "blocked" : null));
-  // running constructions join the model -- a finished feed as included, a building one as waiting.
   model.constructions = constructionModel();
-  model.counts.included += model.constructions.signable.length;
+  const workOrders = readOrderPlans();
+  model.orderPlanCount = workOrders.drafts.length + workOrders.goals.length;
   model.counts.waiting += model.constructions.waiting.length;
   const extra = plannerCounts();
   const plotLabels = new Map((BOARD?.plots || []).map((row) => [row.deed_uid, formatPlotLabel(row.plot || row.deed_uid)]));
-  const ready = collectReadyItems({ stage: CERES_STAGE, constructions: model.constructions.items.filter((item) => !FEED_STATE.get(item.deedUid)?.txId), plans: activeChainPlans().map(([, plan]) => plan), plotLabels });
+  const ready = collectReadyItems({ stage: CERES_STAGE, constructions: model.constructions.waiting, plans: activeChainPlans().map(([, plan]) => plan), plotLabels });
+  ready.items = ready.items.filter(item => item.kind !== 'stake' || !buildingMoveDeferred(item.entry));
   armReadyTimer(ready.future, () => renderCheckoutSurface());
   const state = changesButtonState(model, extra);
-  const wasOpen = S.CERES_CHECKOUT_OPEN && !overlay.hidden; // an open panel keeps its empty state until closed
-  const visible = Boolean(state) || wasOpen;
+  const finishing = (CERES_WORKSITE_SIGNING || CERES_BROADCAST_ACTIVE)
+    && S.CERES_CHECKOUT_OPEN && !overlay.hidden;
+  const receipt = changesTransactionReceipt();
+  const constructionReview = currentConstructionReview();
+  const visible = Boolean(state || receipt || constructionReview) || finishing;
   button.hidden = !visible;
   // (Changes\" from the changes button if there are no changes"): the word shows
   // only with staged changes; otherwise the icon alone, plus a short state text when there is one.
-  const hasChanges = activeChainPlans().length > 0 || model.intents.length > 0 || hasStagedWorksiteBuilds() || STAGED_PLOT_LOCKS.size > 0 || model.constructions.signable.length > 0;
+  const hasChanges = activeChainPlans().length > 0 || model.intents.length > 0 || model.orderPlanCount > 0 || hasStagedWorksiteBuilds() || STAGED_PLOT_LOCKS.size > 0 || model.constructions.items.length > 0;
   if (label) { label.textContent = 'Changes'; label.hidden = !hasChanges; }
+  // The button is square like Harvest and Work Orders and has no state colour: the bubble alone shows that something is staged.
+  // It counts staged changes only; a construction or a dropped plan is named in the tooltip.
   count.hidden = !state?.count;
   count.textContent = String(state?.count || 0);
   if (mobileCount) { mobileCount.hidden = !state?.count; mobileCount.textContent = String(state?.count || 0); }
@@ -799,18 +1266,9 @@ export function renderCheckoutSurface() {
   // applies only when nothing but the icon is shown.
   button.classList.toggle('is-icon-only', !hasChanges && !state?.suffix && !state?.count);
   const description = changesDescription(model, extra);
-  button.classList.toggle('is-ready-alert', ready.items.length > 0);
-  // the whole
-  // button takes the C-8 state colour, not only the count -- green while something can be signed now, orange while
-  // every change still waits (cooldown, building, validation).
-  const signableNow = ready.items.length > 0 || model.counts.included + model.counts.orange > 0 || CERES_STAGED_WORKSITES.size + STAGED_PLOT_LOCKS.size > 0;
-  const waitingOnly = !signableNow && Boolean(state?.count || model.constructions.items.length);
-  for (const el of [button, mobileButton]) {
-    el?.classList.toggle('is-changes-ready', signableNow);
-    el?.classList.toggle('is-changes-waiting', waitingOnly);
-  }
   button.setAttribute('aria-label', `${description}${ready.items.length ? `, ${ready.items.length} ready now` : ''}`);
   button.removeAttribute('data-tip'); button.removeAttribute('data-tip-body'); button.removeAttribute('data-tip-foot');
+  if (!ready.items.length && state?.suffix) button.setAttribute('data-tip-body', state.suffix);
   if (!ready.items.length) button.setAttribute('data-tip', 'Changes'); // the header shows the icon only; the tooltip keeps the word
   if (ready.items.length) {
     button.setAttribute('data-tip', `${ready.items.length} ${ready.items.length === 1 ? 'change is' : 'changes are'} ready`);
@@ -832,7 +1290,6 @@ export function renderCheckoutSurface() {
     mobileButton.disabled = !visible;
     mobileButton.setAttribute('aria-disabled', String(!visible));
     mobileButton.setAttribute('aria-expanded', String(open));
-    mobileButton.classList.toggle('is-ready-alert', ready.items.length > 0);
     mobileButton.setAttribute('aria-label', `${description}${ready.items.length ? `, ${ready.items.length} ready now` : ''}`);
     mobileButton.classList.toggle('is-active', visible);
   }
@@ -845,43 +1302,58 @@ export function renderCheckoutSurface() {
     panel.replaceChildren();
     return;
   }
-  const scrollTop = panel.querySelector('.hm-body')?.scrollTop || 0;
+  if (constructionReview) {
+    const openingReview = !panel.querySelector('[data-ch-key="construction-review"]');
+    replaceCheckoutPanelHtml(panel, focusedConstructionHtml(constructionReview));
+    if (openingReview) panel.querySelector('.hm-body').scrollTop = 0;
+    overlay.hidden = false;
+    return;
+  }
+  if (!state && finishing) return;
+  if (overlay.hidden && !CERES_WORKSITE_SIGNING) {
+    for (const build of CERES_STAGED_WORKSITES.values()) {
+      if (build.kind !== 'building' || build.fundingChecking || build.pendingOperations || build.confirmed) continue;
+      build.fundingChecked = false;
+      build.fundingQuote = null;
+      build.fundingError = null;
+    }
+  }
+  const previousScroller = panel.querySelector('.hm-body');
+  const scrollTop = previousScroller?.scrollTop || 0;
+  const viewportTop = previousScroller?.getBoundingClientRect().top;
+  const anchor = (finishing || scrollTop > 0) && [...(previousScroller?.children || [])]
+    .find(node => node.hasAttribute('data-ch-key') && node.getBoundingClientRect().bottom > viewportTop);
+  const anchorTop = anchor ? anchor.getBoundingClientRect().top : null;
   const plotsById = new Map((BOARD?.plots || []).map((plot) => [plot.deed_uid, plot]));
   const focusedKey = document.activeElement?.dataset?.checkoutAction === 'toggle' && panel.contains(document.activeElement) ? '.harvest-x' : null;
-  if (!activeChainPlans().length && !model.intents.length && !hasStagedWorksiteBuilds() && !STAGED_PLOT_LOCKS.size && !pendingStagePlanCount() && !model.constructions.items.length) {
+  if (!activeChainPlans().length && !model.intents.length && !model.orderPlanCount && !hasStagedWorksiteBuilds() && !STAGED_PLOT_LOCKS.size && !pendingStagePlanCount() && !model.constructions.items.length) {
     forgetUndone();
     const body = plannerDroppedHtml();
-    replaceCheckoutPanelHtml(panel, `<header class="hm-headr"><div><h2 id="checkout-title">Changes</h2><p>Nothing staged.</p></div><button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-checkout-action="toggle" aria-label="Close">${X_ICON}</button></header>`
-      + `<div class="hm-body">${body}${boardReadHtml()}</div><footer class="hm-foot"><span class="hm-note ch-signing-note" role="status" aria-live="polite"></span></footer>`);
+    replaceCheckoutPanelHtml(panel, changesHeaderHtml('Nothing staged.')
+      + `<div class="hm-body">${body}${boardReadHtml()}</div><footer class="hm-foot">${changesTransactionStatusHtml()}<span class="hm-note ch-signing-note" role="status" aria-live="polite"></span></footer>`);
   } else {
-    replaceCheckoutPanelHtml(panel, stagedPanelHtml(model, plotsById, ready.items));
+    replaceCheckoutPanelHtml(panel, stagedPanelHtml(model, plotsById));
+    queueMicrotask(() => loadMissingOrderFunding(BOARD?.player));
   }
   if (overlay.hidden) {
     overlay.hidden = false;
     panel.querySelector('.harvest-x')?.focus();
-    forgetFeedErrors(); // each opening checks the finished feeds again
-    if (model.constructions.items.some((item) => item.kind === 'feed')) queueMicrotask(() => checkFeedPreviews(() => { if (S.CERES_CHECKOUT_OPEN) renderCheckoutSurface(); }));
+
   }
   else if (focusedKey) panel.querySelector(focusedKey)?.focus();
+  if (!checkingStagedBuildingCosts) queueMicrotask(checkStagedBuildingCosts);
   const scroller = panel.querySelector('.hm-body');
-  if (scroller) scroller.scrollTop = scrollTop;
-}
-
-function readyNowHtml(items = []) {
-  if (!items.length) return '';
-  return `<section class="hm-card ch-ready-now"><h3 class="hm-sec-h">Ready now</h3>${items.map((item) => `<div class="ch-worksite-build-row is-ready-item"><span>${esc(item.label)}</span></div>`).join('')}</section>`;
+  if (scroller && anchor && scroller.contains(anchor)) {
+    scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+  } else if (scroller && scroller.scrollTop !== scrollTop) scroller.scrollTop = scrollTop;
 }
 
 export function checkoutPreparingSigningDetails(review, onlyStandalone) {
   return !!review?.loading && !review?.payload && !onlyStandalone;
 }
 
-function stagedPanelHtml(model, plotsById, readyItems = []) {
+function stagedPanelHtml(model, plotsById) {
   const review = CERES_PREVIEWS.get(CERES_PORTFOLIO_KEY);
-  if (review?.broadcasting) {
-    return `<header class="hm-headr"><div><h2 id="checkout-title">Changes</h2><p>Signing run in progress</p></div></header>`
-      + `<div class="hm-body ch-signing-only">${signingFocusHtml(review)}</div><footer class="hm-foot ch-signing-footer"><span class="hm-note ch-signing-note" role="status" aria-live="polite">Keep this window open while Keychain handles the requests.</span></footer>`;
-  }
   const groups = checkoutGroups(model, plotsById);
   const totalDeltas = [...groups.values()].filter((group) => group.items.length).map((group) => group.delta); // undone-only plots do not count
   const totalDelta = totalDeltas.length && totalDeltas.every(Number.isFinite)
@@ -958,13 +1430,18 @@ function stagedPanelHtml(model, plotsById, readyItems = []) {
       ? `${plural(changeCount, 'change')} · Total <span class="ch-pp${ppClass(group.delta)}"${plotTotalTip}>${esc(plotDelta)} PP</span>`
       : plural(changeCount, 'change');
     const notices = compactPlotNotices(group, plotNotices(group));
-    // (maintainer): "N changes · Total … PP" sits in the card's top-right corner, on the badge's line, aligned across
-    // cards and fixed while the plot's details load.
-    return `<div class="hm-card ch-plot"><div class="ch-plot-head"><span class="ch-plot-name">${plotBadgeHtml(group.row, group.deedUid)}</span><p class="hm-dim ch-plot-summary">${groupSummary}</p></div>`
-      + `<div class="ch-plot-layout">${group.items.length || group.hasUndone || group.plotLock ? (mobileBoardTier() ? plotListHtml(group, plotsById) : plotStripHtml(group, plotsById)) : ''}`
-      + `<div class="ch-plot-aside">${serverNoticeHtml(notices)}</div></div>`
-      + (mobileBoardTier() ? '' : invalidPlanRowsHtml(group, plotsById))
-      + worksiteBuildHtml(group.deedUid, group.worksiteBuild) + constructionRowHtml(group.construction) + '</div>';
+    const plotBadge = plotBadgeHtml(group.row, group.deedUid);
+    // One plot, one heading: with card changes beside a building, the plot is named once on top, the building comes first and
+    // its workers follow. A building alone keeps the plot in its own box.
+    const hasCards = group.items.length || group.hasUndone || group.plotLock;
+    const buildingAlone = (group.worksiteBuild || group.construction) && !hasCards;
+    const headerBadge = buildingAlone ? '' : `<span class="ch-plot-name">${plotBadge}</span>`;
+    const boxBadge = buildingAlone ? plotBadge : '';
+    return `<div class="hm-card ch-plot" data-ch-key="${esc(group.deedUid)}"><div class="ch-plot-head">${headerBadge}<p class="hm-dim ch-plot-summary">${groupSummary}</p></div>`
+      + worksiteBuildHtml(group.deedUid, group.worksiteBuild, group.row, boxBadge) + constructionRowHtml(group.construction, boxBadge)
+      + (hasCards || notices.length ? `<div class="ch-plot-layout">${hasCards ? (mobileBoardTier() ? plotListHtml(group, plotsById) : plotStripHtml(group, plotsById)) : ''}`
+      + `<div class="ch-plot-aside">${serverNoticeHtml(notices)}</div></div>` : '')
+      + (mobileBoardTier() ? '' : invalidPlanRowsHtml(group, plotsById)) + '</div>';
   }).join('');
   const portfolioDelta = stageDeltaText(totalDelta);
   const portfolioDeltaTip = stageDeltaTip(totalDelta, 'one or more plot stage impacts are unavailable');
@@ -987,25 +1464,37 @@ function stagedPanelHtml(model, plotsById, readyItems = []) {
   const inFlightNotice = inFlightEntries.length ? noticeMessage(catalogNotice('verification_in_flight_refusal')) : '';
   // a staged worksite build with no card move alongside it is still signable on its
   // own (the checkout's own signing order decides when its op can actually be sent).
-  const stagedBuilds = hasStagedWorksiteBuilds();
-  const readyFeeds = model.constructions?.signable.length || 0;
+  const stagedBuilds = [...CERES_STAGED_WORKSITES].some(([deedUid, build]) =>
+    build.kind !== 'building' || buildingPlanState(deedUid, build).ready);
   const readyCombines = readyPlanCombines().length;
-  const nothingSignable = !readyCombines && signable.length === 0 && !stagedBuilds && readyLocks.length === 0 && !readyFeeds;
-  const onlyStandalone = signable.length === 0 && (stagedBuilds || readyLocks.length > 0 || readyFeeds > 0 || readyCombines > 0);
+  const stagedOrders = readOrderPlans().drafts;
+  const orderCount = stagedOrders.length;
+  const nothingSignable = !readyCombines && signable.length === 0 && !stagedBuilds && readyLocks.length === 0 && !orderCount;
+  const onlyStandalone = signable.length === 0 && !nothingSignable;
+  const ordersOnly = orderCount > 0 && (onlyStandalone && !stagedBuilds && !readyLocks.length && !readyCombines
+    || signable.length > 0 && !review?.pendingWalletBlock && (review?.error || review?.payload && !review.payload.chunks?.length));
+  const lockWalletMissing = readyLocks.length && !walletCanSignTransaction(BOARD?.player);
   const signedLocks = [...STAGED_PLOT_LOCKS.values()].filter(entry => entry.txId).length;
-  const uncheckedWorksites = pendingWorksitePlanCount();
+  const savedCheck = savedChangeCheckText();
+  const savedChangesReview = savedCheck ? `<div class="hm-card"><p role="status">${esc(savedCheck)}</p></div>` : '';
   const duplicateRef = duplicateUnsignedStakeRef();
-  const prepareDisabled = nothingSignable || inFlightEntries.length > 0 || CERES_WORKSITE_SIGNING || !!duplicateRef; // K6: a refusal is set aside, not a veto
+  const prepareDisabled = nothingSignable || inFlightEntries.length > 0 || CERES_WORKSITE_SIGNING || !!duplicateRef
+    || CERES_BROADCAST_ACTIVE > 0 || review?.broadcasting || review?.broadcastPending; // K6: a refusal is set aside, not a veto
   const retryWaitingPreview = CERES_STAGE.some((entry) => entry._worksite_parked_reason?.startsWith('Waiting for this plot'))
     || [...CERES_STAGED_WORKSITES.values()].some((build) => build.parkedReason?.startsWith('Waiting for worker details'));
+  const checkingBuild = nothingSignable && [...CERES_STAGED_WORKSITES].some(([id, build]) =>
+    build.kind === 'building' && (build.fundingChecking || buildingPlanState(id, build).checkingPlot));
+  const waitingNote = checkingBuild ? 'Checking the live plot before signing.'
+    : signedLocks ? 'The deed lock signature is awaiting the live deed state.'
+    : 'Nothing can be signed yet: every change is waiting, no longer valid, or was refused.';
   // Gate document #125: one line per blocker, never one joined paragraph.
-  const prepareBlockers = [duplicateRef ? 'The same card or item is staged twice. Move or undo one change before signing.' : '', nothingSignable ? (signedLocks ? 'The deed lock signature is awaiting the live deed state.' : 'Nothing can be signed yet: every change is waiting, no longer valid, or was refused.') : '', inFlightNotice, CERES_WORKSITE_SIGNING ? 'Signing is in progress.' : ''].filter(Boolean);
+  const prepareBlockers = [duplicateRef ? 'The same card or item is staged twice. Move or undo one change before signing.' : '', nothingSignable ? waitingNote : '', inFlightNotice, CERES_WORKSITE_SIGNING ? 'Signing is in progress.' : ''].filter(Boolean);
   const prepareTip = prepareDisabled ? tipAttrs({ title: 'Not ready to sign', ...(prepareBlockers.length ? { items: prepareBlockers.map((effect) => ({ name: '', effect })) } : { body: prepareBlockers.join(' ') }), peer: 'checkout_blockers' }) : '';
   // the preview is prepared automatically
   // whenever the staged batch differs from the one last previewed; the same server gates still apply.
   const stageSig = JSON.stringify({
     moves: checkoutSignableEntries(true).map(stageMovePayload),
-    stagedWorksites: [...CERES_STAGED_WORKSITES.entries()].map(([deedUid, build]) => ({ deed_uid: deedUid, target: build.target, time_crystals: build.timeCrystals || 0 })),
+    stagedWorksites: [...CERES_STAGED_WORKSITES.entries()].filter(([, build]) => build.kind !== 'building').map(([deedUid, build]) => ({ deed_uid: deedUid, target: build.target, time_crystals: build.timeCrystals || 0 })),
   });
   if ((!prepareDisabled && !onlyStandalone || (retryWaitingPreview || parkedCandidates) && !inFlightEntries.length && !CERES_WORKSITE_SIGNING && !duplicateRef)
       && CERES_BROADCAST_ACTIVE === 0 && !review?.broadcasting && !review?.freshnessCheck
@@ -1019,29 +1508,33 @@ function stagedPanelHtml(model, plotsById, readyItems = []) {
   // checkout's signing order actually reaches it (confirmCheckoutWithWorksites).
   const signButton = prepareDisabled
     ? `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" disabled${prepareTip}>${CHANGES_ICON} ${walletSignLabelHtml()}</button>`
-    : onlyStandalone
-    ? `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" data-control-case="commit" data-checkout-action="sign-worksites"${!keychainReady || (readyLocks.length > 0 && !stagedBuilds && !readyFeeds && !walletCanSignTransaction(BOARD?.player)) ? ' disabled' : ''}>${CHANGES_ICON} ${walletSignLabelHtml()}</button>`
+    : onlyStandalone || ordersOnly
+    ? `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" data-control-case="commit" data-checkout-action="sign-worksites"${ordersOnly ? ' data-orders-only="true"' : ''}${!keychainReady || (!ordersOnly && lockWalletMissing && !stagedBuilds) ? ' disabled' : ''}>${CHANGES_ICON} ${walletGateLabelHtml(walletSignLabelHtml())}</button>`
     : operationSignButtonHtml({ scope: 'portfolio' }, review, { surface: 'changes', iconHtml: CHANGES_ICON });
   const worksiteValues = [...CERES_STAGED_WORKSITES.values()];
   const worksiteWaiting = worksiteValues.filter((build) => (build.parkedReason || build.blockedReason) && !(build.txId && (build.broadcast_at || build.queued_at))).length;
   const waiting = c.waiting + worksiteWaiting;
   const notSigned = [waiting ? `${plural(waiting, 'change')} waiting` : '', c.invalid ? `${c.invalid} no longer valid` : '', c.refused ? `${c.refused} refused` : ''].filter(Boolean).join(', ');
-  const changeCount = activeChainPlans().length + model.intents.length + worksiteValues.length + STAGED_PLOT_LOCKS.size + pendingStagePlanCount() + (model.constructions?.items.length || 0);
+  const changeCount = activeChainPlans().length + model.intents.length + worksiteValues.length + STAGED_PLOT_LOCKS.size + pendingStagePlanCount() + (model.constructions?.items.length || 0) + model.orderPlanCount;
   const summary = totalDelta !== null ? `Total <span class="ch-pp${ppClass(totalDelta)}"${portfolioDeltaTip}>${esc(portfolioDelta)} PP</span>` : '';
   const chunks = review?.payload?.chunks || [];
-  const worksiteSignatures = worksiteValues.filter((build) => !build.firstClear && !build.txId && !build.parkedReason && !build.blockedReason).length;
-  const postingSignatures = chunks.length + worksiteSignatures + readyFeeds + readyCombines;
-  const signatureCount = postingSignatures + readyLocks.length;
-  const signatureParts = [postingSignatures ? `${postingSignatures} Posting (${[readyCombines ? 'combines' : '', chunks.length ? 'card changes' : '', worksiteSignatures ? 'worksite builds' : '', readyFeeds ? 'feeding workers' : ''].filter(Boolean).join(', ')})` : '', readyLocks.length ? `${readyLocks.length} Active (deed ${readyLocks.length === 1 ? readyLocks[0].action : 'locks/unlocks'})` : ''].filter(Boolean);
-  const onlyUpgradePlans = !readyCombines && activeChainPlans().length > 0 && !model.intents.length && !worksiteValues.length && !STAGED_PLOT_LOCKS.size && !model.constructions?.items.length;
+  const worksiteSignatures = [...CERES_STAGED_WORKSITES].filter(([id, build]) => build.kind !== 'building'
+    ? !build.firstClear && !build.txId && !build.parkedReason && !build.blockedReason
+    : (({ ready, move }) => ready && !(move && signedBesideUpgrade(move)))(buildingPlanState(id, build))).length;
+  const postingSignatures = chunks.length + worksiteSignatures + readyCombines;
+  const signatureCount = postingSignatures + readyLocks.length + orderCount;
+  const signatureParts = [postingSignatures ? `${postingSignatures} Posting (${[readyCombines ? 'combines' : '', chunks.length ? 'card changes' : '', worksiteSignatures ? 'worksite builds' : ''].filter(Boolean).join(', ')})` : '', readyLocks.length ? `${readyLocks.length} Active (deed ${readyLocks.length === 1 ? readyLocks[0].action : 'locks/unlocks'})` : ''].filter(Boolean);
+  if (orderCount) signatureParts.push(`${orderCount} Active (work orders)`);
+  const onlyUpgradePlans = !orderCount && !readyCombines && activeChainPlans().length > 0 && !model.intents.length && !worksiteValues.length && !STAGED_PLOT_LOCKS.size && !model.constructions?.items.length;
   const signingSummary = onlyUpgradePlans ? `${plural(activeChainPlans().length, 'upgrade plan')} · no unstake to sign` : checkoutPreparingSigningDetails(review, onlyStandalone)
     ? `${plural(changeCount, 'change')} · preparing signing details…`
     : `${plural(changeCount, 'change')} · ${plural(signatureCount, 'signature')}${signatureParts.length ? `: ${signatureParts.join(', ')}` : ''}`;
   // (1): the reason a disabled Sign is disabled sits next to it, in the footer note.
-  const note = onlyUpgradePlans ? 'The upgrade plan has no unstakes left to sign.' : mobileKeychainMissing ? 'Wallet not connected.'
-    : uncheckedWorksites ? 'Still checking your saved plan against the live board.'
+  const note = onlyUpgradePlans ? 'The upgrade plan has no unstakes left to sign.'
+    : mobileKeychainMissing ? 'Wallet not connected.'
     : prepareDisabled ? prepareBlockers[0]
-    : onlyStandalone ? (!keychainReady ? 'Wallet not connected.' : readyLocks.length && !walletCanSignTransaction(BOARD?.player) ? 'Deed locks need Hive Keychain (Active key).' : '')
+    : ordersOnly ? (!keychainReady ? 'Wallet not connected.' : 'Work orders are checked and signed in sequence.')
+    : onlyStandalone ? (!keychainReady ? 'Wallet not connected.' : lockWalletMissing ? 'Deed locks need Hive Keychain (Active key).' : '')
     : review?.loading || !review ? 'Preparing the transaction…'
     : review.pendingWalletBlock ? review.pendingWalletBlock.message
     : review.error ? `Cannot sign yet: ${review.error}`
@@ -1057,13 +1550,36 @@ function stagedPanelHtml(model, plotsById, readyItems = []) {
       : readyLockActions.has('unlock') ? 'Unlocking needs Hive Keychain (Active key).' : 'Locking needs Hive Keychain (Active key).';
     return `<p class="hm-dim">${walletCanSignTransaction(BOARD?.player) ? 'Keychain shows the exact operation before approval.' : lockGuidance}</p>`;
   })() : '';
-  const signingCard = `<div class="hm-card ch-signing"><h3 class="hm-sec-h">Signing</h3><div class="ch-signing-status" role="status" aria-live="polite"><p class="ch-signing-summary">${esc(signingSummary)}</p>${unplacedNoticesHtml}${reviewHtml}${lockSigningHtml}</div></div>`;
-  const closeButton = `<button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-checkout-action="toggle" aria-label="Close">${X_ICON}</button>`;
-  return `<header class="hm-headr"><div><h2 id="checkout-title">Changes</h2><p>${summary}</p></div>${phoneChanges ? `<div class="ch-head-actions">${undoAllButton}${closeButton}</div>` : closeButton}</header>`
-    + `<div class="hm-body">${readyNowHtml(readyItems)}${upgradePlansHtml()}${groupHtml}${plannerDroppedHtml()}${signingCard}${boardReadHtml()}</div>`
+  const orderStatus = orderSigningStatus();
+  const signingCard = `<div class="hm-card ch-signing" data-ch-key="signing"><h3 class="hm-sec-h">Signing</h3><div class="ch-signing-status" role="status" aria-live="polite"><p class="ch-signing-summary">${esc(signingSummary)}</p>${orderStatus ? `<p class="hm-note">${esc(orderStatus)}</p>` : ''}${unplacedNoticesHtml}${review?.broadcasting ? signingFocusHtml(review) : reviewHtml}${lockSigningHtml}</div></div>`;
+  const focusedSigning = Boolean(review?.broadcasting || CERES_WORKSITE_SIGNING);
+  const constructionOnly = nothingSignable && model.constructions?.items.length
+    && !model.intents.length && !worksiteValues.length && !STAGED_PLOT_LOCKS.size && !orderCount;
+  const changes = `${upgradePlansHtml()}${groupHtml}${savedChangesReview}${orderPlansHtml(plotsById, plotBadgeHtml)}${plannerDroppedHtml()}${boardReadHtml()}`;
+  return changesHeaderHtml(summary, phoneChanges ? undoAllButton : '')
+    + `<div class="hm-body">${changes}${!nothingSignable || focusedSigning ? signingCard : ''}</div>`
     // the wallet chooser (mobileKeychainGuidanceHtml -> walletControlsHtml) moves out of
     // its own row above Signing and into the footer, directly left of the Sign button.
-    + `<footer class="hm-foot"><span class="hm-note ch-signing-note" role="status" aria-live="polite">${esc(note)}</span><span class="hm-btns">${phoneChanges ? '' : undoAllButton}<span class="wallet-sign-pair">${mobileKeychainGuidanceHtml(keychainReady)}${signButton}</span></span></footer>`;
+    + (constructionOnly ? '' : `<footer class="hm-foot"><div class="ch-footer-status">${focusedSigning ? '' : changesTransactionStatusHtml()}<span class="hm-note ch-signing-note" role="status" aria-live="polite">${esc(orderStatus || note)}</span></div><span class="hm-btns">${phoneChanges ? '' : undoAllButton}<span class="wallet-sign-pair">${mobileKeychainGuidanceHtml(keychainReady)}${signButton}</span></span></footer>`);
+}
+
+function focusedConstructionHtml(state) {
+  const disabled = state.busy || state.pending;
+  const badge = plotBadgeHtml(state.row, state.deedUid).replace('data-checkout-action="go"', 'disabled');
+  const actions = disabled || state.done ? ''
+    : !state.step ? '<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-construction-step="retry">Check again</button>'
+    : `<span class="wallet-sign-pair">${walletControlsHtml()}<button type="button" class="hm-btn ceres-btn ceres-btn--primary" data-control-density="comfortable" data-control-case="commit"
+      aria-label="${state.step.kind === 'unstake' ? 'Confirm worker unstake' : 'Confirm completion'}"
+      data-construction-step="sign"${walletReady() ? '' : ' disabled'}>${walletSignLabelHtml()}</button></span>`;
+  return `<header class="hm-headr"><h2 id="checkout-title">Review construction</h2><button type="button" class="ceres-btn ceres-btn--secondary"
+      data-control-density="comfortable" data-construction-step="back"${disabled ? ' aria-disabled="true"' : ''}>Back to Changes</button></header>
+    <div class="hm-body" data-ch-key="construction-review">${constructionReviewHtml(state, badge, actions)}</div>`;
+}
+
+function changesHeaderHtml(summary, leadingAction = '') {
+  const close = `<button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-checkout-action="toggle" aria-label="Close">${X_ICON}</button>`;
+  return `<header class="hm-headr"><div><h2 id="checkout-title">Changes</h2>${summary ? `<p>${summary}</p>` : ''}</div>
+    ${leadingAction ? `<div class="ch-head-actions">${leadingAction}${close}</div>` : close}</header>`;
 }
 
 export function checkoutPreviewNeedsRefresh(review, stageSignature) {
@@ -1090,21 +1606,24 @@ export async function undoAllCheckoutStage() {
   const worksiteDeeds = [...CERES_STAGED_WORKSITES.keys()];
   CERES_STAGED_WORKSITES.clear();
   clearPlotLockPlans();
-  // LOCAL INVARIANT: every optimistic slot mutation is reversed through the single-entry restore path before stage state is cleared.
-  for (let index = entries.length - 1; index >= 0; index -= 1) restoreStagedMove(entries[index]);
-  entries.forEach((entry) => {
-    leaveChainUnstake(entry);
-    const stageIndex = CERES_STAGE.indexOf(entry);
-    if (stageIndex !== -1) CERES_STAGE.splice(stageIndex, 1);
+  // Speed review #12: every Changes-panel redraw the restore asks for while it runs is drawn once, at the end.
+  batchCheckoutRenders(() => {
+    // LOCAL INVARIANT: every optimistic slot mutation is reversed through the single-entry restore path before stage state is cleared.
+    for (let index = entries.length - 1; index >= 0; index -= 1) restoreStagedMove(entries[index]);
+    entries.forEach((entry) => {
+      leaveChainUnstake(entry);
+      const stageIndex = CERES_STAGE.indexOf(entry);
+      if (stageIndex !== -1) CERES_STAGE.splice(stageIndex, 1);
+    });
+    [...new Set(entries.map((entry) => entry.deed_uid))].forEach(refreshStageImpactForRow);
+    CERES_PREVIEWS.clear(); // undo-all: no staged plot keeps a preview
+    const pickerDeed = S.CERES_PICKER?.deedUid;
+    S.CERES_PICKER = null;
+    // phase 4: redraw only the plots the undo touched (and an open picker's), never every board plot.
+    new Set([...entries.map((entry) => entry.deed_uid), ...entries.map((entry) => entry._source_deed_uid), ...worksiteDeeds, ...unsignedLocks.map((entry) => entry.deed_uid), pickerDeed].filter(Boolean)).forEach((deedUid) => updateMountedRow(deedUid));
+    S.CERES_CHECKOUT_OPEN = false; // (Undo all\""): nothing is left to show
+    renderCheckoutSurface();
   });
-  [...new Set(entries.map((entry) => entry.deed_uid))].forEach(refreshStageImpactForRow);
-  CERES_PREVIEWS.clear();
-  const pickerDeed = S.CERES_PICKER?.deedUid;
-  S.CERES_PICKER = null;
-  // phase 4: redraw only the plots the undo touched (and an open picker's), never every board plot.
-  new Set([...entries.map((entry) => entry.deed_uid), ...entries.map((entry) => entry._source_deed_uid), ...worksiteDeeds, ...unsignedLocks.map((entry) => entry.deed_uid), pickerDeed].filter(Boolean)).forEach((deedUid) => updateMountedRow(deedUid));
-  S.CERES_CHECKOUT_OPEN = false; // (Undo all\""): nothing is left to show
-  renderCheckoutSurface();
   stageToast(`Discarded ${count} staged move${count === 1 ? '' : 's'}.`);
   return true;
 }
@@ -1112,9 +1631,16 @@ export async function undoAllCheckoutStage() {
 // (maintainer): "it will be removed automatically from the changes queue when the window is closed". One at a time
 // through the normal removal (it refuses anything already signed and re-prices the plot).
 async function dropInvalidChanges() {
-  for (const entry of CERES_STAGE.filter((item) => item._plan_invalid_reason && !item.txId)) await removeCheckoutStage(entry);
+  // Speed review #12: one Changes-panel redraw and one picker re-read for the whole drop, not one per entry.
+  let removed = 0;
+  for (const entry of CERES_STAGE.filter((item) => item._plan_invalid_reason && !item.txId)) {
+    if (await removeCheckoutStage(entry, { deferRedraw: true })) removed += 1;
+  }
+  if (!removed) return;
+  renderCheckoutSurface();
+  if (S.CERES_PICKER) fetchPickerPage(true);
 }
-export async function removeCheckoutStage(entry) {
+export async function removeCheckoutStage(entry, { deferRedraw = false } = {}) {
   if (entry?.txId && (entry?.broadcast_at || entry?.queued_at)) {
     stageToast(noticeMessage(catalogNotice('verification_in_flight_refusal')), true);
     return;
@@ -1172,8 +1698,10 @@ export async function removeCheckoutStage(entry) {
     CERES_PREVIEWS.delete(CERES_PORTFOLIO_KEY);
     updateMountedRow(deedUid);
     if (entry._source_deed_uid) updateMountedRow(entry._source_deed_uid); // the source tile stops showing the move
+    if (deferRedraw) return true;
     renderCheckoutSurface();
     if (S.CERES_PICKER) fetchPickerPage(true);
+    return true;
   } finally {
     CERES_REMOVAL_PENDING.delete(deedUid);
   }
@@ -1189,3 +1717,5 @@ export function checkoutBlockedCooldownEntries() {
 }
 
 window.addEventListener('ceres:wallet-changed', () => { if (S.CERES_CHECKOUT_OPEN) renderCheckoutSurface(); });
+
+window.addEventListener('ceres:order-plans-changed', renderCheckoutSurface);

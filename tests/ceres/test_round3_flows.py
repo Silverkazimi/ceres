@@ -221,7 +221,7 @@ const ops = {OPS('hexp', 1)};
 __world.scenario = {{ hiveAuthExpires: true, neverSent: true }};
 let pendingOutcome = null;
 BroadcastGate.broadcast('alice', ops).catch(e => {{ e?.pendingBroadcast?.catch(x => {{ pendingOutcome = x.message; }}); }});
-await __advance(70000);
+await __advance(150000);   // 60 s expiry, then two history reads that agree, the second at least 60 s later
 const row = confirmationState('alice', ops);
 __world.scenario = {{ lag: 0 }};
 let again = null;
@@ -244,7 +244,7 @@ const ops = {OPS('hhit', 1)};
 __world.scenario = {{ hiveAuthExpires: true, sentAnyway: true, lag: 10 }};
 __world.hideFromWindow = true;
 BroadcastGate.broadcast('alice', ops).catch(() => {{}});
-await __advance(70000);
+await __advance(150000);   // 60 s expiry, then two history reads that agree, the second at least 60 s later
 const first = confirmationState('alice', ops)?.state;
 await __advance(2 * 3600 * 1000);
 const row = confirmationState('alice', ops);

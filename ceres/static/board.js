@@ -6,19 +6,21 @@ import { playerAvatarLayers } from './avatar.js';
 import { WORKER_UPGRADE_OPTIONS } from './candidates.js';
 import { renderCheckoutSurface } from './checkout.js';
 import { initCustomSelect, selectValues, setSelectValues, syncCustomSelect } from './customSelect.js';
-import { esc } from './format.js';
-import { decorateResourceMentions, rarityOptionIconHtml, resourceIconHtml, terrainOptionIconHtml, territorySlug, typeIconOnlyHtml, splinterIconHtml } from './icons.js';
+import { esc, shownDecStake, terrainFoodRank } from './format.js';
+import { decorateResourceMentions, producedResource, rarityOptionIconHtml, resourceIconHtml, terrainFoodIconHtml, terrainOptionIconHtml, territorySlug, typeIconOnlyHtml, splinterIconHtml } from './icons.js';
 import { CERES_PREVIEWS, restoreInFlightRecords } from './operations.js';
 import { EXPANDED_DATA_LOADED, EXPANDED_HEIGHTS, EXPANDED_ROWS, EXPAND_ERRORS, loadPlotDetail, syncCloseAll } from './rows.js';
 import { setReady } from './ceres-ready.js';
 import { CERES_STAGE, CERES_STAGED_WORKSITES } from './staging.js';
-import { stagedWorksitePresentation } from './staged-worksite-view.js';
+import { stagedWorksiteForecast, stagedWorksitePresentation } from './staged-worksite-view.js';
 import { ASSET_BASE, S } from './state.js';
 import { buildingArtPath, LAND199_BUILDINGS } from './art.js';
 import { CERES_RESOURCES } from './resources.js';
 import { render, revealPlotRow } from './table.js';
 import { closePlanStore, restoreStagePlans } from './stage-plans.js';
 import { plotLockSortState, reconcilePlotLockPlans } from './plot-lock.js';
+import { boardWorkOrderCount } from './board-work-orders.js';
+import { boardStructureName } from './ws-build.js';
 
 // Current player is initialized during module evaluation.
 // Ceres never sits on a URL without ?player=. The URL wins; without one, the last player
@@ -77,8 +79,6 @@ onBalancesChanged(({ assets }) => {
   }
 }, { player: () => CURRENT_PLAYER });
 
-export const SPINNER_SHOW_DELAY_MS = 200;
-export const SPINNER_MIN_VISIBLE_MS = 300;
 // (2026-09-14): the poll used to give up after 240 × 250 ms = 60 s and read the
 // board anyway -- on a 4357-plot account (player0007) the first read took minutes, no
 // snapshot existed yet, and the page showed "could not be loaded" while the server was
@@ -130,277 +130,96 @@ export function captureProgressSignature(status) {
 // the settle loop); this floor is the belt to that braces.
 export const CAPTURE_STATUS_FLOOR_MS = 250;
 
-// `fadeMs` (board panel only) turns the hide into a soft handover -- class `is-done`
-// first (the CSS fades the panel and fills the seal to 1), the `hidden` attribute after
-// the fade. A show() in between cancels the pending hide and strips `is-done` again.
-// v0.9.372: `holdBeforeFadeMs` (a function) lets the fade wait for the station cascade to
-// finish. v0.9.376: the function owns the clamp (see harvestFinishHoldMs), so the finish
-// always takes about a second. Reduced motion skips hold and fade alike.
-function createSpinnerGate(getEl, { fadeMs = 0, onHidden = null, holdBeforeFadeMs = null } = {}) {
+// Each foreground load holds one reference. A newer load cancels the previous fade.
+const HARVEST_FADE_MS = 240;
+const HARVEST_READY_HOLD_MS = 280;
+const boardSpinnerGate = (() => {
   let active = 0;
-  let showTimer = null;
-  let hideTimer = null;
-  let shownAt = 0;
-  const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const hideNow = () => {
-    const target = getEl();
-    if (!target) return;
-    const finish = () => { target.hidden = true; target.classList.remove('is-done'); if (onHidden) onHidden(); };
-    if (fadeMs > 0 && !reducedMotion()) {
-      const fade = () => {
-        target.classList.add('is-done');
-        hideTimer = setTimeout(() => { hideTimer = null; finish(); }, fadeMs);
-      };
-      const hold = holdBeforeFadeMs ? Math.max(0, holdBeforeFadeMs()) : 0;
-      if (hold > 0) hideTimer = setTimeout(() => { hideTimer = null; fade(); }, hold);
-      else fade();
-    } else {
-      finish();
-    }
-  };
+  let hideTimer;
   return {
     show() {
       active += 1;
-      if (active > 1 || showTimer) return;
-      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
-      const el = getEl();
-      if (el) el.classList.remove('is-done');
-      if (el && !el.hidden) return;
-      showTimer = setTimeout(() => {
-        showTimer = null;
-        if (active <= 0) return;
-        const target = getEl();
-        if (target) target.hidden = false;
-        shownAt = Date.now();
-      }, SPINNER_SHOW_DELAY_MS);
+      clearTimeout(hideTimer);
+      const host = document.getElementById('board-loading');
+      if (host) {
+        host.hidden = false;
+        host.classList.remove('is-done', 'is-ready');
+      }
+      document.documentElement.classList.remove('board-booting');
     },
     hide() {
       active = Math.max(0, active - 1);
-      if (active > 0) return;
-      if (showTimer) { clearTimeout(showTimer); showTimer = null; if (onHidden) onHidden(); return; }
-      const el = getEl();
-      if (!el || el.hidden) { if (onHidden) onHidden(); return; }
-      if (hideTimer) return;
-      const remaining = SPINNER_MIN_VISIBLE_MS - (Date.now() - shownAt);
-      if (remaining > 0) {
-        hideTimer = setTimeout(() => { hideTimer = null; hideNow(); }, remaining);
-      } else {
-        hideNow();
+      const host = document.getElementById('board-loading');
+      if (active || !host || host.hidden) return;
+      clearTimeout(hideTimer);
+      const finish = () => {
+        host.hidden = true;
+        host.classList.remove('is-done', 'is-ready');
+      };
+      if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        finish();
+        return;
       }
+      const fade = () => {
+        host.classList.add('is-done');
+        hideTimer = setTimeout(finish, HARVEST_FADE_MS);
+      };
+      if (host.classList.contains('is-ready')) hideTimer = setTimeout(fade, HARVEST_READY_HOLD_MS);
+      else fade();
     },
   };
-}
-const boardSpinnerGate = createSpinnerGate(() => document.getElementById('board-loading'), {
-  fadeMs: 300,
-  onHidden: () => stopHarvestFill(),
-  holdBeforeFadeMs: () => harvestFinishHoldMs(HARVEST_FADE_MS), // v0.9.376: a finishing moment of about a second
-});
-const HARVEST_FADE_MS = 300;
-// (v0.9.376), his words on v0.9.375: "reserve a moment to finish the final animation".
-// v0.9.381, his words on v0.9.378: "Moving in circles is the loading animation, which is
-// followed by a concluding flash up animation, where all six fire at the same time and then
-// reveal the board." The finish on the RENDERED signal (markHarvestRendered): the fill sweeps
-// to 1 (400 ms, CSS `is-ready`) while all six bubbles flash up AT ONCE and stay lit; the panel
-// holds for that concluding flash (HARVEST_FINAL_FLASH_MS) and then fades (300 ms), so
-// rendered → hidden is HARVEST_FINISH_MIN_MS to HARVEST_FINISH_MAX_MS (≈ 0.7–0.9 s).
-const HARVEST_FINISH_MIN_MS = 700;
-const HARVEST_FINISH_MAX_MS = 900;
-const HARVEST_FINAL_FLASH_MS = 500;
-const HARVEST_SWEEP_MS = 400;
-function harvestFinishHoldMs(fadeMs) {
-  const sinceReady = harvestReadyAt ? Math.max(0, Date.now() - harvestReadyAt) : 0;
-  const wanted = Math.max(harvestCascadeRemainingMs(), HARVEST_SWEEP_MS - sinceReady, HARVEST_FINISH_MIN_MS - fadeMs - sinceReady);
-  return Math.max(0, Math.min(HARVEST_FINISH_MAX_MS - fadeMs - sinceReady, wanted));
-}
+})();
 
-// Capture phases are milestones, not elapsed-time percentages. An early usable
-// snapshot skips directly to board transfer; only the rendered board completes it.
-let harvestFillReady = false;
-let harvestReadyAt = 0;
-let harvestFillMax = 0;
-function advanceHarvestFill(value) {
-  const host = document.getElementById('board-loading');
-  if (!host || harvestFillReady) return;
-  harvestFillMax = Math.max(harvestFillMax, value);
-  host.style.setProperty('--harvest-fill', String(harvestFillMax));
-}
-// v0.9.381, his words on v0.9.378: "The flashing resource bubbles never flash for all six.
-// Not even for awhale, after first load has been done. Instead, make them always flash up
-// while the bubble move around. never tied to progress." The bubbles no longer read the
-// fill: measured milestones only draw the seal.
-function startHarvestFill() {
-  stopHarvestFill();
-  harvestFillReady = false;
-  harvestReadyAt = 0;
-  harvestFillMax = 0;
-  const host = document.getElementById('board-loading');
-  if (host) {
-    host.classList.remove('is-ready');
-    host.style.setProperty('--harvest-fill', '0');
-    for (const node of host.querySelectorAll('.harvest-node')) node.classList.remove('is-lit', 'is-pulsing');
-  }
-  startHarvestCycle();
-}
-function stopHarvestFill() {
-  stopHarvestCycle();
-  clearHarvestPulses();
-}
-// v0.9.381: while the panel is up the six bubbles run a continuous clockwise flash-up
-// one at a time, 12 → 2 → 4 → 6 → 8 → 10 o'clock (data-node 1..6), HARVEST_CYCLE_STEP_MS
-// apart with a short pause per lap -- independent of fill, phase and estimate. Nothing
-// stays lit until the board is rendered (markHarvestRendered). Reduced motion: no cycle.
-const HARVEST_CYCLE_STEP_MS = 160;
-const HARVEST_CYCLE_LAP_PAUSE_MS = 420;
-let harvestCycleTimer = null;
-let harvestCyclePos = 0; // the bubble that flashed last (1..6), 0 before the first
-function startHarvestCycle() {
-  stopHarvestCycle();
-  harvestCyclePos = 0;
-  if (harvestReducedMotion()) return;
-  harvestCycleTimer = setTimeout(harvestCycleStep, HARVEST_CYCLE_STEP_MS);
-}
-function harvestCycleStep() {
-  harvestCycleTimer = null;
-  const host = document.getElementById('board-loading');
-  if (!host || harvestFillReady) return;
-  harvestCyclePos = (harvestCyclePos % 6) + 1;
-  flashHarvestNode(host, harvestCyclePos, false);
-  const wait = harvestCyclePos === 6 ? HARVEST_CYCLE_STEP_MS + HARVEST_CYCLE_LAP_PAUSE_MS : HARVEST_CYCLE_STEP_MS;
-  harvestCycleTimer = setTimeout(harvestCycleStep, wait);
-}
-function stopHarvestCycle() {
-  if (harvestCycleTimer) { clearTimeout(harvestCycleTimer); harvestCycleTimer = null; }
-}
-function harvestReducedMotion() {
-  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-// One flash of bubble n (the 600 ms pulse + spoke dash); `lit` keeps it bright afterwards.
-function flashHarvestNode(host, n, lit) {
-  const node = host.querySelector(`.harvest-node[data-node="${n}"]`);
-  if (!node) return;
-  if (lit) node.classList.add('is-lit');
-  node.classList.remove('is-pulsing');
-  void node.offsetWidth; // restart the animation if the class was just removed
-  node.classList.add('is-pulsing');
-  const done = () => { clearTimeout(fallback); node.classList.remove('is-pulsing'); };
-  const fallback = setTimeout(done, HARVEST_PULSE_FALLBACK_MS);
-  node.addEventListener('animationend', done, { once: true });
-}
-// v0.9.381: the ready-AND-RENDERED signal -- called from revealBoardTable() after the first
-// render(true), not on the status's board_ready. Stops the cycle where it is and fires the
-// concluding flash-up: all six at the same time, each landing lit, together with the fill
-// sweep to 1; the gate's hold (harvestFinishHoldMs) covers that flash, then the fade.
 function markHarvestRendered() {
   const host = document.getElementById('board-loading');
-  if (!host || harvestFillReady) return;
-  harvestFillReady = true;
-  harvestReadyAt = Date.now();
-  stopHarvestCycle();
+  if (!host || host.hidden || host.classList.contains('is-ready')) return;
+  setBoardLoadingMessage('Your plots are ready.');
   host.classList.add('is-ready');
-  host.style.setProperty('--harvest-fill', '1');
-  // Start the sweep before subsequent synchronous board work consumes its hold.
-  const fill = host.querySelector('.harvest-fill');
-  if (fill) void getComputedStyle(fill).transform;
-  if (harvestReducedMotion()) {
-    for (const node of host.querySelectorAll('.harvest-node')) node.classList.add('is-lit');
-    return;
-  }
-  clearHarvestPulses();
-  for (let n = 1; n <= 6; n += 1) flashHarvestNode(host, n, true);
-  harvestPulseEndsAt = Date.now() + HARVEST_FINAL_FLASH_MS;
-}
-// the concluding flash's end time, for the handover hold (harvestFinishHoldMs).
-// v0.9.381: no per-station queue any more -- the cycle has its own timer and the
-// concluding flash fires all six at once (markHarvestRendered).
-const HARVEST_PULSE_FALLBACK_MS = 800; // removes is-pulsing if animationend never fires
-let harvestPulseEndsAt = 0;
-function clearHarvestPulses() { harvestPulseEndsAt = 0; }
-// Milliseconds until the concluding flash has finished (0 when nothing is running).
-function harvestCascadeRemainingMs() {
-  return Math.max(0, harvestPulseEndsAt - Date.now());
-}
-function setPlayerLoading(loading) {
-  const button = document.getElementById('player-go-btn');
-  const spinner = document.getElementById('player-loading');
-  if (spinner) spinner.hidden = !loading;
-  button?.setAttribute('aria-busy', String(loading));
-  button?.setAttribute('aria-label', loading ? 'Switch player. Loading profile.' : 'Switch player');
 }
 
-// R-149, his ruling: "do 1" -- report the capture's real PHASE rather than a
-// fabricated fraction. The default board read is a QUICK, bulk-only capture, so
-// fetched/total stay null throughout it and there is genuinely no N of M to show.
-// These names mirror the server's own sequential steps (ceres/capture.py `_set_phase`)
-// each published as it BEGINS, so the text never claims a step that has not started.
+function setPlayerLoading(loading) {
+  document.getElementById('player-input')?.setAttribute('aria-busy', String(loading));
+}
+
+// The capture publishes each phase as it begins. Only an observed count drives the ring.
 const CAPTURE_PHASE_TEXT = {
   card_details: 'Reading card details…',
   plots: 'Reading your plots…',
-  balances: 'Reading your balances…',
-  merging: 'Merging with your board…',
-  cards: 'Reading your cards…',
-  gaps: 'Filling the gaps…',
+  balances: 'Checking resource balances…',
+  merging: 'Putting your board together…',
+  cards: 'Loading your worker cards…',
+  gaps: 'Checking the remaining plot details…',
 };
 
-// `stalled` (no progress for CAPTURE_STATUS_STALL_NOTICE_MS) adds one plain sentence after the usual text. It
-// names no time and no "longer than usual" ( ruling); the "about N" estimate is left out while stalled, since a
-// read that has not moved for 90 s would otherwise still promise "about 5 s".
 function boardLoadingMessage(status, stalled = false) {
-  const message = boardLoadingProgressText(status, stalled);
-  return stalled ? `${message} · ${CAPTURE_STALL_NOTICE_TEXT}` : message;
-}
-
-function boardLoadingProgressText(status, stalled) {
-  // A replacement can wait briefly while the superseded worker exits and is reaped.
-  if (status?.state === 'queued') return 'Replacing the previous board read…';
+  if (stalled) return CAPTURE_STALL_NOTICE_TEXT;
+  if (status?.board_ready === true) return 'Loading your board data…';
+  if (status?.state === 'queued') return 'Waiting for the previous read to finish…';
   const fetched = status?.fetched_deeds;
   const total = status?.total_deeds;
-  // A full capture DOES fan out per deed and therefore has a real count; prefer it.
-  if (Number.isInteger(fetched) && fetched >= 0 && Number.isInteger(total) && total >= 0) {
-    return `Reading your plots… ${fetched} of ${total}`;
+  const phase = CAPTURE_PHASE_TEXT[status?.phase] || 'Reading your plots…';
+  if (status?.phase === 'plots' && Number.isInteger(fetched) && fetched >= 0
+    && Number.isInteger(total) && total > 0) {
+    return `Reading plots · ${fetched.toLocaleString()} of ${total.toLocaleString()}`;
   }
-  // plot count and a measured-rate estimate for every account (his ruling: 'interesting for all users, not just whales'); no estimate is shown until this server has measured one read (). v0.9.363 (his ruling: 'the seconds ticker ... is faulty and incorrect. remove it and keep it vague'): no elapsed-seconds ticker and no 'taking longer than usual' -- the text stays vague.
-  const fmtInt = new Intl.NumberFormat('en-US').format;
-  const fmtDuration = (seconds) => seconds < 60
-    ? `${Math.ceil(seconds / 5) * 5} s`
-    : `${Math.ceil(seconds / 30) / 2} min`;
-  let message = CAPTURE_PHASE_TEXT[status?.phase] || 'Reading your plots…';
-  if (Number.isInteger(total) && total > 0) message += ` · ${fmtInt(total)} plots`;
-  const est = status?.estimated_seconds;
-  const hasEstimate = Number.isFinite(est) && est > 0;
-  if (hasEstimate && !stalled) message += ` · about ${fmtDuration(est)}`;
-  return message;
+  return phase;
 }
 
 function setBoardLoadingMessage(message, status) {
-  const text = document.querySelector('#board-loading .board-loading-text');
-  if (text) text.textContent = message;
-  // R-148, his request: "Can we should the loading of the plots with some sort of
-  // progress? Is that possible with our current approach". It is, and nothing needs
-  // estimating -- boardLoadingMessage() above already reads a MEASURED fetched/total
-  // off the capture status. The only thing missing was that the figure never left the
-  // text. It is published here as a 0..1 custom property so the loading art can draw it.
-  // TWO HONESTY RULES, because a progress indicator that lies is worse than none
-  // * the arc only ever shows what has been COUNTED -- it never animates ahead of the
-  // measurement toward a guess
-  // * before a total is known there is no fraction, so the element is marked
-  // indeterminate rather than being given a 0 that would read as "nothing done".
   const host = document.getElementById('board-loading');
   if (!host) return;
+  const text = host.querySelector('.board-loading-text');
+  if (text && text.textContent !== message) text.textContent = message;
   const fetched = status?.fetched_deeds;
   const total = status?.total_deeds;
-  if (Number.isInteger(fetched) && Number.isInteger(total) && total > 0) {
-    host.style.setProperty('--harvest-progress', String(Math.max(0, Math.min(1, fetched / total))));
+  if (status?.phase === 'plots' && Number.isInteger(fetched) && fetched >= 0
+    && Number.isInteger(total) && total > 0) {
+    host.style.setProperty('--harvest-progress', String(Math.min(1, fetched / total)));
     host.dataset.progress = 'known';
   } else {
     host.style.removeProperty('--harvest-progress');
     host.dataset.progress = 'indeterminate';
   }
-  const phaseFill = { card_details: 0.06, plots: 0.12, cards: 0.58, balances: 0.78, merging: 0.86, gaps: 0.92 };
-  if (status?.state !== 'queued') advanceHarvestFill(phaseFill[status?.phase] || 0);
-  if (Number.isInteger(fetched) && Number.isInteger(total) && total > 0 && status?.phase === 'plots') {
-    advanceHarvestFill(0.12 + 0.44 * Math.max(0, Math.min(1, fetched / total)));
-  }
-  if (status?.board_ready === true) advanceHarvestFill(0.92);
 }
 
 export function captureStatusPollInterval(attempt, elapsedMs, estimatedSeconds = null) {
@@ -429,7 +248,7 @@ function revealBoardTable(ready = true) {
   document.querySelector('.controls-row')?.classList.remove('board-content-hidden');
   // (maintainer, verbatim: "the wallet slider must not be visible during the
   // animation at page load"): app.js's own initBadgeFlag()-adjacent wiring (see
-  // that file) listens for this to reveal `#edge-tabs` -- board.js cannot import
+  // that file) listens for this to reveal the badge bar -- board.js cannot import
   // app.js directly (app.js already imports FROM board.js, a circular import)
   // so a DOM event is the hand-off, same pattern `ceres:player-changed` already
   // uses below. Fired on every call (both the "quiet"/`ready:false` and the
@@ -623,13 +442,23 @@ export function initFilterDropdowns() {
   initCustomSelect(document.getElementById('terrain-filter'), {
     ariaLabel: 'Terrain filter',
     multiple: true,
-    decorateOption: (v) => (v ? { icon: terrainOptionIconHtml(v), className: `csel-option-terrain terrain-${v.toLowerCase()}` } : null),
+    decorateOption: (v) => {
+      if (!v) return null;
+      const food = BOARD?.plots.find(row => row.terrain === v && row.terrain_food)?.terrain_food?.food;
+      return { icon: terrainOptionIconHtml(v), trailingIcon: terrainFoodIconHtml(food),
+        className: `csel-option-terrain terrain-${v.toLowerCase()}` };
+    },
   });
   initCustomSelect(document.getElementById('resource-filter'), {
-    ariaLabel: 'Worksite filter',
+    ariaLabel: 'Structure filter',
     multiple: true,
-    decorateOption: (v) => (v ? { icon: buildingArtPath(v)
-      ? `<img class="csel-opt-icon" src="${buildingArtPath(v)}" alt="">` : resourceIconHtml(v) } : null),
+    decorateOption: (v) => {
+      if (!v) return null;
+      const art = buildingArtPath(v);
+      return { icon: art ? `<img class="csel-opt-icon" src="${art}" alt="">` : resourceIconHtml(producedResource(v)),
+        className: document.documentElement.dataset.land199 === 'true' && ['VIRTULIUM', 'Mill', 'Aura Lab'].includes(v)
+          ? 'csel-option-structure-start' : '' };
+    },
   });
   initCustomSelect(document.getElementById('status-filter'), {
     ariaLabel: 'Type filter',
@@ -645,6 +474,14 @@ export function initFilterDropdowns() {
     },
   });
   document.getElementById('badge-filter').addEventListener('change', () => { saveBadgeChoice(); colourBadgeFilterControl(); });
+  for (const id of BOARD_SAVED_FILTER_IDS) {
+    document.getElementById(id)?.addEventListener(id === 'text-filter' ? 'input' : 'change',
+      (event) => saveBoardFilter(event.currentTarget));
+  }
+  document.getElementById('clear-board-filters')?.addEventListener('click', () => {
+    const key = boardFilterStoreKey();
+    if (key) writeBoardFilterChoices(key, {});
+  });
 }
 
 // the chosen values of one board filter select ([] = Any).
@@ -669,6 +506,59 @@ export function decodeFilterChoice(raw) {
 // Sort is not a filter, and the theme picker is not board state.
 const BOARD_FILTER_SELECT_IDS = ['region-filter', 'rarity-filter', 'terrain-filter', 'resource-filter', 'status-filter', 'badge-filter'];
 const BOARD_FILTER_TOGGLE_IDS = ['staged-only'];
+
+// Region and Badge retain their existing account preference keys.
+const BOARD_SAVED_FILTER_IDS = ['text-filter', ...BOARD_FILTER_SELECT_IDS.filter(
+  id => id !== 'region-filter' && id !== 'badge-filter'), ...BOARD_FILTER_TOGGLE_IDS];
+const boardFilterChoices = new Map();
+
+function boardFilterStoreKey() {
+  const account = CURRENT_PLAYER || BOARD?.player;
+  return account ? `ceres:board-filters:v1:${String(account).toLowerCase()}` : null;
+}
+
+function readBoardFilterChoices(key) {
+  if (!boardFilterChoices.has(key)) {
+    let saved = {};
+    try {
+      const parsed = JSON.parse(localStorage.getItem(key) || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) saved = parsed;
+    } catch { /* The filters still work if storage is unavailable. */ }
+    boardFilterChoices.set(key, saved);
+  }
+  return boardFilterChoices.get(key);
+}
+
+function writeBoardFilterChoices(key, choices) {
+  boardFilterChoices.set(key, choices);
+  try { localStorage.setItem(key, JSON.stringify(choices)); } catch { /* Keep this visit's choices in memory. */ }
+}
+
+function saveBoardFilter(control) {
+  const key = boardFilterStoreKey();
+  if (!key) return;
+  const { id } = control;
+  const value = id === 'text-filter' ? control.value
+    : BOARD_FILTER_TOGGLE_IDS.includes(id) ? control.checked : selectValues(control);
+  writeBoardFilterChoices(key, { ...readBoardFilterChoices(key), [id]: value });
+}
+
+function restoreBoardFilterChoices() {
+  const key = boardFilterStoreKey();
+  const saved = key ? readBoardFilterChoices(key) : {};
+  for (const id of BOARD_SAVED_FILTER_IDS) {
+    const control = document.getElementById(id);
+    if (!control) continue;
+    if (id === 'text-filter') control.value = typeof saved[id] === 'string' ? saved[id] : '';
+    else if (BOARD_FILTER_TOGGLE_IDS.includes(id)) control.checked = saved[id] === true;
+    else {
+      const values = Array.isArray(saved[id]) ? saved[id] : [];
+      setSelectValues(control, id === 'resource-filter' && document.documentElement?.dataset.land199 === 'true'
+        ? values.map(value => value === 'AURA' ? 'Aura Lab' : value) : values);
+    }
+  }
+}
+
 
 // True while any of the eight dimensions above is not at its neutral value
 // drives whether "Clear all" shows at all.
@@ -898,6 +788,7 @@ function updateNoLandState() {
 // the start page -- no header, the Ceres logo large in the top left, one field to open a
 // player's board. Nothing is read from the game until a player is chosen.
 export function showStartPage() {
+  document.documentElement.classList.remove('board-booting');
   document.documentElement.classList.add('start-page');
   document.body.classList.add('start-page');
   if (document.getElementById('start-page')) return;
@@ -1033,10 +924,9 @@ export async function loadBoard(opts = {}) {
     closePlanStore(); // phase 2: nothing is written over the kept plans until they are restored
     hideStartPage();
     hideBoardTable();
-    startHarvestFill();
-    syncPlayerAvatar(CURRENT_PLAYER); // starts alongside the board read, never waits for it
-    setBoardLoadingMessage('Reading your plots…');
+    setBoardLoadingMessage('Connecting to Ceres…');
     boardSpinnerGate.show();
+    syncPlayerAvatar(CURRENT_PLAYER); // Starts alongside the Board read.
     spinnerHeld = true;
     setPlayerLoading(true);
   }
@@ -1049,7 +939,7 @@ export async function loadBoard(opts = {}) {
     // same generation guard, same failure surface, no second read. Every other caller
     // first load, player switch, the reload control -- is untouched and still live.
     const readOnce = () => readBoard((status, progress) => {
-      if (!signal.aborted && generation === BOARD_GENERATION) {
+      if (!quiet && !signal.aborted && generation === BOARD_GENERATION) {
         // while the game is down the one calm sentence stays; the retry's own progress text must not flicker over it.
         if (!gameDownShown) setBoardLoadingMessage(boardLoadingMessage(status, progress?.stalled === true), status);
       }
@@ -1084,7 +974,7 @@ export async function loadBoard(opts = {}) {
       }
       return false;
     }
-    if (!quiet) advanceHarvestFill(0.92);
+    if (!quiet) setBoardLoadingMessage('Loading your board data…');
     // with ?plot=<label> the one plot is read and drawn first; the full board is requested at the same moment.
     const plotFirst = !quiet && opts.fromCompletedCapture !== true && PLOT_FIRST_HOOKS?.label && !PLOT_FIRST_HOOKS.used ? PLOT_FIRST_HOOKS : null;
     if (plotFirst) plotFirst.used = true;
@@ -1130,7 +1020,7 @@ export async function loadBoard(opts = {}) {
     BOARD = board;
     clearErroredPreviewsOnCapture(previousCaptureStamp, board.generated_at);
     reconcilePlotLockPlans(BOARD);
-    if (!quiet) advanceHarvestFill(0.97);
+    if (!quiet) setBoardLoadingMessage('Preparing your plots and filters…');
     if (generation !== BOARD_GENERATION) return false;
     // LOCAL INVARIANT: replacing BOARD invalidates every per-row detail-trust flag because lean rows contain no workers.
     // (: the one kept row above is the same object, so its flag stays true to it.)
@@ -1293,13 +1183,26 @@ export async function fetchWithNetworkRetry(url, init, { onRetry = null } = {}) 
   }
 }
 
+// Speed review #8: index.html's head script posts the first board read before the module graph has loaded. It is
+// adopted once, and only by the read it was made for (same player, same board-load id, same generation).
+function takeEarlyCaptureStart(loadGeneration) {
+  const early = globalThis.__ceresEarlyCapture;
+  if (!early) return null;
+  globalThis.__ceresEarlyCapture = null;
+  if (loadGeneration === undefined || early.player !== CURRENT_PLAYER || early.id !== BOARD_LOAD_SESSION_ID
+      || early.generation !== loadGeneration) return null;
+  return early.response;
+}
+
 export async function readBoard(onStatus, signal = undefined, loadGeneration = undefined) {
   let response;
   try {
     const refreshPath = loadGeneration === undefined
       ? '/api/capture/refresh'
       : `/api/capture/refresh?load_id=${encodeURIComponent(BOARD_LOAD_SESSION_ID)}&load_generation=${loadGeneration}`;
-    response = await fetchWithNetworkRetry(playerQueryAppend(refreshPath), { method: 'POST', signal });
+    const early = takeEarlyCaptureStart(loadGeneration);
+    response = early ? await early.catch(() => null) : null;
+    if (!response) response = await fetchWithNetworkRetry(playerQueryAppend(refreshPath), { method: 'POST', signal });
   } catch (error) {
     return { ok: false, error };
   }
@@ -1408,8 +1311,9 @@ function restoreSortChoice() {
   let stored = null;
   try { stored = JSON.parse(localStorage.getItem(key) || 'null'); } catch (error) { stored = null; }
   if (!stored || typeof stored.key !== 'string') return;
-  if (stored.key !== 'plot' && !BOARD?.sortable?.includes(stored.key)) return; // a column this board does not offer
-  S.SORT_KEY = stored.key;
+  const column = { resource: 'structure', work_per_hour: 'production' }[stored.key] || stored.key;
+  if (column !== 'plot' && !BOARD?.sortable?.includes(column)) return; // a column this board does not offer
+  S.SORT_KEY = column;
   S.SORT_DIR = stored.dir === 1 ? 1 : -1;
 }
 
@@ -1442,20 +1346,49 @@ function populateFilterOptions() {
   populateRegionOptions(); // rebuilt from this account's plots, never accumulated across accounts
   fill('rarity-filter', new Set(BOARD.plots.map((p) => p.rarity)));
   orderRarityOptions();
-  fill('terrain-filter', new Set(BOARD.plots.map((p) => p.terrain)));
-  // This control is labelled Worksite: show site names, retaining resource keys
-  // for existing selections. Type remains the independent plot-type filter.
+  const terrains = new Map(BOARD.plots.filter(p => p.terrain).map(p => [p.terrain, p.terrain_food]));
+  if ([...terrains.values()].some(Boolean)) {
+    const terrainSelect = document.getElementById('terrain-filter');
+    for (const child of [...terrainSelect.children]) if (child.value !== '') child.remove();
+    const groups = new Map();
+    const sorted = [...terrains].sort(([a, x], [b, y]) => terrainFoodRank(x) - terrainFoodRank(y) || a.localeCompare(b));
+    for (const [terrain, profile] of sorted) {
+      const option = document.createElement('option');
+      option.value = terrain;
+      option.textContent = terrain;
+      if (!profile) { terrainSelect.appendChild(option); continue; }
+      if (!groups.has(profile.element)) {
+        const group = document.createElement('optgroup');
+        const food = CERES_RESOURCES.find(resource => resource.symbol === profile.food);
+        group.label = food ? `${profile.element} · ${food.label}` : profile.element;
+        groups.set(profile.element, group);
+        terrainSelect.appendChild(group);
+      }
+      groups.get(profile.element).appendChild(option);
+    }
+  } else {
+    fill('terrain-filter', terrains.keys());
+  }
+  // Keep the retired resources in the registry for existing plot and harvest data.
+  // The current Structure filter uses the Aura Lab building name instead.
   const land199 = document.documentElement?.dataset.land199 === 'true';
-  const worksites = CERES_RESOURCES.filter((r) => r.worksite_name && (land199 || r.kind !== 'magical'));
+  const worksites = CERES_RESOURCES.filter(r => r.worksite_name
+    && (land199 ? !['RESEARCH', 'AURA'].includes(r.symbol) : r.kind !== 'magical'));
+  const structures = document.getElementById('resource-filter');
+  for (const option of Array.from(structures.options)) {
+    if (option.value) option.remove();
+  }
   fill('resource-filter', worksites.map((r) => r.symbol), (symbol) => worksites.find((r) => r.symbol === symbol).worksite_name);
   if (land199) {
-    // Aura Lab already has a resource key; do not list it twice.
-    fill('resource-filter', LAND199_BUILDINGS.filter((name) => !worksites.some((r) => r.worksite_name === name)));
+    const order = ['Mill', 'Sawmill', 'Foundry', 'Blast Furnace', 'Runology Tower', 'Aura Lab', 'Artifice Assembly', 'Arcane Dispensary'];
+    fill('resource-filter', order.filter(name => LAND199_BUILDINGS.includes(name))
+      .concat(LAND199_BUILDINGS.filter(name => !order.includes(name))));
   }
   fill('status-filter', new Set(BOARD.plots.map((p) => p.plot_status)));
   fill('status-filter', ['fire', 'water', 'earth', 'life', 'death', 'dragon'].map((element) => `magical:${element}`));
-  if (BOARD.plots.some((p) => p.building)) fill('status-filter', ['building', 'worksite']);
+  if (land199 || BOARD.plots.some((p) => p.building)) fill('status-filter', ['building', 'worksite']);
   populateBadgeOptions();
+  restoreBoardFilterChoices();
 }
 
 function filterWorksiteName(row) {
@@ -1471,6 +1404,9 @@ export function matchesFilters(row) {
   // round 3: in planning every filter reads the plan's projection (the same one as the cells, sort and
   // badges): planned worker names, plan badges. In Live this is the row itself.
   row = boardPlanningViewRow(row);
+  const stagedStructure = row.planning_view ? null : stagedWorksitePresentation(row);
+  const building = stagedStructure ? stagedStructure.building : row.planned_building || row.building;
+  const worksite = stagedStructure ? stagedStructure.resource : row.resource;
   if (S.CERES_NAV_INCLUDE && row.deed_uid === S.CERES_NAV_INCLUDE) return true; // a jumped-to plot outside the filters
   const text = document.getElementById('text-filter').value.trim().toLowerCase();
   if (text) {
@@ -1485,10 +1421,15 @@ export function matchesFilters(row) {
   if (!passes('region-filter', (region) => plotRegion(row.plot) === region)) return false;
   if (!passes('rarity-filter', (rarity) => row.rarity === rarity)) return false;
   if (!passes('terrain-filter', (terrain) => row.terrain === terrain)) return false;
-  if (!passes('resource-filter', (resource) => filterWorksiteName(row) ===
-    (CERES_RESOURCES.find((r) => r.symbol === resource)?.worksite_name || resource))) return false;
+  const structureName = stagedStructure
+    ? building?.name || CERES_RESOURCES.find((resource) => resource.symbol.toLowerCase() === String(worksite).toLowerCase())?.worksite_name
+    : filterWorksiteName(row);
+  if (!passes('resource-filter', (resource) => {
+    if (resource === 'Aura Lab' && document.documentElement?.dataset.land199 === 'true') return building?.name === resource;
+    return structureName === (CERES_RESOURCES.find((r) => r.symbol === resource)?.worksite_name || resource);
+  })) return false;
   if (!passes('status-filter', (status) => {
-    return status === 'building' ? !!row.building : status === 'worksite' ? !row.building && !!row.resource : status.startsWith('magical:')
+    return status === 'building' ? !!building : status === 'worksite' ? !building && !!worksite : status.startsWith('magical:')
       ? row.plot_status === 'magical' && String(row.magic_type || '').toLowerCase() === status.split(':')[1]
       : row.plot_status === status;
   })) return false;
@@ -1547,12 +1488,44 @@ function cmpDescFixed(x, y) {
 // ones. Each view is computed once; the board's own rows are returned in that order. In Live it is null and the
 // sort is exactly the one below.
 export function sortRows(rows, viewRow = boardPlanningActive() ? boardPlanningViewRow : null) {
+  if (S.SORT_KEY === 'structure') {
+    const planning = boardPlanningActive();
+    const names = new Map(rows.map(row => [row, boardStructureName(row, planning)]));
+    return [...rows].sort((a, b) => {
+      const av = names.get(a), bv = names.get(b);
+      if (!av || !bv) return Number(!av) - Number(!bv);
+      return S.SORT_DIR * av.localeCompare(bv, undefined, { sensitivity: 'base' });
+    });
+  }
   if (typeof viewRow === 'function') {
     const liveOf = new Map();
     const views = rows.map((row) => { const view = viewRow(row) || row; liveOf.set(view, row); return view; });
     return sortRows(views, null).map((view) => liveOf.get(view)); // null: the views are sorted as they are
   }
   if (S.SORT_KEY === 'plot') return sortByPlot(rows);
+  if (S.SORT_KEY === 'terrain' && rows.some(row => row.terrain_food)) {
+    return [...rows].sort((a, b) => {
+      if (!a.terrain_food || !b.terrain_food) return Number(!a.terrain_food) - Number(!b.terrain_food);
+      return S.SORT_DIR * (terrainFoodRank(a.terrain_food) - terrainFoodRank(b.terrain_food)
+        || String(a.terrain).localeCompare(String(b.terrain)));
+    });
+  }
+  if (S.SORT_KEY === 'production') {
+    const liveQueues = !boardPlanningActive() && globalThis.document?.documentElement?.dataset.land199 === 'true';
+    const keys = new Map(rows.map(row => {
+      const building = liveQueues && Boolean(row.building);
+      const forecast = row.planning_view ? null : stagedWorksiteForecast(row) || row.future_work_per_hour;
+      const value = building ? boardWorkOrderCount(row)
+        : row.planned_building?.pp_per_hour ?? forecast?.value ?? row.work_per_hour;
+      return [row, { building, value }];
+    }));
+    return [...rows].sort((a, b) => {
+      const av = keys.get(a), bv = keys.get(b);
+      if (av.building !== bv.building) return Number(bv.building) - Number(av.building);
+      if (av.value == null || bv.value == null) return Number(av.value == null) - Number(bv.value == null);
+      return S.SORT_DIR * (av.value - bv.value);
+    });
+  }
   return [...rows].sort((a, b) => {
     if (S.SORT_KEY === 'lock_state') {
       const av = plotLockSortState(a), bv = plotLockSortState(b);
@@ -1594,7 +1567,10 @@ export function sortRows(rows, viewRow = boardPlanningActive() ? boardPlanningVi
     }
     let av = a[S.SORT_KEY];
     let bv = b[S.SORT_KEY];
-    if (S.SORT_KEY === 'dec_needed') { av = a.dec.needed; bv = b.dec.needed; }
+    if (S.SORT_KEY === 'dec_needed') {
+      av = shownDecStake(a); bv = shownDecStake(b);
+      if (av == null || bv == null) return Number(av == null) - Number(bv == null);
+    }
     if (S.SORT_KEY === 'food_per_hour') { av = a.grain_cost_per_hour; bv = b.grain_cost_per_hour; }
     if (S.SORT_KEY === 'dec_shortfall') { av = a.dec.shortfall; bv = b.dec.shortfall; }
     if (S.SORT_KEY === 'open_slots') { av = a.capacity.open_slots; bv = b.capacity.open_slots; }

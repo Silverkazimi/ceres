@@ -10,20 +10,20 @@ import { planningFillSettings, planningNextEmptySlot, requestPlanningFill, place
 import { bloodlinePlotSubTypes } from './badges.js';
 import { BOARD, BOARD_GENERATION, CURRENT_PLAYER, catalogNotice, noticeMessage, playerQueryAppend } from './board.js';
 import { candidateDelta, candidateQuery, candidateStableKey, pickerEditionOptionsHtml, pickerFiltersActive, pickerRegionHtml, signedPp, workerUpgradeIsAvailable, workerUpgradeOptionsFor } from './candidates.js';
-import { constructionModel } from './feed-changes.js';
-import { checkoutBlockedInFlightEntries, checkoutSignableEntries, confirmCheckoutWithWorksites, mintCheckoutRunId, rememberUndone, removeCheckoutStage, renderCheckoutSurface, restoreUndoneChange, undoAllCheckoutStage } from './checkout.js';
+import { CERES_WORKSITE_SIGNING, checkoutBlockedInFlightEntries, checkoutSignableEntries, confirmCheckoutWithWorksites, mintCheckoutRunId, rememberUndone, removeCheckoutStage, renderCheckoutSurface, restoreUndoneChange, undoAllCheckoutStage } from './checkout.js';
+import { readOrderPlans } from './order-plans.js';
 import { COMBINE_DIALOG, confirmCombineBroadcast, handleCombineAction, handleCombineStakePromptAction, openCombineGroupDialog, openPlotCombineChooser } from './combine-dialog.js';
 import { IDLE_COMBINE_GROUPS, candidateCombineInfo, combineGroupKey, idleCombineGroups, groupHasCombinableRow, plotCombineCandidates } from './combine.js';
 import { initCustomSelect, selectValues, setSelectValues, syncCustomSelect } from './customSelect.js';
 import { alternativePowerSourceLabel, editorGroups, editorOccupant, editorSlotLabel, editorVisibleColumnCounts, planningEditorRow, renderSlotEditor, syncPickerFocusRings } from './editor.js';
-import { esc, formatPlotLabel, num, terrainAffinityProfile } from './format.js';
+import { esc, formatPlotLabel, num } from './format.js';
 import { closeHazard, isSoleSource, openHazard } from './hazard.js';
 import { CHEVRON_CLOSE_ICON, rarityGemHtml, splinterIconHtml } from './icons.js';
 import { CHECKOUT_VERIFY_TARGETS, clearOperationPollTimer, confirmOperationBroadcast, requestOperationPreview, verifyBroadcast } from './operations.js';
 import { abortWorkerUpgradeOptions, EXPANDED_DATA_LOADED, EXPANDED_ROWS, EXPAND_ERRORS, loadPlotDetail, presentationForRow, requestWorkerUpgradeOptions, updateMountedRow, workerUpgradeOptionsState } from './rows.js';
 import { CERES_STAGE, hasStagedWorksiteBuilds, mutateEditorSlot, stageForSlot, stageImpactPendingForRow, stageImpactRevisionForRow, stagePricedRemovals, stageToast, stagedReleasedItemRefs, stagedIncomingAssetRefs, stagedPowerCoreRefs, unstageWorksiteBuild } from './staging.js';
 import { S } from './state.js';
-import { bindTerrainAffinityOverflow, terrainAffinityHtml } from './terrainAffinity.js';
+import { applyTerrainSplinterSelection, bindTerrainAffinityOverflow, plotSplinterGroups, seedTerrainSplinterSelection, terrainAffinityHtml } from './terrainAffinity.js';
 import { bindCountdowns, unbindCountdowns } from './countdown.js';
 import { STAGED_PLOT_LOCKS, dismissPlotLock, togglePlotLock } from './plot-lock.js';
 import { clearBuildingPick } from './building-preview.js';
@@ -76,6 +76,7 @@ function pickerElementFor(deedUid) {
   return pickerPlotHost(deedUid)?.querySelector('.inline-picker[data-picker="1"]') || null;
 }
 import { scrollPlotAfterSlotAdd, scrollPlotUnderHeader as scrollRowUnderHeader } from './table.js';
+import { bindWorkerPickerScroll } from './picker-grid-scroll.js';
 import { acquirePlotViewportLease, buildingPickerScrollGoal, cancelPlotViewportLease, plotRowScrollGoal, plotTilesScrollGoal, plotViewportLeaseIsCurrent, releasePlotViewportLease, syncBuildingPickerChrome } from './table.js';
 import { TC_SWAP_COST, WORKSITE_MODAL_SELECTED, closeWorksiteModal, confirmWorksiteBroadcast, openBuildingOrdersModal, openWorksiteCancelDialog, openWorksiteModal, renderWorksiteModalBody, renderWorksiteVerdict, requestWorksiteCompletionPreview, requestWorksitePreview, selectWorksiteTile, stageThisWorksiteBuild, verifyWorksiteBroadcast, worksiteStageOnly } from './worksite.js';
 
@@ -182,6 +183,14 @@ export function initPickerFilterDropdowns(scopeEl) {
   });
   syncPickerFocusRings(scopeEl);
   trimPickerGridLoadingRow(scopeEl);
+  bindWorkerPickerScroll(scopeEl, loadNextWorkerPage);
+}
+
+function loadNextWorkerPage(list) {
+  const picker = S.CERES_PICKER;
+  if (picker?.groupId === 'worker' && !picker.scrolling && !picker.loading && !picker.error && !picker.pageError
+      && picker.total !== null && picker.candidates.length < picker.total
+      && pickerElementFor(picker.deedUid)?.contains(list)) fetchPickerPage(false);
 }
 
 // mirrors board.js's clearBoardFilters() -- resets each filter control's OWN
@@ -267,10 +276,11 @@ export async function fetchPickerPage(reset = false) {
   const generation = ++CERES_PICKER_GENERATION;
   picker.generation = generation;
   if (reset) { picker.offset = 0; picker.candidates = []; picker.total = null; picker.excludedCounts = {}; picker.rarityGroups = {}; picker.notices = []; picker.selectedKey = null; picker.detailKey = null; picker.detailPinned = false; picker.cardsShownAt = null; }
-  // "Load 25 more" appends -- the rows already shown (and their decoded art) stay.
+  // Appending leaves the rows already shown and their decoded artwork in place.
   const appendFrom = reset ? 0 : picker.candidates.length;
   picker.loading = true;
   picker.error = null;
+  picker.pageError = null;
   const row = BOARD?.plots.find((plot) => plot.deed_uid === picker.deedUid);
   if (row) picker.row = row;
   if (row && !updatePickerRegion(row.deed_uid, appendFrom ? { footerOnly: true } : {})) updateMountedRow(row.deed_uid);
@@ -298,9 +308,13 @@ export async function fetchPickerPage(reset = false) {
     }
     picker.notices = payload.notices || [];
     picker.offset = picker.candidates.filter(candidate => !candidate.planned).length;
+    if (!reset && picker.groupId === 'worker' && picker.candidates.length === appendFrom && appendFrom < picker.total) {
+      picker.pageError = 'Could not load more workers.';
+    }
   } catch (error) {
     if (S.CERES_PICKER !== picker || picker.generation !== generation) return;
-    picker.error = String(error);
+    if (appendFrom && picker.groupId === 'worker') picker.pageError = 'Could not load more workers.';
+    else picker.error = String(error);
   } finally {
     if (S.CERES_PICKER !== picker || picker.generation !== generation) return;
     picker.loading = false;
@@ -318,12 +332,13 @@ export async function fetchPickerPage(reset = false) {
     if (S.CERES_PICKER === picker && picker.generation === generation && row) {
       const apply = () => {
         if (S.CERES_PICKER !== picker || picker.generation !== generation) return;
-        if (!updatePickerRegion(row.deed_uid, appendFrom && !picker.error ? { appendFrom } : {})) updateMountedRow(row.deed_uid);
-        // the jump ends -- the held height is released and the new cards fade up.
+        const update = picker.pageError ? { footerOnly: true } : appendFrom && !picker.error ? { appendFrom } : {};
+        if (!updatePickerRegion(row.deed_uid, update)) updateMountedRow(row.deed_uid);
+        // release the held height once the next list has drawn.
         if (S.CERES_PICKER === picker && picker.advancing) {
           picker.advancing = false;
           const list = pickerPlotHost(row.deed_uid)?.querySelector('.candidate-list');
-          if (list) { list.style.minHeight = ''; list.classList.remove('is-advancing'); list.classList.add('is-arriving'); }
+          if (list) list.style.minHeight = '';
         }
       };
       // drawing 25 cards stalls the page for a moment -- while the opening scroll runs, the cards wait
@@ -356,43 +371,16 @@ let PHONE_RETURN_OWNER = null;
 // The Neutral card splinter is a separate preference from terrain-neutral groups.
 const PICKER_MEMORY_KEYS = ['rarity', 'edition', 'ability', 'min_pp', 'max_pp', 'bucket', 'ready_now', 'include_on_land', 'land_only', 'bloodline_pairs', 'splinter_groups', 'neutral_splinter', 'keep_open', 'show_upgrade'];
 
-// (his answers 2026-09-14): "neutral" = no terrain effect, and an unknown modifier counts as neutral.
-const SPLINTER_GROUP_OF_STATE = { favoured: 'bonus', unchanged: 'neutral', unknown: 'neutral', penalised: 'penalised' };
-const DEFAULT_SPLINTER_GROUPS = ['bonus', 'neutral'];
-function plotSplinterGroups(row) {
-  const groups = { bonus: [], neutral: [], penalised: [] };
-  terrainAffinityProfile(row).peers.forEach((peer) => groups[SPLINTER_GROUP_OF_STATE[peer.state] || 'neutral'].push(String(peer.splinter).toLowerCase()));
-  return groups;
-}
-function rememberedSplinterGroups(value) {
-  return Array.isArray(value) ? value.filter((group) => DEFAULT_SPLINTER_GROUPS.includes(group) || group === 'penalised') : DEFAULT_SPLINTER_GROUPS;
-}
 function chosenSplinters(picker) { return String(picker.filters.splinter || '').toLowerCase().split(',').filter(Boolean); }
 // The plot's own splinters for the remembered groups; none on this plot -> its neutral splinters, this plot only.
 function seedSplinterSelection(filters, row) {
   if (filters.bloodline_pairs) { filters.splinter = ''; filters.include_terrain_penalised = true; return; } // his answer: pairs show all splinters
-  const byGroup = plotSplinterGroups(row);
-  let chosen = rememberedSplinterGroups(filters.splinter_groups).flatMap((group) => byGroup[group] || []);
-  if (!chosen.length) chosen = byGroup.neutral;
-  if (filters.neutral_splinter !== false) chosen.push('neutral');
-  filters.splinter = chosen.join(',');
-  filters.include_terrain_penalised = chosen.some((s) => byGroup.penalised.includes(s));
+  seedTerrainSplinterSelection(filters, row);
 }
 // A choice is remembered only when every terrain group on this plot is all on or all off; a partial group is this
 // plot's own choice and the maintainer's default stays. Groups this plot does not have keep their remembered state.
 function applySplinterSelection(picker, next) {
-  const byGroup = plotSplinterGroups(picker.row);
-  picker.filters.splinter = next.join(',');
-  picker.filters.neutral_splinter = next.includes('neutral');
-  picker.filters.include_terrain_penalised = next.some((s) => byGroup.penalised.includes(s));
-  const whole = next.length > 0 && Object.values(byGroup).every((list) => {
-    const on = list.filter((s) => next.includes(s)).length;
-    return on === 0 || on === list.length;
-  });
-  if (whole) {
-    const previous = rememberedSplinterGroups(picker.filters.splinter_groups);
-    picker.filters.splinter_groups = Object.keys(byGroup).filter((group) => (byGroup[group].length ? byGroup[group].every((s) => next.includes(s)) : previous.includes(group)));
-  }
+  applyTerrainSplinterSelection(picker.filters, picker.row, next);
   releasePickerOverride('splinter_groups');
   savePickerMemory();
 }
@@ -435,7 +423,7 @@ function stagedBloodlineSubTypes(deedUid) {
     .flatMap((entry) => (entry._asset?.land_abilities || []).filter((ability) => Array.isArray(ability) && ability[0] === 'BLOODLINE' && ability[2]).map((ability) => String(ability[2])));
 }
 
-// `opts.advance` (): a jump from the fill run -- no push-open, no scroll, the list keeps its height and fades.
+// `opts.advance` (): a jump from the fill run. The list keeps its height.
 // `opts.chain` (): this picker was opened by the fill run and continues it.
 function openPicker(row, group, index, mode, filterOverrides, extraBloodlines = [], opts = {}) {
   // A new selection owns the viewport; stop a still-running close restoration.
@@ -506,11 +494,31 @@ function openPicker(row, group, index, mode, filterOverrides, extraBloodlines = 
   }
   if (opts.advance) {
     const list = pickerPlotHost(row.deed_uid)?.querySelector('.candidate-list');
-    if (list) { if (heldHeight) list.style.minHeight = `${heldHeight}px`; list.classList.add('is-advancing'); }
+    if (list && heldHeight) list.style.minHeight = `${heldHeight}px`;
     if (!mobile) scrollRowUnderHeader(row.deed_uid, { tiles: !buildingDock, buildingPicker: buildingDock }); // instant re-snap
   }
   fetchPickerPage(true);
   if (!opts.advance && !mobile && !samePlot) scrollPlotUnderHeader(row.deed_uid);
+}
+
+const FILL_RUNI_FILTERS = {
+  bucket: 'idle', ready_now: true, include_on_land: false,
+  q: '', rarity: '', splinter: '', edition: '', min_pp: '', max_pp: '', ability: [], land_only: false,
+};
+
+async function fillRuniAvailable(row, index) {
+  const request = candidateQuery({ deedUid: row.deed_uid, groupId: 'runi', slotIndex: index, filters: FILL_RUNI_FILTERS }, 0);
+  try {
+    const response = await fetch(playerQueryAppend(request), { signal: globalThis.AbortSignal?.timeout(8000) });
+    if (!response.ok) return null;
+    const { candidates } = await response.json();
+    if (!Array.isArray(candidates)) return null;
+    return candidates.some(card => card.asset_ref && !card.source_deed_uid && card.cooldown?.ready === true
+      && !stagedIncomingAssetRefs().has(String(card.asset_ref))
+      && !pendingIncomingRefElsewhere(card.asset_ref, row.deed_uid, 'runi', index));
+  } catch {
+    return null;
+  }
 }
 
 // "Fill next slot": the next empty worker slot (after this one, then from the start); with no worker
@@ -534,13 +542,21 @@ async function advanceFillChain(row, afterGroupId, afterIndex, { noRuni = false,
     const group = groups.find((item) => item.id === id);
     const index = group?.actionable ? group.slots.findIndex((slot) => !slot) : -1;
     if (index < 0) continue;
+    if (id === 'runi') {
+      const current = S.CERES_PICKER;
+      const generation = current?.generation;
+      const boardGeneration = BOARD_GENERATION;
+      const available = await fillRuniAvailable(row, index);
+      if (current !== S.CERES_PICKER || generation !== current?.generation || boardGeneration !== BOARD_GENERATION) return false;
+      if (available === false) { noRuni = true; continue; }
+    }
     if (id === 'power_core') {
       const coreRemovalStaged = CERES_STAGE.some((entry) => entry.deed_uid === row.deed_uid && entry.group_id === 'power_core' && entry.action === 'unstake');
       if (noRuni && !coreRemovalStaged && !alternativePowerSourceLabel(row)) await stagePowerCoreOneClick(row, group, index);
       continue;
     }
     unbindCountdowns();
-    openPicker(row, group, index, 'stake', null, [], { advance: true, chain: true });
+    openPicker(row, group, index, 'stake', id === 'runi' ? FILL_RUNI_FILTERS : null, [], { advance: true, chain: true });
     return true;
   }
   return false;
@@ -874,38 +890,29 @@ function closeGridPickerAfterChoice(row, picker) {
   setTimeout(finish, 220);
 }
 
-export function dismissPlotPicker(deedUid) {
+export function closePlotPickerSelection(deedUid, { render = true } = {}) {
+  if (PHONE_RETURN_OWNER?.picker.deedUid === deedUid) cancelPlotViewportLease();
   const picker = S.CERES_PICKER?.deedUid === deedUid ? S.CERES_PICKER : null;
   const detail = S.MOBILE_SLOT_DETAIL?.deedUid === deedUid;
   const restoring = RESTORING_PICKER?.deedUid === deedUid;
-  const phoneReturn = PHONE_RETURN_OWNER?.picker.deedUid === deedUid;
-  if (!picker && !detail && !restoring && !phoneReturn) return false;
-  if (picker) {
-    clearTimeout(picker.filterTimer);
-    S.CERES_PICKER = null;
-  }
+  if (!picker && !detail && (render || !restoring)) return false;
   if (detail) S.MOBILE_SLOT_DETAIL = null;
-  if (restoring) {
-    PICKER_RESTORE_EPOCH++;
-    RESTORING_PICKER = null;
-    document.body.classList.remove('ir9830-restoring');
-  }
-  if (picker?.scrolling || restoring || phoneReturn) cancelPlotViewportLease();
-  releaseFillRunHeight();
-  unbindCountdowns();
-  syncBuildingPickerChrome();
-  return true;
-}
-
-export function closeMobilePickerSelection(deedUid, { render = true } = {}) {
-  const picker = S.CERES_PICKER;
-  if (render && picker?.deedUid === deedUid && picker.mobileBuildingDock) {
+  if (picker?.mobileBuildingDock && render) {
     closePickerRestoringScroll({ deed_uid: deedUid }, picker);
     return true;
   }
-  if (!dismissPlotPicker(deedUid)) return false;
+  if (!render && (picker || restoring)) {
+    PICKER_RESTORE_EPOCH++;
+    RESTORING_PICKER = null;
+    cancelPlotViewportLease();
+    document.body.classList.remove('ir9830-restoring');
+  }
+  releaseFillRunHeight();
+  unbindCountdowns();
   abortWorkerUpgradeOptions(deedUid);
+  if (picker) S.CERES_PICKER = null;
   if (render) updateMountedRow(deedUid);
+  else syncBuildingPickerChrome();
   return true;
 }
 
@@ -1212,11 +1219,12 @@ export async function handleSlotEditorClick(event) {
       ? { scope: 'portfolio' }
       : BOARD?.plots.find((plot) => plot.deed_uid === opAction.dataset.deedUid);
     if (target && opAction.dataset.opAction === 'confirm') {
-      // with any staged worksite build present, the checkout's own portfolio Sign
-      // button must still run power/workers first and only THEN reach the worksite step
-      // never the plain card-move broadcast alone.
-      if (target.scope === 'portfolio' && (hasStagedWorksiteBuilds() || [...STAGED_PLOT_LOCKS.values()].some(lock => !lock.txId && !lock.blockedReason) || constructionModel().signable.length)) confirmCheckoutWithWorksites(); // feeds too
-      else confirmOperationBroadcast(target, { runId: mintCheckoutRunId(), runKind: 'plan' });
+      // Changes sequences the reviewed asset moves, construction and staged orders.
+      if (target.scope === 'portfolio' && (hasStagedWorksiteBuilds() || readOrderPlans().drafts.length
+          || [...STAGED_PLOT_LOCKS.values()].some(lock => !lock.txId && !lock.blockedReason))) {
+        const result = await confirmCheckoutWithWorksites();
+        if (!result.ok && result.reason) stageToast(result.reason, true);
+      } else confirmOperationBroadcast(target, { runId: mintCheckoutRunId(), runKind: 'plan' });
     }
     return;
   }
@@ -1293,7 +1301,8 @@ export async function handleSlotEditorClick(event) {
       return;
     }
     if (checkoutType === 'sign-worksites') { // Standalone worksite builds and deed locks use the checkout signer.
-      confirmCheckoutWithWorksites();
+      const result = await confirmCheckoutWithWorksites({ ordersOnly: checkoutAction.dataset.ordersOnly === 'true' });
+      if (!result.ok && result.reason) stageToast(result.reason, true);
       return;
     }
     if (checkoutType === 'remove' || checkoutType === 'strip-undo') {
@@ -1519,9 +1528,13 @@ export async function handleSlotEditorClick(event) {
   const row = BOARD?.plots.find((plot) => plot.deed_uid === deedUid);
   if (!row) return;
   if (action.dataset.slotAction === 'undo-worksite-stage') {
+    if (CERES_WORKSITE_SIGNING) { stageToast('Finish the current signing step before undoing the building.', true); return; }
     if (planningBoardActive()) { stageToast(PLANNING_REFUSAL, true); return; } // live staging is never changed from planning
-    if (row.planned_building) clearBuildingPick(row);
-    else if (!await unstageWorksiteBuild(deedUid)) return;
+    if (!globalThis.ceresStagedWorksiteBuild?.(deedUid) && row.planned_building) clearBuildingPick(row);
+    else if (!await unstageWorksiteBuild(deedUid)) {
+      stageToast('This building cannot be undone while its signature is being checked.', true);
+      return;
+    }
     updateMountedRow(deedUid);
     return;
   }
@@ -1605,7 +1618,11 @@ export async function handleSlotEditorClick(event) {
       closePickerRestoringScroll(row, open); // ('s height hold is let go once the view is back)
       return;
     }
-    if (group.actionable) openPicker(row, group, index, action.dataset.slotAction === 'replace' ? 'replace' : 'stake');
+    if (group.actionable) {
+      const foreman = action.hasAttribute('data-add-foreman');
+      openPicker(row, group, index, action.dataset.slotAction === 'replace' ? 'replace' : 'stake',
+        foreman ? { land_only: true, bloodline_pairs: false } : undefined);
+    }
     return;
   }
   if (action.dataset.slotAction === 'add-power-core') {
@@ -1804,8 +1821,8 @@ export function updatePickerRegion(deedUid, { appendFrom = 0, footerOnly = false
   const replacing = picker.mode === 'replace' && picker.currentOccupant;
   const region = pickerRegionHtml(picker, replacing, row, { startIndex: appendFrom });
   const list = pickerElement.querySelector('.candidate-list');
-  const footer = pickerElement.querySelector('.picker-footer');
-  if (!list || !footer) return false;
+  const results = pickerElement.querySelector('[data-picker-results]');
+  if (!list || !results) return false;
   const affinity = pickerElement.querySelector('.candidate-worker-affinity');
   if (affinity && !appendFrom && !footerOnly) {
     affinity.querySelector('.terrain-affinity-viewport')?._terrainAffinityCleanup?.();
@@ -1821,17 +1838,17 @@ export function updatePickerRegion(deedUid, { appendFrom = 0, footerOnly = false
   });
   syncPickerFilterChrome(pickerElement);
   if (appendFrom) {
+    if (region.rows) list.querySelector('[data-picker-no-ability-match]')?.remove();
     list.insertAdjacentHTML('beforeend', region.rows);
   } else if (!footerOnly) {
     list.innerHTML = region.rows;
   }
   if (!appendFrom && !footerOnly) trimPickerGridLoadingRow(list);
-  // nothing sits between the header bar and the first card -- the upgrade check
-  // is a quiet footer status instead of a list row.
   const upgradeState = workerUpgradeOptionsState(row);
   const upgradeStatus = picker.groupId === 'worker' && (upgradeState.loading || picker.upgradeOptionsDemand)
     ? '<p class="picker-upgrade-loading" role="status" aria-live="polite">Checking worker upgrade options…</p>' : '';
-  footer.innerHTML = upgradeStatus + region.footer;
+  results.innerHTML = upgradeStatus + region.footer;
+  bindWorkerPickerScroll(list, loadNextWorkerPage);
   bindCountdowns(() => fetchPickerPage(true));
   return true;
 }
@@ -1843,7 +1860,6 @@ export function workerSubtable(row, { mobile = false } = {}) {
   try {
     return renderSlotEditor(row, presentation, {
       dataReady, error: EXPAND_ERRORS.get(row.deed_uid),
-      upgradeOptionsLoading: workerUpgradeOptionsState(row).loading,
     });
   } catch (error) {
     if (!RENDER_ERROR_LOGGED_DEEDS.has(row.deed_uid)) {
@@ -1852,11 +1868,10 @@ export function workerSubtable(row, { mobile = false } = {}) {
       console.error(`renderSlotEditor failed for deed_uid=${row.deed_uid}: ${detail}`);
     }
     const bandRem = presentation?.geometryProfile.bandRem || 18.5125;
-    let layoutCounts = { visibleSlots: 1, visibleDividers: 0, hasAbilityArc: false, hasVovArc: false };
+    let layoutCounts = { visibleSlots: 1, visibleDividers: 0 };
     let layoutCountsAvailable = true;
     try { layoutCounts = editorVisibleColumnCounts(row, dataReady); } catch (_) { layoutCountsAvailable = false; }
     const layoutFallback = layoutCountsAvailable ? '' : ' data-eos-layout-counts-unavailable';
-    const arcGeometry = `${layoutCounts.hasAbilityArc ? ' data-eos-ability-arc' : ''}${layoutCounts.hasVovArc ? ' data-eos-vov-arc' : ''}`;
-    return `<section class="slot-editor"><div class="editor-band" data-plot-state="error" data-eos-render-error="The plot could not be displayed. Retry to reload its details."${layoutFallback}${arcGeometry} style="--eos-visible-slots:${layoutCounts.visibleSlots};--eos-visible-dividers:${layoutCounts.visibleDividers};--eos-band-height:${bandRem}rem"><div class="eos-status"><span class="eos-status-text" role="status" aria-live="polite"></span><a href="#" class="expand-retry-link" data-deed-uid="${esc(row.deed_uid)}">Retry</a><button type="button" class="eos-close chevron-close" aria-label="Close plot ${esc(formatPlotLabel(row.plot))}" data-tip="Close">${CHEVRON_CLOSE_ICON}</button></div></div></section>`;
+    return `<section class="slot-editor"><div class="editor-band" data-plot-state="error" data-eos-render-error="The plot could not be displayed. Retry to reload its details."${layoutFallback} style="--eos-visible-slots:${layoutCounts.visibleSlots};--eos-visible-dividers:${layoutCounts.visibleDividers};--eos-band-height:${bandRem}rem"><div class="eos-status"><span class="eos-status-text" role="status" aria-live="polite"></span><a href="#" class="expand-retry-link" data-deed-uid="${esc(row.deed_uid)}">Retry</a><button type="button" class="eos-close chevron-close" aria-label="Close plot ${esc(formatPlotLabel(row.plot))}" data-tip="Close">${CHEVRON_CLOSE_ICON}</button></div></div></section>`;
   }
 }

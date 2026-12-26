@@ -1,0 +1,250 @@
+{
+ "_note": "TBAR x100, is_others_only=1. Trimmed to 5 of 39 rows; names, plot ids, tract and plot numbers invented. Recorded 2026-12-24.",
+ "status": "success",
+ "data": {
+  "total_candidates": 39,
+  "time_crystal_value": 10000,
+  "buildings": [
+   {
+    "plot_id": 900002,
+    "building_type": "foundry",
+    "building_owner": "other_owner_1",
+    "magic_type": "",
+    "plot_status": "natural",
+    "region_uid": "PR-LOP-60",
+    "territory": "Land of Prosperity",
+    "region_number": 60,
+    "tract_number": 3,
+    "plot_number": 37,
+    "biome": "Swamp",
+    "building_level": 2,
+    "is_rentable": true,
+    "rent_percent": 0.01,
+    "building_work_order_pp": 51252.402,
+    "min_items_in_work_order": 1,
+    "max_items_in_work_order": 100000,
+    "max_work_order_hours": 720,
+    "queued_orders": 2,
+    "max_queue_size": 4,
+    "total_base_pp_after_cap": 39670.553,
+    "grain_food_discount": 0,
+    "lite_food_discount": -0.2,
+    "work_order_pp_discount": -0.1,
+    "recipe": {
+     "type": "LR",
+     "inputs": [
+      {
+       "qty": 1,
+       "type": "LR",
+       "symbol": "WOOD"
+      },
+      {
+       "qty": 10,
+       "type": "LR",
+       "symbol": "TIN"
+      }
+     ],
+     "food_symbol": "PIE",
+     "pp_required": 2000,
+     "food_required": 5,
+     "output_symbol": "TBAR"
+    },
+    "duration_hours": 3.512,
+    "expected_start_date": "2026-12-26T01:04:15.600Z",
+    "expected_end_date": "2026-12-26T04:34:58.800Z"
+   },
+   {
+    "plot_id": 900003,
+    "building_type": "foundry",
+    "building_owner": "other_owner_2",
+    "magic_type": "",
+    "plot_status": "natural",
+    "region_uid": "PR-WNE-89",
+    "territory": "Wild Northeast",
+    "region_number": 89,
+    "tract_number": 4,
+    "plot_number": 38,
+    "biome": "Forest",
+    "building_level": 3,
+    "is_rentable": true,
+    "rent_percent": 0.03,
+    "building_work_order_pp": 23936,
+    "min_items_in_work_order": 1,
+    "max_items_in_work_order": 100000,
+    "max_work_order_hours": 720,
+    "queued_orders": 1,
+    "max_queue_size": 6,
+    "total_base_pp_after_cap": 20000,
+    "grain_food_discount": 0,
+    "lite_food_discount": -0.05,
+    "work_order_pp_discount": -0.2,
+    "recipe": {
+     "type": "LR",
+     "inputs": [
+      {
+       "qty": 1,
+       "type": "LR",
+       "symbol": "WOOD"
+      },
+      {
+       "qty": 10,
+       "type": "LR",
+       "symbol": "TIN"
+      }
+     ],
+     "food_symbol": "BREAD",
+     "pp_required": 2000,
+     "food_required": 5,
+     "output_symbol": "TBAR"
+    },
+    "duration_hours": 6.684,
+    "expected_start_date": "2026-12-24T17:39:53.400Z",
+    "expected_end_date": "2026-12-25T00:20:55.800Z"
+   },
+   {
+    "plot_id": 900004,
+    "building_type": "foundry",
+    "building_owner": "other_owner_3",
+    "magic_type": "",
+    "plot_status": "natural",
+    "region_uid": "PR-CEF-67",
+    "territory": "Central Fire",
+    "region_number": 67,
+    "tract_number": 5,
+    "plot_number": 39,
+    "biome": "Jungle",
+    "building_level": 3,
+    "is_rentable": true,
+    "rent_percent": 0.05,
+    "building_work_order_pp": 63894.152,
+    "min_items_in_work_order": 1,
+    "max_items_in_work_order": 100,
+    "max_work_order_hours": 24,
+    "queued_orders": 2,
+    "max_queue_size": 6,
+    "total_base_pp_after_cap": 60000,
+    "grain_food_discount": -0.1,
+    "lite_food_discount": -0.1,
+    "work_order_pp_discount": -0.2,
+    "recipe": {
+     "type": "LR",
+     "inputs": [
+      {
+       "qty": 1,
+       "type": "LR",
+       "symbol": "WOOD"
+      },
+      {
+       "qty": 10,
+       "type": "LR",
+       "symbol": "TIN"
+      }
+     ],
+     "food_symbol": "BREAD",
+     "pp_required": 2000,
+     "food_required": 5,
+     "output_symbol": "TBAR"
+    },
+    "duration_hours": 2.504,
+    "expected_start_date": "2026-12-24T15:09:47.400Z",
+    "expected_end_date": "2026-12-24T17:40:01.800Z"
+   },
+   {
+    "plot_id": 900005,
+    "building_type": "foundry",
+    "building_owner": "other_owner_4",
+    "magic_type": "",
+    "plot_status": "natural",
+    "region_uid": "PR-LOP-42",
+    "territory": "Land of Prosperity",
+    "region_number": 42,
+    "tract_number": 6,
+    "plot_number": 40,
+    "biome": "Hills",
+    "building_level": 2,
+    "is_rentable": true,
+    "rent_percent": 0.05,
+    "building_work_order_pp": 40090,
+    "min_items_in_work_order": 1,
+    "max_items_in_work_order": 100000,
+    "max_work_order_hours": 720,
+    "queued_orders": 1,
+    "max_queue_size": 4,
+    "total_base_pp_after_cap": 39900,
+    "grain_food_discount": -0.3,
+    "lite_food_discount": 0,
+    "work_order_pp_discount": -0.1,
+    "recipe": {
+     "type": "LR",
+     "inputs": [
+      {
+       "qty": 1,
+       "type": "LR",
+       "symbol": "WOOD"
+      },
+      {
+       "qty": 10,
+       "type": "LR",
+       "symbol": "TIN"
+      }
+     ],
+     "food_symbol": "LATHEMEAL",
+     "pp_required": 2000,
+     "food_required": 5,
+     "output_symbol": "TBAR"
+    },
+    "duration_hours": 4.49,
+    "expected_start_date": "2026-12-25T18:12:41.400Z",
+    "expected_end_date": "2026-12-25T22:42:05.400Z"
+   },
+   {
+    "plot_id": 900006,
+    "building_type": "foundry",
+    "building_owner": "other_owner_5",
+    "magic_type": "",
+    "plot_status": "natural",
+    "region_uid": "PR-CEF-69",
+    "territory": "Central Fire",
+    "region_number": 69,
+    "tract_number": 7,
+    "plot_number": 41,
+    "biome": "Canyon",
+    "building_level": 2,
+    "is_rentable": true,
+    "rent_percent": 0.08,
+    "building_work_order_pp": 48400,
+    "min_items_in_work_order": 10,
+    "max_items_in_work_order": 100000,
+    "max_work_order_hours": 72,
+    "queued_orders": 3,
+    "max_queue_size": 4,
+    "total_base_pp_after_cap": 40000,
+    "grain_food_discount": 0,
+    "lite_food_discount": -0.2,
+    "work_order_pp_discount": -0.1,
+    "recipe": {
+     "type": "LR",
+     "inputs": [
+      {
+       "qty": 1,
+       "type": "LR",
+       "symbol": "WOOD"
+      },
+      {
+       "qty": 10,
+       "type": "LR",
+       "symbol": "TIN"
+      }
+     ],
+     "food_symbol": "KARNMIX",
+     "pp_required": 2000,
+     "food_required": 5,
+     "output_symbol": "TBAR"
+    },
+    "duration_hours": 3.719,
+    "expected_start_date": "2026-12-26T14:10:31.800Z",
+    "expected_end_date": "2026-12-26T17:53:40.200Z"
+   }
+  ]
+ }
+}

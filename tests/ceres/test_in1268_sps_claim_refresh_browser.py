@@ -48,12 +48,12 @@ window.hive_keychain = {
 
 SAMPLE = """() => {
   const d = document.querySelector('dialog[open]');
-  const rows = d ? [...d.querySelectorAll('.wallet-card p.dec-liquid')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()).filter(t => /^(Liquid|Staked) SPS/.test(t)) : [];
-  const flow = d && d.querySelector('.wallet-claim-flow');
-  const sps = d && [...d.querySelectorAll('.wallet-card')].find(c => /^SPS/.test(c.querySelector('h3')?.textContent || ''));
-  return { rows, heading: flow ? flow.querySelector('h4').textContent.trim() : null,
-    text: flow ? [...flow.querySelectorAll('p, li')].map(p => (p.tagName === 'LI' ? [...p.children].map(c => c.textContent.trim()).filter(Boolean).join(' ') : p.textContent).replace(/\\s+/g, ' ').trim()).join(' | ') : null,
-    waiting: !!(d && (/Updating/.test(d.textContent) || (sps && sps.querySelector('.spinner')))) };
+  const line = e => e.textContent.replace(/\\s+/g, ' ').trim();
+  const rows = d ? [...d.querySelectorAll('.ww-hero dl > div')].map(e => line(e.querySelector('dt')) + ' ' + line(e.querySelector('dd'))) : [];
+  const box = d && d.querySelector('.ww-detail .os-outcome');
+  return { rows, heading: box ? line(box.querySelector('h3')) : null,
+    text: box ? [...box.querySelectorAll('.os-outcome-body > p, dl > div')].map(p => p.tagName === 'DIV' ? line(p.querySelector('dt')) + ' ' + line(p.querySelector('dd')) : line(p)).join(' | ') : null,
+    waiting: !!(d && /Updating/.test(d.textContent)) };
 }"""
 
 
@@ -157,7 +157,7 @@ def server(monkeypatch, tmp_path):
 
 def has(sample, figures):
     text = " ".join(sample["rows"])
-    return all(f"{v:,.3f}" in text for v in figures)
+    return all((f"{int(v):,}" if v >= 1000 else f"{v:.3f}".rstrip("0").rstrip(".")) in text for v in figures)   # the wallet shows long amounts without decimals
 
 
 def run_case(server, label, watch, until=None, on_sample=None, **kw):
@@ -187,7 +187,7 @@ def run_case(server, label, watch, until=None, on_sample=None, **kw):
             s = pg.evaluate(SAMPLE)
             t = round(time.time() - signed_at, 2)
             if s != last: trace.append((t, s)); last = s
-            if OUT and not shot and s["heading"] in ("SPS rewards claimed", "Claim rejected"):
+            if OUT and not shot and s["heading"] in ("SPS claimed", "The claim did not work"):
                 OUT.mkdir(parents=True, exist_ok=True); shot = True
                 pg.screenshot(path=str(OUT / f"{label}-at-confirm-1280.png"))
             if on_sample: on_sample(pg, s, t)
@@ -227,11 +227,11 @@ def assert_fast_and_steady(res, figures, watch_label):
     assert at is not None, f"{watch_label}: figures never reached NEW: {res['final']}"
     assert res["wallet"] is not None, "the wallet never answered"
     assert at - res["wallet"] <= SECONDS_AFTER_WALLET, f"{watch_label}: NEW figures only {at - res['wallet']:.2f} s after the wallet answered (bound {SECONDS_AFTER_WALLET} s)"
-    confirmed = first(trace, lambda s: s["heading"] == "SPS rewards claimed")
+    confirmed = first(trace, lambda s: s["heading"] == "SPS claimed")
     assert confirmed is not None and confirmed - res["wallet"] <= CONFIRM_BOUND_S, (res["wallet"], confirmed)   # the total at once
     # never a guessed split: the figures change only once the validator shows the payout, never with the confirm
     assert at - res["wallet"] >= PAYOUT_READABLE_S - 1.0, f"{watch_label}: figures at {at - res['wallet']:.2f} s, before the payout was readable"
-    split = first(trace, lambda s: "Staked SPS +" in (s["text"] or ""))
+    split = first(trace, lambda s: "Added to your staked SPS" in (s["text"] or ""))
     assert split is not None and split >= PAYOUT_READABLE_S - 1.0 + res["wallet"], (split, res["trace"])
     after = [s for t, s in trace if t >= at]
     assert all(has(s, figures) for s in after), "a later read put old figures back"
@@ -248,8 +248,8 @@ def test_list_lags_40_s_and_the_screen_is_right_within_seconds(server):
     assert_fast_and_steady(res, [NEW["SPS"], NEW["SPSP"]], "lag40")
     final = res["final"]
     # the result card lists the payout as figures only: change and new balance per SPS figure, and the delegators' share
-    assert "Staked SPS +154.189 444,597.698" in final["text"] and "To SPS delegators 51.395" in final["text"], final
-    assert "Liquid SPS +50.983 50.983" in final["text"], final
+    assert "Added to your staked SPS 154.189" in final["text"] and "To SPS delegators 51.395" in final["text"], final
+    assert "Added to your SPS 50.983" in final["text"], final
     assert any(r[1] == "NEW" for r in res["up"].reads), "the reconciliation never read the caught-up list"
     assert not any("SPS reconciliation" in c[2] for c in res["console"])
 
@@ -264,11 +264,11 @@ def test_list_never_updates_and_the_screen_stays_right(server):
 
 
 def test_failed_claim_shows_the_games_reason_at_once(server):
-    res = run_case(server, "failed", 30, until=lambda s: s["heading"] == "Claim rejected", lag=None, fail=True)
-    rejected = first(res["trace"], lambda s: s["heading"] == "Claim rejected")
+    res = run_case(server, "failed", 30, until=lambda s: s["heading"] == "The claim did not work", lag=None, fail=True)
+    rejected = first(res["trace"], lambda s: s["heading"] == "The claim did not work")
     assert rejected is not None and rejected - res["wallet"] <= CONFIRM_BOUND_S, (res["wallet"], res["trace"])
     assert not any(n[2].startswith("/api/wallet/claim/payout") for n in res["net"]), "a rejected claim asked for a payout"
-    assert f"The game rejected this claim: {FAIL_REASON}." in res["final"]["text"], res["final"]
+    assert FAIL_REASON in res["final"]["text"], res["final"]
     assert has(res["final"], [OLD["SPS"], OLD["SPSP"]]) and not res["final"]["waiting"]
     assert res["up"].lookups[-1][1] == "known" and len(res["up"].lookups) <= 4   # the check that saw the game's answer was the last
 
@@ -292,7 +292,7 @@ def test_late_card_retry_still_shows_the_claim_when_the_game_answers_later(serve
     again'; the confirmation still arrives, with the result card and the payout figures."""
     state = {"retried": False}
     def retry(pg, s, t):
-        if not state["retried"] and s["heading"] == "Claim not confirmed":
+        if not state["retried"] and s["heading"] == "Not confirmed yet":
             state["retried"] = True
             if OUT:
                 OUT.mkdir(parents=True, exist_ok=True)
@@ -300,12 +300,12 @@ def test_late_card_retry_still_shows_the_claim_when_the_game_answers_later(serve
                 pg.screenshot(path=str(OUT / "late-card-390.png"))
                 pg.set_viewport_size({"width": 1280, "height": 900})
             pg.click('[data-dec="claim:retry"]')
-    res = run_case(server, "late-retry", 110, until=lambda s: s["heading"] == "SPS rewards claimed" and "50.983" in " ".join(s["rows"]),
+    res = run_case(server, "late-retry", 110, until=lambda s: s["heading"] == "SPS claimed" and "50.983" in " ".join(s["rows"]),
                    on_sample=retry, lag=None, indexed_after=45)
     assert state["retried"], "the late card never appeared"
-    assert any(s["heading"] == "Claim not confirmed" for _, s in res["trace"])
-    done = first(res["trace"], lambda s: s["heading"] == "SPS rewards claimed")
+    assert any(s["heading"] == "Not confirmed yet" for _, s in res["trace"])
+    done = first(res["trace"], lambda s: s["heading"] == "SPS claimed")
     assert done is not None, res["final"]
     assert has(res["final"], [NEW["SPS"], NEW["SPSP"]]), res["final"]
-    assert "Staked SPS +154.189 444,597.698" in res["final"]["text"], res["final"]
+    assert "Added to your staked SPS 154.189" in res["final"]["text"], res["final"]
     assert not any(s["waiting"] for _, s in res["trace"]) and not res["errs"]

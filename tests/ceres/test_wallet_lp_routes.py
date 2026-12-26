@@ -174,7 +174,7 @@ def test_swap_client_never_stores_and_never_prints_server_text():
     # (no stored board data) still holds: the only thing this module keeps in the browser is the open-swap intent that stops a second
     # signature after a reload ( S10, local to this browser, no board data, no keys); no session storage, no other key.
     assert "sessionStorage" not in js
-    assert set(re.findall(r"localStorage\.\w+\(([^,)]*)", js)) <= {"INTENT_KEY(player", "INTENT_KEY(ctx.player", "WATCH_KEY(player", "WATCH_KEY(ctx.player"}  # the watch list holds the same intent record
+    assert set(re.findall(r"localStorage\.\w+\(([^,)]*)", js)) <= {"INTENT_KEY(player", "INTENT_KEY(ctx.player", "WATCH_KEY(player", "WATCH_KEY(ctx.player", "PLAN_KEY(player", "PLAN_DONE_KEY(player"}  # the watch list holds the same intent record
     # the one exception -- a refused player-to-player transfer shows the game's own
     # refusal reason, escaped, on its red card. Exactly this line; any other server text still fails the guard.
     transfer_refusal = "Object.assign(st, { stage: 'refused', refusal: String(result.message || '') });"

@@ -97,12 +97,32 @@ export function terrainEmblemHtml(terrain) {
   const key = String(terrain ?? '').toLowerCase();
   return TERRAIN_EMBLEMS.has(key) ? `<img class="terrain-emblem" src="${ASSET_BASE}/land/terrain-emblem-${key}.svg" alt="">` : '';
 }
-export function terrainCellHtml(terrain) {
+export function terrainFoodIconHtml(symbol) {
+  const key = String(symbol || '').toLowerCase();
+  const path = tooltipIconPath('resource', key);
+  return path ? `<img class="terrain-food-icon" src="${ASSET_BASE}/${path}" alt="${esc(RESOURCE_LABEL[key] || symbol)}">` : '';
+}
+
+export function terrainCellHtml(terrain, profile = null) {
   if (!terrain) return { cls: '', html: '—' };
   const key = String(terrain).toLowerCase();
-  // Gate document #70: no tooltip -- the terrain name is printed beside the emblem.
+  const cls = `terrain-cell terrain-${key}`;
   const html = `${terrainEmblemHtml(terrain)}${esc(terrain)}`;
-  return { cls: `terrain-cell terrain-${key}`, html };
+  if (!profile?.food) return { cls, html };
+  const icon = terrainFoodIconHtml(profile.food);
+  const names = symbols => symbols.map(symbol => RESOURCE_LABEL[symbol.toLowerCase()] || symbol).join(', ');
+  const outputs = profile.outputs || [];
+  return {
+    cls: `${cls} has-terrain-food`,
+    html: `<span class="terrain-food-cell"><span>${html}</span>${icon}</span>`,
+    tip: tipAttrs({ title: terrain, icon: tooltipIconPath('terrain', terrain), items: [
+      { name: 'Elemental affinity', nowrap: true, effect: profile.element, icon: tooltipIconPath('splinter', profile.element) },
+      { name: 'Elemental food', nowrap: true, effect: names([profile.food]), icon: tooltipIconPath('resource', profile.food) },
+      ...outputs.map(({ worksite, resources }) => ({
+        name: worksite, nowrap: true, effect: names(resources), icon: tooltipIconPath('resource', producedResource(resources[0])),
+      })),
+    ] }),
+  };
 }
 
 // Resource icon. wood/stone/iron/aura use the CDN's sized 200px webp
@@ -112,8 +132,11 @@ export function terrainCellHtml(terrain) {
 // the paths live in the resource registry (resources.js, generated from ceres/resources.py)
 // dec land/token-dec.png, grain resources/grain.png, wood/stone/iron/aura resources/<x>_200.webp
 // research resources/research.png, sps resources/sps.png, voucher resources/voucher.svg.
-const RESOURCE_ICON = resourceFieldMap('icon');
-const RESOURCE_LABEL = resourceFieldMap('label');
+const RESOURCE_ICON = { ...resourceFieldMap('icon'), ore: 'resources/ore_200.webp' };
+const RESOURCE_LABEL = { ...resourceFieldMap('label'), ore: 'Ores' };
+// An Ore Mine is recorded under iron but produces all five ores. Its production, and only that, uses the game's general
+// ore icon; the Structure column lists the five ores, and iron as a cost or balance stays iron.
+export const producedResource = resource => String(resource ?? '').toLowerCase() === 'iron' ? 'ore' : resource;
 // every
 // whole-word resource name in already-escaped text gets its canonical icon appended. Input MUST be escaped
 // HTML (esc(...)); the icon markup is the only HTML this adds. "Vouchers" and plurals are matched by stem.

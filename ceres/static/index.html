@@ -12,6 +12,36 @@
 <!-- no
  per-load terrain any more; --hdr-scene is the landing page's wallpaper (ceres.css). -->
 <script>(function(){try{var t=localStorage.getItem('ceres:theme');document.documentElement.setAttribute('data-theme',t||'dark');}catch(_){document.documentElement.setAttribute('data-theme','dark');}}());</script>
+<!-- Speed review #1: mirrors four page states onto <html> classes that ceres.css reads instead of document-wide
+ :has() rules (each of those made the browser restyle the whole page on every DOM change). One observer, O(1) work per batch;
+ it runs before the next style pass, so what is drawn is unchanged. The same observer switches the phone-tier sheets
+ (link.ceres-phone-css): media "all" while <html> has ceres-lw-le-1279, "not all" otherwise. They are linked enabled,
+ so a phone never paints without them; on desktop their rules cannot match until this switches them off. -->
+<script>(function(){
+  var root=document.documentElement;
+  var phoneSheets=document.getElementsByClassName('ceres-phone-css');
+  function syncPhoneSheets(){
+    var media=root.classList.contains('ceres-lw-le-1279')?'all':'not all';
+    for(var i=0;i<phoneSheets.length;i++){if(phoneSheets[i].media!==media)phoneSheets[i].media=media;}
+  }
+  window.ceresSyncPhoneSheets=syncPhoneSheets;
+  var hazards=document.getElementsByClassName('harvest-overlay'), slotHazards=document.getElementsByClassName('slot-hazard-overlay');
+  function shown(el,body){return !!el&&!el.hasAttribute('hidden')&&body.contains(el);}
+  function any(list,body){for(var i=0;i<list.length;i++){if(shown(list[i],body))return true;}return false;}
+  function sync(){
+    syncPhoneSheets();
+    var body=document.body;
+    if(!body)return;
+    var loading=document.getElementById('board-loading');
+    root.classList.toggle('ceres-board-loading-visible',shown(loading,body)&&!loading.classList.contains('is-done'));
+    root.classList.toggle('ceres-hazard-overlay-open',any(hazards,body)||any(slotHazards,body)||shown(document.getElementById('worksite-modal-overlay'),body));
+    root.classList.toggle('ceres-reload-banner-visible',shown(document.getElementById('reload-banner'),body));
+    root.classList.toggle('ceres-building-picker-open',body.classList.contains('ir9830-building-picker')&&!!body.querySelector('.slot-editor > .candidate-visible-slice'));
+  }
+  new MutationObserver(sync).observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','class']});
+  document.addEventListener('DOMContentLoaded',sync);
+  sync();
+}());</script>
 <!-- (maintainer: browser zoom as a layout mechanism is forbidden; "the table must scale to all
  sizes gracefully"): there is NO page zoom. The board lays out at the browser's own CSS width, so
  the user's own browser zoom and Windows scaling (125-150%) simply work. This pre-paint block only
@@ -24,6 +54,7 @@
   var root=document.documentElement;
   var player=new URLSearchParams(location.search).get('player');
   root.classList.toggle('start-page',!String(player||'').trim());
+  root.classList.toggle('board-booting',Boolean(String(player||'').trim()));
   function apply(){
     root.style.scrollbarGutter='stable';
     // The same thin page scrollbar ceres.css gives html, set here because this block
@@ -54,7 +85,9 @@
     // MEASURED headless with the chevron change live: 1680 overflows by ~51px, fits
     // clean again at 1760. Tier renamed 1679 -> 1759 to match (nothing else reads the
     // 1679 name, grepped clean).
-    root.classList.toggle('ceres-lw-le-1759',e<=1759);
+    // 24 December: the Production column added more width; measured, the table is 95px too
+    // wide at 1780 and fits again from about 1897. Tier renamed 1759 -> 1899.
+    root.classList.toggle('ceres-lw-le-1899',e<=1899);
     root.classList.toggle('ceres-lw-le-1659',e<=1659);
     root.classList.toggle('ceres-lw-le-1439',e<=1439);
     root.classList.toggle('ceres-lw-le-1279',e<=1279);
@@ -70,16 +103,41 @@
   try{localStorage.removeItem('ceres:contentW');localStorage.removeItem('ceres:autoZoom');localStorage.removeItem('ceres:designWidth');}catch(_){}
   apply();
 }());</script>
+<!-- Speed review #8: start the board read now, in parallel with the module graph, instead of after app.js has run.
+ Uses the same board-load identity board.js keeps in sessionStorage (id, next generation); readBoard() adopts this
+ request when its own generation matches, and otherwise posts its own as before. -->
+<script>(function(){try{
+  var player=String(new URLSearchParams(location.search).get('player')||'').trim().toLowerCase();
+  if(!player||!window.fetch)return;
+  var key='ceres:boardLoadSession',s=null;
+  try{s=JSON.parse(sessionStorage.getItem(key)||'null');}catch(_){s=null;}
+  if(!(s&&typeof s.id==='string'&&s.id.length>0&&s.id.length<=128&&Number.isSafeInteger(s.generation)&&s.generation>=0&&s.generation<Number.MAX_SAFE_INTEGER)){
+    s={id:(window.crypto&&crypto.randomUUID)?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),generation:0};
+    sessionStorage.setItem(key,JSON.stringify(s));
+  }
+  var generation=s.generation+1;
+  var response=fetch('/api/capture/refresh?load_id='+encodeURIComponent(s.id)+'&load_generation='+generation+'&player='+encodeURIComponent(player),{method:'POST'});
+  response.catch(function(){});
+  window.__ceresEarlyCapture={player:player,id:s.id,generation:generation,response:response};
+}catch(_){}}());</script>
 <!-- ?v={{CERES_VERSION}} on app.js/ceres.css busts the browser's heuristic cache
  on every version bump -- these two files are deliberately excluded from
  _CachedStaticFiles' long Cache-Control (ceres/app.py), so without a
  changing query token a stale copy could survive indefinitely across
  deploys. Substituted server-side alongside the header's {{CERES_VERSION}}
  (see app.py's index() and the .board-version comment below). -->
+<style>
+html.board-booting body > :not(#board-main),
+html.board-booting #board-main > :not(#board-loading) { visibility: hidden; }
+html.board-booting #board-loading[hidden] { display: grid; }
+</style>
 <link rel="stylesheet" href="/static/ceres.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" class="ceres-phone-css" href="/static/ceres-phone.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/buttons.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/badge-colours.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/mobile-plot.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" class="ceres-phone-css" href="/static/mobile-plot-phone.css?v={{CERES_VERSION}}">
+<script>window.ceresSyncPhoneSheets&&window.ceresSyncPhoneSheets();</script>
 <link rel="stylesheet" href="/static/wallet.css?v={{CERES_VERSION}}">
 </head>
 <body>
@@ -163,18 +221,20 @@
   <button type="button" id="hdr-menu-btn" class="hdr-menu-btn ceres-btn ceres-btn--secondary" data-control-density="header" aria-haspopup="dialog" aria-expanded="false" aria-pressed="false" aria-controls="hdr-menu"><svg class="hdr-ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>Menu</span></button>
   <h1 id="hdr-place" class="hdr-place">Plots</h1>
   <span class="player-switch" data-tip="Switch player" data-tip-body="Type a player's name and press Enter to load their plots instead." aria-label="Switch player. Type a player's name and press Enter to load their plots instead.">
-    <!-- the account's avatar medallion, left of the field (board.js syncPlayerAvatar). -->
+    <input type="text" id="player-input" class="player-input ceres-wide-input" placeholder="player…" autocomplete="off" spellcheck="false" aria-label="Player name" enterkeyhint="go">
     <button type="button" id="player-avatar" class="player-avatar" aria-label="Refresh board" data-tip="Refresh board" data-tip-body="Refresh board data while preserving filters and staged changes" hidden></button>
-    <input type="text" id="player-input" class="player-input ceres-wide-input" placeholder="player…" autocomplete="off" spellcheck="false">
-    <button class="player-go-btn ceres-btn ceres-btn--primary" data-control-density="header" data-control-mode="icon" id="player-go-btn" aria-label="Switch player"><svg class="hdr-ic" viewBox="0 0 24 24" aria-hidden="true"><circle class="f" cx="8.6" cy="7.2" r="3.9"/><path class="f" d="M1.8 20.2c.5-4.3 3.3-7 6.8-7s6.3 2.7 6.8 7z"/><path class="d" d="M6.9 13.8 8.6 16l1.7-2.2"/><path class="a" d="M14.6 9.4h4.2V6.8l4.2 4.2-4.2 4.2v-2.6h-4.2z"/></svg><span class="spinner spinner-sm" id="player-loading" aria-hidden="true" hidden></span></button>
     <button type="button" id="account-menu-btn" class="account-menu-btn ceres-btn ceres-btn--primary" data-control-density="header" data-control-mode="icon" aria-haspopup="true" aria-expanded="false" aria-controls="account-menu" data-tip="Account" data-tip-body="Choose your wallet and, if you like, sign in to save your routing setup across devices." aria-label="Account menu"><img class="wallet-logo" src="/static/vendor/wallet/keychain.svg" alt="" aria-hidden="true"></button>
   </span>
-  <button type="button" class="harvest-header-btn ceres-btn ceres-btn--primary" data-control-density="header" id="harvest-btn" aria-haspopup="dialog" data-tip="Harvest" data-tip-body="Review and harvest your regions." aria-label="Harvest. Review and harvest your regions.">
-    <svg class="hdr-ic" viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M9 15.8C5.4 11.6 7 4.7 13.5 3.3c4.7-1 8 2.2 7.2 6.1-1.4-2.4-4-3.3-6.5-2.5-3.6 1.1-5 5-3.5 8.3z"/><path class="d" d="M10.9 13.6c-.9-2.9.7-6.2 3.6-7.1"/><path class="a h" d="M9.4 15.3 3.6 21.1"/></svg><span class="hdr-label">Harvest</span><!-- the word shows on desktop (the phone hides this button) -->
+  <button type="button" class="harvest-header-btn ceres-btn ceres-btn--primary" data-control-density="header" data-control-mode="icon" id="harvest-btn" aria-haspopup="dialog" data-tip="Harvest" data-tip-body="Review and harvest your regions." aria-label="Harvest">
+    <span class="ceres-btn__icon" data-button-icon="harvest" aria-hidden="true"></span>
   </button>
+  <button type="button" class="harvest-header-btn ceres-btn ceres-btn--primary" data-control-density="header" data-control-mode="icon" data-work-orders-shortcut aria-haspopup="dialog" data-tip="Work Orders" aria-label="Work Orders">
+    <span class="ceres-btn__icon" data-button-icon="work-orders" aria-hidden="true"></span><span class="shortcut-count work-orders-shortcut-count" aria-hidden="true" hidden></span>
+  </button>
+  <button type="button" id="regional-dec-button" class="harvest-header-btn ceres-btn ceres-btn--primary" data-control-density="header" data-control-mode="icon" aria-controls="regional-dec-drawer" aria-expanded="false" aria-haspopup="dialog" data-tip="Wallet" aria-label="Wallet"><img src="/static/assets/land/token-dec.png" alt=""></button>
   <div class="checkout-dock" id="checkout-dock">
-    <button class="checkout-btn ceres-btn ceres-btn--primary" data-control-density="header" id="checkout-btn" data-checkout-action="toggle" aria-controls="checkout-panel" aria-expanded="false" data-tip="Changes" hidden>
-      <svg class="hdr-ic" viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M2.8 4h11.4v6.2l-4 6.6-.6 4.2H2.8z"/><path class="d" d="M5.6 7.6h5.8M5.6 10.8h3.6M5.2 17.4c.9-1.3 1.7.9 2.6-.1"/><path class="a" d="M10.4 20.2c.4-7.2 4.8-14 12.2-18.4-.4 7.8-5 14.2-12.2 18.4z"/><path class="d" d="M11.8 18.2 19.8 6.2"/></svg> <span id="checkout-label">Changes</span> <span class="checkout-count" id="checkout-count" hidden>0</span><span class="checkout-waiting" id="checkout-waiting" hidden></span>
+    <button class="checkout-btn ceres-btn ceres-btn--primary" data-control-density="header" data-control-mode="icon" id="checkout-btn" data-checkout-action="toggle" aria-controls="checkout-panel" aria-expanded="false" data-tip="Changes" hidden>
+      <svg class="hdr-ic" viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M2.8 4h11.4v6.2l-4 6.6-.6 4.2H2.8z"/><path class="d" d="M5.6 7.6h5.8M5.6 10.8h3.6M5.2 17.4c.9-1.3 1.7.9 2.6-.1"/><path class="a" d="M10.4 20.2c.4-7.2 4.8-14 12.2-18.4-.4 7.8-5 14.2-12.2 18.4z"/><path class="d" d="M11.8 18.2 19.8 6.2"/></svg> <span id="checkout-label">Changes</span> <span class="shortcut-count checkout-count" id="checkout-count" aria-hidden="true" hidden>0</span><span class="sr-only" id="checkout-waiting" hidden></span>
     </button>
   </div>
   <!-- (; : the accent colour, glass, no blur): the Plots | Cards switcher, the same markup as cards.html. The break
@@ -240,7 +300,7 @@
   <label class="board-filter-field"><span class="sr-only">Region</span><select id="region-filter" data-empty-label="Region"><option value="">All</option></select></label>
   <label class="board-filter-field"><span class="sr-only">Rarity</span><select id="rarity-filter" data-empty-label="Rarity"><option value="">All</option></select></label>
   <label class="board-filter-field"><span class="sr-only">Terrain</span><select id="terrain-filter" data-empty-label="Terrain"><option value="">All</option></select></label>
-  <label class="board-filter-field"><span class="sr-only">Worksite</span><select id="resource-filter" data-empty-label="Worksite"><option value="">All</option></select></label>
+  <label class="board-filter-field"><span class="sr-only">Structure</span><select id="resource-filter" data-empty-label="Structure"><option value="">All</option></select></label>
   <label class="board-filter-field"><span class="sr-only">Type</span><select id="status-filter" data-empty-label="Type"><option value="">All</option></select></label>
   <label class="board-filter-field"><span class="sr-only">Badges</span><select id="badge-filter" data-empty-label="Badge"><option value="">All</option></select></label>
   <span class="controls-sep" aria-hidden="true"></span>
@@ -256,50 +316,12 @@
   </div>
   <button type="button" id="open-all-plots" class="eos-close btn-close close-all-btn ceres-btn ceres-btn--secondary" data-control-density="compact" data-tip="Open all" data-tip-body="Opens every plot the Staged filter shows." aria-label="Open all staged plots" hidden>Open all</button>
   <button type="button" id="close-all-plots" class="close-all-btn chevron-close" data-tip="Close all" data-tip-body="Closes every opened plot at once." aria-label="Close all opened plots" hidden><span class="close-all-chevron-stack" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg></span></button>
-  <button type="button" id="regional-dec-button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" aria-controls="regional-dec-drawer" aria-expanded="false">Wallet</button>
-</div>
-<!-- (maintainer): "a design that attaches directly sideways into the right edge
- of the corner. When clicking it, it slides out. Same as iris, respectively."
- Desktop-only (mobile keeps the filter sheet's own Wallet button and has no
- badge overlay). Amendment (maintainer, same day): the Badges trigger is no longer a
- tab here -- it is the whole badge bar (#badge-bar, inside #plot-table-scroll
- below) attached to the table itself. Only Wallet remains an edge tab. See
- library/ceres-edge-tabs.md.
- (maintainer): "Make the top of the wallet mirror exactly the icon only
- slide-out of Iris." #wallet-picker replicates the Iris theme picker's own
- tray/toggle shape (never its `.theme-*` classes -- consumer protocol forbids
- redefining those) under new class names (`.edge-picker`/`.edge-tray`/
- `.edge-opt`/`.edge-toggle`, ceres.css). regional-dec.js's initRegionalDec()
- fills `.edge-tray` with one `.edge-opt` per WALLET_TABS symbol; the toggle
- keeps the id `wallet-edge-tab` so every existing aria-controls wiring and
- tooltip binding stays intact. See library/ceres-edge-tabs.md §v5.
- Pre-landing review fix (v6 amendment): moved OUT of `.controls-row` to a direct
- child of `<body>` here, right after the row -- `.controls-row` is
- `overflow-x: auto` on desktop (its filter controls can outgrow the viewport),
- which clipped this element and scrolled it sideways with the row's own content
- instead of staying visible at the right edge.
- (maintainer ruling, supersedes the fixed/stacked strip, verbatim:
- "resource and flag slider must sit centered in the filter row and table header
- respectively"): `#edge-tabs` is `position: absolute` again (document
- coordinates), holding ONLY the Wallet picker -- `top` is JS-computed
- (app.js::centerThemePicker(), document coordinates -- `controlsRect.top +
- window.scrollY + controlsRect.height / 2 - pickerHeight / 2`) so the Wallet
- picker tracks `.controls-row`'s own vertical centre and moves with it on
- scroll, restoring the -era mechanism 's fixed strip replaced.
- : `right` is CSS `0` again (ceres.css) --
- the JS-computed gutter this comment used to describe is retired; the Iris
- dock/`#edge-tabs`/`#scroll-top` all resolve `right: 0` against the true
- viewport edge (position: fixed/absolute against `body`, which spans the full
- document width) with no gap at all, matching the vendored Iris picker's own
- unedited behaviour exactly. -->
-<div id="edge-tabs" class="edge-tabs">
-  <div id="wallet-picker" class="edge-picker" data-open="false"><div id="wallet-picker-tray" class="edge-tray" role="tablist" aria-label="Wallet resource"></div><button type="button" id="wallet-edge-tab" class="edge-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="wallet-picker-tray" data-tip="Wallet" aria-label="Wallet"></button></div>
 </div>
 <!-- (maintainer, verbatim): "add a scroll up button to the bottom right in the
  iris style" -- a pinned handle at the bottom-right edge (fixed, `bottom: 1rem`).
  Hidden (opacity 0, no pointer events) until scrollY > 400, then fades in -- a
  passive, rAF-throttled scroll listener toggles `.is-visible` (app.js). Desktop
- only, hidden on the start/no-land page (same rules as #edge-tabs). Reuses the
+ only, hidden on the start/no-land page Reuses the
  `--ceres-chevron-art` mask every other disclosure control in this codebase
  uses, rotated 180deg from its native down-pointing orientation to point up.
  measured finding (2026-09-20): shared the strip's own column and
@@ -350,21 +372,8 @@
 <button type="button" class="mobile-filter-backdrop" id="mobile-filter-backdrop" aria-label="Close filters" hidden></button>
 
 <main id="board-main">
-  <!-- R-145 / — "Sixfold Harvest", his chosen design, built with global tokens
- only so it follows whichever Iris theme is elected. Replaces the spinner in the
- full-width bordered box that used to sit here: that box occupied FLOW space, so it
- shoved the plot table down every time it appeared and snapped it back when it
- went. This layer is `position: fixed`, so it contributes zero height to
- `#board-main` and the layout shift goes with it.
- EVERY BEHAVIOUR CONTRACT IS PRESERVED DELIBERATELY: the same `#board-loading` id,
- the same `hidden` attribute the delayed-spinner gates in board.js toggle, the same
- polite status role, and the same `.board-loading-text` node the dynamic progress
- text is written into. board.js is not touched -- the 200ms entrance gate and the
- 300ms minimum-visibility floor still decide WHEN this appears, so a fast load
- still shows nothing at all rather than flashing artwork for 80ms.
- The art is decorative and `aria-hidden`; the status text remains the only thing a
- screen reader is given. Nothing here is interactive and nothing takes focus. -->
-  <div class="board-loading" id="board-loading" role="status" aria-live="polite" hidden>
+  <!-- The startup flag makes this the first view for a direct Board visit. -->
+  <div class="board-loading" id="board-loading" role="status" aria-live="polite" data-progress="indeterminate" hidden>
     <div class="harvest-stage" aria-hidden="true">
       <!-- second attempt. The first drew the spokes at viewBox radii 131-246
  while the seal's own radius is 261 -- so every spoke was painted UNDERNEATH the
@@ -388,6 +397,7 @@
  rather than being shown at zero. -->
         <circle class="harvest-progress" cx="450" cy="450" r="375"
                 pathLength="1000" transform="rotate(-90 450 450)"/>
+        <circle class="harvest-orbit" cx="450" cy="450" r="375" pathLength="1000"/>
         <path d="M450 234L450 192M637 342L673 321M637 558L673 579M450 666L450 708M263 558L227 579M263 342L227 321"/>
       </svg>
       <div class="harvest-seal">
@@ -396,7 +406,7 @@
           <img class="harvest-farm" src="/static/assets/land/worksites/productionBuilding/grain/plot/lake_underwater_lvl_1.webp" alt="">
         </span>
         <span class="harvest-glow"></span>
-        <span class="harvest-fill" aria-hidden="true"></span><!-- Capture/read milestones; full charge only after board render. -->
+        <span class="harvest-sheen" aria-hidden="true"></span>
       </div>
       <!-- node order is the ring clockwise from 12 o'clock (1=12, 2=2, 3=4, 4=6, 5=8, 6=10). --hd runs
  the 6 s emphasis pass in that same direction: node k peaks (k-1) s after node 1 (negative delays
@@ -408,13 +418,16 @@
       <div class="harvest-node" data-node="5" style="--hx:16.2%;--hy:69.5%;--hd:-2s"><img src="/static/assets/resources/research.png" alt=""></div>
       <div class="harvest-node" data-node="6" style="--hx:16.2%;--hy:30.5%;--hd:-1s"><img src="/static/assets/resources/aura_500.webp" alt=""></div>
     </div>
-    <span class="board-loading-text">Reading your plots…</span>
+    <div class="board-loading-copy">
+      <strong class="board-loading-title">Loading your Land board</strong>
+      <span class="board-loading-text">Connecting to Ceres…</span>
+    </div>
   </div>
   <section class="plot-card-list board-content-hidden" id="plot-card-list" aria-label="Plots"></section>
   <section class="mobile-plot-sheet" id="mobile-plot-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-plot-sheet-title" hidden>
     <header class="mobile-plot-sheet-head">
       <div><strong id="mobile-plot-sheet-title">Plot</strong><span id="mobile-plot-sheet-subtitle"></span></div>
-      <button type="button" id="mobile-plot-sheet-close" class="btn-close harvest-x ceres-btn ceres-btn--secondary" data-control-density="compact" data-control-mode="icon" aria-label="Back to plots"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <button type="button" id="mobile-plot-sheet-close" class="btn-close chevron-close" aria-label="Close plot"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 15 7-7 7 7"/></svg></button>
     </header>
     <div class="mobile-plot-sheet-body" id="mobile-plot-sheet-body"></div>
   </section>
@@ -429,9 +442,9 @@
   <table class="plot-table" id="plot-table">
     <colgroup>
       <col class="col-w-plot"><col class="col-w-rarity"><col class="col-w-type">
-      <col class="col-w-terrain"><col class="col-w-worksite">
+      <col class="col-w-terrain"><col class="col-w-worksite"><col class="col-w-production">
       <col class="col-w-harvestpp"><col class="col-w-boostpp"><col class="col-w-basepp"><col class="col-w-totem"><col class="col-w-title"><col class="col-w-mult">
-      <col class="col-w-harvesthr"><col class="col-w-food">
+      <col class="col-w-food">
       <col class="col-w-wood"><col class="col-w-stone"><col class="col-w-iron">
       <col class="col-w-workers"><col class="col-w-dec"><col class="col-w-lock"><col class="col-w-count">
     </colgroup>
@@ -442,20 +455,20 @@
         <th class="col-center" data-key="rarity_rank">Rarity<span class="sort-chevron" aria-hidden="true"></span></th>
         <th class="col-center" data-key="plot_status_rank">Type<span class="sort-chevron" aria-hidden="true"></span></th>
         <th data-key="terrain">Terrain<span class="sort-chevron" aria-hidden="true"></span></th>
-        <th class="col-center" data-key="resource">Worksite<span class="sort-chevron" aria-hidden="true"></span></th>
+        <th class="col-center" data-key="structure">Structure<span class="sort-chevron" aria-hidden="true"></span></th>
+        <th class="col-num col-w-production" data-key="production" scope="col" aria-label="Production" data-tip="Production" data-tip-body="Buildings sort by work order count. Worksites sort by hourly production.">Production<span class="sort-chevron" aria-hidden="true"></span></th>
         <!-- Item 13 (the owner: "Rename Harvest PP to Total PP") -- display text
  only, `data-key="harvest_pp"` (sort key, field identity) is untouched. -->
         <th class="col-num" data-key="harvest_pp">Total PP<span class="sort-chevron" aria-hidden="true"></span></th>
-        <th class="col-num" data-key="construction_pp" aria-label="Boostable"><span class="fr1946-column-label-full">Boostable</span><span class="fr1946-column-label-short" data-label="Boost." aria-hidden="true"></span><span class="sort-chevron" aria-hidden="true"></span></th>
+        <th class="col-num" data-key="construction_pp" aria-label="Boosted"><span class="fr1946-column-label-full">Boosted</span><span class="fr1946-column-label-short" data-label="Boost." aria-hidden="true"></span><span class="sort-chevron" aria-hidden="true"></span></th>
         <th class="col-num" data-key="base_pp">Base PP<span class="sort-chevron" aria-hidden="true"></span></th>
         <th class="col-center" data-key="totem_boost" aria-sort="none">Totem<span class="sort-chevron" aria-hidden="true"></span></th>
         <th class="col-center" data-key="title_boost" aria-sort="none">Title<span class="sort-chevron" aria-hidden="true"></span></th>
         <th class="col-num" data-key="multiplier">Boost<span class="sort-chevron" aria-hidden="true"></span></th>
-        <th class="col-num" data-key="work_per_hour" aria-label="Harvest per hour"><span class="fr1946-column-label-full">Harvest/hr</span><span class="fr1946-column-label-short" data-label="Harv/hr" aria-hidden="true"></span><span class="sort-chevron" aria-hidden="true"></span></th>
         <th class="col-num" data-key="food_per_hour">Food/hr<span class="sort-chevron" aria-hidden="true"></span></th>
         <!-- three material-input columns after Food/hr, each sortable (maintainer
  decision : three separate columns, not one combined Inputs/hr).
- col-w-wood/stone/iron hide below 1760 (see ceres.css; raised from 1680 by
+ col-w-wood/stone/iron hide below 1900 (see ceres.css; raised from 1680 by
  's inline sort chevron) so the 1280px hard lower bound still fits
  without horizontal scrolling. -->
         <th class="col-num col-w-wood" data-key="wood_cost_per_hour" aria-label="Wood per hour">Wood/hr<span class="sort-chevron" aria-hidden="true"></span></th>
@@ -472,7 +485,7 @@
     <tbody id="plot-tbody"></tbody>
   </table>
   <!-- #badge-bar moved OUT of this scroller entirely
- -- see the standalone markup near #edge-tabs/#scroll-top, direct child of
+ -- see the standalone markup near #scroll-top, direct child of
  <body>, for the full design. It used to live right here, absolutely
  positioned against THIS scroller's own right edge (a page gutter, not the
  true viewport edge) -- that gutter is exactly what the maintainer rejected. -->
@@ -485,104 +498,122 @@
 <button type="button" id="scroll-top-btn" class="ceres-btn ceres-btn--secondary scroll-top-btn" data-control-density="touch" data-control-mode="icon" aria-label="Scroll to top" hidden><span class="ceres-chevron" aria-hidden="true"></span></button>
 <nav class="mobile-action-bar board-content-hidden" id="mobile-action-bar" aria-label="Board actions">
   <button class="ceres-btn ceres-btn--choice" data-control-density="navigation" type="button" id="mobile-filters-btn" aria-controls="board-controls" aria-expanded="false"><span class="ceres-btn__check" aria-hidden="true"></span><span class="mobile-action-symbol"><span class="ceres-btn__icon" data-button-icon="filters" aria-hidden="true"></span><span id="mobile-filters-count" hidden>0</span></span><span>Filters</span></button>
-  <button class="ceres-btn ceres-btn--choice" data-control-density="navigation" type="button" id="mobile-changes-btn" data-checkout-action="toggle" aria-controls="checkout-panel" aria-expanded="false" disabled aria-disabled="true"><span class="ceres-btn__check" aria-hidden="true"></span><span class="mobile-action-symbol"><span class="ceres-btn__icon" data-button-icon="changes" aria-hidden="true"></span><span id="mobile-changes-count" hidden>0</span></span><span>Changes</span></button>
-  <button class="ceres-btn ceres-btn--secondary" data-control-density="navigation" type="button" id="mobile-harvest-btn" aria-haspopup="dialog"><span class="mobile-action-symbol"><span class="ceres-btn__icon" data-button-icon="harvest" aria-hidden="true"></span></span><span>Harvest</span></button>
+  <button class="ceres-btn ceres-btn--choice" data-control-density="navigation" type="button" id="mobile-changes-btn" data-checkout-action="toggle" aria-controls="checkout-panel" aria-expanded="false" disabled aria-disabled="true"><span class="ceres-btn__check" aria-hidden="true"></span><span class="mobile-action-symbol"><span class="ceres-btn__icon" data-button-icon="changes" aria-hidden="true"></span></span><span class="shortcut-count" id="mobile-changes-count" aria-hidden="true" hidden>0</span><span>Changes</span></button>
+  <button class="ceres-btn ceres-btn--secondary" data-control-density="navigation" type="button" id="mobile-harvest-btn" aria-haspopup="dialog" aria-label="Harvest"><span class="mobile-action-symbol"><span class="ceres-btn__icon" data-button-icon="harvest" aria-hidden="true"></span></span></button>
+  <button class="ceres-btn ceres-btn--secondary" data-control-density="navigation" type="button" data-work-orders-shortcut aria-haspopup="dialog" aria-label="Work Orders"><span class="mobile-action-symbol"><span class="ceres-btn__icon" data-button-icon="work-orders" aria-hidden="true"></span></span><span class="shortcut-count work-orders-shortcut-count" aria-hidden="true" hidden></span></button>
   <!-- opens the same wallet as the filter sheet's Wallet. -->
   <button class="ceres-btn ceres-btn--choice" data-control-density="navigation" type="button" id="mobile-wallet-btn" aria-controls="regional-dec-drawer" aria-expanded="false" aria-haspopup="dialog"><span class="ceres-btn__check" aria-hidden="true"></span><span class="mobile-action-symbol"><img class="mobile-action-dec" alt=""></span><span>Wallet</span></button>
 </nav>
 
+<!-- Speed review #3: an import map that versions every module URL (filled in by ceres/app.py). -->
+{{CERES_IMPORTMAP}}
 <!-- generated by tools/gen_modulepreload.py -- never hand-edit this
  block, tests/ceres/test_modulepreload.py asserts it matches the
  generator's own output byte-for-byte. Lets the browser fetch the whole
  ES-module import graph in parallel instead of discovering it one
  `import` at a time as each module is parsed. -->
 <!-- modulepreload:start -->
-<link rel="modulepreload" href="/static/transaction-queue.js">
-<link rel="modulepreload" href="/static/confirm-notices.js">
-<link rel="modulepreload" href="/static/regional-dec.js">
-<link rel="modulepreload" href="/static/account-menu.js">
-<link rel="modulepreload" href="/static/header-menu.js">
-<link rel="modulepreload" href="/static/badge-overlay.js">
-<link rel="modulepreload" href="/static/button-icons.js">
-<link rel="modulepreload" href="/static/plot-lock.js">
-<link rel="modulepreload" href="/static/theme.js">
-<link rel="modulepreload" href="/static/board-planning.js">
-<link rel="modulepreload" href="/static/board.js">
-<link rel="modulepreload" href="/static/checkout.js">
-<link rel="modulepreload" href="/static/hazard.js">
-<link rel="modulepreload" href="/static/operations.js">
-<link rel="modulepreload" href="/static/picker-actions.js">
-<link rel="modulepreload" href="/static/rows.js">
-<link rel="modulepreload" href="/static/staging.js">
-<link rel="modulepreload" href="/static/pulse-sync.js">
-<link rel="modulepreload" href="/static/planner.js">
-<link rel="modulepreload" href="/static/state.js">
-<link rel="modulepreload" href="/static/table.js">
-<link rel="modulepreload" href="/static/staged-sync.js">
-<link rel="modulepreload" href="/static/tooltip.js">
-<link rel="modulepreload" href="/static/art.js">
-<link rel="modulepreload" href="/static/harvest-modal.js">
-<link rel="modulepreload" href="/static/worksite.js">
-<link rel="modulepreload" href="/static/plot-warnings.js">
-<link rel="modulepreload" href="/static/stage-navigation.js">
-<link rel="modulepreload" href="/static/wallet.js">
-<link rel="modulepreload" href="/static/shared-confirmer.js">
-<link rel="modulepreload" href="/static/balances-bus.js">
-<link rel="modulepreload" href="/static/format.js">
-<link rel="modulepreload" href="/static/harvest-state.js">
-<link rel="modulepreload" href="/static/harvest-results.js">
-<link rel="modulepreload" href="/static/harvest-resources.js">
-<link rel="modulepreload" href="/static/icons.js">
-<link rel="modulepreload" href="/static/broadcast-gate.js">
-<link rel="modulepreload" href="/static/wallet-resources.js">
-<link rel="modulepreload" href="/static/wallet-settle.js">
-<link rel="modulepreload" href="/static/wallet-claim.js">
-<link rel="modulepreload" href="/static/countdown.js">
-<link rel="modulepreload" href="/static/wallet-lp.js">
-<link rel="modulepreload" href="/static/account-space.js">
-<link rel="modulepreload" href="/static/badges.js">
-<link rel="modulepreload" href="/static/board-plans.js">
-<link rel="modulepreload" href="/static/avatar.js">
-<link rel="modulepreload" href="/static/candidates.js">
-<link rel="modulepreload" href="/static/customSelect.js">
-<link rel="modulepreload" href="/static/ceres-ready.js">
-<link rel="modulepreload" href="/static/staged-worksite-view.js">
-<link rel="modulepreload" href="/static/resources.js">
-<link rel="modulepreload" href="/static/stage-plans.js">
-<link rel="modulepreload" href="/static/combine-chain-sign.js">
-<link rel="modulepreload" href="/static/combine-chain.js">
-<link rel="modulepreload" href="/static/editor.js">
-<link rel="modulepreload" href="/static/combine-chain-ui.js">
-<link rel="modulepreload" href="/static/ready-feed.js">
-<link rel="modulepreload" href="/static/changes-model.js">
-<link rel="modulepreload" href="/static/feed-changes.js">
-<link rel="modulepreload" href="/static/picker-defaults.js">
-<link rel="modulepreload" href="/static/fill-plot.js">
-<link rel="modulepreload" href="/static/planning-fill.js">
-<link rel="modulepreload" href="/static/combine-dialog.js">
-<link rel="modulepreload" href="/static/combine.js">
-<link rel="modulepreload" href="/static/terrainAffinity.js">
-<link rel="modulepreload" href="/static/building-preview.js">
-<link rel="modulepreload" href="/static/ws-build.js">
-<link rel="modulepreload" href="/static/eos.js">
-<link rel="modulepreload" href="/static/scale.js">
-<link rel="modulepreload" href="/static/picker-tiles-scroll.js">
-<link rel="modulepreload" href="/static/escape.js">
-<link rel="modulepreload" href="/static/harvest-net.js">
-<link rel="modulepreload" href="/static/harvest-routing.js">
-<link rel="modulepreload" href="/static/routing-setup.js">
-<link rel="modulepreload" href="/static/routing-window.js">
-<link rel="modulepreload" href="/static/harvest-ledger.js">
-<link rel="modulepreload" href="/static/chain-lag.js">
-<link rel="modulepreload" href="/static/sps-rate.js">
-<link rel="modulepreload" href="/static/wallet-payout-transport.js">
-<link rel="modulepreload" href="/static/badge-state.js">
-<link rel="modulepreload" href="/static/card-browser-model.js">
-<link rel="modulepreload" href="/static/estimates.js">
-<link rel="modulepreload" href="/static/routing-signature-chain.js">
-<link rel="modulepreload" href="/static/routing-route-list.js">
-<link rel="modulepreload" href="/static/routing-run.js">
-<link rel="modulepreload" href="/static/routing-layout.js">
+<link rel="modulepreload" href="/static/transaction-queue.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/confirm-notices.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/regional-dec.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/account-menu.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/header-menu.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/badge-overlay.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/button-icons.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/plot-lock.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/theme.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/board-planning.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/board.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/checkout.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/hazard.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/operations.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/picker-actions.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/rows.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/staging.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/pulse-sync.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/planner.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/state.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/table.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/staged-sync.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/tooltip.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/art.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/harvest-modal.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/worksite.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/order-screen.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/rent-settings.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/plot-warnings.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/stage-navigation.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/wallet.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/building-preview.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/shared-confirmer.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/balances-bus.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/format.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/harvest-state.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/harvest-results.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/harvest-resources.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/icons.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/broadcast-gate.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/wallet-resources.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/wallet-settle.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/wallet-claim.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/countdown.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/wallet-lp.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/wallet-window.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/step-screen.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/account-space.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/badges.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/board-plans.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/avatar.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/candidates.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/customSelect.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/ceres-ready.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/staged-worksite-view.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/resources.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/stage-plans.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/board-work-orders.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/ws-build.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/order-plans.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/combine-chain-sign.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/combine-chain.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/editor.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/combine-chain-ui.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/ready-feed.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/changes-model.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/construction-card.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/building-stage.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/feed-changes.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/construction-review.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/picker-defaults.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/fill-plot.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/planning-fill.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/combine-dialog.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/combine.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/terrainAffinity.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/picker-grid-scroll.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/horizontal-drag.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/eos.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/scale.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/picker-tiles-scroll.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/escape.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/harvest-net.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/harvest-routing.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/routing-setup.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/routing-window.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/harvest-ledger.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/chain-lag.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/work-order-queue.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/order-cost.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/sps-rate.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/order-catalogue.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/wallet-payout-transport.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/badge-state.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/card-browser-model.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/estimates.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/worker-custody.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/routing-signature-chain.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/routing-route-list.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/routing-run.js?v={{CERES_VERSION}}">
+<link rel="modulepreload" href="/static/routing-layout.js?v={{CERES_VERSION}}">
 <!-- modulepreload:end -->
 <script type="module" src="/static/app.js?v={{CERES_VERSION}}"></script>
 </body>

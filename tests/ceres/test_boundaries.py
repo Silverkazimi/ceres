@@ -38,6 +38,9 @@ PURE_ALLOCATION_HELPERS = {
 ARTWORK_DOWNLOAD_MODULES = ("card_art_cache.py", "asset_sources.py")
 # the fixture-mode urllib stand-in, which refuses unless a fixture set is installed.
 FIXTURE_URLOPEN_MODULE = "fixture_upstream.py"
+# (plan section 2.6, maintainer ruling 20 Dec 2026): the account-home forwarder, which sends the login and account documents to the
+# configured Ceres home (the production server) only -- never to the game or the chain. Pinned by test_account_home_forwards_only_to_its_configured_home.
+ACCOUNT_HOME_MODULE = "account_home.py"
 # the single threading.Timer: it kills a capture child process that ignored terminate().
 CAPTURE_KILL_TIMER = ("capture.py", "_terminate_child_locked")
 # Ceres must never call the game API or the Hive chain over HTTP itself.
@@ -243,6 +246,8 @@ def test_ceres_opens_no_http_itself():
             continue
         if any(_in_ceres(path, name) for name in ARTWORK_DOWNLOAD_MODULES):
             continue  # test_artwork_downloads_are_bounded_image_gets
+        if _in_ceres(path, ACCOUNT_HOME_MODULE):
+            continue  # test_account_home_forwards_only_to_its_configured_home
         text = path.read_text(encoding="utf-8")
         if _in_ceres(path, FIXTURE_URLOPEN_MODULE):
             text = re.sub(r"\b(fixture_urlopen|FIXTURE_URLOPEN)\b", "", text)  # test_fixture_urlopen_fails_closed
@@ -254,6 +259,16 @@ def test_ceres_opens_no_http_itself():
     assert "urlopen" not in capture_text and not re.search(r"\bRequest\(", capture_text), (
         "capture.py must delegate to praetoria.land_analysis.LandCapture, not build requests itself"
     )
+
+
+def test_account_home_forwards_only_to_its_configured_home():
+    """: account_home.py is the one other place ceres opens HTTP. It may reach only the CERES_ACCOUNT_HOME origin (https, no path,
+    no credentials), with one opener that refuses redirects and a bounded timeout, for /api/auth/ and /api/me/ only; no game or chain host."""
+    text = (REPO_ROOT / "ceres" / ACCOUNT_HOME_MODULE).read_text(encoding="utf-8")
+    assert text.count("urllib.request.Request(") == 1 and text.count("_OPENER.open(") == 1 and "urlopen" not in text
+    assert "class _NoRedirect(urllib.request.HTTPRedirectHandler)" in text and "timeout=FORWARD_TIMEOUT_S" in text
+    assert 'PREFIXES = ("/api/auth/", "/api/me/")' in text and 'parsed.scheme != "https"' in text
+    assert not re.search(r"splinterlands|hive\.|api\.hive|steem", text, re.IGNORECASE)
 
 
 def test_artwork_downloads_are_bounded_image_gets():
@@ -451,7 +466,9 @@ def test_worksite_ops_come_only_from_the_server_preview():
     assert "const chunk = preview.payload.chunks[0]" in confirm
     assert "await fetchWorksitePreview(deedUid, body)" in confirm
     assert "worksiteEconomicVector(preview.payload.chunks[0].operations)" in confirm
-    assert "operations =" not in worksite and "operations.push(" not in worksite, "worksite.js never builds an operations list"
+    assigned = re.findall(r"\boperations = ([^;]+);", worksite)
+    assert assigned and set(assigned) <= {"preview.chunks?.[0]?.operations", "quote.chunks?.[0]?.operations"}, assigned
+    assert "operations.push(" not in worksite, "worksite.js never builds an operations list"
 
 
 def test_worksite_signing_uses_posting_authority_through_the_shared_gate():
@@ -482,7 +499,6 @@ def test_worksite_signing_uses_posting_authority_through_the_shared_gate():
     assert "'Active'" not in staged and '"Active"' not in staged
     assert "requestSignatureThroughGate(plan.account, chunk.operations, () => {}, 'Posting', freshEnvelope," in staged
     checkout = _function_source(_static("checkout.js"), "export async function confirmCheckoutWithWorksites")
-    assert "await signStagedWorksiteBuild(fresh, null, 0, plan)" in checkout
     assert "await signStagedWorksiteBuild(fresh, build.target, build.timeCrystals || 0, plan)" in checkout
     assert "prepareSigningBatch(plan.account, [chunk.operations], 'Posting'" in staged
     assert "requestSignTx" not in checkout and "hive_keychain" not in checkout

@@ -3,7 +3,7 @@
 // different moments drift apart. Every stage pulse is put on the document timeline at 0 -- one shared phase, no
 // restart, no flicker. Checked at most once per frame, only when the page changed.
 // the pending clock in the badge column is a stage pulse too; it was left out when it was added.
-const STAGE_PULSES = new Set(['stage-tile-outline', 'stage-tile-glow', 'staged-changes-pulse', 'badge-clock-pulse', 'row-pending-glow', 'lock-clock-pulse', 'changes-ready-pulse']);
+const STAGE_PULSES = new Set(['stage-tile-outline', 'stage-tile-glow', 'staged-changes-pulse', 'badge-clock-pulse', 'row-pending-glow', 'lock-clock-pulse']);
 let queued = false;
 
 function syncStagePulses() {

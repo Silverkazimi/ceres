@@ -45,10 +45,11 @@ def test_a_fresh_signature_for_this_deletion_erases_the_saved_space_and_its_vers
     client = build(tmp_path, {"alice": {"posting": authority(1, [(alice_pub, 1)]), "delegates": {}}})
     token = login(client, "alice", alice)
     h = {"Authorization": "Bearer " + token}
-    reply = client.put("/api/me/routing", json={"payload": {"rules": [{"id": "a"}]}}, headers={**h, "If-None-Match": "*"})
+    reply = client.put("/api/me/staged", json={"payload": {"plans": [{"id": "a"}]}}, headers={**h, "If-None-Match": "*"})
     for n in range(3):
-        reply = client.put("/api/me/routing", json={"payload": {"rules": [{"id": "a"}, {"id": str(n)}]}}, headers={**h, "If-Match": reply.headers["etag"]})
-    assert client.get("/api/me/routing", headers=h).json()["revision"] == 4
+        reply = client.put("/api/me/staged", json={"payload": {"plans": [{"id": "a"}, {"id": str(n)}]}}, headers={**h, "If-Match": reply.headers["etag"]})
+    assert client.get("/api/me/staged", headers=h).json()["revision"] == 4
+    assert client.patch("/api/me/routing", json={"ops": [{"op_id": "op-1", "type": "floor", "value": "5"}]}, headers=h).status_code == 200
     body, message = proof(client, "alice", alice, "delete-all", "space")
     assert "delete all my saved data" in message and "routing setup, staged changes" in message   # the wallet shows what is deleted
     done = client.post("/api/me/delete", json={**body, "scope": "space"})
@@ -64,7 +65,7 @@ def test_a_login_signature_another_scope_or_another_account_cannot_delete(tmp_pa
     client = build(tmp_path, {"alice": {"posting": authority(1, [(alice_pub, 1)]), "delegates": {}}})
     token = login(client, "alice", alice)
     h = {"Authorization": "Bearer " + token}
-    client.put("/api/me/routing", json={"payload": {"rules": []}}, headers={**h, "If-None-Match": "*"})
+    client.patch("/api/me/routing", json={"ops": [{"op_id": "op-1", "type": "floor", "value": "0"}]}, headers=h)
     login_body, _ = proof(client, "alice", alice, "login")
     assert client.post("/api/me/delete", json={**login_body, "scope": "space"}).status_code == 401           # a login text is not a deletion
     cache_body, _ = proof(client, "alice", alice, "delete-all", "cache")

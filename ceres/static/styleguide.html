@@ -23,7 +23,7 @@
     root.style.setProperty('--ceres-vw',(w/100)+'px');
     root.style.setProperty('--ceres-vh',(window.innerHeight/100)+'px');
     root.classList.toggle('ceres-lw-le-1919',e<=1919);
-    root.classList.toggle('ceres-lw-le-1759',e<=1759);
+    root.classList.toggle('ceres-lw-le-1899',e<=1899);
     root.classList.toggle('ceres-lw-le-1659',e<=1659);
     root.classList.toggle('ceres-lw-le-1439',e<=1439);
     root.classList.toggle('ceres-lw-le-1279',e<=1279);
@@ -39,10 +39,13 @@
 }());</script>
 <!-- The real Ceres stylesheets, exactly as the board (index.html) and the Cards page (cards.html) link them. -->
 <link rel="stylesheet" href="/static/ceres.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" href="/static/ceres-phone.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/buttons.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/badge-colours.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/mobile-plot.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" href="/static/mobile-plot-phone.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/card-browser.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" href="/static/card-browser-phone.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/card-checkout.css?v={{CERES_VERSION}}"><!-- imports wallet.css -->
 <!-- The page's own layout only (section frames, theme panes); never a component rule. -->
 <link rel="stylesheet" href="/static/styleguide.css?v={{CERES_VERSION}}">

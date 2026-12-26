@@ -10,7 +10,7 @@ import { abilityTipAttrs, tipAttrs, tipIcon } from './tooltip.js';
 
 const RESOURCE_ICON = {
   grain: 'resources/grain.png', wood: 'resources/wood_200.webp', stone: 'resources/stone_200.webp',
-  iron: 'resources/iron_200.webp', aura: 'resources/aura_200.webp', research: 'resources/research.png', sps: 'resources/sps.png',
+  iron: 'resources/iron_200.webp', ore: 'resources/ore_200.webp', aura: 'resources/aura_200.webp', research: 'resources/research.png', sps: 'resources/sps.png',
 };
 const DEC_ICON = 'land/token-dec.png';
 const SPLINTERS = ['fire', 'water', 'earth', 'life', 'death', 'dragon', 'neutral'];
@@ -182,7 +182,7 @@ function decodeAbilityBody(entry) {
 function abilityRowText(entry) {
   const code = Array.isArray(entry) ? entry[0] : entry;
   const rate = abilityRate(entry);
-  if (code === 'IRON' || code === 'ORE') return `${signedRate(rate)} on an Ore Mine (all five ores)`;
+  if (code === 'IRON' || code === 'ORE') return `${signedRate(rate)} on an ${tipIcon(RESOURCE_ICON.ore)}Ore Mine (all five ores)`;
   if (code === 'AURA' || code === 'ESSENCE') return `${signedRate(rate)} on an Essence worksite`;
   if (RESOURCE_ABILITY[code]) return `${signedRate(rate)} on ${resourceWorksite(RESOURCE_ABILITY[code])}`.trim();
   if (code === 'DD') return `${reductionRate(rate)} ${tipIcon(DEC_ICON)}DEC stake needed`.trim();
@@ -203,7 +203,7 @@ export function cbAbilityTipModel(entry) {
   const icon = cbAbilityIconPath(code);
   const title = ABILITY_NAME[code] || code;
   if (code === 'BLOODLINE') return { title, body: decodeAbilityBody(entry), icon };
-  if (code === 'IRON' || code === 'ORE') return { title, icon, body: `${signedRate(rate)} production on an Ore Mine (all five ores) · plot-wide, best holder counts` };
+  if (code === 'IRON' || code === 'ORE') return { title, icon, body: `${signedRate(rate)} production on an ${tipIcon(RESOURCE_ICON.ore)}Ore Mine (all five ores) · plot-wide, best holder counts` };
   if (code === 'AURA' || code === 'ESSENCE') return { title, icon, body: `${signedRate(rate)} Essence production · plot-wide, best holder counts` };
   if (RESOURCE_ABILITY[code]) return { title, icon, body: `${signedRate(rate)} production on ${resourceWorksite(RESOURCE_ABILITY[code])} · plot-wide, best holder counts`.trim() };
   if (code === 'DD') return { title, icon, body: `${abilityRowText(entry)} · no effect with a Runi` };

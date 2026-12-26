@@ -645,6 +645,7 @@ export async function prefetchIdleCardsCache() {
   const owner = BOARD?.player ?? null;
   if (!BOARD?.idle_cards_loaded || S.IDLE_CARDS_CACHE !== null || IDLE_CARDS_LOADING === owner) return;
   IDLE_CARDS_LOADING = owner;
+  S.IDLE_CARDS_STALE = false;
   const stillMine = () => (BOARD?.player ?? null) === owner;
   try {
     let resp = await fetch(playerQueryAppend('/api/idle-cards'));

@@ -8,11 +8,9 @@ import json
 import pytest
 from playwright.sync_api import Browser, Page
 
-from .conftest import LIVE_PLAYER, settle, spawn_live_ceres, wait_for_board
+from .conftest import settle, spawn_live_ceres, wait_for_board
 from .s7_diagnostics import print_diagnostics_on_failure
-from .stage_harness import hide_running_constructions
-from .stage_harness import stage_two_distinct_workers as _stage_two_workers
-from .stage_harness import stage_worker as _stage_worker
+from .stage_harness import changes_result, hide_running_constructions
 
 
 @pytest.fixture(scope="module")
@@ -21,10 +19,81 @@ def live_browser() -> tuple[Browser, str]:
         yield browser, base_url
 
 
+def _expand(page: Page, index: int) -> None:
+    row = page.locator("#plot-tbody > tr.plot-row").nth(index)
+    if row.locator("xpath=following-sibling::tr[1]").evaluate("node => node.style.display") == "none":
+        row.click()
+    page.locator("tr.expand-row").nth(index).locator(".slot-editor").wait_for(timeout=30_000)
+    # The editor first draws a loading skeleton (view-only empty tiles with a spinner)
+    # until the plot's details arrive; only then are its empty slots real.
+    page.wait_for_function(
+        f"!document.querySelectorAll('tr.expand-row')[{index}]?.querySelector('.slot-editor .slot-loading-spinner')",
+        timeout=30_000,
+    )
+
+
+def _candidate_name(candidate) -> str:
+    return candidate.locator(".candidate-name").evaluate(
+        "element => element.firstChild?.textContent?.trim() || element.textContent.trim()"
+    )
+
+
+def _stage_worker(page: Page, index: int, used_name: str | None = None) -> tuple[str, str]:
+    _expand(page, index)
+    row = page.locator("#plot-tbody > tr.plot-row").nth(index)
+    deed_uid = row.get_attribute("data-deed-uid")
+    assert deed_uid
+    expanded = page.locator("tr.expand-row").nth(index)
+    worker = expanded.locator(".slot-group[data-group-id='worker']")
+    if int(worker.locator(".slot-group-count").inner_text().split("/")[1]) == 0:
+        raise AssertionError("selected plot has no worker capacity")
+    empty = worker.locator(".slot-grid > .slot-tile-cell > .slot-tile.is-empty:not(.is-view-only)").first
+    assert empty.count() == 1
+    with page.expect_request("**/api/plots/*/candidates*"):
+        empty.click()
+    expanded.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
+    candidates = expanded.locator(".candidate-row").filter(
+        has=page.locator("button.candidate-primary[data-picker-action='choose']:enabled")
+    )
+    candidate = next((row for row in candidates.all() if _candidate_name(row) != used_name), None)
+    if candidate is None:
+        expanded.get_by_role("button", name="Close picker", exact=True).click()
+        raise AssertionError("this plot has no distinct selectable candidate")
+    chosen_name = _candidate_name(candidate)
+    before = int(page.locator("#checkout-count").text_content() or "0")
+    candidate.locator("button.candidate-primary[data-picker-action='choose']").click()
+    page.locator("#checkout-btn").wait_for(state="visible", timeout=30_000)
+    page.wait_for_function(
+        f"document.querySelector('#checkout-count')?.textContent === '{before + 1}'", timeout=30_000,
+    )
+    return deed_uid, chosen_name
+
+
+def _stage_two_workers(page: Page) -> tuple[str, str]:
+    first_index = None
+    first_deed = None
+    first_name = None
+    for index in range(page.locator("#plot-tbody > tr.plot-row").count()):
+        try:
+            first_deed, first_name = _stage_worker(page, index)
+            first_index = index
+            break
+        except AssertionError:
+            continue
+    assert first_index is not None and first_deed and first_name
+    for index in range(first_index + 1, page.locator("#plot-tbody > tr.plot-row").count()):
+        try:
+            second_deed, _ = _stage_worker(page, index, first_name)
+            return first_deed, second_deed
+        except AssertionError:
+            continue
+    raise AssertionError("live snapshot did not expose two plots with worker capacity")
+
+
 def _stage_one_worker(page: Page) -> str:
     for index in range(page.locator("#plot-tbody > tr.plot-row").count()):
         try:
-            deed_uid, _, _ = _stage_worker(page, index)
+            deed_uid, _ = _stage_worker(page, index)
             return deed_uid
         except AssertionError:
             continue
@@ -77,7 +146,7 @@ def test_game_refusal_of_first_chunk_still_sends_and_verifies_later_chunks(live_
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     page.add_init_script(_counting_keychain())
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(base_url)
     wait_for_board(page)
     deed_a, deed_b = _stage_two_workers(page)
     page.route(
@@ -111,19 +180,14 @@ def test_game_refusal_of_first_chunk_still_sends_and_verifies_later_chunks(live_
     panel.locator("button[data-op-action='confirm']").click()
     # Chunk 2 is still sent although the game refused chunk 1.
     page.wait_for_function("window.__hkRefusalBroadcastCount === 2", timeout=30_000)
-    banner = page.locator("#ceres-confirmation-banner")
-    banner.wait_for(state="visible", timeout=30_000)
-    page.wait_for_function(
-        "document.querySelector('#ceres-confirmation-banner .ceres-pill-title')?.textContent.includes('partially completed')",
-        timeout=30_000,
-    )
+    status = changes_result(page, "Batch partially completed")
     # Each chunk is verified on its own.
     settle(page)
     assert page.evaluate("window.__hkRefusalBroadcastCount") == 2
     assert "HK-REFUSED-TX-1" in verified and "HK-REFUSED-TX-2" in verified, verified
     # The banner says the batch was partially completed and names the batch the game refused.
-    assert "partially completed" in banner.locator(".ceres-pill-title").inner_text()
-    detail = banner.locator(".worksite-banner-detail").get_attribute("title")
+    assert "tone-danger" in status.get_attribute("class")
+    detail = status.locator("small").get_attribute("title")
     assert "Transaction 1 of 2" in detail and "refused" in detail, detail
     assert "Transaction 2 of 2" not in detail, detail
     page.close()
@@ -141,7 +205,7 @@ def test_polled_game_refusal_is_handled_without_an_unhandled_rejection(
     page_errors: list[str] = []
     page.on("pageerror", lambda error: page_errors.append(str(error)))
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(base_url)
     wait_for_board(page)
     deed_a = _stage_one_worker(page)
     page.route(
@@ -173,10 +237,8 @@ def test_polled_game_refusal_is_handled_without_an_unhandled_rejection(
     panel.locator("button[data-op-action='confirm']").click()
     page.wait_for_function("window.__hkRefusalBroadcastCount === 1", timeout=30_000)
     # The banner shortens its visible detail line; the full refusal text is the line's tooltip.
-    page.wait_for_function(
-        "document.querySelector('#ceres-confirmation-banner .worksite-banner-detail')?.title.includes('A later game check refused this operation.')",
-        timeout=30_000,
-    )
+    status = changes_result(page, "The game refused this operation")
+    assert refusal_reason in status.locator("small").get_attribute("title")
     settle(page)
     assert attempts["count"] == 2
     assert page.evaluate("window.__hkRefusalBroadcastCount") == 1

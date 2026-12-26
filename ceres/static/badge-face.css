@@ -9,8 +9,8 @@
 @font-face { font-family: "Ceres Badge Inter"; font-style: normal; font-weight: 100 900; font-display: block; src: url("vendor/inter/inter-latin-var.woff2") format("woff2"); }
 
 [data-building-foreman] > .slot-tile {
-  outline: 2px solid var(--gold);
-  outline-offset: -2px;
+  outline: 3px solid var(--gold);
+  outline-offset: -3px;
 }
 
 .building-foreman-required {
@@ -59,7 +59,12 @@ html:not(.bf-off) :is(.slot-editor.is-building:has(> .candidate-visible-slice), 
 html:not(.bf-off) .slot-tile .slot-kin-badge.is-paired,
 html:not(.bf-off) .slot-tile .slot-kin-badge.is-companion { --bf-tone: var(--ok); }
 html:not(.bf-off) .slot-tile .slot-kin-badge.is-solo { --bf-tone: var(--warn); }
-html:not(.bf-off) .slot-tile .slot-kin-badge.is-foreman { --bf-tone: var(--gold); }
+html:not(.bf-off) .slot-tile .slot-kin-badge.is-foreman {
+  --bf-tone: var(--gold);
+  background: color-mix(in srgb, var(--gold) 32%, var(--bg2));
+  border-color: var(--gold);
+  font-weight: 800;
+}
 html:not(.bf-off) .slot-tile .slot-wait-badge { --bf-tone: var(--gold); }
 html:not(.bf-off) .slot-tile .slot-wait-badge.is-elsewhere { --bf-tone: var(--warn); }
 html:not(.bf-off) .slot-tile .slot-wait-badge.is-planned { --bf-tone: var(--stage-planned); }
@@ -129,12 +134,20 @@ html:not(.bf-off) .slot-tile .slot-tags .slot-kin-badge.is-icon-only { width: 20
 html:not(.bf-off) .slot-tile .slot-tags .slot-kin-badge.is-icon-only .slot-kin-text { display: none; }
 html:not(.bf-off) .slot-tile .slot-tags .slot-kin-more { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1px solid var(--border-bright); border-radius: var(--bf-radius); background: var(--bf-glass); color: var(--heading); font: 600 10px var(--bf-font); }
 html:not(.bf-off) .slot-tile .slot-tags [data-foreman-overflow] { display: none; }
+.slot-foreman-level { display: none; }
+.slot-kin-badge[data-compact-level] .slot-kin-text,
+.slot-kin-badge[data-kin-text-first] .slot-kin-icon { display: none; }
+.slot-kin-badge[data-compact-level] .slot-foreman-level { display: inline; }
+
 /* the cooling mark: the same tag, square */
 html:not(.bf-off) .slot-tile .slot-tags .slot-flag {
   inline-size: 20px;
   padding: 0;
   font-size: 10px;
 }
+
+/* R-120: the borrowed mark is a short text tag (Rented / Delegated), not a square */
+html:not(.bf-off) .slot-tile .slot-tags .slot-flag.slot-flag-borrowed { inline-size: auto; padding-inline: 5px; white-space: nowrap; }
 
 /* ── shape 2: band (full tile width, centred where today's badge sits) ─────────────────────────────────────────────── */
 html:not(.bf-off) .slot-tile .slot-wait-badge {

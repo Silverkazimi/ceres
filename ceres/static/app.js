@@ -38,12 +38,14 @@ import { CERES_STAGE, stageToast } from './staging.js';
 import { initPulseSync } from './pulse-sync.js';
 import { initPlanner } from './planner.js';
 import { S } from './state.js';
-import { isMobileBoardTier, maybeRenderOnBoardPresentationChange, onTableScroll, remeasureRowHeight, render, syncSortAriaState, updateHeaderHeightVar } from './table.js';
+import { cancelPlotViewportLease, isMobileBoardTier, maybeRenderOnBoardPresentationChange, onTableScroll, remeasureRowHeight, render, renderReusingRows, syncSortAriaState, updateHeaderHeightVar } from './table.js';
 import { mountStagedSync } from './staged-sync.js';
 import { initTooltips } from './tooltip.js';
 import { installImageRetry } from './art.js';
 import { closeHarvestModal, harvestModalCanClose, harvestModalIsOpen, initHarvest } from './harvest-modal.js';
 import { closeWorksiteModal, worksiteModalIsOpen } from './worksite.js';
+import { closeOrderScreen, orderScreenIsOpen } from './order-screen.js';
+import { closeRentSettings, rentSettingsAreOpen } from './rent-settings.js';
 import { initPlotWarningHover } from './plot-warnings.js';
 import { openPlotFromAddress } from './stage-navigation.js';
 
@@ -63,15 +65,12 @@ function ready(fn) {
 // animation at page load") + (maintainer, verbatim: "flag button appears
 // then disappears behind the loadig animation, then reappears with the full
 // board. Stop that flashing, it must first be visible when the board has
-// loaded"): `#edge-tabs`, `#badge-flag` and `#badge-bar` all start
+// loaded"): `#badge-flag` and `#badge-bar` both start
 // `visibility: hidden; opacity: 0` in ceres.css (pre-JS, no transition
 // nothing to fade FROM until they are deliberately shown) so none of them
 // ever flashes at a wrong position, or at all, while the board's own reveal
 // animation plays. They are shown TOGETHER, in the same tick, once EVERY one
 // of these is true
-// the Wallet picker's own position has been computed at least once
-// (`EDGE_TABS_POSITIONED`, set at the end of `centerThemePicker()`'s own
-// edge-tabs block below)
 // the badges bar's own position has been computed at least once
 // (`BAR_POSITIONED`, set at the end of `centerThemePicker()`'s own
 // badge-bar block below)
@@ -86,24 +85,19 @@ function ready(fn) {
 // import this file directly, since this file already imports FROM
 // board.js).
 // The start page and no-land page never dispatch `ceres:board-revealed` (the
-// board is never loaded) -- all three stay hidden there regardless, via the
-// SAME pre-existing `body.start-page #edge-tabs`/`body.no-land #edge-tabs`
-// (and the matching `#badge-bar`/`#badge-flag` rules) `{ display: none
-// !important; }` rules (ceres.css), which this reveal class does not touch.
-let EDGE_TABS_POSITIONED = false;
+// board is never loaded) -- both stay hidden there through their own
+// `display: none !important` rules (ceres.css).
 let BAR_POSITIONED = false;
 let BAR_ROWS_SYNCED = false;
 let BOARD_REVEALED = false;
 function maybeRevealEdgeHandles() {
-  if (!EDGE_TABS_POSITIONED || !BAR_POSITIONED || !BAR_ROWS_SYNCED || !BOARD_REVEALED) return;
-  const edgeTabs = document.getElementById('edge-tabs');
-  if (edgeTabs && !edgeTabs.classList.contains('edge-tabs-revealed')) edgeTabs.classList.add('edge-tabs-revealed');
+  if (!BAR_POSITIONED || !BAR_ROWS_SYNCED || !BOARD_REVEALED) return;
   const badgeBar = document.getElementById('badge-bar');
   if (badgeBar && !badgeBar.classList.contains('badge-bar-revealed')) badgeBar.classList.add('badge-bar-revealed');
   const badgeFlag = document.getElementById('badge-flag');
   if (badgeFlag && !badgeFlag.classList.contains('badge-flag-revealed')) badgeFlag.classList.add('badge-flag-revealed');
 }
-function initEdgeTabsReveal() {
+function initEdgeHandlesReveal() {
   window.addEventListener('ceres:board-revealed', () => {
     BOARD_REVEALED = true;
     maybeRevealEdgeHandles();
@@ -263,12 +257,6 @@ function centerThemePicker() {
   // Dock is `position: fixed` -- its `top` is a direct viewport coordinate
   // no offset subtraction against an ancestor's rect needed (unlike the old
   // `position: absolute` dock, whose containing block was an ancestor box).
-  // 's "resource slider must sit centered in the filter row" is still the
-  // shape; changed WHAT the row does under scroll (see updateEdgeTabsPosition()
-  // below, and `.controls-row`'s own ceres.css comment, for the full mechanism this
-  // call now needs). `right` still needs no JS write (, above) -- CSS `right: 0`
-  // on `#edge-tabs` itself.
-  updateEdgeTabsPosition();
   // the bar is `position: absolute; right: 0` on <body> (ceres.css), flush with
   // the true page edge and the Iris/Wallet handles. JS writes only its top and height.
   // never write its `right` from the table's rect -- the table overhangs its
@@ -294,47 +282,6 @@ function centerThemePicker() {
   updateBadgeFlagPosition();
 }
 
-// (maintainer, verbatim: "the wallet and flag slider are still not sticky in
-// their respective rows"): `#edge-tabs` (ceres.css `.edge-tabs`) is `position: fixed`
-// now -- `.controls-row` (the filter row it centres on) is itself `position: sticky`
-// under the page header (ceres.css, same rule), so a document-coordinate `top`
-// (`rect.top + window.scrollY`, the old -era formula) would drift further and
-// further past the row's own true screen position once it sticks, the exact same
-// failure mode `#badge-flag` had against `#table-head-sticky` before . Reading
-// `.controls-row`'s live, viewport-relative `getBoundingClientRect()` and writing it
-// straight to a `position: fixed` `top` (no `+ window.scrollY`) is correct whether the
-// row is mid-scroll or already stuck, exactly like `updateBadgeFlagPosition()` below
-// this function follows the SAME pattern and needs the same direct (non-rAF-wrapped)
-// scroll listener (`initEdgeTabsScrollSync()`), not the layout-event-only trigger
-// `centerThemePicker()` still uses for everything else in that function (the header
-// Iris dock and badge bar positions do not need per-scroll-frame tracking -- see
-// their own comments).
-function updateEdgeTabsPosition() {
-  const edgeTabs = document.getElementById('edge-tabs');
-  const controlsRow = document.querySelector('.controls-row');
-  const walletPickerEl = document.getElementById('wallet-picker');
-  if (!edgeTabs || !controlsRow || !walletPickerEl) return;
-  const controlsRect = controlsRow.getBoundingClientRect(); // V
-  // (maintainer): 2px free above and below the wallet box, on whole pixels; the row's 1px bottom border is not free space.
-  const boxTop = Math.round(controlsRect.top) + 2;
-  const boxBottom = Math.round(controlsRect.bottom - 1) - 2;
-  if (boxBottom - boxTop > 8) document.documentElement.style.setProperty('--edge-row-h', `${boxBottom - boxTop}px`);
-  const walletPickerHeight = walletPickerEl.getBoundingClientRect().height; // V
-  if (!(controlsRect.height > 0) || !(walletPickerHeight > 0)) return;
-  const edgeTabsY = boxBottom - boxTop > 8 ? boxTop : controlsRect.top + controlsRect.height / 2 - walletPickerHeight / 2; // V
-  edgeTabs.style.top = `${edgeTabsY}px`; // V
-  EDGE_TABS_POSITIONED = true; // see maybeRevealEdgeHandles() above
-  maybeRevealEdgeHandles();
-}
-
-function initEdgeTabsScrollSync() {
-  const edgeTabs = document.getElementById('edge-tabs');
-  if (!edgeTabs) return;
-  window.addEventListener('scroll', () => {
-    updateEdgeTabsPosition();
-  }, { passive: true });
-}
-
 // The flag mirrors the full measured thead box. Its fixed position follows the
 // sticky header on each scroll event so its edge and bottom remain continuous.
 function updateBadgeFlagPosition() {
@@ -343,10 +290,6 @@ function updateBadgeFlagPosition() {
   if (!flag || !thead) return;
   const theadRect = thead.getBoundingClientRect(); // V
   if (!theadRect.height) return; // not laid out yet
-  const controlsRow = document.querySelector('.controls-row'); // V
-  const wallet = document.getElementById('wallet-picker'); // V
-  const controlsRect = controlsRow?.getBoundingClientRect(); // V
-  const walletRect = wallet?.getBoundingClientRect(); // V
   // (maintainer): 2px free above the flag; below it the header's 1px shadow plus 2px (3px), on whole pixels.
   // The column's shade starts under that shadow so it runs unbroken across the badges column.
   const flagTop = Math.round(theadRect.top) + 2;
@@ -553,6 +496,8 @@ function closeMobilePlotAndHistory({ restoreFocus = true, closeSelection = true 
 
 function closeTopMobileOverlay() {
   if (worksiteModalIsOpen()) { closeWorksiteModal(); return 'closed'; }
+  if (orderScreenIsOpen()) { closeOrderScreen(); return 'closed'; }
+  if (rentSettingsAreOpen()) { closeRentSettings(); return 'closed'; }
   if (!harvestModalIsOpen()) return 'none';
   if (!harvestModalCanClose()) return 'blocked';
   closeHarvestModal();
@@ -578,7 +523,7 @@ function initMobilePlotSheet() {
     event.preventDefault();
     openCard(card);
   });
-  document.getElementById('mobile-plot-sheet-close')?.addEventListener('click', () => closeMobilePlotAndHistory());
+  document.getElementById('mobile-plot-sheet-close')?.addEventListener('click', () => closeMobilePlotAndHistory({ closeSelection: false }));
   document.getElementById('mobile-plot-sheet-body')?.addEventListener('click', (event) => {
     const retry = event.target.closest('.expand-retry-link');
     if (!retry) return;
@@ -611,8 +556,7 @@ async function init() {
   initMobileShell();
   initScrollTop();
   initBadgeFlag();
-  initEdgeTabsScrollSync();
-  initEdgeTabsReveal();
+  initEdgeHandlesReveal();
   initMobilePlotSheet();
   initHarvest();
   initPlanner(); // phase 5
@@ -657,10 +601,15 @@ async function init() {
       // in particular rarity_rank/plot_status_rank, never the raw display string, so
       // sorting stays semantic (Legendary>Epic>Rare>Common / Occupied>Magical>Natural).
       if (!BOARD?.sortable?.includes(key) && key !== 'plot') return;
-      if (S.SORT_KEY === key) S.SORT_DIR *= -1; else { S.SORT_KEY = key; S.SORT_DIR = -1; }
+      if (S.SORT_KEY === key) S.SORT_DIR *= -1;
+      else {
+        S.SORT_KEY = key;
+        const affinityOrder = key === 'terrain' && BOARD?.plots.some(row => row.terrain_food);
+        S.SORT_DIR = affinityOrder || ['structure', 'production'].includes(key) ? 1 : -1;
+      }
       saveSortChoice();
       syncSortAriaState();
-      render();
+      renderReusingRows(); // speed review #6: a sort moves the rows already drawn
     });
     control.dataset.sortBound = 'true';
   });
@@ -739,7 +688,7 @@ async function init() {
     if (!S.CERES_CHECKOUT_OPEN) return;
     const dock = document.getElementById('checkout-dock');
     if (dock && dock.contains(event.target)) return;
-    if (event.target.closest?.('.chain-confirm-overlay, .combine-dialog-overlay.is-plan-mode')) return; // child review keeps Changes open.
+    if (event.target.closest?.('.chain-confirm-overlay, .combine-dialog-overlay.is-plan-mode, #order-plan-overlay')) return; // child review keeps Changes open.
     if (document.getElementById('checkout-panel')?.contains(event.target)) return; // inside the modal
     S.CERES_CHECKOUT_OPEN = false;
     renderCheckoutSurface();
@@ -786,7 +735,6 @@ async function init() {
     if (e.key === 'Enter') switchPlayer(playerInput.value);
   });
   playerInput.addEventListener('blur', () => switchPlayer(playerInput.value));
-  document.getElementById('player-go-btn').addEventListener('click', () => switchPlayer(playerInput.value));
   const avatar = document.getElementById('player-avatar');
   avatar?.addEventListener('click', () => refreshBoardFromAvatar());
   // v0.4.13: wrapped in arrow functions, not passed as bare `render` -- addEventListener
@@ -794,14 +742,25 @@ async function init() {
   // see the (truthy) Event object and wrongly treat every filter keystroke/toggle as a
   // dataset change (page-scroll-to-top + column re-measure, the exact S1/S3 bugs this
   // batch fixes). These are pure filter re-renders over the SAME dataset.
-  document.getElementById('text-filter').addEventListener('input', () => render());
-  document.getElementById('region-filter').addEventListener('change', () => render());
-  document.getElementById('rarity-filter').addEventListener('change', () => render());
-  document.getElementById('terrain-filter').addEventListener('change', () => render());
-  document.getElementById('resource-filter').addEventListener('change', () => render());
-  document.getElementById('status-filter').addEventListener('change', () => render());
-  document.getElementById('badge-filter').addEventListener('change', () => render());
-  document.getElementById('staged-only')?.addEventListener('change', () => render());
+  // Speed review #6: filter changes keep the rows already drawn where they can (renderReusingRows), and the text
+  // filter redraws once typing pauses (120 ms) instead of on every keystroke; Enter applies it at once.
+  let textFilterTimer = null;
+  const applyTextFilter = () => { clearTimeout(textFilterTimer); textFilterTimer = null; renderReusingRows(); };
+  const textFilter = document.getElementById('text-filter');
+  textFilter.addEventListener('input', () => {
+    cancelPlotViewportLease(); // the redraw waits, but a plot still gliding into place stops at the first keystroke
+    clearTimeout(textFilterTimer);
+    textFilterTimer = setTimeout(applyTextFilter, 120);
+  });
+  textFilter.addEventListener('keydown', (event) => { if (event.key === 'Enter' && textFilterTimer !== null) applyTextFilter(); });
+  textFilter.addEventListener('change', () => { if (textFilterTimer !== null) applyTextFilter(); });
+  document.getElementById('region-filter').addEventListener('change', () => renderReusingRows());
+  document.getElementById('rarity-filter').addEventListener('change', () => renderReusingRows());
+  document.getElementById('terrain-filter').addEventListener('change', () => renderReusingRows());
+  document.getElementById('resource-filter').addEventListener('change', () => renderReusingRows());
+  document.getElementById('status-filter').addEventListener('change', () => renderReusingRows());
+  document.getElementById('badge-filter').addEventListener('change', () => renderReusingRows());
+  document.getElementById('staged-only')?.addEventListener('change', () => renderReusingRows());
   // shown once the page is a screen down.
   const scrollTop = document.getElementById('scroll-top-btn');
   if (scrollTop) {
@@ -912,9 +871,7 @@ ready(() => {
   // loading settles.
   scheduleCenterThemePicker();
   setTimeout(scheduleCenterThemePicker, 300);
-  // Pre-landing review fix ( v6 amendment): #edge-tabs's own vertical position
-  // now depends on `.controls-row`'s measured box (centerThemePicker()'s own
-  // `controlsRect`), which can still be settling from font/icon loading at the two
+  // The badge bar's position depends on the measured rows above it, which can still be settling from font/icon loading at the two
   // passes above -- `init()` `await`s `loadBoard()` internally, so this recomputes
   // once more right after the board's first paint, when the row's real content
   // (filter option counts, the Clear-all button's visibility, etc.) has actually
@@ -922,8 +879,7 @@ ready(() => {
   initDone.then(scheduleCenterThemePicker);
   initDone.then(() => runBoardOpenRequest()); // Harvest / Changes / Account sent from the Cards page
   window.addEventListener('resize', scheduleCenterThemePicker);
-  // Pre-landing review fix, round 3: notices/totals above the filter row ('s
-  // `#edge-tabs` now depends on `.controls-row`'s measured position) change height on
+  // Pre-landing review fix, round 3: notices/totals above the filter row change height on
   // every render() -- a new notice line, the totals strip filling in -- which shifts
   // that row's own vertical position without firing `resize`. table.js has no
   // reference back to this scheduler, so it dispatches `ceres:table-layout` at the

@@ -1,6 +1,6 @@
 {
   "entry": "tools/hiveauth/worker.js",
-  "sha256": "53d8af28dedb2cda475b344381b87c7146d78aa00cae2331629844f42f771567",
+  "sha256": "4dbe1f7a3cb447d7ebe8a1680db529ab10fc536a93d5fe2cae722ae4e4af0d9e",
   "packages": {
     "node_modules/@esbuild/aix-ppc64": {
       "version": "0.28.2",

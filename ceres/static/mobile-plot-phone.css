@@ -1,0 +1,84 @@
+/* Phone-tier :has() rules moved out of mobile-plot.css (speed review #1, maintainer decision 2026-12-21).
+
+ Every rule here starts with the phone-tier root class (html.ceres-lw-le-1279), so none can match at desktop width,
+ but while they sat in mobile-plot.css the browser still re-checked each :has() on every DOM change at every width (measured:
+ about 80% of the style recalc when staging a worker on a 400-plot board). This sheet is linked right after mobile-plot.css and
+ switched by the tier class, not by a width query: media="all" while <html> has ceres-lw-le-1279, "not all"
+ otherwise (index.html / cards.html root-state script). The rules keep their original order; a cascade check
+ found no later rule in mobile-plot.css with equal specificity that styles the same element and property, so the result is
+ unchanged. Add new phone-tier :has() rules here, not in mobile-plot.css. */
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-group[data-group-id="worker"] > .slot-grid > .slot-tile-cell:has(> .slot-kin-chain) {
+  display: grid;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .mobile-picker-focus-region:has(.inline-picker[data-picker-group="worker"]) {
+  margin-block-end: 0;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .picker-filter-field:has([data-picker-filter="q"]) { grid-column: 1 / -1; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .candidate-abilities:has(> :nth-child(5)) {
+  display: grid; grid-template-columns: repeat(var(--mobile-ability-columns), minmax(0, 1fr)); gap: var(--icon-gap);
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .candidate-worker-affinity,
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .picker-filter-field:has([data-picker-filter="q"]),
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .picker-sort-chips { flex-basis: 100%; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .picker-filter-field:has(select) { flex: 1 0 max-content; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor-footer > .harvest-bar.is-quiet:has(.harvest-bar-power) {
+  grid-template-columns: auto auto minmax(0, 1fr);
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]),
+html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) tbody {
+  display: block;
+  inline-size: 100%;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) colgroup {
+  display: none;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  padding-block: 0.75rem;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) td {
+  display: block;
+  min-inline-size: 0;
+  inline-size: auto;
+  padding: 0;
+  border: 0;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) .ch-status {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) .ch-link {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279:has(#regional-dec-drawer[open]), html.ceres-lw-le-1919.ceres-lw-le-1279:has(#regional-dec-drawer[open]) body { overflow: hidden; overscroll-behavior: none; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .wallet-swap-box:has(> .wallet-swap-asset > .wallet-swap-amount) { grid-template-columns: auto minmax(0, 1fr); row-gap: .45rem; }
+html.ceres-lw-le-1919.ceres-lw-le-1279:has(#harvest-modal-overlay:not([hidden])) :is(#board-main, header.board-header, #mobile-action-bar, #scroll-top-btn) { display: none !important; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay:not([hidden]):has(> .has-harvest-tabs) {
+  position: fixed; inset: 0; display: flex; min-block-size: 0; overflow: hidden;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279:has(#harvest-modal-overlay:not([hidden])) body { padding-block-end: 0; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) { display: flex; flex-wrap: nowrap; align-items: center; gap: .5rem; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) { flex-wrap: wrap; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) > .r3-modal-actions { display: contents; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) > [data-hm="routing-back"], html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) > .r3-modal-actions > button { flex: 1 1 0; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) > .r3-modal-actions > .wallet-sign-pair { flex: 1 1 100%; }
+html.ceres-lw-le-1919.ceres-lw-le-1279:has(#mobile-plot-sheet:not([hidden])) :is(header.board-header, #mobile-action-bar, #scroll-top-btn, #board-main > :not(#mobile-plot-sheet)) { display: none !important; }
+html.ceres-lw-le-1919.ceres-lw-le-1279:has(#mobile-plot-sheet:not([hidden])) #board-main { padding: 0; margin: 0; }
+html.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked:has(.inline-picker[data-picker-group="worker"]) .mobile-plot-worksite:not(:has(.slot-editor)) { display: none; }
+html.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked:has(.inline-picker[data-picker-group="worker"]) .mobile-plot-sheet-head {
+  align-items: center;
+  padding-block: calc(.3rem + env(safe-area-inset-top)) .3rem;
+}
+html.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked:has(.inline-picker[data-picker-group="worker"]) #mobile-plot-sheet-subtitle { display: none; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.mobile-plot-sheet .editor-band .slot-group[data-group-id="worker"] > .slot-grid:has(.slot-power-satellite) {
+  padding-block-start: calc(.45rem + var(--slot-w) * 2.3 / 6.7 / 2);
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet:has(.slot-editor.is-expanded-capacity) .mobile-plot-harvest-band > .mobile-plot-actions { margin-block-start: 0; }

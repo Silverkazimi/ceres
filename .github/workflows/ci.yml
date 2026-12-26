@@ -53,7 +53,8 @@ jobs:
       - name: tests (no browser, no network)
         env:
           CERES_CI_NO_NETWORK: "1"
-        run: python -m pytest -p ci_report -m "not browser and not live" -q --junitxml=unit.xml
+        # Speed review #9: the suite runs on every runner core (pytest-xdist); it is already run with -n 6 locally.
+        run: python -m pytest -p ci_report -n auto -m "not browser and not live" -q --junitxml=unit.xml
       # The suite's broad live marker also matches this entirely offline memory test.
       - name: Offline memory recovery
         if: "${{ !cancelled() && matrix.python-version == '3.12' }}"
@@ -143,7 +144,7 @@ jobs:
           path: ci-captures/
           if-no-files-found: ignore
           retention-days: 14
-      # Seconds per test file in this shard, for refreshing tests/ceres/browser_durations.json.
+      # Seconds per test in this shard, for refreshing tests/ceres/browser_durations.json (tools/refresh_browser_durations.py).
       - name: browser test durations (shard ${{ matrix.shard }} of 20)
         if: always()
         run: |
@@ -155,10 +156,18 @@ jobs:
               raise SystemExit("no JUnit report: the test step did not finish")
           seconds = collections.Counter()
           for case in ET.parse(report).getroot().iter("testcase"):
-              path = case.get("classname", "").replace(".", "/") + ".py"
-              seconds[path] += float(case.get("time") or 0)
-          for path, total in seconds.most_common():
-              print(f"DURATION {path} {total:.0f}")
+              parts = case.get("classname", "").split(".")
+              for cut in range(len(parts), 0, -1):
+                  path = "/".join(parts[:cut]) + ".py"
+                  if Path(path).is_file():
+                      node = "::".join([path, *parts[cut:], case.get("name", "")])
+                      break
+              else:
+                  node = "::".join(["/".join(parts) + ".py", case.get("name", "")])
+              seconds[node] += float(case.get("time") or 0)
+          # Speed review #2: one line per test node id (the shard split weighs tests, not whole files).
+          for node, total in seconds.most_common():
+              print(f"DURATION {node} {total:.1f}")
           PY
   browser-extended:
     # The browser tests (`-m browser`) against the synthetic fixture recording, split into parallel shards balanced by
@@ -205,7 +214,7 @@ jobs:
           CERES_TEST_SHARD: ${{ matrix.shard }}/8
           CERES_BROWSER_SET: extended
         run: python -m pytest -p ci_report -m "browser and not live" -q --junitxml=browser-shard.xml -rfE
-      # Seconds per test file in this shard, for refreshing tests/ceres/browser_durations.json.
+      # Seconds per test in this shard, for refreshing tests/ceres/browser_durations.json (tools/refresh_browser_durations.py).
       - name: browser test durations (shard ${{ matrix.shard }} of 8)
         if: always()
         run: |
@@ -217,10 +226,18 @@ jobs:
               raise SystemExit("no JUnit report: the test step did not finish")
           seconds = collections.Counter()
           for case in ET.parse(report).getroot().iter("testcase"):
-              path = case.get("classname", "").replace(".", "/") + ".py"
-              seconds[path] += float(case.get("time") or 0)
-          for path, total in seconds.most_common():
-              print(f"DURATION {path} {total:.0f}")
+              parts = case.get("classname", "").split(".")
+              for cut in range(len(parts), 0, -1):
+                  path = "/".join(parts[:cut]) + ".py"
+                  if Path(path).is_file():
+                      node = "::".join([path, *parts[cut:], case.get("name", "")])
+                      break
+              else:
+                  node = "::".join(["/".join(parts) + ".py", case.get("name", "")])
+              seconds[node] += float(case.get("time") or 0)
+          # Speed review #2: one line per test node id (the shard split weighs tests, not whole files).
+          for node, total in seconds.most_common():
+              print(f"DURATION {node} {total:.1f}")
           PY
       # One line per test case, with the exact node id as written in tests/ceres/browser_extended.txt, so the list can be
       # shortened from the logs (tools/extended_burndown.py in the private repo). Built from the JUnit file, never from -rf text.

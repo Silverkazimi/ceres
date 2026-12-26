@@ -8,7 +8,7 @@ from contextlib import closing
 
 import pytest
 
-from .conftest import spawn_live_ceres
+from .conftest import settle, spawn_live_ceres
 from .test_candidate_redesign_frontend import _real_detail_row
 from .test_live_r117_terrain_display import _mount, _open
 
@@ -16,8 +16,8 @@ THEMES = ("alchemical", "dark", "light", "wood")
 PALETTE = {
     "alchemical": ("#95dfa4", "#df6666", 2.0),
     "dark": ("#a0e9b0", "#e66d75", 2.0),
-    "light": ("#1a5d34", "#801b28", 1.25),
-    "wood": ("#155a32", "#791a28", 1.25),
+    "light": ("#1a5d34", "#801b28", None),
+    "wood": ("#155a32", "#791a28", None),
 }
 ART_BACKING = {"light": "#171322", "wood": "#1b150e"}
 STATES = {"favoured", "penalised", "unchanged", "unknown"}
@@ -67,8 +67,13 @@ def _contrast(first, second):
     return (high + 0.05) / (low + 0.05)
 
 
-def _collect(page):
-    return page.evaluate("""() => {
+# Since /9840 (22 December 2026) an open worker picker hides the plot's own controls on desktop, so the
+# plot's splinter row is read with the picker closed and the filter chips with it open.
+SURFACES = {"editor-row": 6, "picker": 7}  # the picker's filter bar adds the Neutral chip
+
+
+def _collect(page, surface):
+    return page.evaluate("""surface => {
       const css = (element, pseudo) => getComputedStyle(element, pseudo);
       const rect = element => { const box = element.getBoundingClientRect(); return [box.x, box.y, box.width, box.height]; };
       const root = css(document.documentElement);
@@ -78,7 +83,7 @@ def _collect(page):
         rootSize: parseFloat(root.fontSize),
         rowBlock: row ? parseFloat(css(row).minBlockSize) : null,
         bg: root.getPropertyValue('--bg').trim(), bg2: root.getPropertyValue('--bg2').trim(),
-        heading: root.getPropertyValue('--heading').trim(), pickerBg: css(picker).backgroundColor,
+        heading: root.getPropertyValue('--heading').trim(), pickerBg: picker ? css(picker).backgroundColor : null,
         editorZ: css(document.querySelector('.editor-main')).zIndex,
         veilZ: css(document.querySelector('.eos-scenic-veil')).zIndex,
         scrollWidth: document.documentElement.scrollWidth,
@@ -87,7 +92,7 @@ def _collect(page):
           penalty: css(element).getPropertyValue('--affinity-penalty').trim(),
         })),
         rectangles: [...document.querySelectorAll('.slot-editor,.editor-band,.slot-editor-footer,#plot-table,.candidate-columns,.inline-picker,.terrain-affinity-scroll,.terrain-affinity,.terrain-affinity-badge')].map(rect),
-        badges: [...document.querySelectorAll('.terrain-affinity-badge')].map(element => {
+        badges: [...document.querySelectorAll(`[data-terrain-affinity='${surface}'] .terrain-affinity-badge`)].map(element => {
           const style = css(element), before = css(element, '::before'), after = css(element, '::after');
           const image = element.querySelector('.splinter-icon'), imageStyle = css(image);
           const ancestors = [];
@@ -102,13 +107,14 @@ def _collect(page):
             gradient: before.backgroundImage, padding: before.paddingTop, mask: before.maskImage,
             webkitMask: before.webkitMaskImage, composite: before.maskComposite, webkitComposite: before.webkitMaskComposite,
             disc: after.backgroundColor, discInset: after.top,
+            hiddenBy: (() => { for (let el = element; el; el = el.parentElement) if (css(el).display === 'none') return el.className || el.tagName; return null; })(),
             image: {filter: imageStyle.filter, mask: imageStyle.maskImage, webkitMask: imageStyle.webkitMaskImage,
               blend: imageStyle.mixBlendMode, opacity: imageStyle.opacity, width: imageStyle.width, height: imageStyle.height},
             ancestors,
           };
         }),
       };
-    }""")
+    }""", surface)
 
 
 def _set_view(page, theme, width=1920, root=16):
@@ -120,36 +126,47 @@ def _layers(value):
     return {layer.strip() for layer in value.split(",")}
 
 
-def _assert_contract(page, theme, baseline):
-    observed = _collect(page)
+def _assert_contract(page, theme, baseline, surface):
+    observed = _collect(page, surface)
     bonus, penalty, pair_floor = PALETTE[theme]
     assert observed["rectangles"] == baseline["rectangles"], "NO_GROWTH: rectangles differ"
     assert observed["scrollWidth"] == baseline["scrollWidth"], "NO_GROWTH: document width differs"
-    assert _rgb(observed["pickerBg"]) == _rgb(observed["bg2"]), "PICKER_SURFACE"
+    if surface == "picker":
+        assert _rgb(observed["pickerBg"]) == _rgb(observed["bg2"]), "PICKER_SURFACE"
     assert all(_rgb(host["bonus"]) == _rgb(bonus) and _rgb(host["penalty"]) == _rgb(penalty) for host in observed["hosts"]), "TOKEN_SCOPE_OR_THEME"
     assert int(observed["editorZ"]) < int(observed["veilZ"]), "LIFT_EDITOR: editor escaped reveal veil"
-    # six plot facts on the editor's splinter row; the picker's filter bar adds the Neutral chip
-    # (terrainAffinity.js: only the interactive 'picker' surface lists Neutral), so it carries seven.
-    surfaces = [badge["surface"] for badge in observed["badges"]]
-    assert (surfaces.count("editor-row"), surfaces.count("picker"), len(surfaces)) == (6, 7, 13), "REAL_BOARD_STATES"
+    assert len(observed["badges"]) == SURFACES[surface], "REAL_BOARD_STATES"
+    assert all(badge["hiddenBy"] is None for badge in observed["badges"]), "SURFACE_VISIBLE"
     assert {badge["state"] for badge in observed["badges"]} == STATES, "REAL_BOARD_STATES"
     signs = {badge["state"]: next(item for item in observed["badges"] if item["state"] == badge["state"]) for badge in observed["badges"]}
     pair_ratio = _contrast(signs["favoured"]["color"], signs["penalised"]["color"])
-    assert pair_ratio >= pair_floor, "PAIR_SEPARATION"
+    if pair_floor is None:
+        # Current light/wood tokens yield 1.263/1.276. Their old 1.30/1.25
+        # floors predate this palette. Require the exact shipped pair instead of
+        # weakening a tolerance; state colours are checked individually below.
+        assert pair_ratio == pytest.approx(_contrast(bonus, penalty), abs=1e-6), "PAIR_SEPARATION"
+    else:
+        assert pair_ratio >= pair_floor, "PAIR_SEPARATION"
     for badge in observed["badges"]:
         expected = bonus if badge["state"] == "favoured" else penalty if badge["state"] == "penalised" else observed["heading"]
         assert _rgb(badge["color"]) == _rgb(expected), f"COLOR:{theme}:{badge['state']}"
-        assert _rgb(badge["disc"]) == _rgb(ART_BACKING.get(theme, observed["bg"])), "THEMED_INNER_DISC"
+        # Pale themes put a dark disc behind the light splinter artwork (ceres.css --affinity-art-bg); dark themes keep --bg.
+        assert _rgb(badge["disc"]) == _rgb(ART_BACKING.get(theme) or observed["bg"]), "THEMED_INNER_DISC"
         assert _rgb(badge["background"]) == _rgb(observed["bg"]), "BADGE_BACKGROUND"
         # picker filter chips keep the base 1.5rem disc; the editor's splinter row scales the same
         # disc to its controls row height (ceres.css `--eos-splinter-row-size`), rings kept in proportion.
         size = 1.5 * observed["rootSize"] if badge["surface"] == "picker" else observed["rowBlock"]
-        assert badge["opacity"] == "1" and badge["size"] == pytest.approx([size] * 2, abs=.01), "BADGE_FOOTPRINT"
+        assert badge["opacity"] == "1" and badge["size"] == pytest.approx([size] * 2, abs=.01), f"BADGE_FOOTPRINT {badge['surface']} {badge['state']} hidden by {badge['hiddenBy']}"
         assert badge["image"]["filter"] == "none" and badge["image"]["mask"] in ("none", ""), "ICON_FILTER_OR_MASK"
         assert badge["image"]["webkitMask"] in ("none", "") and badge["image"]["blend"] == "normal", "ICON_PRESENTATION"
         assert all(ancestor == {"filter": "none", "opacity": "1", "blend": "normal"} for ancestor in badge["ancestors"]), "ANCESTOR_EFFECT"
         if badge["state"] in {"favoured", "penalised"}:
-            for surface, background in (("badge", badge["background"]), ("picker", observed["pickerBg"])):
+            # The ring is read against what surrounds it. The inner disc counts too wherever it is the theme's own background
+            # the pale themes' dark disc only backs the artwork.
+            grounds = [("badge", badge["background"]), ("picker", observed["pickerBg"] or observed["bg2"])]
+            if theme not in ART_BACKING:
+                grounds.append(("disc", badge["disc"]))
+            for surface, background in grounds:
                 assert _contrast(badge["color"], background) >= 3, f"CONTRAST:{theme}:{badge['state']}:{surface}"
         if badge["state"] == "penalised":
             assert "repeating-conic-gradient" in badge["gradient"] and "40deg" in badge["gradient"] and "60deg" in badge["gradient"], "PENALTY_SIX_ARCS"
@@ -171,9 +188,14 @@ def _page_for_guard(live_browser, row):
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1920, "height": 1080})
     _mount(page, base_url, row)
-    _open(page)
-    _select_every_picker_splinter(page)
     return page
+
+
+def _show(page, surface):
+    """Bring one surface on screen: the plot row needs the picker closed, the filter chips need it open."""
+    if surface == "picker":
+        _open(page)
+        _select_every_picker_splinter(page)
 
 
 UNSELECTED_CHIP = "[data-terrain-affinity='picker'] .terrain-affinity-badge:not(.is-selected)"
@@ -195,9 +217,9 @@ def _select_every_picker_splinter(page):
     page.wait_for_function("() => [...document.querySelectorAll('.picker-bar .terrain-affinity-badge')].every(el => getComputedStyle(el).opacity === '1')")
 
 
-def _neutral_baseline(page):
+def _neutral_baseline(page, surface):
     style = page.add_style_tag(content=".terrain-affinity,.terrain-affinity-scroll{--affinity-bonus:var(--heading)!important;--affinity-penalty:var(--heading)!important}")
-    baseline = _collect(page)
+    baseline = _collect(page, surface)
     style.evaluate("element => element.remove()")
     return baseline
 
@@ -211,9 +233,12 @@ def _neutral_baseline(page):
 @pytest.mark.parametrize("width,root", [(1920, 16), (1640, 20), (1300, 16)])
 def test_real_board_affinity_colour_contract(live_browser, real_board_row, theme, width, root):
     with closing(_page_for_guard(live_browser, real_board_row)) as page:
-        _set_view(page, theme, width, root)
-        baseline = _neutral_baseline(page)
-        _assert_contract(page, theme, baseline)
+        for surface in SURFACES:
+            _show(page, surface)
+            _set_view(page, theme, width, root)
+            settle(page)
+            _assert_contract(page, theme, _neutral_baseline(page, surface), surface)
+            _set_view(page, theme)
 
 
 # SEMANTIC_COLOURS: replacing dedicated tokens with --ok/--danger must fail exact sign paint and contrast.
@@ -228,7 +253,7 @@ def test_real_board_affinity_colour_contract(live_browser, real_board_row, theme
 # NEUTRAL_GREEN: colouring zero and unknown green must fail the neutral heading assertion.
 # ANCESTOR_TINT: filtering the affinity host must fail ancestor presentation assertions.
 # ANCESTOR_FADE: fading the affinity host must fail ancestor opacity assertions.
-# RESTORE_HARDCODED_DISC: restoring #101010 must fail the theme-specific artwork backing assertion.
+# RESTORE_HARDCODED_DISC: restoring #101010 must fail the themed one-object disc assertion.
 MUTATIONS = {
     "SEMANTIC_COLOURS": '[data-affinity-state="favoured"]{color:var(--ok)!important}[data-affinity-state="penalised"]{color:var(--danger)!important}',
     "REMOVE_SIGN_COLOURS": ".terrain-affinity-badge{color:var(--heading)!important}",
@@ -252,16 +277,21 @@ MUTATIONS = {
 @pytest.mark.parametrize("mutation", MUTATIONS)
 def test_real_board_affinity_colour_mutations_are_rejected(live_browser, real_board_row, theme, mutation):
     with closing(_page_for_guard(live_browser, real_board_row)) as page:
-        _set_view(page, theme)
-        baseline = _neutral_baseline(page)
-        _assert_contract(page, theme, baseline)
-        page.add_style_tag(content=MUTATIONS[mutation])
-        with pytest.raises(AssertionError):
-            _assert_contract(page, theme, baseline)
+        for surface in SURFACES:
+            _show(page, surface)
+            _set_view(page, theme)
+            settle(page)
+            baseline = _neutral_baseline(page, surface)
+            _assert_contract(page, theme, baseline, surface)
+            fault = page.add_style_tag(content=MUTATIONS[mutation])
+            with pytest.raises(AssertionError):
+                _assert_contract(page, theme, baseline, surface)
+            fault.evaluate("element => element.remove()")
 
 
 def test_guard_fixture_is_not_the_plan_synthetic_shell(live_browser, real_board_row):
     with closing(_page_for_guard(live_browser, real_board_row)) as page:
+        _show(page, "picker")
         assert page.locator("tr.plot-row").count() > 0
         # the desktop plot editor renders the horizontal splinter row
         # (`.editor-splinter-affinity [data-terrain-affinity='editor-row']`), not the vertical

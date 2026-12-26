@@ -98,6 +98,8 @@ def test_index_loads_only_the_new_versioned_badge_stylesheet_line() -> None:
     assert INDEX.count(link) == 1
     expected = "\n".join([
         '<link rel="stylesheet" href="/static/ceres.css?v={{CERES_VERSION}}">',
+        # speed review #1: the phone-tier :has() rules of ceres.css, cascaded right after it
+        '<link rel="stylesheet" class="ceres-phone-css" href="/static/ceres-phone.css?v={{CERES_VERSION}}">',
         '<link rel="stylesheet" href="/static/buttons.css?v={{CERES_VERSION}}">',
         link,
     ])

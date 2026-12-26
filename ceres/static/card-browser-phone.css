@@ -1,0 +1,31 @@
+/* Phone-tier :has() rules moved out of card-browser.css (speed review #1, maintainer decision 2026-12-21).
+
+ Every rule here starts with the phone-tier root class (html.ceres-lw-le-1279), so none can match at desktop width,
+ but while they sat in card-browser.css the browser still re-checked each :has() on every DOM change at every width (measured:
+ about 80% of the style recalc when staging a worker on a 400-plot board). This sheet is linked right after card-browser.css and
+ switched by the tier class, not by a width query: media="all" while <html> has ceres-lw-le-1279, "not all"
+ otherwise (index.html / cards.html root-state script). The rules keep their original order; a cascade check
+ found no later rule in card-browser.css with equal specificity that styles the same element and property, so the result is
+ unchanged. Add new phone-tier :has() rules here, not in card-browser.css. */
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-q) { grid-area: 1 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-set) { grid-area: 1 / 2; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-rarity) { grid-area: 2 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-foil) { grid-area: 2 / 2; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-splinter) { grid-area: 3 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-status) { grid-area: 3 / 2; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-level) { grid-area: 4 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-ability) { grid-area: 4 / 2; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > .cb-pp-pair > label:has(#cb-min-pp) { grid-area: 5 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > .cb-pp-pair > label:has(#cb-max-pp) { grid-area: 5 / 2; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-mode-combine) { grid-area: 6 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-sort) { grid-area: 6 / 2; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-maxed) { grid-area: 4 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser[data-cb-mode="market"] .cb-controls > label:has(#cb-splinter) { grid-area: 3 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser[data-cb-mode="market"] .cb-controls > .cb-pp-pair > label:has(#cb-min-pp) { grid-area: 3 / 2; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser[data-cb-mode="market"] .cb-controls > .cb-pp-pair > label:has(#cb-max-pp) { grid-area: 4 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767[data-cb-start="market"] .card-browser:not([data-cb-mode]) .cb-controls > label:has(#cb-splinter) { grid-area: 3 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767[data-cb-start="market"] .card-browser:not([data-cb-mode]) .cb-controls > .cb-pp-pair > label:has(#cb-min-pp) { grid-area: 3 / 2; }
+html.ceres-lw-le-1279.ceres-lw-le-767[data-cb-start="market"] .card-browser:not([data-cb-mode]) .cb-controls > .cb-pp-pair > label:has(#cb-max-pp) { grid-area: 4 / 1; }
+html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cm-sort) { grid-area: 4 / 2; }
+html.ceres-lw-le-1279:has(body.card-browser #regional-dec-drawer[open]), html.ceres-lw-le-1279 body.card-browser:has(#regional-dec-drawer[open]) { overflow: hidden; overscroll-behavior: none; }
+html.ceres-lw-le-1279 body.card-browser .wallet-swap-box:has(> .wallet-swap-asset > .wallet-swap-amount) { grid-template-columns: auto minmax(0, 1fr); row-gap: .45rem; }

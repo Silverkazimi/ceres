@@ -44,8 +44,8 @@ def test_editor_row_surface_is_non_interactive() -> None:
     (terrain-affinity-scroll/-viewport) so sizing/alignment/shadow rules that key
     off those classes keep working unchanged."""
     TERRAIN_AFFINITY = (ROOT / "ceres/static/terrainAffinity.js").read_text(encoding="utf-8")
-    assert "const interactive = surface === 'picker';" in TERRAIN_AFFINITY
-    assert "if (surface !== 'picker' && surface !== 'editor-row') return run;" in TERRAIN_AFFINITY
+    assert "const interactive = surface === 'picker' || surface === 'fill';" in TERRAIN_AFFINITY
+    assert "if (!interactive && surface !== 'editor-row') return run;" in TERRAIN_AFFINITY
 
 
 def test_splinter_row_sits_before_fill_plot_with_a_divider() -> None:
@@ -58,7 +58,7 @@ def test_splinter_row_sits_before_fill_plot_with_a_divider() -> None:
     aff_pos = block.index('class="editor-splinter-affinity"')
     sep_pos = block.index('class="editor-splinter-affinity-sep"')
     assert aff_pos < sep_pos, "the affinity row must render before its divider"
-    controls_line = "${upgradeStatus}${splinterAffinityHtml}${buttons}${controlsTrailingHtml}"
+    controls_line = "${splinterAffinityHtml}${buttons}${controlsTrailingHtml}"
     assert controls_line in EDITOR, "splinterAffinityHtml must sit directly before buttons (which opens with Fill plot for the worker group)"
     # Fill plot is the FIRST action for the worker group, so `buttons` opens with it.
     assert "const actions = group.id === 'worker' ? ['fill_plot', 'clear', 'clear_plot']" in EDITOR
@@ -72,7 +72,9 @@ def test_splinter_row_is_worker_group_only_and_desktop_only() -> None:
     # markup (workerSubtable) with no Fill plot button, so this is desktop-only by
     # construction; there is nothing to gate explicitly in that file.
     rows_js = (ROOT / "ceres/static/rows.js").read_text(encoding="utf-8")
-    assert "fill_plot" not in rows_js
+    # The phone sheet only moves the existing Fill plot button; it never builds a second one.
+    assert rows_js.count("fill_plot") == 1
+    assert "band.querySelector('[data-slot-action=\"fill_plot\"]')" in rows_js
     assert "renderEditorGroup" not in rows_js
 
 
@@ -117,8 +119,8 @@ def test_editor_badges_match_the_button_height() -> None:
     .terrain-affinity-badge` block. These narrower, higher-specificity rules instead size
     the badges to `--ceres-control-min-block`, the same token `.slot-group-controls`'s own
     buttons use, so the badge box is always exactly the button height."""
-    assert ".editor-band .editor-splinter-affinity .terrain-affinity-badge { padding: 0; border: 0; font: inherit; appearance: none; background: var(--bg); --eos-splinter-row-size: var(--ceres-control-min-block, 1.875rem); flex-basis: var(--eos-splinter-row-size); inline-size: var(--eos-splinter-row-size); block-size: var(--eos-splinter-row-size); }" in CSS
-    assert ".editor-band .editor-splinter-affinity .terrain-affinity-badge > .splinter-icon { inline-size: 66.666667%; block-size: 66.666667%; }" in CSS
+    assert ":is(.editor-band .editor-splinter-affinity, .fp-splinters) .terrain-affinity-badge { padding: 0; border: 0; font: inherit; appearance: none; background: var(--bg); --eos-splinter-row-size: var(--ceres-control-min-block, 1.875rem); flex-basis: var(--eos-splinter-row-size); inline-size: var(--eos-splinter-row-size); block-size: var(--eos-splinter-row-size); }" in CSS
+    assert ":is(.editor-band .editor-splinter-affinity, .fp-splinters) .terrain-affinity-badge > .splinter-icon { inline-size: 66.666667%; block-size: 66.666667%; }" in CSS
 
 
 def test_editor_badges_have_no_ua_button_border() -> None:

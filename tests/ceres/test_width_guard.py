@@ -269,8 +269,8 @@ _APPROVED_FORMULA_JS = """() => {
   const expected = [];
   const want = (name, on) => { if (on) expected.push(name); };
   want('ceres-lw-le-1919', e <= 1919);
-  // the Wood/Stone/Iron/hr columns' own tier (ceres.css hides them through 1759).
-  want('ceres-lw-le-1759', e <= 1759);
+  // the Wood/Stone/Iron/hr columns' own tier (ceres.css hides them through 1899).
+  want('ceres-lw-le-1899', e <= 1899);
   want('ceres-lw-le-1659', e <= 1659);
   want('ceres-lw-le-1439', e <= 1439);
   want('ceres-lw-le-1279', e <= 1279);

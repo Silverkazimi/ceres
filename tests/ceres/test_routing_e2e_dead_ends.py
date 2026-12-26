@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from ceres import harvest_routing as routing, routing_plan, routing_runs_v2 as runs, routing_safety
+from tests.ceres.routing_atlas_seed import routing_session_seed
 from tests.ceres.vm_context import run_in_module_context
 
 STATIC = Path(__file__).parents[2] / "ceres" / "static"
@@ -165,6 +166,41 @@ def test_all_sales_unticked_skips_the_bundle_without_a_wallet(tmp_path):
         assert saved["state"] == "stopped"
 
 
+def test_a_claim_without_a_list_reads_the_exclusions_stored_in_the_run(tmp_path):
+    """: a share unticked through /v2/exclude is left out by a claim that sends no list of its own (another tab, an older page)."""
+    with runs.locked(tmp_path, PLAYER) as folder:
+        record = runs.create(folder, PLAYER, _preview(), {"sale_dec"})
+        bundle_id = record["manifest"]["bundles"][0]["id"]
+        route = record["manifest"]["bundles"][0]["operations"][0]["members"][0]["route_id"]
+        runs.set_excluded(folder, record, bundle_id, route, True)
+        result = runs.claim(folder, record, bundle_id, {"sale_dec"}, True, None)
+        assert result["skipped"] is True and result["operations"] == []   # the only sale was left out: nothing reaches a wallet
+
+
+def test_exclude_and_handoff_over_http(tmp_path, monkeypatch):
+    """: the two new run endpoints as the page calls them: an untick is stored in the run, a claimed bundle is handed off once."""
+    from fastapi.testclient import TestClient
+    from ceres.app import create_app
+    from ceres.config import CeresConfig
+    from ceres import client_limits
+    monkeypatch.setenv(client_limits.ENV_SWITCH, "off")
+    app = create_app(CeresConfig(root=tmp_path, player=PLAYER, routing_kinds=("sale_dec",)))
+    client = TestClient(app, base_url="http://127.0.0.1:27390", headers={"Origin": "http://127.0.0.1:27390"})
+    with runs.locked(tmp_path, PLAYER) as folder:
+        record = runs.create(folder, PLAYER, _preview(), {"sale_dec"})
+    run_id, bundle_id = record["run_id"], record["manifest"]["bundles"][0]["id"]
+    route = record["manifest"]["bundles"][0]["operations"][0]["members"][0]["route_id"]
+    headers = {"X-Run-Token": record["run_token"]}   # the run's own token opens it
+    base = "/api/harvest/routing/v2"
+    answer = client.post(f"{base}/exclude?player={PLAYER}", json={"run_id": run_id, "bundle_id": bundle_id, "route_id": route, "excluded": True}, headers=headers)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["excluded_route_ids"] == [route]
+    refused = client.post(f"{base}/exclude?player={PLAYER}", json={"run_id": run_id, "bundle_id": bundle_id, "route_id": "no-such-route", "excluded": True}, headers=headers)
+    assert refused.status_code == 409, refused.text
+    early = client.post(f"{base}/handoff?player={PLAYER}", json={"run_id": run_id, "bundle_id": bundle_id}, headers=headers)
+    assert early.status_code == 409, early.text   # nothing claimed yet: no hand-off
+
+
 def test_stopped_never_sent_run_frees_its_harvest_but_a_sent_one_does_not(tmp_path):
     with runs.locked(tmp_path, PLAYER) as folder:
         first = runs.create(folder, PLAYER, _preview("p1"), {"sale_dec"})
@@ -202,6 +238,8 @@ const api = async (_player, path, body) => {
     authority: 'Posting', member_nonces: ['member-1'], operations: [['custom_json', { id: 'sm_land_operation', json: '{"n":"member-1"}' }]] }; }
   if (path === 'head') return { head_block_number: 1, head_block_id: '0'.repeat(40), time: '2026-09-28T00:00:00' };
   if (path === 'envelope') return { verified_envelope_expiry: 1 };
+  // the share reservation is the server's one-time hand-off mark; a second one is refused
+  if (path === 'handoff') { if (calls.filter(c => c === 'handoff').length > 1) throw Error('This approval was already handed to the wallet.'); return record; }
   if (path === 'release') { record.bundles['bundle-1'] = { state: 'planned' }; return record; }
   if (path === 'attach') throw Error('an unsigned transaction was attached');
   throw Error('unexpected endpoint ' + path);
@@ -218,7 +256,7 @@ const run = createRoutingRun({ player: 'alice', api, prepare: async (_player, gr
   await run.action('sign');
   if (record.bundles['bundle-1'].state !== 'claimed') throw Error('browser released a held claim');
   if (calls.includes('release')) throw Error('browser requested release without server proof');
-  if (JSON.parse(localStorage.getItem('ceres:routing-v2-members:alice') || '[]').length !== 1) throw Error('member reservation was lost');
+  if (calls.filter(c => c === 'handoff').length !== 1) throw Error('member reservation was lost');   // held by the server, not this browser
   if (run.html().includes('did not approve')) throw Error('an error text was shown');
   await run.action('sign');
   if (signatures !== 1) throw Error('held claim was signed again without proof');
@@ -242,6 +280,8 @@ const api = async (_player, path, body) => {
     authority: 'Posting', member_nonces: ['member-1'], operations: [['custom_json', { id: 'sm_land_operation', json: '{"n":"member-1"}' }]] }; }
   if (path === 'head') return { head_block_number: 1, head_block_id: '0'.repeat(40), time: '2026-09-28T00:00:00' };
   if (path === 'envelope') return { verified_envelope_expiry: 1 };
+  // the share reservation is the server's one-time hand-off mark; a second one is refused
+  if (path === 'handoff') { if (calls.filter(c => c === 'handoff').length > 1) throw Error('This approval was already handed to the wallet.'); return record; }
   if (path === 'release') { record.bundles['bundle-1'] = { state: 'planned' }; return record; }
   if (path === 'attach') throw Error('an unsigned transaction was attached');
   throw Error('unexpected endpoint ' + path);
@@ -258,7 +298,7 @@ const run = createRoutingRun({ player: 'alice', api, prepare: async (_player, gr
   await run.action('sign');
   if (record.bundles['bundle-1'].state !== 'claimed') throw Error('browser released a held claim');
   if (calls.includes('release')) throw Error('browser requested release without server proof');
-  if (JSON.parse(localStorage.getItem('ceres:routing-v2-members:alice') || '[]').length !== 1) throw Error('member reservation was lost');
+  if (calls.filter(c => c === 'handoff').length !== 1) throw Error('member reservation was lost');   // held by the server, not this browser
   if (!run.html().includes('custom-operation limit')) throw Error('the failure reason was hidden');
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
 """, entry=STATIC / "routing-run.js")
@@ -318,9 +358,11 @@ const manifest = { bundles: [
 let previews = 0;
 fetch = async (url) => { if (String(url).includes('/last-rules') || String(url).includes('/safety')) return { ok: true, json: async () => ({ rules: [] }) }; previews += 1; return { ok: true, json: async () => ({ manifest, steps: [], blocked: false }) }; };
 let renders = 0;
-const setup = createRoutingSetup({ initialRules: __seed1.rules, player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-BRL-41' }],
+__atlasRouting(__seed1.rules);   // the setup reads its routes from the production server only
+const setup = createRoutingSetup({ player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-BRL-41' }],
   receipts: ['attempt-1'], enabledKinds: ['sale_dec', 'lp_wallet'], signingEnabled: true, onRender: () => { renders += 1; }, isCurrent: () => true });
 (async () => {
+  await setup.load();   // the routes arrive from the production server; the first paint that shows them is checked
   const before = setup.html();
   // the very first paint already shows the final bundled layout; the preview never regroups it.
   if (!before.includes('Approval 1 of 2 \u00b7 Sales \u00b7 2 routes') || !before.includes('Approval 2 of 2 \u00b7 LP deposits \u00b7 1 route')) throw Error('first paint is not bundled: ' + before.slice(0, 500));
@@ -333,7 +375,7 @@ const setup = createRoutingSetup({ initialRules: __seed1.rules, player: 'alice',
   const second = after.indexOf('Approval 2 of 2 · LP deposits · 1 route');
   if (first < 0 || second < first) throw Error('routes are not shown in their bundles: ' + after.slice(0, 600));
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
-""", entry=STATIC / "routing-setup.js")
+""", entry=STATIC / "routing-setup.js", extra_context_js=routing_session_seed("alice"))
 
 
 _RUN_HARNESS = r"""
@@ -351,6 +393,7 @@ const api = async (_player, path, body) => {
     authority: 'Posting', member_nonces: ['member-1'], operations: [['custom_json', { id: 'sm_land_operation', json: '{"n":"member-1"}' }]] }; }
   if (path === 'head') return { head_block_number: 1, head_block_id: '0'.repeat(40), time: '2026-09-28T00:00:00' };
   if (path === 'envelope') return { verified_envelope_expiry: 1 };
+  if (path === 'handoff') return record;   // one-time hand-off mark, kept by the server
   if (path === 'release') { record.bundles['bundle-1'] = { state: 'planned' }; return record; }
   if (path === 'client-report') return {};
   throw Error('unexpected endpoint ' + path);
@@ -374,12 +417,12 @@ const run = createRoutingRun({ player: 'alice', api, prepare: async (_player, gr
 
 def test_full_browser_storage_keeps_claim_until_server_proof_r08():
     run_in_module_context(_RUN_HARNESS % {"total": 0, "ceiling": 120} + r"""
-const realSet = localStorage.setItem.bind(localStorage);
 const run = createRoutingRun({ player: 'alice', api, prepare: async (_player, groups) => [{ txId: 'b'.repeat(40), transaction: { operations: groups[0] } }],
   sign: async () => { throw Error('never reached'); } });
 (async () => {
   await run.create({ preview_id: 'preview', preview_digest: 'digest' });
-  localStorage.setItem = (key, value) => { if (String(key).startsWith('ceres:routing-v2-members')) throw Error('QuotaExceededError'); return realSet(key, value); };
+  // the share journal moved to the server; a full browser storage (any write fails) must still never release a held claim
+  localStorage.setItem = () => { throw Error('QuotaExceededError'); };
   await run.action('sign');
   if (calls.includes('release')) throw Error('browser storage failure released a claim');
   if (record.bundles['bundle-1'].state !== 'claimed') throw Error('claim was not retained for server proof');
@@ -404,7 +447,8 @@ fetch = async (url) => {
   if (path.endsWith('/v2/run')) return { ok: false, status: 409, json: async () => ({ detail: 'Routing preview expired or changed' }) };
   return { ok: true, json: async () => ({}) };
 };
-const setup = createRoutingSetup({ initialRules: __seed2.rules, player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-BRL-41' }],
+__atlasRouting(__seed2.rules);   // the setup reads its routes from the production server only
+const setup = createRoutingSetup({ player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-BRL-41' }],
   receipts: ['attempt-1'], enabledKinds: ['sale_dec'], signingEnabled: true, onRender: () => {}, isCurrent: () => true });
 (async () => {
   setup.load();
@@ -415,7 +459,7 @@ const setup = createRoutingSetup({ initialRules: __seed2.rules, player: 'alice',
   if (previews !== before + 1) throw Error('the expired plan was not re-priced once: ' + (previews - before));
   if (!setup.html().includes('Prices moved while this stayed open')) throw Error('the re-priced plan was not shown before signing: ' + setup.html().slice(0, 200));
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
-""", entry=STATIC / "routing-setup.js")
+""", entry=STATIC / "routing-setup.js", extra_context_js=routing_session_seed("alice"))
 
 
 def test_queue_evidence_is_posted_once_per_state():
@@ -467,7 +511,8 @@ fetch = async (url) => {
   if (path.endsWith('/v2/state')) return { ok: true, json: async () => old };
   return { ok: true, json: async () => ({}) };
 };
-const setup = createRoutingSetup({ initialRules: __seed3.rules, player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-BRL-41' }],
+__atlasRouting(__seed3.rules);   // the setup reads its routes from the production server only
+const setup = createRoutingSetup({ player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-BRL-41' }],
   receipts: ['this-harvest'], enabledKinds: ['sale_dec'], signingEnabled: true, onRender: () => {}, isCurrent: () => true });
 (async () => {
   await setup.load();
@@ -475,7 +520,7 @@ const setup = createRoutingSetup({ initialRules: __seed3.rules, player: 'alice',
   if (previews !== 1) throw Error('no automatic preview after an old run was discarded: ' + previews);
   if (!setup.html().includes('Approval 1 of 1')) throw Error('not grouped');
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
-""", entry=STATIC / "routing-setup.js")
+""", entry=STATIC / "routing-setup.js", extra_context_js=routing_session_seed("alice"))
 
 
 def test_sell_to_dec_box_is_two_rows():

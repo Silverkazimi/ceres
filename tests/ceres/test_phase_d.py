@@ -110,6 +110,7 @@ def test_phase_d_css_cannot_change_desktop_tiers_or_add_width_queries() -> None:
             assert selector.strip().startswith((
                 "html.ceres-lw-le-1919.ceres-lw-le-1279",
                 "html.ceres-lw-le-1279",
+                'html[data-land199="true"].ceres-lw-le-1919.ceres-lw-le-1279',  # same phone tier, with Work Orders on
             )), selector
     assert "@media" not in block
     assert not re.search(r"(?<![-A-Za-z])\d+(?:\.\d+)?(?:vw|vh)\b", block)

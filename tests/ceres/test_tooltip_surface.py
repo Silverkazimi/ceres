@@ -25,7 +25,7 @@ STATE_NAMES = (
     "header_filters",
 )
 BOARD_TOOLTIP_KINDS = frozenset(
-    {"rarity", "splinter", "set", "type", "totem", "title", "resource", "ability"}
+    {"rarity", "splinter", "terrain", "set", "type", "totem", "title", "resource", "ability"}
 )
 # icons.js tooltipIconPath(): a title always carries an icon (an unknown title uses the approved fallback) and a set
 # carries one for the eight main sets. Only the generic set image (class `set-icon-generic`, an unrecognised set) is an
@@ -109,6 +109,7 @@ state => {
   const identityKind = element => {
     const classes = element.classList;
     if (classes.contains('rarity-gem')) return 'rarity';
+    if (classes.contains('terrain-emblem') || classes.contains('terrain-cell')) return 'terrain';
     if (classes.contains('resource-icon')) return 'resource';
     if (classes.contains('type-mark')) return 'type';
     if (classes.contains('splinter-icon') || classes.contains('terrain-affinity-badge')) return 'splinter';
@@ -202,7 +203,8 @@ def _open_candidate_picker(page: Page, expanded: Locator) -> None:
     empty.click()
     picker = expanded.locator(".inline-picker")
     try:
-        picker.locator(".candidate-row").first.wait_for(timeout=30_000)
+        # The picker opens with empty placeholder cards; only a real card carries the identity icons.
+        picker.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     except PlaywrightTimeoutError as exc:
         raise StateUnreachable("worker candidate picker did not render a candidate") from exc
 
@@ -253,7 +255,7 @@ def _collect_states(browser: Browser, base_url: str) -> dict[str, dict]:
     try:
         expanded = _open_editor_with_empty_worker(page)
         _open_candidate_picker(page, expanded)
-        expanded.locator(".candidate-row").first.click()
+        expanded.locator(".candidate-row:not(.is-ghost)").first.click()
         page.wait_for_function(
             "document.getElementById('checkout-btn') && !document.getElementById('checkout-btn').hidden",
             timeout=30_000,
@@ -496,8 +498,9 @@ def test_board_identity_tooltip_icons_are_present_and_local(tooltip_harvest: dic
     assert not invalid, f"board identity tooltip icon assets missing or gaps misclassified: {invalid}"
 
     unique_sites = {(element["identity_kind"], element["selector"]) for _, element in sites}
-    assert len(unique_sites) >= len(BOARD_TOOLTIP_KINDS)
-    assert BOARD_TOOLTIP_KINDS <= {kind for kind, _ in unique_sites}
+    assert len(unique_sites) >= len(BOARD_TOOLTIP_KINDS) - 1
+    # A terrain has a tooltip only where the server sends its food profile; its icon is still checked above when shown.
+    assert BOARD_TOOLTIP_KINDS - {"terrain"} <= {kind for kind, _ in unique_sites}
 
 
 def test_fractional_base_pp_cell_keeps_exact_attribute_without_tooltip(

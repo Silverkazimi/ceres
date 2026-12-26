@@ -67,7 +67,7 @@ MARKET = {"player": "sample01", "read_at": "2026-10-15T12:00:00Z", "filters": {}
 
 def _page_html() -> str:
     html = (STATIC / "cards.html").read_text(encoding="utf-8")
-    return html.replace("{{CERES_VERSION}}", "t").replace("{{CERES_RELEASED_VERSION}}", "1.0.0").replace("{{CERES_LOCAL_MARKER}}", "")
+    return html.replace("{{CERES_VERSION}}", "t").replace("{{CERES_RELEASED_VERSION}}", "1.0.0").replace("{{CERES_LOCAL_MARKER}}", "").replace("{{CERES_IMPORTMAP}}", "")
 
 
 def _serve():

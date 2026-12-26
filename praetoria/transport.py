@@ -113,6 +113,20 @@ def validate_fixed_url(url: str, origins: tuple[str, ...] = (API_ORIGIN, LAND_OR
         raise UpstreamError("URL is outside Praetoria's fixed API allowlist")
 
 
+_SHARED_FREE_LISTS: dict[float, tuple[dict, threading.Lock]] = {}
+_SHARED_FREE_LISTS_GUARD = threading.Lock()
+
+
+def _shared_free_list(timeout: float) -> tuple[dict, threading.Lock]:
+    """One process-wide warm-connection free-list (and its guard) per connect timeout."""
+    key = float(timeout)
+    with _SHARED_FREE_LISTS_GUARD:
+        pool = _SHARED_FREE_LISTS.get(key)
+        if pool is None:
+            pool = _SHARED_FREE_LISTS[key] = ({}, threading.Lock())
+        return pool
+
+
 class FixedGetTransport:
     mnemosyne_observation = "per_hop"
 
@@ -140,8 +154,11 @@ class FixedGetTransport:
         # bounded (8 workers), so at most 8 connections per origin exist at once, and a
         # thread's connections die with the thread (`threading.local`), nothing leaks.
         self._local = threading.local()
-        self._free_connections: dict[tuple[str, int], list[tuple[http.client.HTTPSConnection, float]]] = {}
-        self._connections_guard = threading.Lock()
+        # Speed review #13 (2026-12-21): the warm free-list is shared by every instance with the same timeout
+        # (a connection keeps the timeout it was opened with). Ceres builds a short-lived transport per read at
+        # about 25 call sites; each used to start with an empty list and pay a fresh TLS handshake.
+        self._free_connections, self._connections_guard = _shared_free_list(self.timeout)
+        self._reused_connections: set[int] = set()  # ids of connections handed out from the warm list
 
     # a caller may hand in `body_parser(headers, stream) -> payload` and receive the
     # decoded body as a stream (one `read(size)` at a time, gzip already inflated, the endpoint's
@@ -152,6 +169,11 @@ class FixedGetTransport:
 
     def get_json(self, url: str, body_parser: Any = None) -> ResponseData:
         validate_fixed_url(url)
+        if "/transactions/lookup" in url:
+            # Speed review #14: a transaction is being checked, so balances may be about to change.
+            from .singleflight import forget_recent
+
+            forget_recent()
         with transport_dispatch(url) as dispatch:
             return self._dispatch_json(url, dispatch, body_parser)
 
@@ -233,9 +255,11 @@ class FixedGetTransport:
     # next dead connection off the same list. A connection idle longer than this is closed, never reused.
     _IDLE_MAX_SECONDS = 20.0
 
-    def _connection_for(self, origin: tuple[str, int]) -> http.client.HTTPSConnection:
+    def _connection_for(self, origin: tuple[str, int], fresh: bool = False) -> http.client.HTTPSConnection:
         if FIXTURE_CONNECTION_FACTORY is not None:  # never pooled, never a socket
             return FIXTURE_CONNECTION_FACTORY(origin[0], origin[1], self.timeout)
+        if fresh:
+            return http.client.HTTPSConnection(origin[0], origin[1], timeout=self.timeout)
         stale: list[http.client.HTTPSConnection] = []
         chosen = None
         with self._connections_guard:
@@ -249,7 +273,10 @@ class FixedGetTransport:
                 stale.append(connection)
         for connection in stale:
             connection.close()
-        return chosen or http.client.HTTPSConnection(origin[0], origin[1], timeout=self.timeout)
+        if chosen is not None:
+            self._reused_connections.add(id(chosen))
+            return chosen
+        return http.client.HTTPSConnection(origin[0], origin[1], timeout=self.timeout)
 
     def _release_connection(self, origin: tuple[str, int], connection: http.client.HTTPSConnection) -> None:
         with self._connections_guard:
@@ -276,12 +303,29 @@ class FixedGetTransport:
             return None
         return str(value).strip() if value else None
 
+    # Review F3 (speed review #13): every transport with the same timeout now shares one warm list, so a read with
+    # `retries=1` can be handed a connection another read left idle -- one the game may already have closed
+    # (). A reused connection that fails before any response arrives is therefore tried once more on a
+    # fresh connection, inside the same attempt budget's slot; GET only, so the repeat is safe.
+    _STALE_REUSE_ERRORS = (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionResetError,
+                           ConnectionAbortedError, BrokenPipeError)
+
     def _get_with_connection(self, url: str, origin: tuple[str, int], trace_id: str, body_parser: Any = None) -> tuple[Any, str | None]:
+        try:
+            return self._get_once(url, origin, trace_id, body_parser)
+        except self._STALE_REUSE_ERRORS as exc:
+            if not getattr(exc, "_praetoria_stale_reuse", False):
+                raise
+        return self._get_once(url, origin, trace_id, body_parser, fresh=True)
+
+    def _get_once(self, url: str, origin: tuple[str, int], trace_id: str, body_parser: Any = None, fresh: bool = False) -> tuple[Any, str | None]:
         parsed = urllib.parse.urlsplit(url)
         target = parsed.path or "/"
         if parsed.query:
             target += f"?{parsed.query}"
-        connection = self._connection_for(origin)
+        connection = self._connection_for(origin, fresh=fresh)
+        reused = id(connection) in self._reused_connections
+        self._reused_connections.discard(id(connection))
         capability = getattr(connection, "mnemosyne_observation", None)
         coverage = "complete" if type(connection) is http.client.HTTPSConnection or capability == "single_attempt" else "unknown"
         response = None
@@ -312,7 +356,9 @@ class FixedGetTransport:
                 else:
                     body, completed = self._stream_response_body(CountingReader(response, event), url, trace_id, body_parser)
                 return body, etag
-            except Exception:
+            except Exception as exc:
+                if reused and response is None and isinstance(exc, self._STALE_REUSE_ERRORS):
+                    exc._praetoria_stale_reuse = True
                 self._discard_connection(origin, connection)
                 raise
             finally:

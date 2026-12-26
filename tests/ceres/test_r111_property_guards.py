@@ -71,6 +71,12 @@ _RETIRED_CONTROL_EXEMPTIONS = {
     "picker_actions_lock_reload": {"origin": "picker-actions.js",
                                     "value": "This plot is absent from the live board. Reload before changing its lock.",
                                     "word": "reload", "reason": " lock action on a plot missing from the live board"},
+    "fill_plot_refresh": {"origin": "fill-plot.js", "value": _ANY_VALUE, "word": "refresh",
+                          "reason": "Fill Plot's own Refresh proposal button, unrelated to board capture"},
+    "worksite_refresh": {"origin": "worksite.js", "value": _ANY_VALUE, "word": "refresh",
+                         "reason": "Building screen's own Refresh balances button and Material Plan copy, unrelated to board capture"},
+    "order_plans_refresh": {"origin": "order-plans.js", "value": _ANY_VALUE, "word": "refresh",
+                            "reason": "Material Plan's own Refresh progress button, unrelated to board capture"},
     "broadcast_gate_refresh": {"origin": "broadcast-gate.js", "value": _ANY_VALUE, "word": "refresh",
                                 "reason": "Per-block Hive limit guidance for harvest signing, unrelated to board capture"},
     "checkout_reload": {"origin": "checkout.js", "value": _ANY_VALUE, "word": "reload",
@@ -469,7 +475,8 @@ def test_header_reload_removed_without_leaving_startup_listener() -> None:
     assert "onReload" not in app
     assert "getElementById('reload-btn')" not in app
     assert "loadBoard" in app
-    assert "player-go-btn" in parser.ids
+    assert "player-go-btn" not in parser.ids
+    assert {"player-input", "player-avatar"} <= parser.ids
 
 
 def test_user_visible_copy_does_not_name_an_absent_control() -> None:

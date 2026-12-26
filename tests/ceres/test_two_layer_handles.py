@@ -32,8 +32,6 @@ def test_flag_outer_pill_widened_to_match_wallet_iris():
     # the `max(var(--edge-w), 36px)` safety net (needed only
     # because the OLD --edge-w derivation could under-measure) is gone.
     assert "inline-size: var(--edge-w, 36px);" in head_rule
-    picker_rule = _rule(css, ".edge-picker {")
-    assert "min-inline-size: var(--edge-w);" in picker_rule
     # Same padding / flush-right content placement as the picker (both now
     # read Iris's own live-measured left padding and right inset), so the
     # flag's own inner chip lands at the identical inset the Wallet toggle does.

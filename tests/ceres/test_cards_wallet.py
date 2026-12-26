@@ -34,17 +34,13 @@ def test_cards_page_carries_the_board_wallet_controls():
     html = CARDS.read_text(encoding="utf-8")
     header = html[html.index('<header class="board-header">'):html.index("</header>")]
     button = re.search(r'<button[^>]*id="regional-dec-button"[^>]*>', header)
-    assert button, "the phone wallet button sits in the header"
-    for attr in ('class="ceres-btn ceres-btn--primary cb-wallet-btn"', 'data-control-density="header"', 'data-control-mode="icon"',
+    assert button, "the wallet button sits in the header"
+    for attr in ('class="cb-wallet-btn ceres-btn ceres-btn--primary"', 'data-control-density="header"', 'data-control-mode="icon"',
                  'aria-controls="regional-dec-drawer"', 'aria-label="Wallet"'):
         assert attr in button.group(0), attr
-    # the board's own edge slide-out markup, ids unchanged (regional-dec.js initRegionalDec() looks them up)
-    board = (STATIC / "index.html").read_text(encoding="utf-8")
-    picker = re.search(r'<div id="wallet-picker".*?</button></div>', board, re.S).group(0)
-    assert picker in html
-    assert '<div id="edge-tabs" class="edge-tabs">' in html
     # no new inline script or handler on the page (CSP: test_v1_c4_security_headers hashes what exists)
-    assert len(re.findall(r"<script(?![^>]*\bsrc=)", html)) == 2
+    # two older ones plus the speed review's root-state script and its phone-sheet switch (all hashed by the same CSP code)
+    assert len(re.findall(r"<script(?![^>]*\bsrc=)", html)) == 4
     assert not re.search(r"\son[a-z]+=", html)
 
 
@@ -59,30 +55,23 @@ def test_cards_page_static_graph_stays_board_free_and_loads_the_wallet_on_demand
     assert "initCardsWallet();" in (STATIC / "card-browser.js").read_text(encoding="utf-8")
 
 
-def test_toggle_icons_match_the_board_icons():
+def test_wallet_icons_derive_from_the_registry():
     # icons.js RESOURCE_ICON and wallet-resources.js WALLET_TABS now derive from the resource registry
     # (ceres/resources.py -> generated resources.js), so the board side is read from the registry itself.
     from ceres import resources
     icons = (STATIC / "icons.js").read_text(encoding="utf-8")
-    assert "const RESOURCE_ICON = resourceFieldMap('icon');" in icons
+    assert "const RESOURCE_ICON = { ...resourceFieldMap('icon')," in icons
     wallet_resources = (STATIC / "wallet-resources.js").read_text(encoding="utf-8")
     assert "const REGISTRY_WALLET_TABS = resourceOrder('wallet_tabs');" in wallet_resources
     assert "const held = land199Enabled ? Array.from(new Set((wallet?.regions || []).flatMap(region =>" in wallet_resources
     assert "WALLET_TABS.splice(0, WALLET_TABS.length, ...registered, ...held);" in wallet_resources
     assert "const registered = REGISTRY_WALLET_TABS.slice(0, 9).concat(land199Enabled ? LAND199_TABS : []);" in wallet_resources
-    board = resources.icon_paths()
-    source = (STATIC / "cards-wallet.js").read_text(encoding="utf-8")
-    block = source[source.index("CARDS_WALLET_ICON = {"):source.index("};", source.index("CARDS_WALLET_ICON = {"))]
-    mine = dict(re.findall(r"(\w+): '([^']+)'", block))
-    assert set(mine) == set(resources.ORDERS["wallet_tabs"])
-    assert {k.lower(): v for k, v in mine.items()} == board
+    assert set(resources.icon_paths()) == {k.lower() for k in resources.ORDERS["wallet_tabs"]}
 
 
 def test_wallet_stack_sits_above_the_cards_dialogs():
-    css = (STATIC / "card-browser.css").read_text(encoding="utf-8")
-    dialog = int(re.search(r"\.cm-dialog-overlay \{ z-index: (\d+);", css).group(1))
-    assert int(re.search(r"\.card-browser \.edge-tabs \{ z-index: (\d+); \}", css).group(1)) > dialog
-    assert int(re.search(r"body\.card-browser \.dec-drawer \{ z-index: (\d+); \}", css).group(1)) > dialog
+    # The wallet is a modal dialog: the browser puts it above every dialog of the page.
+    assert "if (!drawer.open) drawer.showModal();" in (STATIC / "regional-dec.js").read_text(encoding="utf-8")
     for name in ("card-checkout.js", "card-cart.js"):
         assert "if (!document.getElementById('regional-dec-drawer')?.open)" in (STATIC / name).read_text(encoding="utf-8"), name
 
@@ -158,40 +147,25 @@ def _cards(browser, base_url, viewport, *, intent=None):
     return context, page, requests
 
 
-def test_desktop_edge_slideout_opens_the_wallet_above_a_dialog(live_browser):
+def test_desktop_header_button_opens_the_wallet_above_a_dialog(live_browser):
     browser, base_url = live_browser
     context, page, requests = _cards(browser, base_url, {"width": 1536, "height": 864})
     try:
-        assert page.locator("#wallet-edge-tab").is_visible()
-        assert not page.locator("#regional-dec-button").is_visible(), "desktop opens from the edge, as the board"
+        assert page.locator("#regional-dec-button").is_visible()
         assert not any("/static/board.js" in url or "/static/regional-dec.js" in url for url in requests), "no board module before a press"
-        # an open Cards dialog (the cart's overlay) under the wallet
+        page.locator("#regional-dec-button").click()
+        page.wait_for_function("document.getElementById('regional-dec-drawer')?.open", timeout=30_000)
+        page.wait_for_function("!!document.querySelector('#regional-dec-drawer .ww-money')", timeout=30_000)
+        settle(page)
+        # a Cards dialog opened under the wallet stays below it and stays open when the wallet closes
         page.evaluate("""() => { const o = document.createElement('div'); o.id = 'test-overlay'; o.className = 'slot-hazard-overlay cm-dialog-overlay';
             o.innerHTML = '<div class="slot-hazard-panel cm-dialog-panel"><header><h3>Cart</h3></header></div>'; document.body.append(o); }""")
-        box = page.locator("#wallet-edge-tab").bounding_box()
-        hit = page.evaluate("([x, y]) => document.elementFromPoint(x, y)?.closest('#wallet-edge-tab') !== null", [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2])
-        assert hit, "the wallet handle stays reachable over the dialog"
-        page.locator("#wallet-edge-tab").click()
-        page.wait_for_function("document.getElementById('regional-dec-drawer')?.open && document.getElementById('wallet-picker').dataset.open === 'true'", timeout=30_000)
-        page.wait_for_function("!!document.querySelector('#regional-dec-drawer .dec-drawer-footer')", timeout=30_000)
-        assert page.locator("#regional-dec-drawer .dec-drawer-footer span").inner_text() == "sample01"
-        settle(page)  # the slide has finished
-        geometry = page.evaluate("""() => {
-            const panel = document.querySelector('#regional-dec-drawer .dec-drawer-panel').getBoundingClientRect();
-            const picker = document.getElementById('wallet-picker').getBoundingClientRect();
-            const x = panel.left + panel.width / 2, y = panel.top + Math.min(40, panel.height / 2);
-            return { panelLeft: panel.left, panelRight: panel.right, pickerLeft: picker.left, pickerRight: picker.right,
-                     onTop: !!document.elementFromPoint(x, y)?.closest('#regional-dec-drawer'),
-                     dialogOpen: !document.getElementById('test-overlay').hidden };
-        }""")
-        assert geometry["onTop"] and geometry["dialogOpen"], geometry
-        # the open slide-out spans the panel
-        assert abs(geometry["pickerLeft"] - geometry["panelLeft"]) <= 1 and abs(geometry["pickerRight"] - geometry["panelRight"]) <= 1, geometry
+        assert page.evaluate("""() => { const p = document.querySelector('#regional-dec-drawer .dec-drawer-panel').getBoundingClientRect();
+            return !!document.elementFromPoint(p.left + p.width / 2, p.top + 40)?.closest('#regional-dec-drawer'); }""")
         assert any("/static/regional-dec.js" in url for url in requests)
-        # a click beside the wallet closes the wallet only; the dialog under it stays
-        page.mouse.click(200, 600)
+        page.mouse.click(6, 400)  # beside the window
         page.wait_for_function("!document.getElementById('regional-dec-drawer').open", timeout=10_000)
-        assert page.evaluate("document.getElementById('test-overlay') && !document.getElementById('test-overlay').hidden")
+        assert page.evaluate("!document.getElementById('test-overlay').hidden")
     finally:
         context.close()
 
@@ -201,7 +175,6 @@ def test_phone_header_button_opens_the_full_height_drawer(live_browser):
     context, page, _ = _cards(browser, base_url, {"width": 390, "height": 844})
     try:
         button = page.locator("#regional-dec-button")
-        assert not page.locator("#wallet-edge-tab").is_visible()
         box = button.bounding_box()
         assert box["width"] <= box["height"] + 1, "icon-only on the phone"
         # the Cards header fits 390 px; the wallet button sits inside it, fully on screen and pressable.
@@ -209,8 +182,9 @@ def test_phone_header_button_opens_the_full_height_drawer(live_browser):
         assert page.evaluate("document.documentElement.scrollWidth") <= 390, "no horizontal page scroll"
         button.click()
         page.wait_for_function("document.getElementById('regional-dec-drawer')?.open && document.getElementById('regional-dec-drawer').matches(':modal')", timeout=30_000)
-        page.wait_for_function("!!document.querySelector('#regional-dec-drawer .dec-drawer-footer')", timeout=30_000)
-        assert page.locator("#regional-dec-drawer .dec-drawer-footer span").inner_text() == "sample01"
+        page.wait_for_function("!!document.querySelector('#regional-dec-drawer .ww-body[data-step=\"list\"] .ww-row')", timeout=30_000)
+        panel = page.locator("#regional-dec-drawer .dec-drawer-panel").bounding_box()
+        assert panel["width"] >= 375 and panel["height"] >= 840, panel
     finally:
         context.close()
 
@@ -226,9 +200,9 @@ SAMPLER = """() => new Promise((resolve) => {
   const frames = [];
   const t0 = performance.now();
   const tick = () => {
-    const box = document.querySelector('#regional-dec-drawer .dec-receipt');
+    const box = document.querySelector('#regional-dec-drawer .os-outcome');
     frames.push({ t: Math.round(performance.now() - t0), box: !!box, top: box ? box.getBoundingClientRect().top : null,
-                  state: box ? (box.classList.contains('is-confirmed') ? 'confirmed' : box.classList.contains('is-waiting') ? 'waiting' : 'other') : null,
+                  state: box ? (box.dataset.tone === 'good' ? 'confirmed' : box.dataset.tone === 'wait' ? 'waiting' : 'other') : null,
                   reads: window.__walletReads(), scroll: document.querySelector('#regional-dec-drawer .dec-drawer-content')?.scrollTop ?? null,
                   height: box ? Math.round(box.getBoundingClientRect().height) : null });
     if (performance.now() - t0 < 4000) requestAnimationFrame(tick); else resolve(frames);
@@ -241,8 +215,8 @@ def test_waiting_box_turns_confirmed_in_place(live_browser):
     browser, base_url = live_browser
     context, page, _ = _cards(browser, base_url, {"width": 1536, "height": 864}, intent=INTENT)
     try:
-        page.locator("#wallet-edge-tab").click()
-        page.wait_for_function("!!document.querySelector('#regional-dec-drawer .dec-receipt.is-waiting')", timeout=30_000)
+        page.locator("#regional-dec-button").click()
+        page.wait_for_function("!!document.querySelector('#regional-dec-drawer .os-outcome[data-tone=wait]')", timeout=30_000)
         frames = page.evaluate(SAMPLER)
         seen = [f for f in frames if f["box"]]
         first = next(i for i, f in enumerate(frames) if f["box"])
@@ -285,7 +259,7 @@ def test_forced_harvest_receipt_is_laid_out_in_the_wallet(live_browser, viewport
     browser, base_url = live_browser
     context, page, _ = _cards(browser, base_url, viewport, intent=FORCED_HARVEST)
     try:
-        page.locator("#regional-dec-button" if viewport["width"] < 1280 else "#wallet-edge-tab").click()
+        page.locator("#regional-dec-button").click()
         page.wait_for_selector("#regional-dec-drawer .dec-harvest-receipt .harvest-receipt-ledger .hm-batch-total", timeout=30_000)
         settle(page)
         layout = page.evaluate("""() => {
@@ -316,10 +290,10 @@ def test_show_costs_in_the_wallet_receipt_reveals_the_breakdown(live_browser, vi
     browser, base_url = live_browser
     context, page, _ = _cards(browser, base_url, viewport, intent=FORCED_HARVEST)
     try:
-        page.locator("#regional-dec-button" if viewport["width"] < 1280 else "#wallet-edge-tab").click()
+        page.locator("#regional-dec-button").click()
         page.wait_for_selector("#regional-dec-drawer .dec-harvest-receipt .hm-batch-costs", timeout=30_000)
         settle(page)
-        probe = """() => ({ top: Math.round(document.querySelector('#regional-dec-drawer .dec-receipt').getBoundingClientRect().top),
+        probe = """() => ({ top: Math.round(document.querySelector('#regional-dec-drawer :is(.os-outcome, .dec-receipt)').getBoundingClientRect().top),
             lines: document.querySelectorAll('#regional-dec-drawer .dec-harvest-receipt .hm-batch-total .hm-batch-ledger-line').length,
             label: document.querySelector('#regional-dec-drawer .dec-harvest-receipt .hm-batch-costs').textContent.trim(),
             text: document.querySelector('#regional-dec-drawer .dec-harvest-receipt').innerText })"""

@@ -28,6 +28,9 @@ def _geometry(page) -> dict[str, float | bool]:
           const list = document.querySelector('.candidate-list');
           const picker = document.querySelector('.inline-picker');
           const row = document.querySelector('.candidate-row:not(.candidate-row-item)');
+          const parts = {scroll, panel, plot, list, picker, row};
+          const absent = Object.keys(parts).filter(key => !parts[key]);
+          if (absent.length) throw new Error(`not on the page: ${absent}; ${innerWidth}px, ${getComputedStyle(document.documentElement).fontSize}, ${document.documentElement.className}`);
           const box = node => {
             const rect = node.getBoundingClientRect();
             return {left: rect.left, right: rect.right};
@@ -85,7 +88,7 @@ def test_candidate_panel_stays_in_visible_slice_and_reflows(live_browser: tuple[
     with page.expect_request("**/api/plots/*/candidates*") as request:
         target.click()
     assert "sort=construction_pp" in request.value.url
-    expanded.locator(".candidate-row").first.wait_for(timeout=30_000)
+    expanded.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     # text_content: the metric captions are upper-cased by CSS, the words are what is checked
     picker_text = expanded.locator(".inline-picker").text_content() or ""
     assert "Boostable" in picker_text
@@ -134,16 +137,16 @@ def test_candidate_panel_stays_in_visible_slice_and_reflows(live_browser: tuple[
 
     # Text-size reflow inside the desktop tier (larger root sizes shrink the rem layout width
     # every pair stays above the 1279 card-board threshold, whose picker is the mobile sheet).
-    current_root = 16
+    previous_size = 16
     for width, root_size in ((1300, 16), (1536, 18), (1920, 22), (1300, 16)):
-        set_root = "size => { document.documentElement.style.fontSize = `${size}px`; }"
-        # Stay in the desktop tier during each intermediate resize too.
-        if root_size < current_root:
-            page.evaluate(set_root, root_size)
-        page.set_viewport_size({"width": width, "height": 900})
-        if root_size >= current_root:
-            page.evaluate(set_root, root_size)
-        current_root = root_size
+        # Never pass through a too-narrow layout on the way (that would switch to cards and close the
+        # picker): larger text comes after the wider window, smaller text before the narrower one.
+        steps = [lambda: page.set_viewport_size({"width": width, "height": 900}),
+                 lambda: page.evaluate("size => { document.documentElement.style.fontSize = `${size}px`; }", root_size)]
+        for step in steps if root_size >= previous_size else reversed(steps):
+            step()
+        previous_size = root_size
+        page.evaluate("window.dispatchEvent(new Event('resize'))")
         settle(page)
         geometry = _geometry(page)
         assert geometry["panelLeft"] >= geometry["scrollLeftEdge"] - 1

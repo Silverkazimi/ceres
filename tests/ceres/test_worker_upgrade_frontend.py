@@ -129,7 +129,7 @@ def test_upgrade_chip_renders_only_for_the_eligible_worker_not_the_maxed_one(
     worker_group = page.locator(".slot-group[data-group-id='worker']")
     worker_group.wait_for(timeout=30_000)
     worker_group.locator(".slot-tile-cell .slot-tile.is-empty").first.click()
-    page.locator(".candidate-row").first.wait_for(timeout=30_000)
+    page.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
 
     maxed_row = page.locator('.candidate-row[data-candidate-index="0"]')
     eligible_row = page.locator('.candidate-row[data-candidate-index="1"]')

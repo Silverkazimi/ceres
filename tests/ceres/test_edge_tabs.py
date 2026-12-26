@@ -42,52 +42,11 @@ def _css_browser():
             yield browser
 
 
-def _edge_tabs_html() -> str:
-    html = INDEX_HTML.read_text(encoding="utf-8")
-    # #edge-tabs now wraps #wallet-picker (edge-tray + edge-toggle), which
-    # itself nests a `<div class="edge-tray">...</div>` -- a naive non-greedy match to
-    # the FIRST `</div>` would stop inside that nested div. #edge-tabs's own closing
-    # `</div>` is the only one at zero indent ( measured follow-up added
-    # `#badge-flag` as a second, one-line child; the nested ones are all on one line
-    # too), so matching out to that specific `\n</div>` reaches the true outer close.
-    match = re.search(r'<div id="edge-tabs" class="edge-tabs">.*?\n</div>', html, re.S)
-    assert match, "could not find #edge-tabs markup"
-    return match.group(0)
-
-
 def _badge_bar_html() -> str:
     html = INDEX_HTML.read_text(encoding="utf-8")
     match = re.search(r'<aside id="badge-bar" class="badge-bar"[^>]*>.*?</aside>', html, re.S)
     assert match, "could not find #badge-bar markup"
     return match.group(0)
-
-
-def test_edge_tabs_markup_has_only_the_wallet_picker():
-    markup = _edge_tabs_html()
-    assert 'id="badge-overlay-toggle"' not in markup, "Badges is no longer an edge tab (it is #badge-bar)"
-    # #wallet-edge-tab is now the picker's TOGGLE, nested inside #wallet-picker
-    # alongside an (initially empty, JS-filled) .edge-tray -- it mirrors the Iris theme
-    # picker's own tray/toggle shape, never the Iris `.theme-*` classes themselves.
-    # #wallet-picker's whole markup (tray + toggle) is authored on one line.
-    picker = re.search(r'<div id="wallet-picker" class="edge-picker" data-open="false">[^\n]*', markup)
-    assert picker, "wallet-picker not found inside #edge-tabs"
-    picker_html = picker.group(0)
-    assert '<div id="wallet-picker-tray" class="edge-tray" role="tablist" aria-label="Wallet resource"></div>' in picker_html
-    wallet = re.search(r'<button[^>]*id="wallet-edge-tab"[^>]*>', picker_html)
-    assert wallet, "wallet-edge-tab (the toggle) not found inside #wallet-picker"
-    tag = wallet.group(0)
-    assert 'class="edge-toggle"' in tag
-    assert 'aria-haspopup="true"' in tag
-    assert 'aria-expanded="false"' in tag
-    # Pre-landing review fix (): the toggle's aria-controls now targets the
-    # TRAY it opens/closes, not the drawer -- it no longer opens the drawer directly.
-    assert 'aria-controls="wallet-picker-tray"' in tag
-    assert 'aria-controls="regional-dec-drawer"' not in tag
-    assert re.search(r'aria-label="[^"]+"', tag)
-    # pre-landing review fix: a native `title` doubles the Ceres tooltip
-    # the tab uses `data-tip` (tooltip.js) like every other icon on the board instead.
-    assert re.search(r'data-tip="[^"]+"', tag)
-    assert not re.search(r'\btitle="[^"]+"', tag)
 
 
 def test_badge_bar_markup_is_a_group_with_a_separate_flag_control():
@@ -103,14 +62,6 @@ def test_badge_bar_markup_is_a_group_with_a_separate_flag_control():
     assert bar.strip() == '<aside id="badge-bar" class="badge-bar" role="group" aria-label="Plot badge controls"></aside>'
     index = (STATIC / "index.html").read_text(encoding="utf-8")
     assert 'id="badge-flag"' in index and 'aria-controls="badge-overlay"' in index
-
-
-def test_edge_tabs_holds_only_the_wallet_picker():
-    markup = _edge_tabs_html()
-    # the Badges flag is no longer in #edge-tabs at all -- it lives inside
-    # #badge-bar as .badge-bar-head (see test_badge_bar_markup_is_a_click_anywhere_role_button).
-    assert "badge-flag" not in markup
-    assert 'id="wallet-picker"' in markup
 
 
 def test_table_has_no_badge_column_any_more():
@@ -138,68 +89,6 @@ def test_table_has_no_badge_column_any_more():
     )
 
 
-def test_regional_dec_button_stays_in_dom_for_mobile_but_hides_on_desktop():
-    html = INDEX_HTML.read_text(encoding="utf-8")
-    assert 'id="regional-dec-button"' in html
-    css = CERES_CSS.read_text(encoding="utf-8")
-    assert "html:not(.ceres-lw-le-1279) #regional-dec-button" in css
-    rule = re.search(r"html:not\(\.ceres-lw-le-1279\) #regional-dec-button \{[^}]*\}", css)
-    assert rule and "display: none;" in rule.group(0)
-
-
-def test_edge_tabs_are_desktop_only():
-    css = CERES_CSS.read_text(encoding="utf-8")
-    assert "html.ceres-lw-le-1279 .edge-tabs { display: none; }" in css
-
-
-def test_edge_tabs_positioned_from_the_same_picker_measurement_as_the_dock():
-    app = APP_JS.read_text(encoding="utf-8")
-    fn_match = re.search(r"function centerThemePicker\(\) \{.*?\n\}\n", app, re.S)
-    assert fn_match, "centerThemePicker source shape changed -- update this test's slice"
-    body = fn_match.group(0)
-    # The dock's top is written from the anchored picker measurement.
-    assert "dock.style.top = `${pickerPosition.top}px`;" in body
-    # the wallet's own positioning moved OUT of centerThemePicker() into
-    # its own function (updateEdgeTabsPosition(), same split updateBadgeFlagPosition()
-    # already has) since it now needs a per-scroll-frame update centerThemePicker()'s
-    # layout-event-only triggers don't give it -- centerThemePicker() just calls it.
-    assert "updateEdgeTabsPosition();" in body
-    assert "getElementById('edge-tabs')" not in body
-
-
-def test_edge_tabs_tracks_the_sticky_controls_row_with_no_extra_frame_lag():
-    """. `.controls-row` (the filter row #edge-tabs centres
-    on) is now itself `position: sticky` under the page header (same `top` var
-    `thead.table-head-sticky` uses) -- 's old "wallet scrolls away with the
-    row" design is superseded. `#edge-tabs` moved from `position: absolute`
-    (document coordinates, `rect.top + window.scrollY`) to `position: fixed` with a
-    plain viewport-relative `top` read directly off `.controls-row`'s live
-    `getBoundingClientRect()`, the same pattern  already established for
-    `#badge-flag` against the sticky thead -- a document-coordinate `top` would keep
-    drifting past the row once it sticks, since `rect.top` stops changing while
-    `scrollY` keeps climbing. `updateEdgeTabsPosition()` must therefore be called
-    directly from the `scroll` listener, with no `requestAnimationFrame` hop
-    in between (same measured 1-frame-lag class of bug  fixed for the flag)."""
-    js = APP_JS.read_text(encoding="utf-8")
-    fn_match = re.search(r"function updateEdgeTabsPosition\(\) \{.*?\n\}\n", js, re.S)
-    assert fn_match, "updateEdgeTabsPosition source shape changed -- update this test's slice"
-    body = fn_match.group(0)
-    assert "getElementById('edge-tabs')" in body
-    assert "querySelector('.controls-row')" in body
-    assert "getElementById('wallet-picker')" in body
-    assert "controlsRow.getBoundingClientRect();" in body
-    assert "window.scrollY" not in body
-    assert "edgeTabs.style.top = `${edgeTabsY}px`;" in body
-
-    sync_match = re.search(r"function initEdgeTabsScrollSync\(\) \{.*?\n\}\n", js, re.S)
-    assert sync_match, "initEdgeTabsScrollSync source shape changed -- update this test's slice"
-    sync_body = sync_match.group(0)
-    assert "requestAnimationFrame(" not in sync_body
-    assert "updateEdgeTabsPosition();" in sync_body
-    assert "{ passive: true }" in sync_body
-    assert "initEdgeTabsScrollSync();" in js
-
-
 def test_controls_row_is_sticky_under_the_page_header_on_desktop():
     """: `.controls-row` sticks at the same `--ceres-header-height` offset
     `thead.table-head-sticky` already uses, so the two rows always stick at the
@@ -211,132 +100,6 @@ def test_controls_row_is_sticky_under_the_page_header_on_desktop():
     assert "position: sticky;" in rule
     assert "top: var(--ceres-header-height, 3.4rem);" in rule
     assert "z-index: 30;" in rule
-
-
-def test_edge_tab_geometry_and_z_index_css_guards():
-    css = CERES_CSS.read_text(encoding="utf-8")
-    assert ".edge-tabs {" in css
-    tabs_rule = css.split(".edge-tabs {", 1)[1].split("}", 1)[0]
-    # `position: fixed` (was `absolute`, document coordinates) -- see
-    # test_edge_tabs_tracks_the_sticky_controls_row_with_no_extra_frame_lag.
-    assert "position: fixed;" in tabs_rule
-    assert "position: absolute;" not in tabs_rule
-    assert "top: 50%;" not in tabs_rule
-    assert "transform: translateY(-50%);" not in tabs_rule
-    assert "right: 0;" in tabs_rule
-    # lowered this from 40 to 20 (below the header, then raised to 50).
-    # (maintainer: "the wallet and flag slider are still not sticky in their
-    # respective rows") raised it BACK to 40 once `.controls-row` (the filter row)
-    # also became sticky at z-index 30 -- at 20 the row out-ranked the fixed wallet
-    # pill and intercepted its clicks. 40 keeps it above its own row (30) and the
-    # sticky table head (9) but below the header (50).
-    assert "z-index: 40;" in tabs_rule
-    assert "z-index: 20;" not in tabs_rule
-    # the picker grows leftwards on open, so the column stays right-anchored.
-    assert "align-items: flex-end;" in tabs_rule
-    # back to the pre- gap (0.4rem) -- #edge-tabs holds only one
-    # child (the Wallet picker) now, so the stacked-handle 8px gap is moot.
-    assert "gap: 0.4rem;" in tabs_rule
-    # `.edge-tab` (the old single-glyph tab) is gone -- the shared
-    # resting-state recipe now lives on `.badge-bar` alone; the Wallet edge tab is the
-    # new `.edge-picker`/`.edge-tray`/`.edge-opt`/`.edge-toggle` classes below, which
-    # replicate canonical.css's `.theme-picker` family VALUES under new names (the
-    # Iris consumer protocol forbids redefining those class names).
-    assert ".edge-tab {" not in css
-    assert ".edge-tab, .badge-bar {" not in css
-    assert ".edge-picker {" in css
-    picker_rule = css.split(".edge-picker {", 1)[1].split("}", 1)[0]
-    # radius reads from Iris's own live measurement now
-    # (--edge-radius-outer) -- fallback defaults match the previous hardcoded
-    # values exactly.
-    assert "border-radius: var(--edge-radius-outer, 5px 0 0 5px);" in picker_rule
-    assert "color-mix(in srgb, var(--shadow) 40%, transparent)" in picker_rule
-    assert "box-shadow:" not in picker_rule
-    assert "backdrop-filter: saturate(120%) blur(2px);" in picker_rule
-    assert "overflow: hidden;" in picker_rule
-    assert '.edge-picker[data-open="true"] {' in css
-    open_rule = css.split('.edge-picker[data-open="true"] {', 1)[1].split("}", 1)[0]
-    assert "color-mix(in srgb, var(--shadow) 82%, transparent)" in open_rule
-    # the hover/focus glow repainted the glass wallet panel (flicker); it must not return.
-    assert not re.search(r"\.edge-picker:(?:hover|focus-visible)[^{]*\{[^}]*box-shadow", css)
-    assert ".edge-tray {" in css
-    tray_rule = css.split(".edge-tray {", 1)[1].split("}", 1)[0]
-    assert "max-width: 0;" in tray_rule
-    assert '.edge-picker[data-open="true"] .edge-tray { max-width: 20rem; }' in css
-    assert ".edge-opt {" in css
-    opt_rule = css.split(".edge-opt {", 1)[1].split("}", 1)[0]
-    assert "opacity: .4;" in opt_rule
-    # Pre-landing review fix: display/align/justify live on the BASE rule (every
-    # option centres its icon identically), not only the active variant.
-    assert "display: inline-flex;" in opt_rule
-    assert "align-items: center;" in opt_rule
-    assert "justify-content: center;" in opt_rule
-    assert ".edge-opt:hover { opacity: .8; }" in css
-    assert ".edge-opt--active {" in css
-    active_rule = css.split(".edge-opt--active {", 1)[1].split("}", 1)[0]
-    assert "opacity: 1;" in active_rule
-    # the active option also carries the Iris chip now.
-    assert "background: color-mix(in srgb, var(--primary) 22%, transparent);" in active_rule
-    # Pre-landing review fix: symmetric 5px (mid-tray, surrounded on all sides), not .edge-toggle's 5px 0 0 5px.
-    assert "border-radius: 5px;" in active_rule
-    assert "border-radius: 5px 0 0 5px;" not in active_rule
-    # (maintainer, verbatim: "bug: the resource slide-out double the selected
-    # resource. iris handles that better") reverses the old "keep it visible"
-    # departure from Iris above -- the selected option now hides in the tray too
-    # same as canonical.css's own `.theme-tray .theme-opt--active { display: none; }`.
-    assert ".edge-tray .edge-opt--active { display: none; }" in css
-    assert ".edge-toggle {" in css
-    toggle_rule = css.split(".edge-toggle {", 1)[1].split("}", 1)[0]
-    # (maintainer, verbatim: "the wallet slider is missing the background being
-    # larger top and bottom... mirror iris"): the toggle no longer stretches to
-    # `calc(var(--edge-w) - 4px)`/`block-size: 40px` (the SAME size as the picker
-    # itself, no room for a glass frame) -- fixed 32x32, proportionally mirroring
-    # Iris's own 48px-pill/40px-toggle ratio. `.edge-picker`'s own new
-    # `min-inline-size: var(--edge-w)` (above) keeps the closed pill's total width
-    # matching the Iris dock/#badge-bar, same as the old formula did.
-    assert "inline-size: var(--edge-chip-w, 32px);" in toggle_rule
-    assert "block-size: min(var(--edge-chip-h, 32px), calc(40px - 2 * var(--edge-pad-left, 4px)));" in toggle_rule
-    assert "inline-size: calc(var(--edge-w) - 4px);" not in toggle_rule
-    assert "block-size: 40px;" not in toggle_rule
-    assert "min-inline-size: var(--edge-w);" in picker_rule
-    assert "@media (prefers-reduced-motion: reduce) {" in css
-    assert ".edge-tray { transition: none; }" in css
-
-
-def test_wallet_stack_paints_below_the_page_header():
-    """. The wallet stack (#edge-tabs and its
-    floating desktop panel, .dec-drawer) used to sit at z-index 40/39, ABOVE the
-    sticky page header's z-index 10, so it painted over the header once the filter
-    row scrolled under it. header.board-header is 50; the wallet stack (:
-    back up to 40/39, see test_controls_row_and_wallet_z_ladder for why) is
-    still below the header, and still above the sticky table head (9)."""
-    css = CERES_CSS.read_text(encoding="utf-8")
-    header_rule = css.split("header.board-header {", 1)[1].split("}", 1)[0]
-    assert "z-index: 50;" in header_rule
-    tabs_rule = css.split(".edge-tabs {", 1)[1].split("}", 1)[0]
-    assert "z-index: 40;" in tabs_rule
-    assert "html:not(.ceres-lw-le-1279) .dec-drawer {" in css
-    drawer_rule = css.split("html:not(.ceres-lw-le-1279) .dec-drawer {", 1)[1].split("}", 1)[0]
-    assert "z-index: 39;" in drawer_rule
-
-
-def test_controls_row_and_wallet_z_ladder():
-    """: once `.controls-row` (the filter row) became
-    sticky at z-index 30, 's z-index 20 for the wallet stack was no longer
-    enough -- MEASURED, the sticky row painted over the fixed wallet pill and
-    intercepted its clicks (elementFromPoint on the toggle returned the row, not
-    the toggle). The wallet stack moved back up to 40/39 (its pre- values),
-    still below the header (50) and the Iris dock (1250), now also above the
-    filter row (30) it sits inside."""
-    css = CERES_CSS.read_text(encoding="utf-8")
-    row_rule = css.split("html:not(.ceres-lw-le-1279) .controls-row {", 1)[1].split("}", 1)[0]
-    assert "z-index: 30;" in row_rule
-    tabs_rule = css.split(".edge-tabs {", 1)[1].split("}", 1)[0]
-    assert "z-index: 40;" in tabs_rule
-    drawer_rule = css.split("html:not(.ceres-lw-le-1279) .dec-drawer {", 1)[1].split("}", 1)[0]
-    assert "z-index: 39;" in drawer_rule
-    header_rule = css.split("header.board-header {", 1)[1].split("}", 1)[0]
-    assert "z-index: 50;" in header_rule
 
 
 def test_badge_flag_tracks_the_sticky_thead_with_no_extra_frame_lag():
@@ -595,15 +358,13 @@ def test_badge_bar_geometry_css_guards():
     assert ".badge-bar-row {" in css
 
 
-def test_badge_bar_head_backdrop_filter_matches_wallet_picker():
+def test_badge_bar_head_backdrop_filter():
     """ review follow-up:
     `#badge-flag` is `position: fixed` on the body, its own independent
     stacking context already -- none of `.badge-bar`'s own "backdrop-filter
     traps a sticky descendant" caveat applies, so the glass filter is safe to
     copy verbatim like every other Wallet/Iris recipe value already is."""
     css = CERES_CSS.read_text(encoding="utf-8")
-    wallet_rule = css.split(".edge-picker {", 1)[1].split("\n}\n", 1)[0]
-    assert "backdrop-filter: saturate(120%) blur(2px);" in wallet_rule
     head_rule = css.split(".badge-bar-head {", 1)[1].split("\n}\n", 1)[0]
     assert "backdrop-filter: saturate(120%) blur(2px);" in head_rule
     assert "-webkit-backdrop-filter: saturate(120%) blur(2px);" in head_rule
@@ -613,15 +374,12 @@ def test_edge_style_source_guards():
     css = CERES_CSS.read_text(encoding="utf-8")
     head_rule = re.search(r"(?:^|\n)\.badge-bar-head \{(.*?)\n\}\n", css, re.S).group(1)
     row_rule = re.search(r"(?:^|\n)\.badge-bar-row \{(.*?)\n\}\n", css, re.S).group(1)
-    wallet_rule = re.search(r"(?:^|\n)\.edge-picker \{(.*?)\n\}\n", css, re.S).group(1)
     assert "block-size: var(--badge-flag-h, calc(var(--ceres-thead-height, 2.75rem) - 2 * var(--badge-flag-inset, 4px)));" in head_rule
     assert not re.search(r"(?:^|;)\s*border-radius\s*:", row_rule)  # maintainer 2026-09-28: no per-row chip; badges sit on the column's dark glass
     assert not re.search(r"(?:^|;)\s*background\s*:", row_rule)
-    assert "box-shadow:" not in wallet_rule
     assert "box-shadow:" not in head_rule
     strip_rule = re.search(r"(?:^|\n)\.badge-strip\.is-flagged \{(.*?)\n\}\n", css, re.S).group(1)
     assert strip_rule.strip() == "display: inline-flex; align-items: center; justify-content: center;"
-    assert ".edge-picker:hover, .edge-picker:focus-visible { box-shadow" not in css
     css_rules = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     assert not re.search(r"\.badge-bar-head:hover\s*\{", css_rules)
     assert ".badge-bar-head:focus-visible { outline: 2px solid var(--accent);" in css
@@ -668,14 +426,6 @@ def test_last_column_carries_the_reserve_gap():
         1,
     )[1].split("}", 1)[0]
     assert "padding-inline-end: calc(var(--table-end-reserve) + clamp(.25rem, .3125cqi, .375rem));" in rule
-
-
-def test_start_page_and_no_land_also_hide_edge_tabs():
-    css = CERES_CSS.read_text(encoding="utf-8")
-    no_land_rule = re.search(r"body\.no-land [^\n]*\{ display: none !important; \}", css)
-    assert no_land_rule and "#edge-tabs" in no_land_rule.group(0)
-    start_page_rule = re.search(r"body\.start-page [^\n]*\n[^\n]*\{ display: none !important; \}", css)
-    assert start_page_rule and "#edge-tabs" in start_page_rule.group(0)
 
 
 def test_changes_panel_power_tile_no_longer_stretches():
@@ -795,21 +545,6 @@ def test_rows_js_refresh_targets_the_bar_row_not_a_table_cell():
     fn_match = re.search(r"function plotRowCellsHtml\(row(?:, rowIndex = null)?\) \{.*?\n\}\n", rows, re.S)
     assert fn_match, "plotRowCellsHtml source shape changed -- update this test's slice"
     assert "badgeStripHtml(row)" not in fn_match.group(0)
-
-
-def test_regional_dec_exports_open_wallet_drawer_and_wires_the_edge_tab():
-    # the toggle (#wallet-edge-tab) now opens/closes the tray, not the drawer
-    # directly -- the drawer opens from an .edge-opt click instead. See
-    # test_wallet_tray.py for the full picker/tray/persistence coverage.
-    js = REGIONAL_DEC_JS.read_text(encoding="utf-8")
-    assert "export async function openWalletDrawer(symbol) {" in js
-    assert "getElementById('wallet-edge-tab')" in js
-    assert "walletToggleBtn.addEventListener('click', () => toggleWalletPicker());" in js
-    # Pre-landing review fix: bound as an arrow wrapper, not passed directly -- a bare
-    # `openWalletDrawer` handler would receive the click Event as its `symbol` arg.
-    assert "trigger.addEventListener('click', () => openWalletDrawer());" in js
-    assert "function setWalletTriggersExpanded(open) {" in js
-    assert "querySelectorAll('[aria-controls=\"regional-dec-drawer\"]')" in js
 
 
 def test_changes_modal_tile_row_is_content_sized_again():

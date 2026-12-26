@@ -49,7 +49,7 @@ def test_browser_game_down_message_then_board_loads_when_it_answers(tmp_path, mo
                     "document.querySelector('#board-loading .board-loading-text')?.textContent.startsWith('Splinterlands is not answering')",
                     timeout=20_000)
                 assert page.locator("#board-loading .board-loading-text").inner_text() == NOTICE
-                page.locator("#board-loading").wait_for(state="visible", timeout=10_000)
+                assert page.locator("#board-loading").is_visible()
                 page.screenshot(path=str(shots / f"game-down-{name}.png"))
                 if name.startswith("desktop"):
                     down["on"] = False

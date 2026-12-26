@@ -5,11 +5,15 @@ import { outcomeBoxHtml, poolBoxHtml, routeListColumnHtml, routeNameHtml, routeS
 import { createRoutingRun } from './routing-run.js';
 import { plannedBundles } from './routing-layout.js';
 import { withWalletChooser } from './routing-window.js';
-import { hasSession, isSynced, syncRouting } from './account-space.js';
+import { connect, hasSession, routingRequest, sessionHeaders } from './account-space.js';
 import { resourceOrder, resourceSymbolsWhere } from './resources.js';
 
 const TERRITORIES = { PNW: 'Pristine Northwest', BRL: 'Broken Lands', LOP: 'Land of Prosperity', CEF: 'Central Fire', WNE: 'Wild Northeast', GLL: 'Great Lowlands', SHC: 'Shimmering Coasts' };
-const SYMBOLS = resourceSymbolsWhere('regional', 'transferable'); // Route destinations stay on transferable regional resources.
+// Owner request 20 Dec 2026: every regional resource a harvest yields that has a Trade Hub pool can be routed -- Grain, Wood, Stone, Iron and the
+// Land 1.99 resources (Virtulium, Ulana Seeds, Sparkstone, Bottled Storms, Reclaimed Souls, Heliostones, Essence). The server prices each sale on the
+// game's live pool list and refuses a resource without a pool. Research has no pool. Aura has one since 15 December 2026 and is traded in the
+// wallet; routing does not offer it yet.
+const SYMBOLS = resourceSymbolsWhere('regional', 'harvestable', 'poolable').filter(symbol => symbol !== 'AURA');
 
 export async function loadEnabledRoutingKinds(player) {
   const response = await fetch(`/api/harvest/routing/v2/kinds?player=${encodeURIComponent(player)}`);
@@ -71,9 +75,10 @@ function activeFirst(regions) {
 // one
 // route per region + resource + route kind. Add route picks the first free combination; an edit that would duplicate
 // another route is not applied, and choices that would duplicate are shown disabled.
-const HARVEST_ROUTE_RESOURCES = resourceSymbolsWhere('regional', 'transferable');
+const HARVEST_ROUTE_RESOURCES = SYMBOLS;
 function routeKindOf(rule) { return rule.kind === 'liquidity' ? (rule.dec_source === 'wallet' ? 'lp_wallet' : 'lp_sell_half') : 'sale_dec'; }
-function routeKey(rule) { return `${rule.source_region}|${String(rule.symbol || '').toUpperCase()}|${routeKindOf(rule)}`; }
+// the same parts as the server's duplicate rule (routing_store.route_key): region | resource | kind | what it is sold for (empty for liquidity).
+function routeKey(rule) { return `${rule.source_region}|${String(rule.symbol || '').toUpperCase()}|${routeKindOf(rule)}|${rule.kind === 'liquidity' ? '' : String(rule.destination_symbol || 'DEC').toUpperCase()}`; }
 function takenBy(rules, index) { return new Set(rules.filter((_, at) => at !== index).map(routeKey)); }
 // ( and "it is unblocked when switching the
 // route kind but this is unclear and hidden"): a choice that would duplicate another
@@ -157,24 +162,13 @@ function plannedFlow(shares, steps) {
   return `<div class="r3-operation-flows"><div class="r3-flowline" data-r3-planned-operation="${esc(rule.id)}"><div class="r3-flow-sources">${source}</div><span class="r3-arrow" aria-hidden="true">⟶</span>${poolBoxHtml({ title: rule.kind === 'liquidity' ? 'Add liquidity' : 'Sell harvested', neededHtml: needed })}<span class="r3-arrow" aria-hidden="true">⟶</span>${outcomeBoxHtml({ iconHtml: tokenIcon(rule.kind === 'liquidity' ? rule.symbol : 'DEC') ? `<img class="r3-art r3-art--large" src="${esc(tokenIcon(rule.kind === 'liquidity' ? rule.symbol : 'DEC'))}" alt="">` : '', label: 'Receives', valueHtml: esc(target) })}</div></div>${members}`;
 }
 
-export function createRoutingSetup({ player, scope, regions, receipts = [], produced = null, enabledKinds = [], offerOnlyKinds = [], signingEnabled = false, initialRules = [], onRulesChange = null,
+export function createRoutingSetup({ player, scope, regions, receipts = [], produced = null, enabledKinds = [], offerOnlyKinds = [], signingEnabled = false,
   onRender, isCurrent } = {}) {
-  const key = `ceres:harvest-routing:v1:${player}`;
   const allowed = enabledKinds.some(kind => ['sale_dec', 'lp_wallet', 'lp_sell_half'].includes(kind));
   const selected = scope.kind === 'regions' ? regions.filter(region => scope.region_uids.includes(region.region_uid)) : regions;
-  // the player's saved routes are their ROOT setup. This screen never deletes, trims or overwrites it: a route that does not fit THIS harvest
-  // (other region, nothing produced, kind switched off) or is damaged is only left out of this screen; everything else in storage (other routes, unknown
-  // fields, entries it cannot read) is kept as it is. No size cap applies to what is stored.
-  const readRoot = () => {
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw === null) return { ok: true, data: {} };
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ok: true, data: parsed } : { ok: false, data: {} };
-    } catch (_) { return { ok: false, data: {} }; }
-  };
-  const first = readRoot();
-  const saved = first.data;
+  // (, ): ONE stored routing per account, kept on the production server only. This screen reads it from the server and sends every edit there at
+  // once as a small change (add / set / remove / floor); this browser keeps no routing copy. The screen shows the routes that fit THIS harvest; every
+  // other stored route stays stored as it is.
   const applies = rule => rule && typeof rule === 'object' && !Array.isArray(rule) && (
     (rule.kind === 'sell' && rule.destination_symbol === 'DEC' && enabledKinds.includes('sale_dec'))
     || (rule.kind === 'liquidity' && rule.dec_source === 'wallet' && enabledKinds.includes('lp_wallet'))
@@ -182,34 +176,21 @@ export function createRoutingSetup({ player, scope, regions, receipts = [], prod
     && typeof rule.source_region === 'string' && selected.some(region => region.region_uid === rule.source_region)
     && typeof rule.symbol === 'string' && (!produced || produced.has(`${rule.source_region}|${String(rule.symbol).toUpperCase()}`));
   const clean = rule => { const { reserved_dec, protected_dec_minimum, ...current } = rule; return current; };
-  const isRule = rule => rule && typeof rule === 'object' && !Array.isArray(rule);
-  // a saved route without an id (older versions) gets a stable one derived from what it is, so it is matched the same way on every visit
-  const idOf = rule => rule.id ?? `legacy:${rule.kind}|${rule.dec_source ?? ''}|${rule.source_region}|${rule.symbol}`;
-  const savedRules = Array.isArray(saved.rules) ? saved.rules : [];
-  // storage is the truth; this visit's routes (kept by the caller while the modal stays open) only add what storage does not have yet (e.g. a failed save)
-  const fromStorage = savedRules.filter(applies).map(rule => ({ ...clean(rule), id: idOf(rule) }));
-  const have = new Set(fromStorage.map(rule => rule.id));
-  const rules = [...fromStorage, ...(Array.isArray(initialRules) ? initialRules : []).filter(applies).map(rule => ({ ...clean(rule), id: idOf(rule) })).filter(rule => !have.has(rule.id))];
-  const knownIds = new Set(rules.map(rule => rule.id));   // routes this screen showed: only these can be removed by this screen
-  // where the player's routes are saved is always shown (status next to the route count). A browser that refuses storage is detected up front.
-  const storageUsable = () => { try { const probe = 'ceres:storage-probe'; localStorage.setItem(probe, '1'); localStorage.removeItem(probe); return true; } catch (_) { return false; } };
-  const removedIds = new Set();   // routes the player removed in this screen (saved as tombstones so a saved copy on another device cannot bring them back)
-  const S = { saveError: '', space: { busy: false, again: false, failed: false, note: '', timer: null }, rules, busy: false, error: '', preview: null, selected: 0, protectedWalletDec: (typeof saved.protected_wallet_dec === 'string' || typeof saved.protected_wallet_dec === 'number') ? String(saved.protected_wallet_dec) : '0' };  // S10 / L4-06: only a text or number is a setting
-  if (!first.ok) S.saveError = 'unreadable'; else if (!storageUsable()) S.saveError = 'blocked';
+  // state: 'loading' | 'ok' | 'signed-out' | 'error'. `pending` counts edits the production server has not answered yet (Sign waits for them).
+  const S = { rules: [], busy: false, error: '', preview: null, selected: 0, protectedWalletDec: '0', doc: null, etag: null,
+    state: hasSession(player) ? 'loading' : 'signed-out', pending: 0, saved: null, failed: '', note: '', loadNote: '' };
   // whenever the run side re-renders (an old finished run discarded, a run ended), pricing is looked at again.
   const run = createRoutingRun({ player, onRender: () => { onRender?.(); ensurePreview(); }, isCurrent });
-  // once the harvest is confirmed, the
-  // exact preview runs by itself after every edit, so the list below already shows the routes in the bundles Sign will
-  // use. Sign reuses that preview. One preview at a time; a preview that failed is not retried until something changes.
+  // once the harvest is confirmed, the exact preview runs by itself after every edit (one at a time; a failed one waits for a change).
   let previewTimer = null;
   let failedKey = null;
-  const planKey = () => JSON.stringify([S.rules, S.protectedWalletDec]);
+  const planKey = () => JSON.stringify([S.etag, S.rules, S.protectedWalletDec]);
   function ensurePreview() {
-    if (previewTimer || S.preview || S.busy || S.previewing || !receipts.length || !S.rules.length || !allowed || !signingEnabled
+    if (previewTimer || S.preview || S.busy || S.previewing || S.pending || S.state !== 'ok' || !receipts.length || !S.rules.length || !allowed || !signingEnabled
         || failedKey === planKey() || run.record) return;
     previewTimer = setTimeout(async () => {
       previewTimer = null;
-      if (S.preview || S.busy || !(isCurrent?.() ?? true)) return;
+      if (S.preview || S.busy || S.pending || !(isCurrent?.() ?? true)) return;
       const key = planKey();
       S.previewing = preview().then(result => { if (planKey() === key) { S.preview = result; checkLayout(result); } },
         error => { failedKey = key; S.error = error.message || String(error); });
@@ -219,8 +200,7 @@ export function createRoutingSetup({ player, scope, regions, receipts = [], prod
       notify();
     }, 400);
   }
-  // The list is grouped by the browser's port of the compiler; if the server's exact plan ever groups differently, the screen
-  // keeps its layout and the difference goes to the Ceres log (stage "layout") so the port can be fixed ().
+  // The list is grouped by the browser's port of the compiler; a different server grouping goes to the Ceres log (stage "layout", ).
   function checkLayout(result) {
     try {
       const side = (groups) => groups.map(ids => [...new Set(ids)].sort().join(',')).join('/');
@@ -232,73 +212,104 @@ export function createRoutingSetup({ player, scope, regions, receipts = [], prod
   }
   const notify = () => { if (isCurrent?.()) onRender?.(); ensurePreview(); };
 
-  function save() {
-    // the root setup = this screen's routes + everything else in storage as it is NOW (another tab's additions included); an unreadable record is never overwritten
-    const current = readRoot();
-    S.saveError = current.ok ? '' : 'unreadable';
-    if (current.ok) {
-      try {
-        const stored = Array.isArray(current.data.rules) ? current.data.rules : [];
-        const byId = new Map(stored.filter(isRule).map(rule => [idOf(rule), rule]));
-        const shown = new Set(S.rules.map(rule => rule.id));
-        const kept = stored.filter(rule => !(isRule(rule) && applies(rule) && knownIds.has(idOf(rule)) && !shown.has(idOf(rule))));
-        const merged = S.rules.map(rule => ({ ...(byId.get(rule.id) || {}), ...clean(rule) }));
-        const mine = new Set(merged.map(rule => rule.id));
-        const rest = kept.filter(rule => !(isRule(rule) && mine.has(idOf(rule))));
-        for (const rule of S.rules) knownIds.add(rule.id);
-        const dead = Array.isArray(current.data.deleted) ? current.data.deleted.filter(tomb => tomb && typeof tomb.id === 'string') : [];
-        const knownDead = new Set(dead.map(tomb => tomb.id));
-        const deleted = [...dead, ...[...removedIds].filter(id => !knownDead.has(id)).map(id => ({ id, at: Date.now() }))].slice(-5000);
-        localStorage.setItem(key, JSON.stringify({ ...current.data, protected_wallet_dec: S.protectedWalletDec, rules: [...merged, ...rest], deleted }));
-      } catch (_) { S.saveError = 'blocked'; /* storage full or blocked: the screen keeps working; the saved record is unchanged */ }
-    }
-    try { onRulesChange?.(S.rules.map(rule => ({ ...rule }))); } catch (_) {} // the caller keeps this visit's routes while the window stays open
-    if (hasSession(player)) pushSoon();
+  // Show exactly the stored document (null = nothing stored yet). The selected route stays selected when it is still there.
+  function adopt(document, etag) {
+    // A late answer that carries an older revision of the same stored setup never replaces the newer one on screen.
+    if (document && S.doc && document.generation === S.doc.generation && Number(document.revision) < Number(S.doc.revision)) return false;
+    const changed = (document?.revision ?? 0) !== (S.doc?.revision ?? 0) || (document?.generation ?? null) !== (S.doc?.generation ?? null);
+    S.doc = document || null;
+    S.etag = etag || (document ? `"${document.generation}:${document.revision}"` : null);
+    const payload = document?.payload && typeof document.payload === 'object' ? document.payload : {};
+    const dead = new Set((Array.isArray(payload.deleted) ? payload.deleted : []).map(tomb => tomb?.id));
+    const selectedId = S.rules[S.selected]?.id;
+    S.rules = (Array.isArray(payload.rules) ? payload.rules : []).filter(rule => applies(rule) && typeof rule.id === 'string' && !dead.has(rule.id)).map(rule => ({ ...clean(rule) }));
+    const floor = payload.protected_wallet_dec;
+    S.protectedWalletDec = typeof floor === 'string' || typeof floor === 'number' ? String(floor) : '0';   // S10: only a text or number is a setting
+    const at = S.rules.findIndex(rule => rule.id === selectedId);
+    S.selected = at >= 0 ? at : Math.max(0, Math.min(S.selected, S.rules.length - 1));
+    if (changed) S.preview = null;
+    return changed;
   }
+  const clock = seconds => { const date = new Date(Number(seconds) * 1000); return Number.isFinite(date.getTime()) ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : ''; };
 
-  // the optional saved space. After a sign-in every change is brought together with the saved copy (both directions, nothing lost).
-  function adoptRoot() {
-    const root = readRoot().data;
-    const dead = new Set((Array.isArray(root.deleted) ? root.deleted : []).map(tomb => tomb?.id));
-    S.rules = S.rules.filter(rule => !dead.has(rule.id));
-    const have = new Set(S.rules.map(rule => rule.id));
-    for (const rule of (Array.isArray(root.rules) ? root.rules : []).filter(applies).map(item => ({ ...clean(item), id: idOf(item) }))) {
-      if (!have.has(rule.id) && !dead.has(rule.id)) { S.rules.push(rule); have.add(rule.id); knownIds.add(rule.id); }
-    }
-    S.selected = Math.max(0, Math.min(S.selected, S.rules.length - 1));
+  // Read the stored routing (load points: open, sign-in/out, the page shown again, every 10 s). A reply that arrives while an edit is pending is dropped
+  // the edit's own answer carries the newer document.
+  let reading = null;   // a read already in flight is joined, so `await load()` always waits for the stored copy
+  function readStored() {
+    if (!hasSession(player)) { S.state = 'signed-out'; adopt(null, null); notify(); return Promise.resolve(); }
+    if (reading) return reading;
+    if (S.pending) return Promise.resolve();
+    reading = (async () => {
+      try {
+        const reply = await routingRequest(player, 'GET', { headers: S.etag ? { 'If-None-Match': S.etag } : {} });
+        if (S.pending) return;
+        if (reply.status === 304) { S.state = 'ok'; S.loadNote = ''; return; }
+        if (reply.status === 200) {
+          const first = S.state !== 'ok';
+          const document = reply.data?.exists === false ? null : reply.data;
+          if (adopt(document, reply.etag) && !first) { S.note = `Changed on another device at ${clock(document?.saved_at)} (revision ${document?.revision ?? 0}).`; S.saved = null; S.failed = ''; }
+          S.state = 'ok'; S.loadNote = '';
+        } else if (reply.status === 401) { S.state = 'signed-out'; adopt(null, null); }
+        else if (S.state === 'ok') S.loadNote = 'Could not check Atlas for changes just now; trying again.';
+        else S.state = 'error';
+      } finally { reading = null; notify(); }
+    })();
+    return reading;
   }
-  async function runSync() {
-    if (S.space.busy) { S.space.again = true; return; }
-    S.space.busy = true; S.space.note = '';
-    try {
-      do {
-        S.space.again = false;
-        const result = await syncRouting(player, { read: () => readRoot().data, write: root => { try { localStorage.setItem(key, JSON.stringify(root)); } catch (_) { /* storage blocked: the saved copy is still correct */ } } });
-        if (result.ok) { adoptRoot(); S.space.failed = false; } else S.space.failed = true; if (!result.ok) S.space.note = result.reason === 'signed-out' ? 'Signed out. Press Save across devices to sign in again.' : 'Could not reach your saved space just now; your routes are safe on this device.';
-      } while (S.space.again);
-    } finally { S.space.busy = false; S.preview = null; notify(); }
+  // Send one change. The screen shows it at once; the production server's answer then replaces the screen with the stored document. Changes go out one after another.
+  let queue = Promise.resolve();
+  const opId = () => globalThis.crypto?.randomUUID?.() || `op-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const REFUSED = { duplicate: 'Another device already has this route, so it is shown once.', removed: 'This route was removed on another device.',
+    missing: 'This route is no longer in your stored routing.', exists: 'This route is already stored.' };
+  function send(op) {
+    const change = { ...op, op_id: opId() };
+    S.pending += 1; S.failed = ''; S.note = ''; S.preview = null;
+    queue = queue.then(async () => {
+      const reply = await routingRequest(player, 'PATCH', { body: { ops: [change] } });
+      S.pending -= 1;
+      if (reply.status === 200 && reply.data) {
+        adopt(reply.data, reply.etag); S.state = 'ok';
+        S.saved = { at: reply.data.saved_at, revision: reply.data.revision };
+        if (reply.merged) S.note = 'Two matching routes were stored as one route with their shares added together.';
+      } else if (reply.status === 409 && reply.data?.current) {
+        adopt(reply.data.current, null); S.saved = null;
+        S.note = REFUSED[reply.data.code] || reply.data.detail || 'Atlas kept the stored routing.';
+      } else {
+        adopt(S.doc, S.etag); S.saved = null;   // the screen goes back to what is stored
+        if (reply.status === 401) S.state = 'signed-out';
+        S.failed = `Not saved: ${reply.status === 401 ? 'you are signed out. Sign in and make the change again.' : reply.reason === 'timeout' ? 'Atlas did not answer within 5 seconds.'
+          : reply.status === 0 ? 'Atlas could not be reached.' : reply.status >= 500 ? 'Atlas had a problem.' : (reply.data?.detail?.detail || reply.data?.detail || 'Atlas refused the change.')} The screen shows your stored routing.`;
+      }
+      notify();
+    });
+    notify();
+    return queue;
   }
-  function pushSoon() { clearTimeout(S.space.timer); S.space.timer = setTimeout(runSync, 800); }
-  const onSpaceChanged = (event) => {   // the account menu signed in or out (and merged): show the merged routes
+  const onSpaceChanged = (event) => {   // the account menu signed in or out: read the stored routing again
     if (String(event?.detail?.account || '').toLowerCase() !== String(player).toLowerCase()) return;
-    adoptRoot(); S.preview = null; notify();
+    S.failed = ''; S.note = ''; S.saved = null;
+    if (hasSession(player) && S.state === 'signed-out') S.state = 'loading';   // an empty stored routing (no document yet) is loaded, not loading
+    readStored();
   };
-  try { window.addEventListener('ceres:space-changed', onSpaceChanged); } catch (_) { /* no window in tests */ }
-  // one status next to the route count says where the routes are saved and when they are NOT (never silent). Green: safe across devices.
-  // Orange: saved on this device only (or still saving / saved space unreachable). Red: NOT saved.
+  const onShown = () => { if (globalThis.document?.visibilityState !== 'hidden') readStored(); };
+  let poll = null;
+  try {
+    window.addEventListener('ceres:space-changed', onSpaceChanged);
+    window.addEventListener('focus', onShown);
+    globalThis.document?.addEventListener?.('visibilitychange', onShown);
+    poll = setInterval(onShown, 10000);
+    poll?.unref?.();   // Node only (tests): the poll never keeps a process alive; browsers return a number
+  } catch (_) { /* no window in tests */ }
+  // plan 2.3 / 4: one status next to the route count. Green only after the production server answered a save; red when a change was NOT saved; no "Saving…" state.
   function saveStatusHtml() {
     if (!allowed) return '';
-    let text, tone, tip = '';
-    const device = S.saveError === 'blocked' ? 'Not saved on this device: this browser blocks storage.' : S.saveError === 'unreadable' ? 'Not saved on this device: the saved setup here could not be read.' : '';
-    // "Saved across devices" is true exactly when the routes on this device equal the saved copy as last synced -- a signed-in session is not needed for that
-    // and adding a route and removing it again lands back on it.
-    const synced = isSynced(player, readRoot().data);
-    if (synced) { text = device ? `Saved across devices. ${device}` : 'Saved across devices'; tone = device ? 'is-warn' : 'is-ok'; if (!hasSession(player)) tip = 'This device matches your saved copy. Sign in from the account menu to keep syncing changes.'; }
-    else if (hasSession(player) && !S.space.failed) { text = 'Saving across devices…'; tone = 'is-warn'; }
-    else if (device) { text = `${device} Your routes are lost when you close the page.`; tone = 'is-bad'; }
-    else if (hasSession(player)) { text = "Saved on this device only. Can't reach your saved space."; tone = 'is-warn'; }
-    else { text = 'Saved on this device'; tone = 'is-warn'; tip = 'Sign in from the account menu to keep your routing setup on every device.'; }
-    return `<span class="r3-save-state ${tone}" role="status"${tip ? ` data-tip="${esc(tip)}"` : ''}>${esc(text)}</span>`;
+    const tag = (tone, text) => `<span class="r3-save-state ${tone}" role="status">${esc(text)}</span>`;
+    if (S.state === 'signed-out') return `${tag('is-bad', S.failed || 'Sign in to load your routing')}<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-r3="sign-in">Sign in</button>`;
+    if (S.failed) return tag('is-bad', S.failed);
+    if (S.state === 'loading') return tag('', 'Reading your stored routing');
+    if (S.state === 'error') return tag('is-bad', 'Not loaded: Atlas could not be reached. Your routing is not shown.');
+    if (S.saved) return tag('is-ok', `Saved at ${clock(S.saved.at)} (revision ${S.saved.revision})`);
+    return tag('', `Stored routing, revision ${S.doc?.revision ?? 0}`);
   }
   function spaceActionsHtml() { return ''; }
   // a wallet-DEC liquidity route the wallet cannot fund (known from the exact preview) is offered "sell half first".
@@ -308,31 +319,29 @@ export function createRoutingSetup({ player, scope, regions, receipts = [], prod
     return gap > 0 ? { needed: Number(step.dec_funding.up_to), available: Math.max(0, Number(step.dec_funding.available)) } : null;
   }
   function heldBackHtml() { const notes = [...new Set((S.preview?.steps || []).map(step => step.held_back).filter(Boolean))]; return notes.length ? `<p class="r3-reserve-note" role="status">${notes.map(esc).join(' ')}</p>` : ''; }
-  function spaceNoteHtml() { return S.space.note ? `<p class="r3-space-note" role="status">${esc(S.space.note)}</p>` : ''; }
+  function spaceNoteHtml() { return [S.note, S.loadNote].filter(Boolean).map(text => `<p class="r3-space-note is-warn" role="status">${esc(text)}</p>`).join(''); }
 
+  const editable = () => !S.busy && S.state === 'ok';   // (: no edits while Sign is working; none before the stored routing is shown
   function change(field, index, value) {
-    if (S.busy || !S.rules[index] || !['symbol', 'quantity', 'source_region', 'route_kind', 'slippage'].includes(field)) return; // (: no edits while Sign is working
+    const rule = S.rules[index];
+    if (!editable() || !rule || !['symbol', 'quantity', 'source_region', 'route_kind', 'slippage'].includes(field)) return;
     S.moved = null;
     if (['symbol', 'source_region', 'route_kind'].includes(field)) { // never two routes with one region + resource + kind
       if (field === 'route_kind' && (!KIND_FIELDS[value] || !enabledKinds.includes(value))) return;
-      const candidate = { ...S.rules[index], ...(field === 'route_kind' ? KIND_FIELDS[value] : { [field]: value }) };
+      const candidate = { ...rule, ...(field === 'route_kind' ? KIND_FIELDS[value] : { [field]: value }) };
       const next = freeRoute(candidate, field, takenBy(S.rules, index), enabledKinds);
       if (!next) { notify(); return; }
-      Object.assign(S.rules[index], next);
+      Object.assign(rule, next);
+      for (const key of ['dec_source', 'destination_symbol']) if (next[key] === undefined) delete rule[key];
       S.moved = next === candidate ? null : { index, text: `${regionTitle(next.source_region)} already has a ${KIND_LABEL[routeKindOf(candidate)]} route for ${tokenLabel(candidate.symbol)}, so this route is now ${KIND_LABEL[routeKindOf(next)]} for ${tokenLabel(next.symbol)}.` };
-      S.preview = null; S.selected = index;
-      save(); notify(); return;
+      S.selected = index;
+      send({ type: 'set', id: rule.id, fields: { source_region: next.source_region, symbol: next.symbol, route_kind: routeKindOf(next) } });
+      return;
     }
-    if (field === 'route_kind') {
-      if (!enabledKinds.includes(value)) return;
-      S.rules[index].kind = value === 'sale_dec' ? 'sell' : 'liquidity';
-      S.rules[index].dec_source = value === 'lp_wallet' ? 'wallet' : value === 'lp_sell_half' ? 'swap_half' : undefined;
-      S.rules[index].destination_symbol = value === 'sale_dec' ? 'DEC' : undefined;
-    } else S.rules[index][field] = ['quantity', 'slippage'].includes(field) ? String(value).replace(/,/g, '').trim() : value;
-    if (field === 'quantity') S.rules[index].quantity_mode = 'percent';
-    S.preview = null;
+    rule[field] = String(value).replace(/,/g, '').trim();
+    if (field === 'quantity') rule.quantity_mode = 'percent';
     S.selected = index;
-    save(); notify();
+    send({ type: 'set', id: rule.id, fields: { [field]: rule[field] } });
   }
 
   async function preview() {
@@ -340,19 +349,21 @@ export function createRoutingSetup({ player, scope, regions, receipts = [], prod
     if (!S.rules.length) throw new Error('Add a harvest route first.');
     if (S.rules.some(rule => isPercent(rule) && (!/^\d+$/.test(String(rule.quantity)) || Number(rule.quantity) < 1 || Number(rule.quantity) > 100))) throw new Error('Each route percent must be a whole number from 1% to 100%.');
     if (!/^(?:0|[0-9]+(?:\.[0-9]+)?)$/.test(S.protectedWalletDec)) throw new Error('Protected wallet DEC must be zero or greater.');
+    // the preview is bound to the STORED setup (its ETag and the routes this screen shows); the server reads the routes from the production server itself.
     const response = await fetch(`/api/harvest/routing/preview?player=${encodeURIComponent(player)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scope, phase: 'after', manifest_version: 2, rules: S.rules,
-        protected_wallet_dec: S.protectedWalletDec, reserves: [], slippage: '2.5', harvest_attempt_ids: receipts }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...sessionHeaders(player) },
+      body: JSON.stringify({ scope, phase: 'after', manifest_version: 2, setup: { etag: S.etag, rule_ids: S.rules.map(rule => rule.id) },
+        reserves: [], slippage: '2.5', harvest_attempt_ids: receipts }),
     });
     const result = await response.json();
+    if (response.status === 409 || response.status === 412) { readStored(); throw new Error('Your routing changed on another device. The screen now shows the stored routing; press Sign again.'); }
     if (!response.ok) throw new Error(result.detail || 'Fresh routing review unavailable.');
     if (result.blocked || !result.manifest) throw new Error((result.issues || []).join(' · ') || 'Routing review is not ready.');
     return result;
   }
 
   async function start() {
-    if (S.busy || !allowed || !signingEnabled) return;
+    if (S.busy || S.pending || S.state !== 'ok' || !allowed || !signingEnabled) return;   // Sign waits until the production server answered every edit
     S.busy = true; S.error = ''; notify();
     const pressed = planKey();
     try {
@@ -381,7 +392,8 @@ export function createRoutingSetup({ player, scope, regions, receipts = [], prod
 
   function action(name, node) {
     if (name === 'use-sell-half') { change('route_kind', Number(node?.dataset.r3Index), 'lp_sell_half'); return; }
-    if (S.busy && ['add', 'remove'].includes(name)) return;
+    if (name === 'sign-in') { connect(player).then(result => { if (!result?.ok) { S.failed = result?.reason === 'declined' ? '' : 'Sign-in did not finish. Try again from the account menu.'; notify(); } }); return; }
+    if (!editable() && ['add', 'remove'].includes(name)) return;
     if (['select', 'add', 'remove'].includes(name)) S.moved = null;
     if (name === 'select') { S.selected = Number(node?.dataset.r3Index) || 0; notify(); return; }
     if (name === 'review') { node?.closest('.harvest-panel')?.querySelector('.r3-flow-stage')?.focus(); return; }
@@ -401,25 +413,27 @@ export function createRoutingSetup({ player, scope, regions, receipts = [], prod
       let pick = null;
       for (const source_region of regionOrder) {
         for (const symbol of HARVEST_ROUTE_RESOURCES) {
-          const kind = kindOrder.find((value) => !taken.has(`${source_region}|${symbol}|${value}`));
+          const kind = kindOrder.find((value) => !taken.has(routeKey({ source_region, symbol, ...KIND_FIELDS[value] })));
           if (kind) { pick = { source_region, symbol, kind }; break; }
         }
         if (pick) break;
       }
       if (!pick) return; // every region, resource and kind already has its route
-      S.rules.push({ id: globalThis.crypto?.randomUUID?.() || `route-${Date.now()}-${S.rules.length}`,
+      const added = { id: globalThis.crypto?.randomUUID?.() || `route-${Date.now()}-${S.rules.length}`,
         kind: pick.kind === 'sale_dec' ? 'sell' : 'liquidity', source_region: pick.source_region, symbol: pick.symbol,
         ...(pick.kind === 'sale_dec' ? { destination_symbol: 'DEC' } : pick.kind === 'lp_wallet' ? { dec_source: 'wallet' } : { dec_source: 'swap_half' }),
-        quantity_mode: 'percent', quantity: '25', slippage: '2.5' });
+        quantity_mode: 'percent', quantity: '25', slippage: '2.5' };
+      S.rules.push(added);
       S.selected = S.rules.length - 1;
-      S.preview = null; save(); notify();
+      send({ type: 'add', rule: { ...added } });
     }
     if (name === 'remove' && S.rules[Number(node?.dataset.r3Index)]) {
       const removed = Number(node.dataset.r3Index);
-      if (S.rules[removed]?.id !== undefined) removedIds.add(S.rules[removed].id);
+      const id = S.rules[removed].id;
       S.rules.splice(removed, 1);
       if (removed < S.selected) S.selected -= 1;
-      S.selected = Math.max(0, Math.min(S.selected, S.rules.length - 1)); S.preview = null; save(); notify();
+      S.selected = Math.max(0, Math.min(S.selected, S.rules.length - 1));
+      send({ type: 'remove', id });
     }
     if (name === 'start') return start();
   }
@@ -451,10 +465,11 @@ export function createRoutingSetup({ player, scope, regions, receipts = [], prod
     const sourceCount = new Set(S.rules.map(item => item.source_region)).size;
     const estimate = estimateFor(rule || {}, S.preview?.steps);
     const tooltip = 'Posting is your everyday Hive key; it cannot move tokens out of your account. Money transfers need the Active key.';
-    return `<section class="r3-setup" aria-label="Harvest routing setup"><div class="r3-summary"><strong>${S.rules.length} route${S.rules.length === 1 ? '' : 's'}</strong><span>${sourceCount} source region${sourceCount === 1 ? '' : 's'}</span>${saveStatusHtml()}${routeScrollCueHtml()}<label class="r3-protected-setting"><span>Protected wallet DEC</span><input type="text" inputmode="decimal" value="${esc(S.protectedWalletDec)}" data-r3-setting="protected_wallet_dec" aria-label="Protected wallet DEC" class="ceres-wide-input" data-control-density="comfortable"></label><span class="r3-summary-line" data-tip="${esc(tooltip)}" aria-label="Signs with your Posting key. ${esc(tooltip)}" tabindex="0">Signs with your Posting key</span></div>${receipts.length ? '' : `<div class="r3-pre-harvest" role="note"><span>Routing is signed after your harvest is confirmed. Add the routes you want here, then continue to the harvest.</span><button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-hm="routing-back">Continue to harvest</button></div>`}<div class="r3-flow-layout">${routeListColumnHtml(indexHtml())}<div class="r3-flow-stage" tabindex="-1"><div class="r3-stage-head"><h3>${rule ? 'Review this route' : 'Add a route'}</h3><span>${S.preview ? 'Confirmed harvest estimate · pre-sign review' : 'Estimated output · pre-sign review'}</span></div>${rule ? `${plannedFlow(shares, S.preview?.steps)}${ruleHtml(rule, selected, S.selected, enabledKinds, estimate, receipts.length > 0, takenBy(S.rules, S.selected), S.moved?.index === S.selected ? S.moved.text : '', walletShort(rule), offerOnlyKinds)}` : '<p>Choose a source region and resource to begin.</p>'}<div class="r3-stage-status">${S.preview ? 'Review the confirmed harvest amounts, then continue to approvals.' : 'Review exact shares before approval.'}${receipts.length ? '' : '<small>Harvest first; approvals follow confirmed receipts.</small>'}</div></div></div><template class="r3-actions">${spaceActionsHtml()}<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-r3="add"${!allowed || !selected.length || S.busy ? ' disabled' : ''}>Add route</button>${withWalletChooser(player, receipts.length ? `<button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-r3="start"${!S.rules.length || !signingEnabled || S.busy ? ' disabled' : ''}>Sign</button>` : '')}</template>${spaceNoteHtml()}${heldBackHtml()}${S.error ? `<p class="r3-error" role="alert">${esc(S.error)}</p>` : ''}${!signingEnabled ? '<p>Routing signatures are currently disabled on the server.</p>' : ''}</section>`;
+    return `<section class="r3-setup" aria-label="Harvest routing setup"><div class="r3-summary"><strong>${S.rules.length} route${S.rules.length === 1 ? '' : 's'}</strong><span>${sourceCount} source region${sourceCount === 1 ? '' : 's'}</span>${saveStatusHtml()}${routeScrollCueHtml()}<label class="r3-protected-setting"><span>Protected wallet DEC</span><input type="text" inputmode="decimal" value="${esc(S.protectedWalletDec)}" data-r3-setting="protected_wallet_dec" aria-label="Protected wallet DEC" class="ceres-wide-input" data-control-density="comfortable"></label><span class="r3-summary-line" data-tip="${esc(tooltip)}" aria-label="Signs with your Posting key. ${esc(tooltip)}" tabindex="0">Signs with your Posting key</span></div>${receipts.length ? '' : `<div class="r3-pre-harvest" role="note"><span>Routing is signed after your harvest is confirmed. Add the routes you want here, then continue to the harvest.</span><button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-hm="routing-back">Continue to harvest</button></div>`}<div class="r3-flow-layout">${routeListColumnHtml(indexHtml())}<div class="r3-flow-stage" tabindex="-1"><div class="r3-stage-head"><h3>${rule ? 'Review this route' : 'Add a route'}</h3><span>${S.preview ? 'Confirmed harvest estimate · pre-sign review' : 'Estimated output · pre-sign review'}</span></div>${rule ? `${plannedFlow(shares, S.preview?.steps)}${ruleHtml(rule, selected, S.selected, enabledKinds, estimate, receipts.length > 0, takenBy(S.rules, S.selected), S.moved?.index === S.selected ? S.moved.text : '', walletShort(rule), offerOnlyKinds)}` : '<p>Choose a source region and resource to begin.</p>'}<div class="r3-stage-status">${S.preview ? 'Review the confirmed harvest amounts, then continue to approvals.' : 'Review exact shares before approval.'}${receipts.length ? '' : '<small>Harvest first; approvals follow confirmed receipts.</small>'}</div></div></div><template class="r3-actions">${spaceActionsHtml()}<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-r3="add"${!allowed || !selected.length || !editable() ? ' disabled' : ''}>Add route</button>${withWalletChooser(player, receipts.length ? `<button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-r3="start"${!S.rules.length || !signingEnabled || S.busy || S.pending || S.state !== 'ok' ? ' disabled' : ''}>Sign</button>` : '')}</template>${spaceNoteHtml()}${heldBackHtml()}${S.error ? `<p class="r3-error" role="alert">${esc(S.error)}</p>` : ''}${!signingEnabled ? '<p>Routing signatures are currently disabled on the server.</p>' : ''}</section>`;
   }
 
   async function load() {
+    await readStored();   // the stored routing first, so the screen never shows anything else
     const record = await run.load();
     // A stopped run that never reached a wallet leaves this harvest free to route again: show the setup.
     const neverSent = record?.state === 'stopped' && Object.values(record.bundles || {})
@@ -464,5 +479,7 @@ export function createRoutingSetup({ player, scope, regions, receipts = [], prod
   }
 
   return { get busy() { return S.busy || run.busy; }, get runId() { return run.runId; }, get record() { return run.record; },
-    html, action, change, setting: (field, value) => { if (field === 'protected_wallet_dec') { S.protectedWalletDec = String(value).replace(/,/g, '').trim(); S.preview = null; save(); notify(); } }, load, detach: () => { try { window.removeEventListener('ceres:space-changed', onSpaceChanged); } catch (_) { /* no window */ } run.detach(); } };
+    html, action, change, setting: (field, value) => { if (field === 'protected_wallet_dec' && editable()) { S.protectedWalletDec = String(value).replace(/,/g, '').trim(); send({ type: 'floor', value: S.protectedWalletDec }); } },
+    load, reload: readStored, get pending() { return S.pending; }, get revision() { return S.doc?.revision ?? 0; },
+    detach: () => { clearInterval(poll); try { window.removeEventListener('ceres:space-changed', onSpaceChanged); window.removeEventListener('focus', onShown); globalThis.document?.removeEventListener?.('visibilitychange', onShown); } catch (_) { /* no window */ } run.detach(); } };
 }

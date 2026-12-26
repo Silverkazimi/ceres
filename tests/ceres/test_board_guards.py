@@ -103,7 +103,7 @@ const watchdog = setTimeout(() => { throw new Error('early-sort guard did not fi
   await init();
   assert(headers.every((header) => header.listeners.click?.length === 1),
     'expected exactly one click listener per header after repeated init');
-})().then(() => clearTimeout(watchdog), (error) => {
+})().then(() => { clearTimeout(watchdog); process.exit(0); }, (error) => {
   clearTimeout(watchdog);
   setTimeout(() => { throw error; }, 0);
 });
@@ -125,6 +125,7 @@ def _early_sort_body() -> str:
 _WITH_PLAYER_IN_URL = (
     "window.location.search = '?player=player0006';"
     " context.history = {replaceState() {}};"  # syncPlayerInUrl() calls history.replaceState (/)
+    " document.documentElement.dataset = {};"
     " document.documentElement.classList = {add() {}, remove() {}, toggle() {}, contains() { return false; }};"
 )
 

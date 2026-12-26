@@ -24,7 +24,6 @@
 | `CERES_DEV_WATCH` | `1` | `0` turns off the auto-reload watcher and the browser's version poll. Set `0` in production. |
 | `CERES_CAPTURE_MEMORY_MB` | `2048` | Memory cap for the worker that reads an account. Raise it for very large accounts. |
 | `CERES_CARD_ART_CACHE` | `1` | `0` turns off the local card-art cache (art is then loaded straight from the game's image server). The cache lives under `~/.ceres/card-art/` on your machine. |
-| `CERES_LAND199` | off | Set to `1` or `true` on the Ceres server process to enable Land 1.99 building and resource features. Restart Ceres after changing it. |
 | `CERES_HARVEST_SIGNING` | `1` | `0` turns off harvest and tax signing. |
 | `CERES_HARVEST_ROUTING_SIGNING` | `0` | `1` turns on signing for routing harvested resources. |
 | `CERES_ROUTING_SALE_DEC` | `0` | `1` offers selling resources for DEC as a routing option. |

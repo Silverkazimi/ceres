@@ -80,3 +80,16 @@ def test_real_shortfall_still_uses_one_canonical_number():
     assert result["status"] == "short"
     assert result["short"]["GRAIN"] == approx(253.89)
     assert result["rows"][0]["short"] == approx(result["short"]["GRAIN"])
+
+
+def test_missing_stored_balance_is_safe_only_when_same_harvest_covers_cost_and_margin():
+    costs = {"GRAIN": 2417.0}
+    grain_per_hour = {"GRAIN": 20.0}
+    credits = {"GRAIN": 7240.0}
+    result = affordability(costs, {"GRAIN": None}, grain_per_hour, MARGIN_HOURS, credits)
+    assert result["status"] == "covered"
+    assert result["rows"][0]["balance"] is None
+    assert result["rows"][0]["available"] == 7240.0
+    assert affordability(costs, {"GRAIN": None}, grain_per_hour, MARGIN_HOURS, costs)["status"] == "unknown"
+    assert affordability({**costs, "WOOD": 1.0}, {"GRAIN": None}, credits=credits)["status"] == "unknown"
+    assert affordability(costs, None, grain_per_hour, MARGIN_HOURS, credits)["status"] == "unknown"

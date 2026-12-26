@@ -25,6 +25,9 @@ const records = {
   htmlUp: renderChangeBadges(estimate, 30000, 2, null, 90000, row),
   htmlDown: renderChangeBadges(estimate, -15000, 1, null, 45000, row),
   htmlNoRow: renderChangeBadges(estimate, 30000, 2, null, 90000, null),
+  htmlUnchangedBase: renderChangeBadges(estimate, 5000, 1, {
+    estimate: {status: 'point'}, effectiveNow: 40000, effectiveAfter: 40000, loss: 0,
+  }, 65000, row),
 };
 console.log('__FR1941__' + JSON.stringify(records));
 """
@@ -55,12 +58,18 @@ def test_fourth_badge_renders_signed_rate_with_resource_icon_and_tooltip() -> No
     assert up.count('editor-change-badge ') == 2  # Total + Production
     assert 'editor-change-production is-positive' in up
     assert '+60 ' in up and 'resource-icon' in up
-    assert 'Iron production after the change' in up
+    assert 'Ores production after the change' in up
     # the resource icon sits inside the sentence (an inline-icon marker in the
     # attribute), and the badge's own icon carries no second tooltip.
-    assert 'Now: 120 {{ic:resources/iron_200.webp}}Iron per hour' in up
-    assert 'After: 180 {{ic:resources/iron_200.webp}}Iron per hour' in up
+    assert 'Now: 120 {{ic:resources/ore_200.webp}}Ores per hour' in up
+    assert 'After: 180 {{ic:resources/ore_200.webp}}Ores per hour' in up
     assert up.count('data-tip=') == 2  # Total badge + production badge; the icon has none
     down = records['htmlDown']
     assert 'editor-change-production is-negative' in down and '−30 ' in down
     assert 'editor-change-production' not in records['htmlNoRow']
+
+
+def test_unchanged_base_pp_does_not_duplicate_the_total_badge() -> None:
+    html = _run()['htmlUnchangedBase']
+    assert 'Total Base' not in html and 'is-neutral' not in html
+    assert 'Total PP after the change' in html and 'Total +5,000' in html

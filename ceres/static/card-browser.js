@@ -182,7 +182,7 @@ function abilityRow(card) {
     // the plot tiles' ability tooltip (name and effect) on each icon, from card-browser-tips.js.
     return `<span class="slot-ability-item">${src ? `<img class="ability-icon" src="${src}" alt=""${cbAbilityTip(entry)}>` : `<span class="ability-icon ability-icon-text"${cbAbilityTip(entry)}>${esc(name.slice(0, 2))}</span>`}</span>`;
   }).join('');
-  return `<span class="slot-ability-row is-centred cb-abilities" aria-label="Land abilities"><span class="slot-ability-row">${items}</span></span>`;
+  return `<span class="slot-ability-row is-centred cb-abilities" aria-label="Land abilities"><span class="slot-ability-line">${items}</span></span>`;
 }
 
 // current CC / the print's max CC; "—" when the max is

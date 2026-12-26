@@ -53,12 +53,12 @@ def test_real_nested_region_resource_balance_is_read_as_known_balance():
     assert "RESEARCH" not in wallet.get("extra", {})
 
 
-def test_all_live_pool_list_symbols_are_marked_poolable_but_not_transferable_by_default():
+def test_all_live_pool_list_symbols_are_marked_poolable_and_transferable():
     # The after snapshot's pool inventory matched the complete 32-symbol Land 1.99 registry.
     new = [resources.BY_SYMBOL[s] for s in resources.NEW_LAND199_SYMBOLS]
     assert len(new) == 32
     assert all(item.poolable for item in new)
-    assert all(not item.transferable for item in new)
+    assert all(item.transferable for item in new)   # maintainer, 26 Dec 2026
     parsed = Pool.parse({"id": 88, "token_symbol": "COPPER", "resource_quantity": "100",
                          "dec_quantity": "25", "total_shares": "10", "is_external_resource": False})
     assert parsed.symbol == "COPPER"

@@ -46,12 +46,13 @@ def test_dark_discount_moves_ahead_of_alteration_and_nothing_else_moves() -> Non
 
 def test_more_list_and_worker_tooltip_share_the_tile_order() -> None:
     records = _run()
-    # Seven abilities: four on the row, three in the overflow; preserve Dark Discount order.
+    # Seven abilities: five on the row, the last two behind "+2"; Dark Discount stays first.
     overflow = html.unescape(records['overflow'])
     assert overflow.index('Dark Discount') < overflow.index('Rationing') < overflow.index('Alteration')
-    assert '+3' in overflow
+    assert '+2</span>' in overflow
     hidden = overflow[overflow.index('class="slot-ability-count"'):]
     assert 'Dark Discount' not in hidden
-    assert hidden.index("Labor's Luck") < hidden.index('Rationing') < hidden.index('Alteration')
+    assert "Labor's Luck" not in hidden
+    assert hidden.index('Rationing') < hidden.index('Alteration')
     names = [item['name'] for item in records['workerTip']['items'] if item.get('group') == 'Abilities']
     assert names.index('Dark Discount') < names.index('Alteration')

@@ -163,6 +163,8 @@ def test_eos_p5_portrait_only_pop_in_contract() -> None:
 
 def test_eos_p5_reveal_scope_and_readiness_guard() -> None:
     assert "[data-reveal-group]:not([data-eos-permanent-frame])" in EOS_SOURCE
+    assert ":scope > :not([data-terrain-affinity], .harvest-bar)" in EOS_SOURCE
+    assert "data-reveal-group" not in (STATIC / "harvest-state.js").read_text(encoding="utf-8")
     assert "const groups = revealNodes(frame);" in EOS_SOURCE
     assert "session.sceneReleased && session.scenePending?.size" in EOS_SOURCE
     assert "session.phase = session.pendingArt.size || session.scenePending?.size ? 'pending-art'" in EOS_SOURCE
@@ -190,11 +192,10 @@ def test_eos_p5_mutation_guards() -> None:
 def test_eos_p5_vm_reveal_selector_excludes_permanent_frames() -> None:
     run_in_module_context(r"""
       const semantic = {};
-      const permanent = {};
       const frame = { querySelectorAll(selector) {
         if (selector !== '[data-reveal-group]:not([data-eos-permanent-frame])') throw new Error(selector);
         return [semantic];
       }};
       const nodes = revealNodes(frame);
-      if (nodes.length !== 1 || nodes[0] !== semantic || nodes.includes(permanent)) throw new Error('R-161 reveal scope');
+      if (nodes.length !== 1 || nodes[0] !== semantic) throw new Error('R-161 reveal scope');
     """, entry=STATIC / "eos.js")

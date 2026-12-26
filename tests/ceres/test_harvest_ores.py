@@ -106,8 +106,11 @@ for (const symbol of {json.dumps(list(EXPECTED))}) {{
  if (!orePreviewText(a).includes(tokenLabel(symbol))) throw Error('board tooltip missing ' + symbol);
 }}
 if (!preview.includes('1.00–3.00') || !receipt.includes('{DISPLAY_CHILD}') || receipt.includes('{DISPLAY_PARENT}')) throw Error('wrong amounts');
-const badge = batchBadgeHtml('VANADIUM', {{min:1,max:3}}, 'net');
-if (!badge.includes('1.00–3.00')) throw Error('batch range missing');
+for (const [min, max, expected] of [[1, 3, '+1.00 to +3.00'], [-3, -1, '−3.00 to −1.00'], [-1, 3, '−1.00 to +3.00']]) {{
+  const badge = batchBadgeHtml('VANADIUM', {{min, max}}, 'net');
+  if (!badge.includes(`class="hm-batch-number">${{expected}}</span>`)) throw Error('batch range must show a sign for each bound on one line');
+  if (badge.includes('is-loss') !== (max < 0)) throw Error('range loss style must match its bounds');
+}}
 """, entry=ROOT / 'ceres/static/harvest-modal.js')
     assert result.returncode == 0
 
@@ -162,11 +165,13 @@ def test_node_batch_ranges_wallet_notification_and_affected_plot_refresh():
     result = run_in_module_context(r"""
 M.mode = 'batch'; M.scopeKind = 'all'; M.selectedRegions = new Set(); M.costsOpen = new Set();
 M.regionLayout = {resources:['GRAIN','IRON'], rows:[{region_uid:'PR-BRL-41',region_number:'041',plots:1,resources:['GRAIN','IRON']}]};
-M.preview = {regions:[{region_uid:'PR-BRL-41',status:'included',net_by_token:{IRON:50,TIN:20,COPPER:5,RHODIUM:3,VANADIUM:1},cost_now:{GRAIN:10},
-ore_ranges:{IRON:{min:50,max:70},TIN:{min:20,max:35},COPPER:{min:5,max:15},RHODIUM:{min:3,max:10},VANADIUM:{min:1,max:3}}}],issues:[]};
+M.preview = {regions:[{region_uid:'PR-BRL-41',status:'included',net_by_token:{IRON:50,TIN:20,COPPER:5,RHODIUM:3,VANADIUM:1},cost_now:{GRAIN:10.4},
+ore_ranges:{IRON:{min:50,max:70},TIN:{min:20,max:35},COPPER:{min:5,max:15},RHODIUM:{min:3,max:10},VANADIUM:{min:1.4,max:3.6}}}],issues:[]};
 const html = batchBodyHtml();
 for (const symbol of ORE_SYMBOLS) if (!html.includes(`data-resource="${symbol}"`)) throw Error('missing batch ore ' + symbol);
-if (!html.includes('1.00–3.00') || !html.includes('Expected ore ranges')) throw Error('batch range missing');
+if (!html.includes('class="hm-batch-number">+1 to +4</span>') || !html.includes('Ore ranges are estimates')) throw Error('batch range must use signed whole numbers');
+M.costsOpen.add('total');
+if (!batchBodyHtml().includes('class="hm-batch-number">−10</span>')) throw Error('batch cost must use whole numbers');
 M.player = 'player_owner'; CURRENT_PLAYER = M.player;
 const received = {IRON:10,TIN:5,COPPER:3,RHODIUM:2,VANADIUM:1};
 const member = {nonce:'one',outcome:'success',game_state:'accepted',evidence:['game_result'],region_uid:'PR-BRL-41',deed_uids:['ore-plot'],received_by_token:received};

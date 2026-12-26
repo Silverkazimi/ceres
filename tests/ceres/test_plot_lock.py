@@ -73,11 +73,11 @@ process.exit(0);
     assert 'table.plot-table thead th[data-key="lock_state"] .plot-lock-icon svg { inline-size: 1.1rem; block-size: 1.1rem; display: block; stroke-width: 2.6; }' in css
     assert 'table.plot-table tbody tr.plot-row td { block-size: 2.25rem;' in css
     table_width_rule = css.split('html:not(.ceres-lw-le-1279) #plot-table-scroll > table.plot-table {', 1)[1].split('}', 1)[0]
-    assert 'inline-size: calc(100% + 8.5px);' in table_width_rule
+    assert 'inline-size: calc(100% + var(--board-table-extra-width));' in table_width_rule
     headers = index.split('<thead class="table-head-sticky', 1)[1].split('</thead>', 1)[0]
     assert headers.index('data-key="dec_needed"') < headers.index('data-key="lock_state"')
     assert headers.index('data-key="lock_state"') == headers.rindex('data-key=')
-    assert rows.index('<td class="col-num"${decStake.tip}>') < rows.index('<td class="lock-cell col-w-lock">')
+    assert rows.index('<td class="col-num col-w-dec"${decStake.tip}>') < rows.index('<td class="lock-cell col-w-lock">')
     lock_markup = editor.split("const splinterAffinityHtml = group.id === 'worker'", 1)[1].split("return `<section class=", 1)[0]
     affinity = lock_markup.index('class="editor-splinter-affinity"')
     first_sep = lock_markup.index('class="editor-splinter-affinity-sep"')

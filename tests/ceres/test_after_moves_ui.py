@@ -8,7 +8,7 @@ def test_limit_parked_construction_resumes_after_last_governing_move():
 (async () => {
   BOARD = { player: 'player0006', generated_at: 'capture-a', plots: [] };
   S.CERES_CHECKOUT_OPEN = true;
-  document.createElement = () => ({ style: {}, setAttribute() {}, addEventListener() {},
+  document.createElement = () => ({ style: {}, setAttribute() {}, addEventListener() {}, replaceChildren() {}, append() {},
     classList: { add() {}, remove() {}, toggle() {} } });
   const first = { deed_uid: 'A', group_id: 'worker', action: 'unstake', asset_ref: 'card-a' };
   const second = { deed_uid: 'B', group_id: 'worker', action: 'unstake', asset_ref: 'card-b' };

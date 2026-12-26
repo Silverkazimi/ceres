@@ -36,7 +36,7 @@ def test_pending_sps_transfer_resumes_once_per_page():
 def test_percent_buttons_are_disabled_while_the_card_is_not_editable():
     # outside the edit stage the buttons did nothing; they now look disabled
     lp = (STATIC / "wallet-lp.js").read_text()
-    assert "btn(`pct:${pct}`, `${pct}%`, 'secondary', 'compact', st.stage !== 'edit')" in lp
+    assert "btn(`pct:${pct}`, `${pct}%`, 'secondary', 'compact', none || st.stage !== 'edit')" in lp
 
 
 def test_claim_button_sits_inside_the_rewards_card_with_a_warning_edge():
@@ -46,9 +46,7 @@ def test_claim_button_sits_inside_the_rewards_card_with_a_warning_edge():
     assert ".wallet-card.is-claim-ready:not(.is-confirmed):not(.is-failed) { border-color: var(--warn); border-block-start-color: var(--warn); }" in css
     assert "is-claim-waiting" not in css.split(".wallet-card.is-claim-ready")[1][:600]
     assert "claimable ? ' is-claim-ready' : ''" in (STATIC / "wallet-resources.js").read_text()
-    dec = (STATIC / "regional-dec.js").read_text()
-    assert "withClaimInRewards(walletResourceHtml(D.tab, D.wallet, D.walletBusy), D.tab === 'SPS' ? claimHtml(D) : '')" in dec
-    assert "html.slice(0, -'</section>'.length) + claim + '</section>'" in dec
+    assert "claimHtml(D)" in (STATIC / "wallet-window.js").read_text()   # every screen size draws the wallet window
 
 
 def test_hiveauth_request_is_visible_while_the_sps_transfer_waits():

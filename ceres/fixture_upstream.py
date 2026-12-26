@@ -368,6 +368,10 @@ def install(set_dir: Path) -> FixtureSet:
 
         praetoria_transport.FIXTURE_CONNECTION_FACTORY = lambda host, port, timeout: FixtureConnection(host, fixtures)
         fides_verify.FIXTURE_URLOPEN = fixture_urlopen
+        from praetoria import land_analysis as praetoria_land
+
+        # Speed review #5: the recording answers in-process, so the live API's dispatch gap is pure wait here.
+        praetoria_land.FIXTURE_SKIP_DISPATCH_GAP = True
     _LOG.warning("[FIXTURE] upstream answered from fixture set %r (%s); no network calls", fixtures.name, set_dir)
     return fixtures
 
@@ -384,6 +388,9 @@ def uninstall() -> None:
 
         praetoria_transport.FIXTURE_CONNECTION_FACTORY = None
         fides_verify.FIXTURE_URLOPEN = None
+        from praetoria import land_analysis as praetoria_land
+
+        praetoria_land.FIXTURE_SKIP_DISPATCH_GAP = False
 
 
 def isolate_cache() -> None:

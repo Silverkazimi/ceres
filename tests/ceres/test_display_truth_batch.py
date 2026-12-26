@@ -244,7 +244,7 @@ def _open_fixture_picker(page: Page, deed_uid: str) -> None:
     empty = editor.locator(".slot-group[data-group-id='worker'] .slot-tile.is-empty").first
     empty.wait_for(timeout=30_000)
     empty.click()
-    editor.locator(".inline-picker:visible .candidate-row").first.wait_for(timeout=30_000)
+    editor.locator(".inline-picker:visible .candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
 
 
 def _open_cascade_fixture(page: Page) -> Page:
@@ -416,7 +416,7 @@ def test_g11_staged_worker_changes_cap_figures_and_preserves_total(live_browser:
     before = editor.locator(".editor-base-pp-cell").all_inner_texts()
 
     editor.locator(".slot-group[data-group-id='worker'] .slot-tile[data-slot-index='3']").click()
-    editor.locator(".inline-picker:visible .candidate-row").first.wait_for(timeout=30_000)
+    editor.locator(".inline-picker:visible .candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     editor.locator(".inline-picker:visible .candidate-row").first.click()
     editor.locator(".slot-group[data-group-id='worker'] .slot-tile.is-staged").first.wait_for(timeout=30_000)
     after = editor.locator(".editor-base-pp-cell").all_inner_texts()

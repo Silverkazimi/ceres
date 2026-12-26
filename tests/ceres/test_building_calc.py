@@ -10,6 +10,22 @@ from .vm_context import run_in_module_context
 ROOT = Path(__file__).parents[2] / "ceres" / "static"
 
 
+def test_staged_foreman_is_compared_to_the_selected_new_building():
+    run_in_module_context(r"""
+      const target = {name:'Sawmill', level:1, level_cap:20000, slots_total:10,
+        discount:0, construction:{}, orders:[]};
+      const row = {deed_uid:'new-plot', terrain:'Plains', building_targets:[target,
+        {...target, level:2, level_cap:40000}, {...target, level:3, level_cap:60000}]};
+      setBuildingPick(row, 'Sawmill', 1);
+      CERES_STAGE.push({deed_uid:row.deed_uid, group_id:'worker', action:'stake',
+        _asset:{asset_ref:'foreman-1', name:'Fixture Foreman', level:5, bcx:44, bcx_max:100, foreman_cap:44000}});
+      const html = buildingSelectorHtml(row);
+      for (const text of ['Staged Foreman', 'Card level 5', '44 / 100 CC', 'Building level 1', 'Full capacity through level 2']) {
+        if (!html.includes(text)) throw new Error('Missing staged Foreman detail: ' + text);
+      }
+    """, entry=ROOT / "worksite.js")
+
+
 @pytest.mark.parametrize("kind", ["built", "empty", "targets_only", "target"])
 def test_plot_building_calculation_visibility(kind):
     source = (ROOT / "building-preview.js").read_text(encoding="utf-8")
@@ -22,9 +38,11 @@ def test_plot_building_calculation_visibility(kind):
       import assert from 'node:assert/strict';
       const esc = value => String(value ?? '');
       const num = value => String(value ?? 0);
+      const amount = num;
       const buildingArtPath = () => '';
       const symbolIcon = () => '';
-      const constructionHtml = () => '';
+      const buildingConstructionHtml = () => '';
+      const buildingOutputSymbols = () => [];
       function applyPlan(row, target) {{ row.planned_building = target; }}
       {pick}
       {facts}
@@ -44,6 +62,10 @@ def test_plot_building_calculation_visibility(kind):
         assert.match(html, /l199-building-facts/);
       }}
       assert.doesNotMatch(html, /Building calculations are unavailable/);
+      const fit = foremanFit({{...target, foreman_limited_base_pp: 1250}}, {{level: 4, bcx: 5, bcx_max: 20}}, {{seated: true}});
+      assert.ok(fit.detail.includes('Card level 4 · 5 / 20 CC'));
+      assert.match(fit.detail, /Building level 2 supports 5000 Base PP/);
+      assert.match(fit.detail, /3000 Base PP short.*lose 1250 Base PP/);
     """
     result = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr

@@ -9,16 +9,6 @@ Ceres is a local-first companion for Splinterlands Land and cards. It shows a li
 - Use **My cards** at `/cards` to browse your collection with filters. Explore the **Market/shop**, add listings to a cart and review checkout; combine cards, find combinable sets, and review **My purchases**. Checkout signing depends on the server configuration: by default it is limited to the account selected with `--player`; `CERES_MARKET_BUY=on` enables it for everyone.
 - Sign supported transactions with Hive Keychain or HiveAuth. Ceres does not hold your Hive private keys; HiveAuth session credentials are stored in your browser until expiry or disconnection. Ceres checks available game and chain results after signing. Some recovery paths need your attention or lose pending state on reload; see the signing limitations in [SECURITY.md](SECURITY.md).
 
-## Land 1.99
-
-Ceres 1.6.6 supports the building and resource update that Splinterlands calls Land 1.99.
-
-- **See production and harvest.** View the new worksites and resources, check production on your plots, and collect available harvests with **Harvest All**.
-- **Staff buildings.** Open a building plot to choose workers and equipment while keeping the roster in view. **Fill Plot** respects building and Foreman limits and lets you set optional minimum and maximum worker Base PP. The worker picker can filter for Monsters or Summoners.
-- **Place and track work orders.** Check recipe materials, food, and any Time Crystals before you sign. The available recipes reflect the building level and selected specialties. Use **Queue** to track production and claim completed output. Placing an order uses Active authority, and claiming uses Posting authority.
-
-If you run Ceres yourself, enable Land 1.99 on the server with `CERES_LAND199=1 python3 -m ceres`. See [configuration](docs/CONFIGURATION.md), the [Ceres changelog](CHANGELOG.md), and the [Splinterlands Land update](https://docs.splinterlands.com/platform/release-notes/2026#id-2026-12-15).
-
 ## Your data and sign-in
 
 **Without signing in:** Enter a Hive account name to view that player's Land board and cards. The optional `--player` command-line setting supplies a default account for API requests that omit one; it does not sign you in. You can stage changes and configure harvest routing, with those drafts saved only in this browser on this device until you sign in to sync them. Reading, updating or exporting the player's saved server space requires sign-in; executing game transactions requires a connected wallet and its signature, even when you are not signed in to Ceres.
@@ -40,7 +30,7 @@ python3 -m pip install -r requirements-ceres.txt
 python3 -m ceres
 ```
 
-Open `http://127.0.0.1:27390/`. See [installation](docs/INSTALL.md) and [configuration](docs/CONFIGURATION.md) for more detail. See the [changelog](CHANGELOG.md) for what is on main and [GitHub Releases](https://github.com/Silverkazimi/ceres/releases) for tagged releases.
+Open `http://127.0.0.1:27390/`. See [installation](docs/INSTALL.md) and [configuration](docs/CONFIGURATION.md) for more detail. Releases and their notes: [GitHub Releases](https://github.com/Silverkazimi/ceres/releases) and the [CHANGELOG](CHANGELOG.md).
 
 ## Artwork
 

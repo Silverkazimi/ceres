@@ -9,17 +9,15 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+import uuid
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import Browser, Page
 
-from .conftest import LIVE_PLAYER, settle, spawn_live_ceres, wait_for_board
+from .conftest import settle, spawn_live_ceres, wait_for_board
 from .s7_diagnostics import print_diagnostics_on_failure
-from .stage_harness import expand_worker_plot as _expand
-from .stage_harness import hide_running_constructions, mock_signing_intent
-from .stage_harness import stage_two_distinct_workers as _stage_two_workers
-from .stage_harness import stage_worker as _stage_worker
+from .stage_harness import changes_result, hide_running_constructions
 
 
 
@@ -35,9 +33,67 @@ def _page(live_browser: tuple[Browser, str]) -> Page:
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
     return page
+
+
+def _expand(page: Page, index: int) -> None:
+    row = page.locator("#plot-tbody > tr.plot-row").nth(index)
+    if row.locator("xpath=following-sibling::tr[1]").evaluate("node => node.style.display") == "none":
+        row.click()
+    page.locator("tr.expand-row").nth(index).locator(".slot-editor").wait_for(timeout=30_000)
+    # The editor first draws a loading skeleton (view-only empty tiles with a spinner)
+    # until the plot's details arrive; only then are its empty slots real.
+    page.wait_for_function(
+        f"!document.querySelectorAll('tr.expand-row')[{index}]?.querySelector('.slot-editor .slot-loading-spinner')",
+        timeout=30_000,
+    )
+
+
+def _candidate_name(candidate) -> str:
+    return candidate.locator(".candidate-name").evaluate(
+        "element => element.firstChild?.textContent?.trim() || element.textContent.trim()"
+    )
+
+
+def _stage_worker(page: Page, index: int, used_name: str | None = None) -> tuple[str, str, str]:
+    """Mutation evidence: restore the removed row-level review wait; expected red error: Playwright TimeoutError waiting for `button[data-slot-action='review']`."""
+    _expand(page, index)
+    row = page.locator("#plot-tbody > tr.plot-row").nth(index)
+    deed_uid = row.get_attribute("data-deed-uid")
+    assert deed_uid
+    expanded = page.locator("tr.expand-row").nth(index)
+    worker = expanded.locator(".slot-group[data-group-id='worker']")
+    if int(worker.locator(".slot-group-count").inner_text().split("/")[1]) == 0:
+        raise AssertionError("selected plot has no worker capacity")
+    empty = worker.locator(".slot-grid > .slot-tile-cell > .slot-tile.is-empty:not(.is-view-only)").first
+    assert empty.count() == 1
+    with page.expect_request("**/api/plots/*/candidates*"):
+        empty.click()
+    expanded.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
+    candidates = expanded.locator(".candidate-row").filter(
+        has=page.locator("button.candidate-primary[data-picker-action='choose']:enabled")
+    )
+    # The rows are drawn before their Choose buttons are ready, so give them a moment.
+    deadline = time.monotonic() + 3
+    while True:
+        candidate = next((row for row in candidates.all() if _candidate_name(row) != used_name), None)
+        if candidate is not None or time.monotonic() > deadline:
+            break
+        page.wait_for_timeout(100)
+    if candidate is None:
+        expanded.get_by_role("button", name="Close picker", exact=True).click()
+        raise AssertionError("this plot has no distinct selectable candidate")
+    chosen_name = _candidate_name(candidate)
+    chosen_delta = candidate.locator(".candidate-delta, .candidate-plot-change").first.inner_text()
+    before = int(page.locator("#checkout-count").text_content() or "0")
+    candidate.locator("button.candidate-primary[data-picker-action='choose']").click()
+    page.locator("#checkout-btn").wait_for(state="visible", timeout=30_000)
+    page.wait_for_function(
+        f"document.querySelector('#checkout-count')?.textContent === '{before + 1}'", timeout=30_000
+    )
+    return deed_uid, chosen_name, chosen_delta
 
 
 def _nonce(seed: str) -> str:
@@ -46,11 +102,13 @@ def _nonce(seed: str) -> str:
 
 
 def _two_chunk_preview() -> dict:
+    # Each test signs transactions of its own: the module shares one server, which refuses to repeat one still pending.
+    run = uuid.uuid4().hex
     operation = lambda deed_uid: [
         "custom_json",
         {
             "id": "sm_stake_change",
-            "json": json.dumps({"deed_uid": deed_uid, "stake": {"cards": []}, "unstake": {"cards": []}, "n": _nonce(deed_uid)}),
+            "json": json.dumps({"deed_uid": deed_uid, "stake": {"cards": []}, "unstake": {"cards": []}, "n": _nonce(run + deed_uid)}),
             "required_auths": [],
             "required_posting_auths": ["sample01"],
         },
@@ -91,6 +149,29 @@ def _compact_review_preview() -> dict:
     }
 
 
+def _stage_two_workers(page: Page) -> None:
+    first_index = None
+    first_name = None
+    for index in range(page.locator("#plot-tbody > tr.plot-row").count()):
+        try:
+            _, first_name, _ = _stage_worker(page, index)
+            first_index = index
+            break
+        except AssertionError:
+            continue
+    assert first_index is not None and first_name
+    refused = {}
+    for index in range(page.locator("#plot-tbody > tr.plot-row").count()):
+        if index == first_index:
+            continue
+        try:
+            _stage_worker(page, index, first_name)
+            return
+        except AssertionError as error:
+            refused[index] = str(error).splitlines()[0] if str(error) else "no single empty slot"
+    raise AssertionError(f"could not stage a second worker beside {first_name!r} on plot {first_index}: {refused}")
+
+
 def _verified_deed_uid(route) -> str | None:
     """The deed a verify request is about: the first operation that names one. A Changes
     batch can also carry operations without a deed field (e.g. a ready worksite feed)."""
@@ -104,7 +185,7 @@ def _verified_deed_uid(route) -> str | None:
     return None
 
 
-def _install_broadcast_probe(page: Page, reject_first: bool = False) -> None:
+def _install_broadcast_probe(page: Page, reject_first: bool = False, reject_second: bool = False) -> None:
     # A stated wallet outcome ("canceled by the user") is a definite not-sent; an unclassified
     # error string is treated as an unknown outcome by the broadcast gate (walletFailure).
     rejection = (
@@ -112,6 +193,8 @@ def _install_broadcast_probe(page: Page, reject_first: bool = False) -> None:
         if reject_first
         else "callback({success: true, result: {id: txId}});"
     )
+    if reject_second:
+        rejection = f"if (txNumber > 1) callback({{success: false, error: 'Request was canceled by the user.'}}); else {rejection}"
     page.add_init_script(
         f"""window.__ceresBroadcastEvents = [];
         let txNumber = 0;
@@ -156,7 +239,7 @@ def test_compact_review_keeps_signing_facts_visible(live_browser: tuple[Browser,
         lambda route: route.fulfill(status=200, content_type="application/json", body=preview_body),
     )
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
     _stage_two_workers(page)
     page.locator("#checkout-btn").click()
@@ -212,7 +295,7 @@ def test_compact_review_keeps_refusal_reason_visible(live_browser: tuple[Browser
         lambda route: route.fulfill(status=409, content_type="application/json", body=refusal),
     )
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
     _stage_two_workers(page)
     page.locator("#checkout-btn").click()
@@ -242,7 +325,7 @@ def test_chunk_broadcasts_do_not_wait_for_previous_verification(live_browser: tu
 
     page.route("**/api/op-verify*", _slow_verify)
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
     _stage_two_workers(page)
 
@@ -270,9 +353,8 @@ def test_rejected_first_chunk_aborts_remaining_broadcasts(live_browser: tuple[Br
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     _install_broadcast_probe(page, reject_first=True)
     _mock_two_chunk_preview(page, {"state": "domain-pending"})
-    mock_signing_intent(page)
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
     _stage_two_workers(page)
 
@@ -281,17 +363,34 @@ def test_rejected_first_chunk_aborts_remaining_broadcasts(live_browser: tuple[Br
     panel.locator(".op-preview-review").wait_for(timeout=30_000)
     panel.locator("button[data-op-action='confirm']").click()
     # The per-chunk result lives in the confirmation banner (the old per-chunk status lines are gone).
-    banner = page.locator("#ceres-confirmation-banner.is-failed")
-    banner.wait_for(timeout=60_000)
-    page.wait_for_function(
-        "document.querySelector('#ceres-confirmation-banner .ceres-pill-title')?.textContent.includes('partially completed')",
-        timeout=30_000,
-    )
+    status = changes_result(page, "Broadcast did not start")  # nothing was sent, so nothing is partly done
     # Settle: a regression that removes the abort would open chunk 2's wallet prompt a moment after the title appears.
     page.wait_for_timeout(1_000)
     assert page.evaluate("window.__ceresBroadcastEvents.filter((event) => event.type === 'broadcast').length") == 1
-    assert "was not sent" in banner.locator(".worksite-banner-detail").get_attribute("title")
+    assert "was not sent" in status.locator("small").get_attribute("title")
     assert page.locator("#checkout-count").text_content() == "2"
+    page.close()
+
+
+@print_diagnostics_on_failure
+def test_cancelling_the_second_prompt_blames_only_the_second_transaction(live_browser: tuple[Browser, str]) -> None:
+    """The cancelled prompt used to take over the first transaction's id and mark that one as failed."""
+    browser, base_url = live_browser
+    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    _install_broadcast_probe(page, reject_second=True)
+    _mock_two_chunk_preview(page, {"state": "domain-pending"})
+    hide_running_constructions(page)
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
+    wait_for_board(page)
+    _stage_two_workers(page)
+
+    page.locator("#checkout-btn").click()
+    panel = page.locator("#checkout-panel")
+    panel.locator(".op-preview-review").wait_for(timeout=30_000)
+    panel.locator("button[data-op-action='confirm']").click()
+    detail = changes_result(page, "Batch partially completed").locator("small").get_attribute("title")
+    assert "Transaction 2 of 2: Not sent" in detail, detail
+    assert "Transaction 1 of 2" not in detail, detail
     page.close()
 
 
@@ -331,7 +430,7 @@ def test_confirmed_broadcast_clears_the_stage(live_browser: tuple[Browser, str])
         _verify,
     )
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
 
     index = None
@@ -358,7 +457,9 @@ def test_confirmed_broadcast_clears_the_stage(live_browser: tuple[Browser, str])
     # checkout button hiding IS the clear signal, and it is also the stronger
     # assertion: it proves the state actually reached CERES_STAGE, not just
     # that some text briefly appeared.
-    page.wait_for_function("document.getElementById('checkout-btn').hidden === true", timeout=30_000)
+    # (Since 2026-12-22 the button stays while Changes shows the result, so its count is what has to go.)
+    page.wait_for_function("document.getElementById('checkout-count').hidden === true", timeout=30_000)
+    changes_result(page, "Transaction confirmed")
 
     # The stage is empty and BOTH surfaces agree -- the checkout button hides
     # (item 25's "connected to the checkout action" requirement) and the row's
@@ -397,9 +498,8 @@ def test_pending_verification_rechecks_without_human_action(live_browser: tuple[
             body='{"state":"domain-pending","notices":[]}',
         ),
     )
-    mock_signing_intent(page)
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
     staged = False
     for index in range(page.locator("#plot-tbody > tr.plot-row").count()):
@@ -415,8 +515,7 @@ def test_pending_verification_rechecks_without_human_action(live_browser: tuple[
     panel = page.locator("#checkout-panel")
     panel.locator(".op-preview-review").wait_for(timeout=30_000)
     panel.locator("button[data-op-action='confirm']").click()
-    # A pending verdict shows on the confirmation banner, not on a per-chunk status line.
-    page.locator("#ceres-confirmation-banner.phase-pending").wait_for(timeout=60_000)
+    changes_result(page, "Awaiting confirmation")
     while len(verify_requests) < 2:  # the pending verdict schedules a second check
         page.wait_for_event("request", lambda request: "/api/op-verify" in request.url, timeout=30_000)
     settle(page)
@@ -446,7 +545,7 @@ def test_in_flight_marker_blocks_a_second_signature(live_browser: tuple[Browser,
         lambda route: route.fulfill(status=200, content_type="application/json", body='{"state":"domain-pending","notices":[]}'),
     )
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
     staged = False
     for index in range(page.locator("#plot-tbody > tr.plot-row").count()):
@@ -533,9 +632,8 @@ def test_refresh_errors_render_a_confirmed_terminal_state(live_browser: tuple[Br
         )
 
     page.route("**/api/op-verify*", _verify)
-    mock_signing_intent(page)
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
     staged = False
     for index in range(page.locator("#plot-tbody > tr.plot-row").count()):
@@ -550,18 +648,11 @@ def test_refresh_errors_render_a_confirmed_terminal_state(live_browser: tuple[Br
     panel = page.locator("#checkout-panel")
     panel.locator(".op-preview-review").wait_for(timeout=30_000)
     panel.locator("button[data-op-action='confirm']").click()
-    banner = page.locator("#ceres-confirmation-banner")
-    banner.wait_for(timeout=30_000)
-    page.wait_for_function("document.querySelector('#ceres-confirmation-banner')?.classList.contains('is-confirmed-stale')", timeout=30_000)
-    # One row: the catalogue message (verification_refresh_failed) already says it is confirmed
-    # the pill's title is the message, shortened to fit, and its action re-reads the plot.
-    # One row: the catalogue message (verification_refresh_failed) already says it is confirmed
-    # and the player must be able to read all of it on the pill.
-    assert banner.locator(".worksite-banner-title").inner_text().strip().startswith("The change is confirmed.")
-    # The pill shortens the message to 72 characters (operations.js shortReceiptLine(detail, 72)).
-    assert "The change is confirmed. This plot's figures co" in banner.inner_text()
-    assert page.locator("#checkout-btn").is_hidden()
-    assert banner.locator("button[data-confirmation-action='refresh']").inner_text().strip() == "Re-read"
+    # The change is confirmed, but the plot could not be re-read: the player is told both, and can re-read it.
+    status = page.locator("#checkout-panel [data-checkout-transaction-status]").filter(has_text="The change is confirmed.")
+    status.wait_for(timeout=30_000)
+    assert status.locator("[data-ch-transaction-retry]").inner_text().strip() == "Re-read"
+    page.wait_for_function("document.querySelector('#checkout-count')?.textContent === '0'", timeout=30_000)
     page.wait_for_function(
         f"document.querySelectorAll('tr.expand-row')[{index}]?.querySelector('.slot-stage-summary b')?.textContent === '0'",
         timeout=30_000,
@@ -583,9 +674,8 @@ def test_failed_broadcast_leaves_the_stage_intact(live_browser: tuple[Browser, s
           callback({success: false, error: 'user cancelled'});
         }};"""
     )
-    mock_signing_intent(page)
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
 
     index = None
@@ -606,10 +696,8 @@ def test_failed_broadcast_leaves_the_stage_intact(live_browser: tuple[Browser, s
     panel.wait_for(timeout=15_000)
     panel.locator(".op-preview-review").wait_for(timeout=30_000)
     panel.locator("button[data-op-action='confirm']").click()
-    # The cancellation is reported on the confirmation banner.
-    banner = page.locator("#ceres-confirmation-banner.is-failed")
-    banner.wait_for(timeout=60_000)
-    assert "was not sent" in banner.locator(".worksite-banner-detail").inner_text()
+    status = changes_result(page, "Broadcast did not start")
+    assert "was not sent" in status.locator("small").get_attribute("title")
 
     # Stage is fully intact: checkout button still shows, its count is unchanged, and
     # the row still reports its staged move.

@@ -22,7 +22,7 @@ const click = action => __panel.click({
   target: { closest: selector => selector === '[data-account]' ? { dataset: { account: action }, disabled: false } : null },
   stopPropagation() {},
 });
-click('player0018');
+click('player0021');
 await new Promise(resolve => setTimeout(resolve, 20));
 const challenge = oldWorker.messages.find(message => message.action === 'challenge');
 if (!challenge || oldWorker.messages.some(message => message.action === 'connect')) throw Error('saved session did not select challenge');
@@ -60,3 +60,54 @@ newWorker.onmessage({ data: { id: connect.id, type: 'auth-wait', link: 'has://af
 if (!__panel.innerHTML.includes('HiveAuth connection QR code')) throw Error('automatic fallback QR missing');
 click('cancel');
 """.replace("RESPONSE", repr(response)))
+
+
+PAIR = r"""
+selectAccountWallet('alice', 'hiveauth');
+const answers = [];
+const fail = reason => { const worker = __workers.at(-1); worker.onmessage({ data: { id: worker.messages.find(m => m.action === 'connect').id, type: 'connect-failed', reason } }); };
+const show = link => { const worker = __workers.at(-1); worker.onmessage({ data: { id: worker.messages.find(m => m.action === 'connect').id, type: 'auth-wait', link, svg: '<svg></svg>' } }); };
+requestWalletSignChallenge('alice', 'login text', answer => answers.push(answer), {});
+show('has://first');
+"""
+
+
+def test_a_refused_first_scan_gets_a_new_code_twice_and_then_ends():
+    run(PAIR + r"""
+if (!walletControlsHtml('alice').includes('Unlock the Keychain app before you scan')) throw Error('no hint beside the code');
+for (const link of ['has://second', 'has://third']) {
+  const before = __workers.length;
+  fail('refused');
+  if (__workers.length !== before + 1 || answers.length) throw Error('a refused scan did not start a new request');
+  if (__workers.at(-1).messages.find(m => m.action === 'connect').message !== 'login text') throw Error('the sign-in text was lost');
+  show(link);
+  const html = walletControlsHtml('alice');
+  if (!html.includes(link) || !html.includes('Not connected yet')) throw Error('new code or reason missing');
+}
+fail('refused');
+if (answers.length !== 1 || !answers[0].declined) throw Error('it never ends: ' + JSON.stringify(answers));
+if (!walletControlsHtml('alice').includes('data-wallet-retry')) throw Error('no way to try again');
+""")
+
+
+def test_a_proven_refusal_ends_at_once():
+    run(PAIR + r"""
+const before = __workers.length;
+fail('declined');
+if (__workers.length !== before || answers.length !== 1 || !answers[0].declined) throw Error('a real refusal was asked again');
+""")
+
+
+def test_a_refusal_keeps_a_stored_session():
+    run(r"""
+selectAccountWallet('alice', 'hiveauth');
+const key = 'ceres:hiveauth-session:v1:alice';
+localStorage.setItem(key, JSON.stringify({ account: 'alice', username: 'alice', token: 't', key: 'k', expire: Date.now() + 60000 }));
+connectHiveAuth('alice');
+for (let i = 0; i < 3; i += 1) {
+  const worker = __workers.at(-1), request = worker.messages.find(m => m.action === 'connect');
+  if (!request.credentials) throw Error('the stored session was not used');
+  worker.onmessage({ data: { id: request.id, type: 'connect-failed', reason: 'refused' } });
+}
+if (!localStorage.getItem(key)) throw Error('an unproven refusal removed a valid session');
+""")

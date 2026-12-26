@@ -43,6 +43,15 @@ def _capture_in_process(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_recent_reads():
+    """Speed review #14: the wallet/DEC display-read cache (praetoria.singleflight.recent) never crosses tests."""
+    from praetoria.singleflight import forget_recent
+    forget_recent()
+    yield
+    forget_recent()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_routing_run_memory(monkeypatch):
     """: routing runs live in server memory only; every test starts with none."""
     from ceres import routing_runs_v2
@@ -479,6 +488,7 @@ def wait_ready(page, *, timeout: float = 30_000) -> dict:
 
 _SETTLED = """() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(
   document.getAnimations().every(a => a.playState !== 'running'
+    || !(a.timeline instanceof DocumentTimeline)   // driven by scrolling: 'running' for as long as the page is open
     || a.effect?.getComputedTiming?.().iterations === Infinity)))))"""
 
 
@@ -493,11 +503,13 @@ def settle(page, *, timeout: float = 15_000) -> None:
             # let Playwright deliver the pending request events, then look again
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => resolve()))")
         else:
-            page.wait_for_function(_SETTLED, timeout=max(1, (deadline - time.monotonic()) * 1000))
-            if not inflight:  # nothing new started while the frames were painted
+            # evaluate() awaits the promise; wait_for_function() does not (a pending promise is truthy, so it returned at once)
+            still = page.evaluate(_SETTLED)
+            if still and not inflight:  # nothing new started while the frames were painted
                 return
         if time.monotonic() > deadline:
-            raise AssertionError(f"page did not settle: requests still in flight {sorted(inflight)}")
+            running = page.evaluate("() => document.getAnimations().filter(a => a.playState === 'running').map(a => `${a.animationName || a.transitionProperty || a.id} on ${a.effect?.target?.className || a.effect?.target?.tagName}`)")
+            raise AssertionError(f"page did not settle: requests still in flight {sorted(inflight or ())}; animations running {running[:8]}")
 
 
 def open_board(browser, base_url: str, *, viewport: dict | None = None, player: str | None = None, query: str = ""):
@@ -674,6 +686,7 @@ def _offline_browser(base_url: str):
             guard_context(page.context)
             diagnostics = []
             page._ceres_diagnostics = diagnostics
+            page.on("framenavigated", lambda frame: diagnostics.append(f"navigated: {frame.url}") if frame == page.main_frame else None)
             inflight: set = set()
             page._ceres_inflight = inflight  # the page's own API calls, read by settle()
 

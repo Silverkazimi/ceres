@@ -220,7 +220,7 @@ def test_medium4_uncovered_expiry_read_pages_back_over_own_history_and_finds_the
 def test_f8_sps_token_transfer_record_is_read_as_the_game_stores_it():
     """F8: the game stores an `sm_sps` transfer as type token_transfer with the params as data (the verified bridge shape).
     Before: 'does not match the signed operation' -> pending for ever."""
-    params = {"to": "player0021", "qty": 5, "token": "SPS", "memo": "lpsid:7", "n": "ab" * 8}
+    params = {"to": "player0024", "qty": 5, "token": "SPS", "memo": "lpsid:7", "n": "ab" * 8}
     transfer = op("", op_id="sm_sps", active=True, payload={"action": "token_transfer", "params": params})
     record = {"id": "c" * 40, "player": PLAYER, "type": "token_transfer", "data": json.dumps(params), "success": True, "result": "{}"}
     assert confirm.game_op_verdict(record, PLAYER, transfer, "c" * 40)["state"] == "confirmed"
@@ -294,7 +294,7 @@ def test_f1_f7_settle_reads_own_history_for_the_funding_memo_only_when_asked(mon
     monkeypatch.setattr(lp.client_limits, "limit", lambda *_: None)
     monkeypatch.setattr(harvest_routing_bridge, "_history", lambda account, start: calls.append(account) or [])
     monkeypatch.setattr(lp, "lookup_trx_info", lambda *_: {"id": "x"})
-    effects = {"external_swap_required": True, "pending_swap_id": 7, "pending_external_amount": "5", "external_transfer_account": "player0021"}
+    effects = {"external_swap_required": True, "pending_swap_id": 7, "pending_external_amount": "5", "external_transfer_account": "player0024"}
     monkeypatch.setattr(lp, "_verify", lambda *_: {"status": "confirmed", "game_result": effects})
     monkeypatch.setattr(harvest_routing_bridge, "settle", lambda *a, **k: {"state": "pending"})
 

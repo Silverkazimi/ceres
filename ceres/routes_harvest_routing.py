@@ -5,6 +5,7 @@ from .transaction_diagnostics import record_verification
 import time as diagnostic_time
 
 import asyncio
+import http.client
 import copy
 import json
 import logging
@@ -21,7 +22,7 @@ from fides import op as fides_op
 from praetoria.api import SplinterlandsClient
 from praetoria.errors import SchemaError, TransportError, UpstreamError
 from praetoria.transport import FixedGetTransport, LAND_ORIGIN, API_ORIGIN
-from . import client_limits, harvest_evidence, routing_safety
+from . import client_limits, harvest_evidence, routing_safety, routing_store, routes_auth
 from . import harvest_routing as routing
 from . import routing_plan
 from . import harvest_routing_runs as runs
@@ -214,6 +215,22 @@ def _refusal_log(player, exc) -> None:
                                                re.sub(r"[^\x20-\x7e]", " ", str(exc))[:300])
 
 
+def _home_setup(home: str, token: str | None, player: str, setup: dict):
+    """: the stored setup read from the account home with the page's own login. The login must be this player's (403), and the
+    document must be the version the page shows (412) -- the same checks as on the home itself. A home that cannot be reached prices nothing."""
+    from . import account_home
+    try:
+        status, session, _ = account_home.read_json(home, "/api/auth/session", token)
+        if status != 200 or not session or session.get("account") != player:
+            raise HTTPException(403, "Sign in as this player to route its harvest")
+        status, document, _ = account_home.read_json(home, "/api/me/routing", token)
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise HTTPException(502, "Your account home could not be reached. Nothing was priced.") from exc
+    if status != 200:
+        raise HTTPException(502 if status >= 500 else 409, "Your stored routing could not be read from your account home.")
+    return routing_store.setup_from(document, setup.get("etag"), setup.get("rule_ids"))
+
+
 @router.post("/api/harvest/routing/preview")
 async def preview(request: Request, player: str | None = None):
     """Read one maintainer context; compile a manifest for explicit v2 previews."""
@@ -224,6 +241,10 @@ async def preview(request: Request, player: str | None = None):
         raise HTTPException(422, "Unsupported routing manifest version")
     v2_preview = manifest_version == 2
     player = player_for_request(request, player)
+    if body.get("setup") is None and (body.get("rules") or body.get("routing_run_id")):
+        # (maintainer, 21 Dec 2026): every preview prices only the stored setup. Refused before anything is read or written, whether the routes
+        # come from the page or from an old run.
+        raise HTTPException(422, "Routing previews use your stored routing setup. Reload the page and review again")
     workflow = None
     if body.get("routing_run_id"):
         try:
@@ -239,6 +260,29 @@ async def preview(request: Request, player: str | None = None):
                     "phase": "after", "harvest_attempt_ids": receipts}
         except routing.RoutingError as exc:
             raise HTTPException(409, str(exc)) from exc
+    setup_binding = None
+    if body.get("setup") is not None:
+        # the preview prices the STORED setup, never a list the page sends. The page names the stored version it shows (ETag) and the ids of
+        # the routes that apply to this harvest; the server takes those routes and the protected DEC from the account's stored document.
+        setup = body["setup"]
+        if not isinstance(setup, dict):
+            raise HTTPException(422, "Invalid routing setup reference")
+        home = getattr(request.app.state, "account_home", None)
+        try:
+            if home:
+                # (maintainer ruling 20 Dec 2026): this Ceres is not the account's home; the login and the stored setup are the production server's.
+                stored_rules, stored_floor, stored = await asyncio.to_thread(_home_setup, home, routes_auth.bearer(request), player, setup)
+            else:
+                if routes_auth.session_account(request) != player:
+                    raise HTTPException(403, "Sign in as this player to route its harvest")
+                stored_rules, stored_floor, stored = await asyncio.to_thread(
+                    routing_store.stored_setup, _config(request).root, player, setup.get("etag"), setup.get("rule_ids"))
+        except routing_store.StoreRefusal as refusal:
+            raise HTTPException(refusal.status, str(refusal)) from refusal
+        setup_binding = {"setup_revision": stored["revision"], "setup_etag": routing_store.player_space.etag(stored)}
+        body = {**body, "rules": stored_rules, "protected_wallet_dec": stored_floor}
+    elif body.get("rules"):   # unreachable after the check above; kept so no later edit can price a page's list
+        raise HTTPException(422, "Routing previews use your stored routing setup. Reload the page and review again")
     runs.migrate_legacy_dec_sources(body)
     scope = _normalize_scope(body)
     if scope["kind"] not in {"all", "regions"}:
@@ -355,13 +399,13 @@ async def preview(request: Request, player: str | None = None):
             **({"protected_wallet_dec": protected_wallet_dec} if v2_preview else {}),
             "harvest_attempt_ids": list(body.get("harvest_attempt_ids", [])), "reserves": extra,
             "state": public, "chunks": [], "blocked": bool(blocked_steps), "issues": preview_issues,
-            "manifest": manifest,
+            "manifest": manifest, **(setup_binding or {}),
             "projected_harvest_chunks": 0 if phase == "after" else _projected_harvest_chunks(len(selected))})
         return {"player": player, "phase": phase, "preview_id": record["preview_id"],
                 "preview_digest": record["preview_digest"], "observed_at": public["observed_at"],
                 "steps": steps, "rules": normalized_rules, "blocked": bool(blocked_steps), "issues": preview_issues,
                 "signing_enabled": public["signing_enabled"], "enabled_kinds": sorted(enabled_kinds),
-                **({"manifest": manifest} if manifest is not None else {}),
+                **({"manifest": manifest} if manifest is not None else {}), **(setup_binding or {}),
                 "execution_status": "Ready for reviewed execution"}
     except HTTPException:
         raise
@@ -529,6 +573,8 @@ async def create_run(request: Request, player: str | None = None):
     player = player_for_request(request, player)
     record = harvest_evidence.load_preview(player, body.get("preview_id"), body.get("preview_digest"))
     if not record or record.get("kind") != "harvest_routing":
+        raise HTTPException(409, "Routing preview expired. Review the plan again")
+    if not record.get("setup_etag"):   # a run starts only from a preview of the stored setup, never one a page priced itself
         raise HTTPException(409, "Routing preview expired. Review the plan again")
     if record.get("blocked"):
         raise HTTPException(409, "Resolve the routing shortages shown in the review before starting")

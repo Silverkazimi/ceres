@@ -49,19 +49,6 @@
   ],
   "controls": [
     {
-      "id": "header-switch",
-      "selector": "#player-go-btn",
-      "action": "switch-player",
-      "renderer": "index.html",
-      "surface": "header",
-      "group": "header-actions",
-      "treatment": "P",
-      "density": "header",
-      "status": "legacy",
-      "approval": "A1;  /  D-2: header buttons are glass (buttons.css .ceres-btn--glass, by header context)",
-      "variant": "glass"
-    },
-    {
       "id": "header-reload",
       "selector": "#reload-btn",
       "action": "reload",
@@ -873,9 +860,9 @@
     },
     {
       "id": "modal-backdrops",
-      "selector": "[id=\"harvest-modal-overlay\"], [id=\"fill-plot-overlay\"], [id=\"worksite-modal-overlay\"], [id=\"slot-hazard-overlay\"], [id=\"combine-dialog-overlay\"], [id=\"combine-stake-prompt-overlay\"]",
+      "selector": "[id=\"harvest-modal-overlay\"], [id=\"fill-plot-overlay\"], [id=\"worksite-modal-overlay\"], [id=\"slot-hazard-overlay\"], [id=\"combine-dialog-overlay\"], [id=\"combine-stake-prompt-overlay\"], [id=\"order-screen-overlay\"], [id=\"rent-settings-overlay\"]",
       "action": "outside-click-dismiss",
-      "renderer": "harvest-modal.js|fill-plot.js|worksite.js|hazard.js|combine-dialog.js",
+      "renderer": "harvest-modal.js|fill-plot.js|worksite.js|hazard.js|combine-dialog.js|order-screen.js|rent-settings.js",
       "surface": "modal-backdrop",
       "group": "modal-shell",
       "treatment": "S",
@@ -1155,28 +1142,40 @@
       "approval": "E2"
     },
     {
-      "id": "wallet-edge-tray-chevron",
-      "selector": ".edge-tray-chevron",
-      "action": "close-wallet-tray",
-      "renderer": "regional-dec.js",
+      "id": "wallet-window-action",
+      "selector": "[data-dec]",
+      "action": "wallet-window-action",
+      "group": "wallet-window",
+      "treatment": "P",
+      "renderer": "wallet-window.js",
       "surface": "dec-drawer",
-      "group": "edge-tray",
-      "treatment": "S",
-      "density": "compact",
+      "density": "comfortable",
       "status": "legacy",
-      "approval": ""
+      "approval": "maintainer 26 Dec 2026: wallet window, design C"
     },
     {
-      "id": "wallet-edge-tray-option",
-      "selector": ".edge-opt[role=\"tab\"]",
-      "action": "select-wallet-tray-resource",
-      "renderer": "regional-dec.js",
-      "surface": "dec-drawer",
-      "group": "edge-tray",
+      "id": "wallet-window-balance",
+      "selector": ".ww-row, .ww-coin",
+      "action": "select-wallet-balance",
+      "group": "wallet-window",
       "treatment": "C",
-      "density": "compact",
+      "renderer": "wallet-window.js",
+      "surface": "dec-drawer",
+      "density": "comfortable",
       "status": "legacy",
-      "approval": ""
+      "approval": "maintainer 26 Dec 2026: wallet window, design C"
+    },
+    {
+      "id": "wallet-window-region",
+      "selector": ".ww-region",
+      "action": "select-wallet-region",
+      "group": "wallet-window",
+      "treatment": "C",
+      "renderer": "wallet-window.js",
+      "surface": "dec-drawer",
+      "density": "comfortable",
+      "status": "legacy",
+      "approval": "maintainer 26 Dec 2026: wallet window, design C"
     },
     {
       "id": "region-plaque",
@@ -1349,9 +1348,9 @@
       "variant": "glass"
     },
     {
-      "id": "account-menu-player0018",
-      "selector": "#account-menu [data-account=\"player0018\"]",
-      "action": "data-account=player0018",
+      "id": "account-menu-player0021",
+      "selector": "#account-menu [data-account=\"player0021\"]",
+      "action": "data-account=player0021",
       "renderer": "account-menu.js",
       "surface": "account-menu",
       "group": "account-menu-actions",
@@ -1522,7 +1521,7 @@
     {
       "id": "account-wallet-choice",
       "selector": "[data-account-wallet]",
-      "action": "choose-player0018-wallet",
+      "action": "choose-player0021-wallet",
       "renderer": "account-menu.js",
       "surface": "account-menu",
       "group": "account-menu-actions",
@@ -2024,6 +2023,186 @@
       "density": "touch",
       "status": "approved",
       "approval": ""
+    },
+    {
+      "id": "order-plan-action",
+      "selector": "[data-control-case]",
+      "action": "order-plan-action",
+      "renderer": "order-plans.js",
+      "surface": "changes",
+      "group": "order-plans",
+      "treatment": "S",
+      "density": "comfortable",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "id": "order-plan-plot-plaque",
+      "selector": "[data-order-plan-plot]",
+      "action": "show-plot",
+      "renderer": "order-plans.js",
+      "surface": "changes",
+      "group": "order-plans",
+      "treatment": "S",
+      "density": "compact",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "id": "order-plan-funding-disclosure",
+      "selector": ".order-plan-funding summary",
+      "action": "disclose-order-funding",
+      "renderer": "order-plans.js",
+      "surface": "changes",
+      "group": "order-plans",
+      "treatment": "S",
+      "density": "compact",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "id": "order-plan-strategy",
+      "selector": ".order-plan-strategy",
+      "action": "choose-order-strategy",
+      "renderer": "order-plans.js",
+      "surface": "changes",
+      "group": "order-plans",
+      "treatment": "C",
+      "density": "comfortable",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "id": "staged-worksite-undo",
+      "selector": ".slot-remove",
+      "action": "undo-staged-worksite",
+      "renderer": "staged-worksite-view.js",
+      "surface": "plot-editor",
+      "group": "staged-worksite",
+      "treatment": "S",
+      "density": "dense",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "id": "mobile-picker-filters-disclosure",
+      "selector": ".mobile-picker-filters summary",
+      "action": "disclose-picker-filters",
+      "renderer": "rows.js",
+      "surface": "picker",
+      "group": "picker-filters",
+      "treatment": "S",
+      "density": "touch",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "id": "construction-review",
+      "selector": "[data-construction-review]",
+      "action": "review-completion",
+      "renderer": "feed-changes.js",
+      "surface": "changes",
+      "group": "constructions",
+      "treatment": "S",
+      "density": "comfortable",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "id": "harvest-region-breakdown-disclosure",
+      "selector": ".hm-region-breakdown summary",
+      "action": "disclose-region-breakdown",
+      "renderer": "harvest-ledger.js",
+      "surface": "harvest-modal",
+      "group": "harvest-ledger",
+      "treatment": "S",
+      "density": "compact",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "id": "order-screen-action",
+      "selector": "[data-os-action]",
+      "action": "order-screen-action",
+      "renderer": "order-screen.js|rent-settings.js|step-screen.js",
+      "surface": "order-screen",
+      "group": "order-screen-actions",
+      "treatment": "S",
+      "density": "comfortable",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: start building the general work order screen"
+    },
+    {
+      "id": "order-screen-product",
+      "selector": "[data-os-pick]",
+      "action": "choose-item",
+      "renderer": "order-screen.js|rent-settings.js",
+      "surface": "order-screen",
+      "group": "order-screen-products",
+      "treatment": "C",
+      "density": "comfortable",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: start building the general work order screen"
+    },
+    {
+      "id": "order-screen-select",
+      "selector": "[data-os-select]",
+      "action": "select-row",
+      "renderer": "order-screen.js",
+      "surface": "order-screen",
+      "group": "order-screen-lists",
+      "treatment": "S",
+      "density": "comfortable",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: start building the general work order screen"
+    },
+    {
+      "id": "order-screen-option",
+      "selector": "[data-os]",
+      "action": "set-order-option",
+      "renderer": "order-screen.js|rent-settings.js",
+      "surface": "order-screen",
+      "group": "order-screen-options",
+      "treatment": "C",
+      "density": "comfortable",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: start building the general work order screen"
+    },
+    {
+      "id": "harvest-new-work-order",
+      "selector": "[data-hm=\"new-order\"]",
+      "action": "open-order-screen",
+      "renderer": "harvest-modal.js",
+      "surface": "harvest-modal",
+      "group": "harvest-orders",
+      "treatment": "S",
+      "density": "compact",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-24: start building the general work order screen"
+    },
+    {
+      "id": "harvest-rent-settings",
+      "selector": "[data-hm=\"rent-settings\"]",
+      "action": "open-rent-settings",
+      "renderer": "harvest-modal.js",
+      "surface": "harvest-modal",
+      "group": "harvest-orders",
+      "treatment": "S",
+      "density": "compact",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-25: the rent settings designs"
+    },
+    {
+      "id": "building-rent-settings",
+      "selector": "[data-rent-settings]",
+      "action": "open-rent-settings",
+      "renderer": "worksite.js",
+      "surface": "worksite-modal",
+      "group": "work-order-views",
+      "treatment": "S",
+      "density": "compact",
+      "status": "approved",
+      "approval": "Owner approved 2026-12-25: the rent settings designs"
     }
   ],
   "legacy_allowlist": [
@@ -2038,85 +2217,6 @@
       "source": "ceres.css",
       "kind": "exception",
       "expiry_phase": "E1"
-    },
-    {
-      "selector": ".edge-opt",
-      "properties": [
-        "background",
-        "border",
-        "color",
-        "cursor",
-        "height",
-        "min-height",
-        "opacity",
-        "padding",
-        "transition"
-      ],
-      "context": [],
-      "source": "ceres.css",
-      "kind": "temporary",
-      "expiry_phase": 6,
-      "placeholder": true
-    },
-    {
-      "selector": ".edge-opt:hover",
-      "properties": [
-        "opacity"
-      ],
-      "context": [],
-      "source": "ceres.css",
-      "kind": "temporary",
-      "expiry_phase": 6,
-      "placeholder": true
-    },
-    {
-      "selector": ".edge-tray-chevron .ceres-chevron",
-      "properties": [
-        "transform"
-      ],
-      "context": [],
-      "source": "ceres.css",
-      "kind": "temporary",
-      "expiry_phase": 6,
-      "placeholder": true
-    },
-    {
-      "selector": ".edge-opt--active",
-      "properties": [
-        "background",
-        "border-radius",
-        "box-shadow",
-        "opacity"
-      ],
-      "context": [],
-      "source": "ceres.css",
-      "kind": "temporary",
-      "expiry_phase": 6,
-      "placeholder": true
-    },
-    {
-      "selector": "html:not(.ceres-lw-le-1279) #wallet-picker .edge-opt",
-      "properties": [
-        "height",
-        "min-height"
-      ],
-      "context": [],
-      "source": "ceres.css",
-      "kind": "exception",
-      "expiry_phase": "E1",
-      "reviewed": "2026-09-28  wallet/flag chip sizes — maintainer-requested, shipped and checked on the rig"
-    },
-    {
-      "selector": "html:not(.ceres-lw-le-1279) #wallet-picker :is(.edge-toggle, .edge-opt) img",
-      "properties": [
-        "block-size",
-        "inline-size"
-      ],
-      "context": [],
-      "source": "ceres.css",
-      "kind": "exception",
-      "expiry_phase": "E1",
-      "reviewed": "2026-09-28  wallet/flag chip sizes — maintainer-requested, shipped and checked on the rig"
     },
     {
       "selector": ".start-form .start-input, .start-form .start-go",
@@ -2991,6 +3091,17 @@
       "expiry_phase": "E2"
     },
     {
+      "selector": "html:not(.ceres-lw-le-1279) .editor-band .slot-grid .slot-tile-cell:has(.slot-tile:not(.is-empty))",
+      "properties": [
+        "box-shadow"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
       "selector": ".terrain-affinity-badge[data-affinity-state=\"favoured\"]",
       "properties": [
         "color"
@@ -3383,16 +3494,6 @@
       "expiry_phase": 3
     },
     {
-      "selector": ".slot-ability-overflow",
-      "properties": [
-        "width"
-      ],
-      "context": [],
-      "source": "ceres.css",
-      "kind": "temporary",
-      "expiry_phase": 3
-    },
-    {
       "selector": ".slot-bloodline-badge",
       "properties": [
         "background",
@@ -3609,6 +3710,51 @@
       "source": "ceres.css",
       "kind": "exception",
       "expiry_phase": "E2"
+    },
+    {
+      "selector": ".fp-splinters .terrain-affinity-badge:hover",
+      "properties": [
+        "box-shadow"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".fp-splinters .terrain-affinity-badge[aria-pressed=\"false\"]",
+      "properties": [
+        "filter",
+        "opacity"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".fp-splinters .terrain-affinity-badge[aria-pressed=\"false\"]:is(:hover, :focus-visible)",
+      "properties": [
+        "opacity"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".fp-splinters .terrain-affinity-badge[aria-pressed=\"true\"]",
+      "properties": [
+        "box-shadow"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
     },
     {
       "selector": ".picker-bar .terrain-affinity-badge:hover",
@@ -4223,6 +4369,41 @@
       "expiry_phase": 5
     },
     {
+      "selector": ":is(.editor-worksite-undo-target, .ch-worksite-build-row) > .slot-remove",
+      "properties": [
+        "opacity"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ":is(.editor-worksite-undo-target, .ch-worksite-build-row):is(:hover, :focus-within) > .slot-remove",
+      "properties": [
+        "opacity"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ":is(.editor-worksite-undo-target, .ch-worksite-build-row) > .slot-remove",
+      "properties": [
+        "opacity"
+      ],
+      "context": [
+        "@media (hover: none)"
+      ],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
       "selector": ".hm-rhead",
       "properties": [
         "cursor",
@@ -4502,17 +4683,6 @@
       "placeholder": true
     },
     {
-      "selector": ".editor-band .slot-ability-overflow",
-      "properties": [
-        "width"
-      ],
-      "context": [],
-      "source": "ceres.css",
-      "kind": "temporary",
-      "expiry_phase": 6,
-      "placeholder": true
-    },
-    {
       "selector": "html:not(.ceres-lw-le-1279) .editor-band .slot-tile",
       "properties": [
         "border-width"
@@ -4569,7 +4739,7 @@
       "placeholder": true
     },
     {
-      "selector": ".editor-band .editor-splinter-affinity .terrain-affinity-badge",
+      "selector": ":is(.editor-band .editor-splinter-affinity, .fp-splinters) .terrain-affinity-badge",
       "properties": [
         "appearance",
         "background",
@@ -4581,10 +4751,9 @@
       ],
       "context": [],
       "source": "ceres.css",
-      "kind": "temporary",
-      "expiry_phase": 6,
-      "placeholder": true,
-      "reference": " /  (f27e217c)"
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
     },
     {
       "selector": ".editor-band .editor-splinter-affinity .terrain-affinity-badge",
@@ -4599,37 +4768,48 @@
       "reference": " /  (f27e217c)"
     },
     {
-      "selector": ".editor-band .editor-splinter-affinity .terrain-affinity-badge[data-affinity-state=\"favoured\"]::before",
+      "selector": ".fp-splinters .terrain-affinity-badge",
+      "properties": [
+        "cursor"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ":is(.editor-band .editor-splinter-affinity, .fp-splinters) .terrain-affinity-badge[data-affinity-state=\"favoured\"]::before",
       "properties": [
         "border-width"
       ],
       "context": [],
       "source": "ceres.css",
-      "kind": "temporary",
-      "expiry_phase": 6,
-      "placeholder": true
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
     },
     {
-      "selector": ".editor-band .editor-splinter-affinity .terrain-affinity-badge[data-affinity-state=\"penalised\"]::before",
+      "selector": ":is(.editor-band .editor-splinter-affinity, .fp-splinters) .terrain-affinity-badge[data-affinity-state=\"penalised\"]::before",
       "properties": [
         "padding"
       ],
       "context": [],
       "source": "ceres.css",
-      "kind": "temporary",
-      "expiry_phase": 6,
-      "placeholder": true
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
     },
     {
-      "selector": ".editor-band .editor-splinter-affinity .terrain-affinity-badge:is([data-affinity-state=\"unchanged\"], [data-affinity-state=\"unknown\"])::before",
+      "selector": ":is(.editor-band .editor-splinter-affinity, .fp-splinters) .terrain-affinity-badge:is([data-affinity-state=\"unchanged\"], [data-affinity-state=\"unknown\"])::before",
       "properties": [
         "border-width"
       ],
       "context": [],
       "source": "ceres.css",
-      "kind": "temporary",
-      "expiry_phase": 6,
-      "placeholder": true
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
     },
     {
       "selector": "html.ceres-lw-le-1919.ceres-lw-le-1279 .plot-card",
@@ -4864,7 +5044,7 @@
       "placeholder": true
     },
     {
-      "selector": ".edge-tray .edge-opt:not(.edge-tray-chevron), .wallet-tabs--icons .wallet-tab--icon:not([disabled])",
+      "selector": ".wallet-tabs--icons .wallet-tab--icon:not([disabled])",
       "properties": [
         "opacity"
       ],
@@ -4875,7 +5055,7 @@
       "approval": "IN-1177: maintainer-approved on the review page in-session 17 Nov 2026 (resource icons fully visible at rest, siblings fade to .55 on hover/focus/touch); opacity only"
     },
     {
-      "selector": ".edge-tray:has(.edge-opt:not(.edge-tray-chevron):is(:hover, :focus-visible, :active)) .edge-opt:not(.edge-tray-chevron):not(:is(:hover, :focus-visible, :active)), .wallet-tabs--icons:has(.wallet-tab--icon:not([disabled]):is(:hover, :focus-visible, :active)) .wallet-tab--icon:not([disabled]):not(:is(:hover, :focus-visible, :active))",
+      "selector": ".wallet-tabs--icons:has(.wallet-tab--icon:not([disabled]):is(:hover, :focus-visible, :active)) .wallet-tab--icon:not([disabled]):not(:is(:hover, :focus-visible, :active))",
       "properties": [
         "opacity"
       ],
@@ -4886,7 +5066,7 @@
       "approval": "IN-1177: maintainer-approved on the review page in-session 17 Nov 2026 (resource icons fully visible at rest, siblings fade to .55 on hover/focus/touch); opacity only"
     },
     {
-      "selector": ".edge-opt, .wallet-tab--icon",
+      "selector": ".wallet-tab--icon",
       "properties": [
         "transition"
       ],
@@ -5310,6 +5490,46 @@
       "placeholder": true
     },
     {
+      "selector": ".hm-region-breakdown > summary",
+      "properties": [
+        "background",
+        "border",
+        "border-radius",
+        "color",
+        "cursor",
+        "font-weight",
+        "min-block-size",
+        "padding"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".hm-region-breakdown > summary .ceres-chevron",
+      "properties": [
+        "transform"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".hm-region-breakdown[open] > summary .ceres-chevron",
+      "properties": [
+        "transform"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
       "selector": "#harvest-modal-overlay:has(.harvest-receipt-summary) .harvest-x svg",
       "properties": [
         "block-size",
@@ -5677,43 +5897,102 @@
       "reason": ": existing reduced-motion static staged glow."
     },
     {
-      "selector": ".slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-batch > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame)",
-      "properties": [
-        "block-size",
-        "inline-size",
-        "min-block-size",
-        "min-inline-size"
-      ],
-      "context": [],
-      "source": "ceres.css",
-      "kind": "exception",
-      "expiry_phase": "E2",
-      "reason": "Expanded worksite slots follow the roster grid dimensions"
-    },
-    {
-      "selector": ".slot-editor.is-building .slot-group[data-group-id=\"worker\"] .slot-grid :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame[data-reveal-group=\"power\"])",
+      "selector": ".slot-editor.is-expanded-capacity .slot-group[data-group-id=\"worker\"] .slot-grid > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame[data-reveal-group=\"power\"])",
       "properties": [
         "inline-size"
       ],
       "context": [],
       "source": "ceres.css",
       "kind": "exception",
-      "expiry_phase": "E2",
-      "reason": "Building worker tiles keep their width in the scrollable roster"
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
     },
     {
       "selector": ".building-detail-disclosure > summary",
       "properties": [
-        "color",
-        "cursor",
-        "font-weight",
+        "border-radius",
+        "cursor"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": "html:not(.ceres-lw-le-1279) .slot-editor:has(> .building-detail-disclosure):not(:has(> .candidate-visible-slice)) > .editor-band",
+      "properties": [
+        "block-size",
+        "min-block-size"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": "html:not(.ceres-lw-le-1279) .slot-editor > .building-detail-disclosure > summary",
+      "properties": [
+        "block-size",
+        "inline-size",
         "padding"
       ],
       "context": [],
       "source": "ceres.css",
       "kind": "exception",
-      "expiry_phase": "E2",
-      "reason": "Native building production disclosure preserves the plot layout"
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": "html.ceres-lw-le-1279 .building-detail-disclosure > summary",
+      "properties": [
+        "background"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".building-detail-disclosure > summary > .ceres-btn",
+      "properties": [
+        "font-weight",
+        "min-block-size",
+        "padding",
+        "width"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".building-detail-disclosure > summary > .ceres-btn.ceres-btn--glass:not(.is-ready-alert)",
+      "properties": [
+        "box-shadow"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".building-detail-disclosure > summary > .ceres-btn::after",
+      "properties": [
+        "border",
+        "border-width",
+        "height",
+        "width"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
     },
     {
       "selector": "#worksite-modal-overlay :is(.ws-building-calculation, .ws-construction, .ws-orders)",
@@ -5738,6 +6017,94 @@
       "kind": "exception",
       "expiry_phase": "E2",
       "reviewed": " worksite modal layout; scoped to its overlay"
+    },
+    {
+      "selector": ".ch-work-order-footer .ch-plot-badge",
+      "properties": [
+        "font-size"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".hm-orders .hm-order-meta-controls > :is(.ch-plot-badge, .hm-order-add)",
+      "properties": [
+        "block-size"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ":is(#harvest-modal-overlay, #worksite-modal-overlay) .hm-tabs .wallet-tab--icon",
+      "properties": [
+        "border-radius",
+        "color",
+        "font",
+        "padding-inline",
+        "transition"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ":is(#harvest-modal-overlay, #worksite-modal-overlay) .hm-tabs .wallet-tab--icon:is(:hover, :active)",
+      "properties": [
+        "box-shadow",
+        "filter",
+        "transform"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ":is(#harvest-modal-overlay, #worksite-modal-overlay) .hm-tabs .wallet-tab--icon[aria-selected=\"false\"]:hover",
+      "properties": [
+        "background-color",
+        "color"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ":is(#harvest-modal-overlay, #worksite-modal-overlay) .hm-tabs .wallet-tab--icon[aria-selected=\"true\"]",
+      "properties": [
+        "box-shadow",
+        "color"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ":is(#harvest-modal-overlay, #worksite-modal-overlay) .hm-tabs .wallet-tab--icon",
+      "properties": [
+        "min-block-size",
+        "padding-inline"
+      ],
+      "context": [
+        "@media (max-width: 760px)"
+      ],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
     },
     {
       "selector": "#worksite-modal-overlay .ch-plot-badge",
@@ -5773,6 +6140,107 @@
       "kind": "exception",
       "expiry_phase": "E2",
       "reviewed": " worksite modal layout; scoped to its overlay"
+    },
+    {
+      "selector": ".editor-band .slot-grid .slot-tile.is-foreman-target",
+      "properties": [
+        "border",
+        "box-shadow",
+        "opacity"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".order-plan-strategy.ceres-btn",
+      "properties": [
+        "padding",
+        "text-align"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".order-plan-strategy[aria-pressed=\"true\"]",
+      "properties": [
+        "background",
+        "border-color"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".order-plan-tags .ch-plot-badge, .order-plan-related .ch-plot-badge",
+      "properties": [
+        "font-size"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".order-plan-funding summary",
+      "properties": [
+        "color",
+        "cursor",
+        "font-weight"
+      ],
+      "context": [],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".order-plan-strategy.ceres-btn",
+      "properties": [
+        "padding"
+      ],
+      "context": [
+        "@media (max-width: 580px)"
+      ],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".order-plan-arrival > button:last-child",
+      "properties": [
+        "padding-inline"
+      ],
+      "context": [
+        "@media (max-width: 580px)"
+      ],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
+    },
+    {
+      "selector": ".order-plan-actions > button",
+      "properties": [
+        "min-inline-size",
+        "padding-inline"
+      ],
+      "context": [
+        "@media (max-width: 580px)"
+      ],
+      "source": "ceres.css",
+      "kind": "exception",
+      "expiry_phase": "E1",
+      "approval": "Owner approved 2026-12-24: accept the styles live in 1.12.35 as the baseline"
     },
     {
       "selector": ".theme-picker",

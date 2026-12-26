@@ -21,7 +21,7 @@ STATE = (STATIC / "state.js").read_text(encoding="utf-8")
 def _header_cell_count() -> int:
     match = re.search(r'<thead[^>]*id="table-head-sticky"[^>]*>.*?</thead>', HTML, re.S)
     assert match, "could not find #table-head-sticky thead"
-    ths = re.findall(r'<th\b[^>]*data-key="[^"]+"[^>]*>.*?</th>|<th\b[^>]*col-w-count[^>]*>.*?</th>', match.group(0), re.S)   # + the keyless counting header ()
+    ths = re.findall(r'<th\b[^>]*>.*?</th>', match.group(0), re.S)
     return len(ths)
 
 

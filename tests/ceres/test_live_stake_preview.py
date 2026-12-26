@@ -13,11 +13,12 @@ def test_live_stake_preview_uses_fresh_server_figures_and_confirms_only_shortfal
     assert "review.preview = null;" in source
     assert "review.previewAmount = null;" in source
     assert "review.previewRequest !== request" in source
-    assert "review.previewAmount === review.amount" in source
+    window = (REGIONAL_DEC.parent / "wallet-window.js").read_text()
+    assert "review.previewAmount === review.amount" in window
     assert "data-dec=\"review\"" not in source
-    assert "Continue despite worker shortfall" in source
-    assert "preview.shortfall_after && !review.shortfallConfirmed" in source
-    assert "below requirement after this change. Worker production may decrease." in source
+    assert "Continue anyway" in window
+    assert "preview?.shortfall_after && !review.shortfallConfirmed" in window
+    assert "so your workers there produce less." in window
     assert "D.review.shortfallConfirmed = false;" in source
     assert "D.review.preview = fresh;" in source
 

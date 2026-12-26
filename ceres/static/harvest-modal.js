@@ -1,5 +1,6 @@
 import { resourceGroup } from './resources.js';
 import { balancesChanged, onBalancesChanged } from './balances-bus.js';
+import { plotBadgeHtml } from './checkout.js';
 import { territorySlug, territoryCellHtml } from './icons.js';
 import { RESOURCE_ORDER, resourceKeys, harvestResourceColumns, singlePlotHarvestLedger, observeHarvestResourceDividers, syncHarvestResourceDividers } from './harvest-resources.js';
 import { netAfterCosts } from './harvest-net.js';
@@ -8,7 +9,7 @@ import { createHarvestRouting, hasSavedHarvestRouting, mintHarvestRunId, routing
 import { createRoutingSetup, loadEnabledRoutingKinds } from './routing-setup.js';
 import { drawRoutePointers, patchRoutingWindow, schedulePointerRedraw, scrollRouteIndexByPage, scrollRouteIndexToActive, updateRouteScrollCue } from './routing-window.js';
 import { harvestSuccessHtml, harvestSuccessHeadingHtml } from './harvest-results.js';
-import { batchBadgeHtml, batchLedgerRows, batchSlotsHtml, batchRegionPlaqueHtml, batchRegionLedgerHtml, batchTotalHtml } from './harvest-ledger.js';
+import { batchLedgerRows, batchSlotsHtml, batchRegionPlaqueHtml, batchRegionLedgerHtml, batchTotalHtml } from './harvest-ledger.js';
 import { COMMIT_ICON } from './button-icons.js';
 import { tipAttrs } from './tooltip.js';
 import { walletReady, walletKind, walletControlsHtml, walletSigningStatus, clearStaleWalletRequest, layoutOpenWalletDrawers } from './wallet.js';
@@ -22,13 +23,19 @@ import { createLagMonitor } from './chain-lag.js';
 import { confirmAction, confirmationState, registerReview, waitThrough } from './shared-confirmer.js';
 import { resumeSignedQueue } from './transaction-queue.js';
 import { BOARD, CURRENT_PLAYER, playerQueryAppend } from './board.js';
-import { esc, formatPlotLabel } from './format.js';
+import { esc, formatPlotLabel, humanizeInstant, num, regionLabel } from './format.js';
 import { ASSET_BASE } from './state.js';
 import {
   advanceProjection, capacityLevel, fmt2, fmtDuration, fmtPct, noteServerNow, plotHarvest, plotTaxes, plotTaxesError, refreshPlotTaxes,
-  refreshPlotHarvest, refreshHarvestedPlots, serverNowMs, subscribeTick, tokenIcon, tokenLabel,
+  refreshPlotHarvest, refreshHarvestedPlots, serverNowMs, subscribeTick, tokenIcon, tokenLabel, workOrderIconHtml,
 } from './harvest-state.js';
-import { openWorksiteFeedModal } from './worksite.js';
+import { BLUEPRINT_SYMBOL, buildingItemLabel } from './building-preview.js';
+import { invalidateWorkOrderQueues, workOrderProgress } from './work-order-queue.js';
+import { openRepeatWorkOrder, openWorksiteFeedModal } from './worksite.js';
+import { stageToast } from './staging.js';
+import { openOrderScreen, prepareOrderScreen } from './order-screen.js';
+import { openRentSettings } from './rent-settings.js';
+import { stepScreenStyles } from './step-screen.js';
 import { plaque as regionPlaque } from './wallet-resources.js';
 import { resourceSymbolsWhere } from './resources.js';
 
@@ -66,9 +73,19 @@ function overlay() {
   el.addEventListener('scroll', redrawPointers, true);
   el.addEventListener('load', redrawPointers, true);
   window.addEventListener('resize', () => { if (!el.hidden) schedulePointerRedraw(el, { cue: true }); });
-  onBalancesChanged(({ assets }) => { if (M.open && !M.run?.busy && !M.routing?.busy && assets.some(a => ['DEC', 'SPS', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'TIN', 'COPPER', 'RHODIUM', 'VANADIUM', 'RESEARCH', 'AURA'].includes(a))) { loadState(); loadPreview(); } }, { player: () => M.player });
+  onBalancesChanged(({ assets }) => { if (M.open && M.scopeKind !== 'orders' && !M.run?.busy && !M.routing?.busy && assets.some(a => ['DEC', 'SPS', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'TIN', 'COPPER', 'RHODIUM', 'VANADIUM', 'RESEARCH', 'AURA'].includes(a))) { loadState(); loadPreview(); } }, { player: () => M.player });
   el.addEventListener('click', (event) => {
     if (event.target === el && !M.run?.busy && !M.routing?.busy) { closeHarvestModal(); return; }
+    const plotJump = event.target.closest('.hm-order-meta [data-checkout-action="go"]');
+    if (plotJump) {
+      event.stopPropagation();
+      const { deedUid } = plotJump.dataset;
+      closeHarvestModal().then(async () => {
+        const { revealStagedChange } = await import('./stage-navigation.js');
+        await revealStagedChange({ deedUid });
+      });
+      return;
+    }
     const v2Action = event.target.closest('[data-r3]');
     if (v2Action && v2Action.dataset.r3 !== 'toggle-member') { M.v2?.action(v2Action.dataset.r3, v2Action); return; }
     const decSource = event.target.closest('[data-hr-dec-source]');
@@ -108,8 +125,21 @@ function overlay() {
     chip.click();
   });
   el.addEventListener('keydown', (event) => {
+    const tab = event.target?.closest?.('.hm-tabs [role="tab"]');
+    const tabs = tab && [...tab.parentElement.querySelectorAll('[role="tab"]')];
+    if (tabs && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      if (M.reviewing) return;
+      const step = event.key === 'ArrowLeft' ? -1 : 1;
+      const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+        : (tabs.indexOf(tab) + step + tabs.length) % tabs.length;
+      tabs[index].focus({ preventScroll: true });
+      tabs[index].click();
+      return;
+    }
     if (event.key !== 'Tab') return;
-    const focusable = [...el.querySelectorAll('button:not([disabled]), select, input, [tabindex="0"]')];
+    const focusable = [...el.querySelectorAll('button:not([disabled]), select:not([disabled]), input:not([disabled]), a[href], [tabindex="0"]')]
+      .filter(node => node.tabIndex >= 0 && node.getClientRects().length);
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -123,8 +153,16 @@ function overlay() {
 export function initHarvest() {
   document.getElementById('harvest-btn')?.addEventListener('click', () => openHarvestModal({}));
   document.getElementById('mobile-harvest-btn')?.addEventListener('click', () => openHarvestModal({}));
+  const orderButtons = document.querySelectorAll('[data-work-orders-shortcut]');
+  for (const button of orderButtons) button.addEventListener('click', () => openHarvestModal({ workOrders: true }));
+  window.addEventListener('ceres:board-revealed', refreshReadyOrderCount);
+  window.addEventListener('ceres:player-changed', () => setReadyOrderCount(null));
+  document.addEventListener('visibilitychange', refreshReadyOrderCount);
+  setInterval(refreshReadyOrderCount, 60_000);
   // The plot bars' sickle buttons live inside the board; one delegated listener serves them all.
   document.addEventListener('click', (event) => {
+    const orders = event.target.closest('[data-harvest-action="claim-orders"]');
+    if (orders) { event.stopPropagation(); openHarvestModal({ workOrders: true }); return; }
     const chip = event.target.closest('[data-harvest-action="open-plot"]');
     if (chip) { event.stopPropagation(); openHarvestModal({ deedUid: chip.dataset.deedUid }); return; }
     // a finished build's harvest box -- feed the workers via the existing worksite modal.
@@ -133,15 +171,46 @@ export function initHarvest() {
   }, true);
 }
 
-export function openHarvestModal({ deedUid = null } = {}) {
+let readyOrderRequest = null;
+function setReadyOrderCount(count) {
+  readyOrderRequest = null;
+  for (const button of document.querySelectorAll('[data-work-orders-shortcut]')) {
+    const badge = button.querySelector('.work-orders-shortcut-count');
+    badge.hidden = !count;
+    badge.textContent = count || '';
+    button.setAttribute('aria-label', count ? `Work Orders, ${count} ready to claim` : 'Work Orders');
+    button.dataset.tipBody = count ? `${count} ready to claim` : 'Review your production queues.';
+  }
+}
+
+async function refreshReadyOrderCount() {
+  if (document.hidden || document.documentElement.dataset.land199 !== 'true' || !BOARD?.player) return;
+  const account = CURRENT_PLAYER || BOARD.player;
+  if (account !== BOARD.player || readyOrderRequest?.account === account) return;
+  const request = { account };
+  readyOrderRequest = request;
+  try {
+    const response = await fetch(playerQueryAppend('/api/work-orders/ready'), { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+    const data = await response.json();
+    if (readyOrderRequest !== request || account !== (CURRENT_PLAYER || BOARD?.player)) return;
+    setReadyOrderCount(response.ok && Array.isArray(data.orders) ? data.orders.length : null);
+  } catch {
+    if (readyOrderRequest === request) setReadyOrderCount(null);
+  }
+}
+
+export function openHarvestModal({ deedUid = null, workOrders = false } = {}) {
   const el = overlay();
+  M.workOrders?.preparing?.abort();
   M.returnFocus = document.activeElement;
   M.gen += 1;
   M.player = CURRENT_PLAYER || BOARD?.player || null;
-  M.preview = null; M.error = null; M.run = null; M.reviewing = null; M.routing = null; M.routingRunId = null; M.routingTerminal = false; M.harvestPreparing = false; M.expanded = new Set(); M.v2 = null; M.v2Kinds = []; M.v2Signing = false;
+  if (!M.workOrders?.pending || M.workOrders.account !== M.player) M.workOrders = null;
+  M.state = null; M.preview = null; M.loading = false; M.error = null; M.run = null; M.reviewing = null; M.routing = null; M.routingRunId = null; M.routingTerminal = false; M.harvestPreparing = false; M.expanded = new Set(); M.v2 = null; M.v2Kinds = []; M.v2Signing = false;
+  M.tabScroll = new Map();
+  M.tabMarkup = null;
   clearTimeout(M.waitingRefreshTimer);
   M.waitingRefreshNextAt = 0;
-  M.routeDrafts = []; // routes added in this visit only; never stored, so they cannot outlive the open window
   M.regionLayout = batchRegionLayout(); M.costsOpen = new Set();
   M.selectedTaxes = new Set(); M.taxInit = false; M.taxAsked = new Set();
   M.lag = createLagMonitor();   // game lag behind Hive for this dialog
@@ -150,7 +219,7 @@ export function openHarvestModal({ deedUid = null } = {}) {
     M.mode = 'plot'; M.scopeKind = 'plot'; M.deedUids = [deedUid];
     M.selectedRegions = new Set();
   } else {
-    M.mode = 'batch'; M.scopeKind = 'all'; M.deedUids = []; M.selectedRegions = new Set();
+    M.mode = 'batch'; M.scopeKind = workOrders ? 'orders' : 'all'; M.deedUids = []; M.selectedRegions = new Set();
   }
   M.open = true;
   M.openId += 1;
@@ -165,6 +234,7 @@ export function openHarvestModal({ deedUid = null } = {}) {
   el.querySelector('.harvest-x')?.focus();
   M.unsubscribe?.();
   M.unsubscribe = subscribeTick(onTick);
+  if (workOrders) { loadWorkOrders(); return; }
   loadState();
   if (!deedUid) loadRoutingKinds();
   if (deedUid) refreshPlotHarvest(deedUid, { force: !plotHarvest(deedUid) }).then(() => { if (M.open && (!M.run || M.routing)) render(); });
@@ -172,6 +242,7 @@ export function openHarvestModal({ deedUid = null } = {}) {
 }
 
 export async function closeHarvestModal() {
+  M.workOrders?.preparing?.abort();
   if (M.routing?.busy && M.run?.phase !== 'pending') return;
   M.v2?.detach();
   M.v2 = null;
@@ -236,6 +307,8 @@ async function loadRoutingKinds() {
 async function loadState() {
   // Its own token: loadPreview() bumps M.gen right after, which must not discard this read.
   const openId = M.openId;
+  if (M.stateReading === openId) return;
+  M.stateReading = openId;
   const current = () => M.open && openId === M.openId;
   try {
     const resp = await fetch(playerQueryAppend('/api/harvest/state'));
@@ -247,6 +320,8 @@ async function loadState() {
     render();
   } catch (error) {
     if (current()) { M.error = `Harvest data unavailable: ${error.message || error}`; render(); }
+  } finally {
+    if (M.stateReading === openId) M.stateReading = null;
   }
 }
 
@@ -265,7 +340,6 @@ async function loadPreview(expiryRefresh = false) {
   M.gen += 1;
   const gen = M.gen;
   const priorPreview = M.preview;
-  M.preview = null;
   M.error = null;
   M.loading = !!scope;
   render();
@@ -281,6 +355,7 @@ async function loadPreview(expiryRefresh = false) {
     data.actionIds = await Promise.all((data.chunks || []).map(async (chunk, index) =>
       (await registerReview(M.player, chunk.operations, { actionId: priorPreview?.actionIds?.[index] || null,
         reviewKey: `harvest:${JSON.stringify(scope)}:${index}` })).actionId));
+    if (gen !== M.gen) return;
     M.preview = data;
   } catch (error) {
     if (gen === M.gen) {
@@ -305,11 +380,29 @@ function handleAction(el, event) {
     render();
     return;
   }
+  if (action === 'claim-orders') { claimReadyWorkOrders(); return; }
+  if (action === 'new-order') {
+    openInstead(openOrderScreen);
+    return;
+  }
+  if (action === 'rent-settings') {
+    openInstead(openRentSettings);
+    return;
+  }
+  if (action === 'repeat-order') {
+    repeatHarvestWorkOrder(el.dataset.orderId).catch(error => stageToast(error.message, true));
+    return;
+  }
+  if (action === 'reload-orders') { loadWorkOrders({ force: true }); return; }
   if (action === 'scope') {
     const kind = el.dataset.kind;
-    if (kind === M.scopeKind || !['all', 'regions', 'taxes'].includes(kind)) return;
+    if (M.reviewing || kind === M.scopeKind || !harvestTabs().some(([tab]) => tab === kind)) return;
+    if (M.scopeKind === 'orders') M.workOrders?.preparing?.abort();
     M.scopeKind = kind;
     M.expanded = new Set();
+    if (kind === 'orders') { loadWorkOrders(); return; }
+    if (!M.state) loadState();
+    if (kind !== 'taxes' && !M.preview && !M.loading) { loadPreview(); return; }
     render();
     return;
   }
@@ -362,7 +455,8 @@ function titleHtml() {
   if (M.v2) return `<h2 id="harvest-modal-title">Harvest routing</h2><p>${esc(M.player)}</p>`;
   if (M.routing) return `<h2 id="harvest-modal-title">Harvest &amp; routing</h2><p>${esc(M.player)}</p>`;
   if (M.run?.phase === 'success') return harvestSuccessHeadingHtml(M.run, { tax: isTaxCollection(), player: M.player });
-  if (M.run?.phase === 'pending' && !M.run.busy) return '<h2 id="harvest-modal-title">Harvest sent — confirming</h2>';
+  if (['confirming', 'pending'].includes(M.run?.phase)) return `<h2 id="harvest-modal-title">Waiting for the game’s results</h2><p>${esc(M.player || '')}</p>`;
+  if (M.run?.phase === 'queued') return `<h2 id="harvest-modal-title">Sending transactions</h2><p>${esc(M.player || '')}</p>`;
   const player = esc(M.player || '');
   if (M.mode === 'plot') {
     const row = BOARD?.plots.find((p) => p.deed_uid === M.deedUids[0]);
@@ -371,21 +465,284 @@ function titleHtml() {
     const isTax = String((BOARD?.plots.find((p) => p.deed_uid === M.deedUids[0]) || {}).resource || '').toUpperCase() === 'TAX';
     return `<h2 id="harvest-modal-title">${isTax ? 'Collect taxes · plot' : 'Harvest plot'} ${esc(label)}</h2><p>${sub}</p>`;
   }
-  if (M.scopeKind === 'taxes') {
-    const n = chosenTaxDeeds().length;
-    return `<h2 id="harvest-modal-title">Collect taxes</h2><p>${player} · <span data-hm-count>${n} Keep${n === 1 ? '' : 's'}/Castle${n === 1 ? '' : 's'} ticked</span><span class="hm-sub-more"> · everything each one holds</span></p>`;
-  }
-  if (M.scopeKind === 'all') return `<h2 id="harvest-modal-title">Harvest all regions</h2><p>${player} · all <span class="hm-sub-more">your </span>eligible plots<span class="hm-sub-more"> in these regions at execution</span></p>`;
-  const n = M.selectedRegions.size;
-  return `<h2 id="harvest-modal-title">Harvest regions</h2><p>${player} · <span data-hm-count>${n} region${n === 1 ? '' : 's'} ticked</span><span class="hm-sub-more"> · all your eligible plots in them at execution</span></p>`;
+  return `<div class="hm-account-heading"><h2 id="harvest-modal-title">Harvest</h2>${player ? `<span>${player}</span>` : ''}</div>`;
 }
 
-function scopeHtml() {
-  if (M.mode === 'plot') return ''; // a plot opened from its sickle shows just that plot
-  const seg = (kind, label) => `<button type="button" class="hm-seg${M.scopeKind === kind ? ' is-on' : ''} ceres-btn ceres-btn--choice" data-control-density="compact" data-hm="scope" data-kind="${kind}" aria-pressed="${M.scopeKind === kind}"><span class="ceres-btn__check" aria-hidden="true"></span>${label}</button>`;
-  const hint = M.scopeKind === 'regions' ? '<span class="hm-dim">Tick the regions to harvest — each is one whole-region operation, up to 4 per signature.</span>'
-    : M.scopeKind === 'taxes' ? '<span class="hm-dim">Tick the Keeps and Castles to collect — one operation each, up to 4 per signature.</span>' : '';
-  return `<div class="hm-scope"><div class="hm-segs" role="group" aria-label="Harvest scope">${seg('all', 'All regions')}${seg('regions', 'Regions')}${seg('taxes', 'Taxes')}</div>${hint}</div>`;
+async function loadWorkOrders({ force = false } = {}) {
+  prepareOrderScreen();
+  const state = M.workOrders ||= { account: M.player, orders: null };
+  if (state.busy || state.pending || state.loading || (!force && (state.orders || state.failed))) { render(); return; }
+  state.loading = true;
+  state.failed = false;
+  state.message = 'Loading work orders…';
+  const current = () => M.open && M.scopeKind === 'orders' && M.workOrders === state;
+  render();
+  try {
+    const response = await fetch(playerQueryAppend('/api/work-orders'), { cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || !Array.isArray(data.orders)) throw new Error(data.detail || 'Could not load work orders.');
+    state.orders = data.orders;
+    if (state.account === (CURRENT_PLAYER || BOARD?.player)) setReadyOrderCount(claimableWorkOrders(state).length);
+    state.message = '';
+  } catch (error) {
+    state.message = error.message;
+    state.failed = true;
+  }
+  state.loading = false;
+  if (current()) render();
+}
+
+function claimableWorkOrders(state) {
+  return state?.orders?.filter(order => order.status === 1) || [];
+}
+
+function workOrderPlaceholders(title, ready = false) {
+  const card = `<li class="hm-order-card hm-order-loading${ready ? ' is-ready' : ''}">
+    <div class="hm-order-meta"><span class="hm-placeholder hm-placeholder-badge"></span></div>
+    <div class="hm-order-item"><span class="hm-placeholder hm-order-icon"></span><span class="hm-placeholder hm-placeholder-line"></span></div>
+    <div class="hm-order-details"><span class="hm-placeholder hm-placeholder-line"></span>
+      ${ready ? '' : '<span class="hm-meter"></span><span class="hm-placeholder hm-placeholder-line"></span>'}</div>
+    </li>`;
+  return `<section class="hm-order-group" aria-hidden="true"><h3 class="hm-sec-h">${title}</h3>
+    <ul class="hm-order-grid">${card.repeat(5)}</ul></section>`;
+}
+
+function workOrderSlots(order, plot) {
+  const capacity = plot?.building?.queue_slots;
+  const used = order.queue_occupied;
+  return Number.isSafeInteger(capacity) && capacity > 0 && Number.isSafeInteger(used)
+    && used >= order.queue_count && used <= capacity ? { capacity, used, free: capacity - used } : null;
+}
+
+function workOrderStartsIn(start, now) {
+  const hours = (Date.parse(start) - now) / 3.6e6;
+  return hours <= 0 ? 'Starting now' : hours < 1 / 60 ? 'Starts in under 1 min' : `Starts in ${fmtDuration(hours)}`;
+}
+
+function workOrderTimeLeft(end, now) {
+  const hours = (Date.parse(end) - now) / 3.6e6;
+  return hours <= 0 ? 'Finish due' : hours < 1 / 60 ? 'Under 1 min left' : `${fmtDuration(hours)} left`;
+}
+
+// The maintainer's share of an order in a rented building, as the game reports it.
+function orderRentalText({ rental }, digits) {
+  const share = rental.fee_percent != null ? `${num(rental.fee_percent, 1)}%` : rental.fee_quantity != null ? num(rental.fee_quantity, digits) : '';
+  // The card has room for the share; the maintainer's name can be long and stands in the tooltip.
+  return { short: share ? `Rented, ${share}` : 'Rented', full: share ? `Rented, ${share} to ${rental.owner}` : `Rented from ${rental.owner}` };
+}
+
+// Whether someone else's building runs empty is not the player's concern.
+function isLastRunningOrder(order) {
+  return !order.rental && order.status === 2 && order.queue_position === 1 && order.queue_count === 1;
+}
+
+// Why a rented building takes no further order now. Unread facts block nothing: the order screen checks them again.
+function rentalBlocked({ rentable, queue_used: used, queue_size: size }) {
+  if (rentable === false) return 'The owner no longer rents out this building.';
+  return size != null && used >= size ? `The queue is full: ${used} of ${size} slots used.` : '';
+}
+
+async function repeatHarvestWorkOrder(orderId) {
+  const account = M.player;
+  const order = M.workOrders?.orders?.find(item => String(item.work_order_id) === orderId);
+  if (!order?.repeat_order || ![1, 2, 3].includes(order.status) || BOARD?.player !== account) return;
+  if (order.rental) {
+    if (rentalBlocked(order.rental)) return;
+    await openInstead(() => openOrderScreen({ ...order.repeat_order, plotId: order.plot_id, rental: order.rental }));
+    return;
+  }
+  const plot = BOARD.plots.find(row => String(row.plot_id) === String(order.plot_id));
+  if (!plot?.building || plot.is_construction) throw new Error('The building for this order is unavailable.');
+  await closeHarvestModal();
+  if (M.open || BOARD?.player !== account || !BOARD.plots.includes(plot)) return;
+  await openRepeatWorkOrder(plot, order.repeat_order);
+}
+
+function workOrdersHtml() {
+  const state = M.workOrders;
+  if (!state?.orders) {
+    if (state?.failed) return '<p class="hm-dim">Work orders unavailable.</p>';
+    return `<div class="hm-orders"><span class="sr-only" role="status">Loading work orders…</span>
+      ${workOrderPlaceholders('Ready to claim', true)}
+      ${workOrderPlaceholders('In progress')}${workOrderPlaceholders('Queued')}</div>`;
+  }
+  const orders = [...state.orders].sort((a, b) => (a.status ?? 4) - (b.status ?? 4)
+    || (Date.parse(a.end_date) || Infinity) - (Date.parse(b.end_date) || Infinity));
+  const plots = new Map((BOARD?.plots || []).map(plot => [String(plot.plot_id), plot]));
+  const ownQueues = new Map();
+  for (const order of orders) {
+    if (!order.plot_id || ![2, 3].includes(order.status)) continue;
+    const key = order.plot_id;
+    if (!ownQueues.has(key)) ownQueues.set(key, []);
+    ownQueues.get(key).push(order);
+  }
+  const ownPositions = new Map();
+  for (const queue of ownQueues.values()) {
+    queue.sort((a, b) => a.status - b.status
+      || (Date.parse(a.start_date) || 0) - (Date.parse(b.start_date) || 0) || a.work_order_id - b.work_order_id);
+    queue.forEach((order, index) => ownPositions.set(order, [index + 1, queue.length]));
+  }
+  const orderCard = (order, ready) => {
+      const name = buildingItemLabel(order.item_symbol || '');
+      const progress = ready ? null : workOrderProgress(order, serverNowMs());
+      const percent = Math.floor(progress);
+      const plot = plots.get(String(order.plot_id));
+      const badge = plot?.plot && plot.deed_uid ? plotBadgeHtml(plot, plot.deed_uid)
+        : order.rental?.plot ? plotBadgeHtml(order.rental, '', { static: true }) : '';
+      const blueprint = BLUEPRINT_SYMBOL.test(order.item_symbol);
+      const digits = blueprint ? 3 : 2;
+      const primaryAmount = ready ? order.player_quantity ?? order.total_quantity : order.total_quantity;
+      const amount = primaryAmount == null ? '' : `<span class="hm-order-quantity">${num(primaryAmount, digits)}</span>`;
+      const destinationUid = order.destination_region_uid;
+      const destination = blueprint ? 'blueprint balance'
+        : destinationUid ? regionLabel(destinationUid).toLowerCase() : '';
+      const destinationHtml = destination ? `<small class="hm-order-destination">To ${esc(destination)}</small>` : '';
+      const amountDetail = ready
+        ? (order.total_quantity != null && primaryAmount !== order.total_quantity ? `${num(order.total_quantity, digits)} produced` : '')
+        : (order.player_quantity == null ? '' : `${num(order.player_quantity, digits)} net on claim`);
+      const progressHtml = progress == null ? '' : `<div class="hm-order-progress"><span class="hm-meter" role="progressbar" aria-valuenow="${percent}" aria-label="${esc(name)} work order progress" style="--pct:${progress}%"${order.status === 2 ? ` data-order-start="${esc(order.start_date)}" data-order-end="${esc(order.end_date)}"` : ''}><i></i></span><small aria-hidden="true">${percent}%</small></div>`;
+      const end = order.status === 2 || order.status === 3 ? humanizeInstant(order.end_date, { compactDate: true }) : null;
+      const finish = end ? `<small class="hm-order-finish"><time datetime="${esc(order.end_date)}" title="${esc(end.absolute)}" aria-label="${order.status === 3 ? 'Estimated finish' : 'Finishes'} ${esc(end.absolute)}">${esc(end.local)}</time>${order.status === 2 ? `<span class="hm-order-time-left" data-order-finish="${esc(order.end_date)}">${esc(workOrderTimeLeft(order.end_date, serverNowMs()))}</span>` : Number.isFinite(Date.parse(order.start_date)) ? `<span class="hm-order-time-left" data-order-begin="${esc(order.start_date)}">${esc(workOrderStartsIn(order.start_date, serverNowMs()))}</span>` : ''}</small>`
+        : order.status === 3 ? '<small class="hm-order-finish">Finish estimate unavailable</small>' : '';
+      const fullQueue = !ready && Number.isSafeInteger(order.queue_position) && Number.isSafeInteger(order.queue_count)
+        && order.queue_position >= 1 && order.queue_position <= order.queue_count;
+      const position = fullQueue ? [order.queue_position, order.queue_count] : ownPositions.get(order);
+      const scope = fullQueue ? 'in the building queue' : 'of your orders on this plot';
+      const lastOrder = isLastRunningOrder(order);
+      const blocked = order.rental ? rentalBlocked(order.rental) : '';
+      const addOrder = order.repeat_order && (order.rental || (plot?.building && !plot.is_construction))
+        ? `<button type="button" class="ceres-btn ceres-btn--secondary hm-order-add" data-control-density="compact"
+            data-control-mode="icon" aria-label="New order"${blocked ? ' aria-disabled="true"' : ''}${tipAttrs({ title: 'New order', body: blocked || (order.rental ? 'Order the same again in this building. You check it before you sign.' : 'Open a new order with these settings.') })}
+            data-hm="repeat-order" data-order-id="${esc(order.work_order_id)}">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>` : '';
+      const controls = badge || addOrder ? `<div class="hm-order-meta-controls">${badge}${addOrder}</div>` : '';
+      const slots = fullQueue ? workOrderSlots(order, plot) : null;
+      const occupancy = slots ? `${slots.used} of ${slots.capacity} queue slots used.` : '';
+      const queueText = position ? `${fullQueue ? 'Queue' : 'Your orders'} ${position[0]} of ${position[1]}` : '';
+      const rented = order.rental && orderRentalText(order, digits);
+      const count = rented ? `<span class="hm-order-rental"${tipAttrs({ title: rented.full,
+        body: [queueText && `${queueText}.`, occupancy].filter(Boolean).join(' ') })}>${esc(rented.short)}</span>`
+        : position ? `<span class="hm-order-position"${tipAttrs({ title: `${position[0]} of ${position[1]} ${scope}`,
+        body: [occupancy, lastOrder ? 'Last running order. Start a new order to keep producing.' : ''].filter(Boolean).join(' '), severity: lastOrder ? 'caution' : '' })}>${queueText}</span>` : '';
+      return `<li class="hm-order-card${ready ? ' is-ready' : lastOrder ? ' is-queue-low' : ''}${order.rental ? ' is-rented' : ''}">
+        ${controls || count ? `<div class="hm-order-meta">${controls}${count}</div>` : ''}
+        <div class="hm-order-item"${amountDetail ? tipAttrs({ title: amountDetail }) : ''}>${workOrderIconHtml(order.item_symbol, 'hm-order-icon')}<div>${amount}<strong>${esc(name)}</strong>${destinationHtml}</div></div>
+        ${progressHtml}${finish}</li>`;
+  };
+  const group = (title, items, ready = false) => !items.length ? '' : `<section class="hm-order-group"><h3 class="hm-sec-h">${title} <span>${items.length}</span></h3>
+    <ul class="hm-order-grid">${items.map(order => orderCard(order, ready)).join('')}</ul></section>`;
+  if (!orders.length) return '<p class="hm-dim">No current work orders.</p>';
+  return `<div class="hm-orders">
+    ${group('Ready to claim', orders.filter(order => order.status === 1), true)}
+    ${group('In progress', orders.filter(order => order.status === 2))}
+    ${group('Queued', orders.filter(order => order.status === 3))}
+    ${group('Other orders', orders.filter(order => ![1, 2, 3].includes(order.status)))}</div>`;
+}
+
+// Both happen before the next frame, so the board never shows in between.
+async function openInstead(open) {
+  try {
+    await stepScreenStyles();
+    const closing = closeHarvestModal();
+    if (!M.open) await Promise.all([closing, open()]);
+  } catch (error) { stageToast(error.message, true); }
+}
+
+async function claimReadyWorkOrders() {
+  const state = M.workOrders;
+  const account = M.player;
+  if (M.scopeKind !== 'orders' || !claimableWorkOrders(state).length || state.busy || state.pending || state.loading || state.failed || !walletReady(account)) return;
+  const preparation = new AbortController();
+  const current = () => M.open && M.scopeKind === 'orders' && M.workOrders === state && account === (CURRENT_PLAYER || BOARD?.player);
+  const deadline = setTimeout(() => {
+    preparation.abort(new Error('The wallet was not opened. Try claiming again.'));
+    state.message = 'The wallet did not open. Cancelling the claim preparation…';
+    if (current()) render();
+  }, 20000);
+  state.preparing = preparation;
+  state.busy = true;
+  state.message = 'Checking completed orders…';
+  render();
+  try {
+    const response = await fetch(playerQueryAppend('/api/work-orders/claim-preview'), { method: 'POST', signal: preparation.signal });
+    const quote = await response.json();
+    if (!current()) return;
+    if (!response.ok) {
+      if (response.status === 409) state.orders = state.orders.filter(order => order.status !== 1);
+      throw new Error(quote.detail || 'Could not review the claim.');
+    }
+    const operations = quote.chunks?.[0]?.operations;
+    if (quote.account !== account || quote.key_tier !== 'Posting' || operations?.length !== 1) throw new Error('The review did not match this wallet.');
+    const orderIds = orders => orders.map(order => String(order.work_order_id)).sort().join(',');
+    if (orderIds(claimableWorkOrders(state)) !== orderIds(quote.orders)) {
+      const readyIds = new Set(quote.orders.map(order => String(order.work_order_id)));
+      state.orders = [...quote.orders.map(order => ({ ...order, status: 1 })),
+        ...state.orders.filter(order => order.status !== 1 && !readyIds.has(String(order.work_order_id)))];
+      state.message = 'The queue changed. Review the updated orders.';
+      return;
+    }
+    state.message = 'Preparing the wallet request…';
+    render();
+    const review = await registerReview(account, operations, { reviewKey: 'work-orders:claim-all' });
+    if (!current()) return;
+    preparation.signal.throwIfAborted();
+    const sent = await requestSignatureThroughGate(account, operations, () => {}, 'Posting', null, {
+      actionId: review.actionId,
+      preparationSignal: preparation.signal,
+      onWalletRequested: () => {
+        if (!current()) throw new Error('The work order review was closed.');
+        clearTimeout(deadline);
+        state.preparing = null;
+        state.pending = true;
+        state.message = 'Approve the claim in your wallet. You can close this window while it finishes.';
+        render();
+      },
+    });
+    try { await sent.submitted; } catch (error) {
+      if (error?.neverSent || error?.broadcasted === false) { state.pending = false; throw error; }
+    }
+    state.message = 'Checking the claim with the game…';
+    if (current()) render();
+    const check = async (txId, { signal } = {}) => {
+      const result = await fetch(playerQueryAppend('/api/op-verify'), { method: 'POST', signal,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tx_id: txId, operations }) });
+      const data = await result.json();
+      if (!result.ok) throw new Error(data.detail || 'Claim result unavailable.');
+      if (data.state === 'domain-confirmed') return { state: 'confirmed', result: data };
+      if (['game-refused', 'domain-mismatch'].includes(data.state)) return { state: 'refused', result: data };
+      return { state: 'pending', result: data };
+    };
+    const verdict = await confirmAction({ account, operations, txId: sent.txId, check });
+    if (verdict.state === 'confirmed') {
+      state.pending = false;
+      state.orders = state.orders.filter(order => order.status !== 1);
+      state.message = 'Work orders claimed.';
+      invalidateWorkOrderQueues();
+      balancesChanged({ player: account, assets: quote.orders.map(order => order.item_symbol) });
+    } else if (['never-sent', 'refused'].includes(verdict.state)) {
+      state.pending = false;
+      state.message = verdict.result?.op_outcomes?.find(op => op.outcome === 'refused')?.error || 'The claim did not apply.';
+    } else {
+      state.message = 'Claim submitted. The game has not confirmed it yet.';
+    }
+  } catch (error) {
+    if (state.preparing || error.broadcasted === false || error.neverSent) state.pending = false;
+    state.message = preparation.signal.aborted ? 'The wallet was not opened. Try claiming again.' : error.message;
+  } finally {
+    clearTimeout(deadline);
+    state.preparing = null;
+    state.busy = false;
+    if (account === (CURRENT_PLAYER || BOARD?.player)) setReadyOrderCount(claimableWorkOrders(state).length);
+    if (current()) render();
+  }
+}
+
+function harvestTabs() {
+  const tabs = [['all', 'All regions'], ['regions', 'Regions']];
+  if (taxPlots().length) tabs.push(['taxes', 'Taxes']);
+  if (document.documentElement.dataset.land199 === 'true') tabs.push(['orders', 'Work Orders']);
+  return tabs;
 }
 
 function capacityCard(a, pending = false) {
@@ -586,6 +943,7 @@ function regionRowHtml(r, sharedKeys = null) {
 const TAX_TERRAINS = new Set(['badlands', 'bog', 'caldera', 'canyon', 'desert', 'forest', 'hills', 'jungle', 'lake', 'mountain', 'plains', 'river', 'swamp', 'tundra']);
 
 function taxPlots() {
+  if (BOARD?.player && M.player && BOARD.player.toLowerCase() !== M.player.toLowerCase()) return [];
   return (BOARD?.plots || []).filter((p) => ['keep', 'castle'].includes(String(p.worksite_type || '').toLowerCase()))
     .map((p) => ({ ...p, kind: String(p.worksite_type).toLowerCase() }))
     .sort((a, b) => String(a.region).localeCompare(String(b.region), undefined, { numeric: true }) || String(a.plot).localeCompare(String(b.plot), undefined, { numeric: true }));
@@ -604,6 +962,10 @@ function taxHeld(deed) {
 
 function chosenTaxDeeds() {
   return taxPlots().filter((p) => M.selectedTaxes.has(p.deed_uid) && taxHeld(p.deed_uid).length).map((p) => p.deed_uid);
+}
+
+function taxReadPending(plot) {
+  return !plotTaxes(plot.deed_uid) && !plotTaxesError(plot.deed_uid);
 }
 
 // Reads each Keep/Castle's taxes once per open (the board's boxes usually have them already); a read that lands
@@ -630,13 +992,14 @@ function taxBodyHtml() {
   const chosen = new Set(chosenTaxDeeds());
   const totals = {};
   chosen.forEach((d) => taxHeld(d).forEach((item) => { const k = String(item.token).toUpperCase(); totals[k] = (totals[k] || 0) + Number(item.balance); }));
-  const reading = plots.filter((p) => !plotTaxes(p.deed_uid) && !plotTaxesError(p.deed_uid)).length;
-  const line = reading ? `<div class="hm-statusline is-busy"><span class="hm-spin" aria-hidden="true"></span><span>Reading the collected taxes · ${plots.length - reading} of ${plots.length}…</span></div>`
+  const reading = plots.filter(taxReadPending).length;
+  const line = reading ? `<div class="hm-statusline is-busy" role="status">Reading collected taxes · ${plots.length - reading} of ${plots.length}…</div>`
     : chosen.size ? `<div class="hm-statusline is-ok"><span aria-hidden="true">✓</span><span>${chosen.size} ticked · a tax claim has no costs.</span></div>`
       : '<div class="hm-statusline"><span>Tick one or more Keeps or Castles to collect.</span></div>';
   const keys = sortedTokens(totals);
   const cards = keys.length ? keys.map((t) => { const icon = tokenIcon(t); return `<div class="hm-total">${icon ? `<img src="${icon}" alt="">` : ''}<span><b>${fmt2(totals[t])}</b><small>${esc(tokenLabel(t))}</small></span></div>`; }).join('')
-    : '<p class="hm-dim">Nothing ticked holds taxes yet.</p>';
+    : reading ? '<div class="hm-total" aria-hidden="true"><span class="hm-placeholder hm-placeholder-amount"></span></div>'.repeat(3)
+      : '<p class="hm-dim">Nothing ticked holds taxes yet.</p>';
   // each button carries its building -- the Keep/Castle icon of the player's own first plot of that kind.
   const kindBtn = (kind, label) => {
     const deeds = plots.filter((p) => p.kind === kind && taxHeld(p.deed_uid).length).map((p) => p.deed_uid);
@@ -645,17 +1008,15 @@ function taxBodyHtml() {
     const src = `${ASSET_BASE}/land/worksites/productionBuildingUniform/tax/${kind}/${own ? String(own.terrain).toLowerCase() : 'plains'}_icon.webp?r=${ART_REV}`;
     return `<button type="button" class="hm-btn is-secondary hm-kind-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="tax-kind" data-kind="${kind}"${deeds.length ? '' : ' disabled'}><img src="${src}" alt="" aria-hidden="true">${all ? 'Deselect' : 'Select'} all ${label}</button>`;
   };
-  // Keeps/Castles holding taxes first; the empty ones follow, faded (stable sort keeps region/plot order).
-  const ordered = plots.slice().sort((x, y) => (taxHeld(x.deed_uid).length ? 0 : 1) - (taxHeld(y.deed_uid).length ? 0 : 1));
-  const rows = ordered.map((p) => {
+  const rows = plots.map((p) => {
     const t = plotTaxes(p.deed_uid);
     const error = plotTaxesError(p.deed_uid);
     const held = taxHeld(p.deed_uid);
     const cap = Number(t?.capacity) || 0;
     const pct = t && cap > 0 ? Math.min(100, (Number(t.total) / cap) * 100) : null;
-    const recs = !t ? (error ? '<span class="hm-dim">Tax read unavailable</span>' : '<span class="hm-skel is-line" aria-hidden="true"></span>')
+    const recs = !t ? (error ? '<span class="hm-dim">Tax read unavailable</span>' : '<span class="hm-placeholder hm-placeholder-line" aria-hidden="true"></span>')
       : held.length ? held.map((item) => tok(String(item.token).toUpperCase(), Number(item.balance))).join('') : '<span class="hm-dim">Nothing collected yet</span>';
-    const pill = pct == null ? (error ? '<span class="hm-status is-bad">Unavailable</span>' : '<span class="hm-status is-muted"><span class="hm-skel is-pill" aria-hidden="true"></span></span>')
+    const pill = pct == null ? (error ? '<span class="hm-status is-bad">Unavailable</span>' : '<span class="hm-status is-muted"><span class="hm-placeholder hm-placeholder-amount" aria-hidden="true"></span></span>')
       : `<span class="hm-status ${held.length ? 'is-ok' : 'is-muted'}">${fmt2(pct)}% full</span>`;
     const name = p.kind === 'castle' ? 'Castle' : 'Keep';
     const region = String(p.region || '').split('-').pop().padStart(3, '0');
@@ -686,7 +1047,7 @@ function openRouting() {
     const producedKeys = new Set((M.run?.members || []).flatMap((m) => Object.entries(m.received_by_token || {})
       .filter(([symbol, value]) => !['DEC', 'SPS', 'VOUCHER'].includes(symbol) && Number(value) > 0).map(([symbol]) => `${m.region_uid}|${String(symbol).toUpperCase()}`)));
     const offered = produced.size ? boardRegions().filter((region) => produced.has(region.region_uid)) : boardRegions();
-    const setup = createRoutingSetup({ player: account, scope, regions: offered, produced: producedKeys.size ? producedKeys : null, receipts: M.run?.attemptIds || [], initialRules: M.routeDrafts, onRulesChange: (rules) => { if (M.player === account) M.routeDrafts = rules; },
+    const setup = createRoutingSetup({ player: account, scope, regions: offered, produced: producedKeys.size ? producedKeys : null, receipts: M.run?.attemptIds || [],
       enabledKinds: M.v2Kinds, offerOnlyKinds: M.v2OfferOnly, signingEnabled: M.v2Signing, onRender: render,
       isCurrent: () => M.v2 === setup && M.open && M.openId === openId && M.player === account });
     M.v2 = setup;
@@ -738,7 +1099,12 @@ function batchStatusPill(region) {
   return { label: 'Preview pending', tone: 'is-muted' };
 }
 
+const wholeHarvestAmount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format;
+
+const harvestEstimateLabels = ['After tax', 'Harvest costs', 'Net after costs'];
+
 function batchBodyHtml() {
+  const allRegions = M.scopeKind === 'all';
   const baseLayout = M.regionLayout || batchRegionLayout();
   const previewRows = new Map((M.preview?.regions || []).map((region) => [region.region_uid, region]));
   const positiveKeys = (values) => Object.keys(values || {}).filter((key) => RESOURCE_ORDER.includes(key) && Number(values[key]) > 0);
@@ -768,6 +1134,7 @@ function batchBodyHtml() {
   const rows = layout.rows.map((known) => ({ ...known, preview: previewRows.get(known.region_uid) }));
   const chosen = M.scopeKind === 'regions' ? rows.filter((row) => M.selectedRegions.has(row.region_uid)) : rows;
   const fresh = !!M.preview;
+  const waitingForPreview = !fresh && (M.loading || !M.error);
   const blocked = chosen.filter((row) => ['short', 'unknown', 'unavailable'].includes(row.preview?.status));
   const blockerLabels = { short: 'Needs funding', unknown: 'Balance unavailable', unavailable: 'Quote unavailable' };
   const blockerCounts = blocked.reduce((counts, row) => {
@@ -777,7 +1144,7 @@ function batchBodyHtml() {
   const active = chosen.filter((row) => Object.keys(row.preview?.net_by_token || {}).length);
   const status = !fresh ? (M.error || 'Reading fresh amounts, costs and balances from the game…')
     : blocked.length ? `${Object.entries(blockerCounts).map(([kind, count]) => `${count} ${blockerLabels[kind]}`).join(' · ')}. ${M.scopeKind === 'all' ? 'Harvest all is blocked.' : 'Blocked.'}`
-      : active.length ? '' : M.scopeKind === 'regions' && !chosen.length ? 'Tick one or more regions to harvest.' : 'Nothing to harvest right now.';
+      : active.length ? '' : 'Nothing to harvest right now.';
   const totals = {};
   chosen.forEach((row) => layout.resources.forEach((symbol) => {
     const amount = totals[symbol] || { received: 0, cost: 0 };
@@ -791,14 +1158,15 @@ function batchBodyHtml() {
     }
     totals[symbol] = amount;
   }));
-  const slots = (values, kind, resources, loading = false, showZero = []) => batchSlotsHtml(layout.resources, values, resources, kind, loading, showZero);
+  const slots = (values, kind, resources, loading = false, showZero = []) => batchSlotsHtml(layout.resources, values, resources, kind, loading, showZero, wholeHarvestAmount);
   const totalValues = (kind) => Object.fromEntries(layout.resources.map((symbol) => {
     const amount = totals[symbol] || { received: 0, cost: 0 };
     const net = netAfterCosts({ token: symbol, net: amount.received, costs: { [symbol]: amount.cost } })[0].amount;
     return [symbol, amount.range && kind !== 'cost' ? { min: amount.range.min - (kind === 'net' ? amount.cost : 0), max: amount.range.max - (kind === 'net' ? amount.cost : 0) } : kind === 'received' ? amount.received : kind === 'cost' ? amount.cost : net];
   }));
-  const totalOpen = M.costsOpen.has('total');
-  const totalToggle = `<button type="button" class="hm-batch-costs ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="show-costs" aria-expanded="${totalOpen}"${fresh ? '' : ' disabled aria-hidden="true" tabindex="-1"'}>${totalOpen ? 'Hide costs' : 'Show costs'}</button>`;
+  const totalHasDetails = Object.values(totals).some(({ cost }) => cost > 0);
+  const totalOpen = fresh && totalHasDetails && M.costsOpen.has('total');
+  const totalToggle = !totalHasDetails ? '' : `<button type="button" class="hm-batch-costs ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="show-costs" aria-expanded="${totalOpen}"${fresh ? '' : ' disabled aria-hidden="true" tabindex="-1"'}>${totalOpen ? 'Hide costs' : 'Show costs'}</button>`;
   const isNoProduction = (row) => fresh
     ? (!row.preview && !row.resources.length) || (row.preview?.status === 'nothing' && row.preview?.idle && !(row.preview?.waiting_entries || []).length)
     : !row.resources.length;
@@ -806,13 +1174,18 @@ function batchBodyHtml() {
   const noProduction = idleRows.length ? `<div class="hm-batch-no-production"><span>No production:</span>${idleRows.map((row) => {
     return batchRegionPlaqueHtml(row.region_number, row.region_uid);
   }).join('')}</div>` : '';
-  const totalLines = totalOpen && fresh
-    ? batchLedgerRows(slots(totalValues('received'), 'received', layout.resources), slots(totalValues('cost'), 'cost', layout.resources), slots(totalValues('net'), 'net', layout.resources))
-    : `<div class="hm-batch-ledger-line"><span class="hm-batch-ledger-label" aria-hidden="true"></span>${slots(totalValues('net'), 'net', layout.resources, !fresh)}<span class="hm-batch-toggle-spacer" aria-hidden="true"></span></div>`;
-  const regionLines = rows.map((row) => {
+  const totalNetSlots = slots(totalValues('net'), 'net', layout.resources, waitingForPreview,
+    layout.resources.filter(symbol => totals[symbol]?.received || totals[symbol]?.cost || totals[symbol]?.range));
+  const totalNet = `<div class="hm-batch-ledger-line"><span class="hm-batch-ledger-label" aria-hidden="true"></span>${totalNetSlots}<span class="hm-batch-toggle-spacer" aria-hidden="true"></span></div>`;
+  let totalLines = totalNet;
+  if (totalOpen) {
+    const totalCosts = slots(totalValues('cost'), 'cost', layout.resources);
+    totalLines = batchLedgerRows(slots(totalValues('received'), 'received', layout.resources), totalCosts,
+      totalNetSlots, harvestEstimateLabels);
+  }
+  const regionLines = allRegions ? '' : rows.map((row) => {
     const number = String(row.region_number);
     const safeNumber = esc(number);
-    const open = M.costsOpen.has(row.region_uid);
     const plaque = batchRegionPlaqueHtml(number, row.region_uid);
     const picking = M.scopeKind === 'regions';
     // the label gives the tick box a 44 px tap area on the phone (display: contents on desktop).
@@ -827,29 +1200,36 @@ function batchBodyHtml() {
       const range = row.preview?.ore_ranges?.[symbol];
       if (range) { received[symbol] = range; net[symbol] = { min: range.min - costs[symbol], max: range.max - costs[symbol] }; }
     });
-    const hasCosts = Object.values(costs).some((cost) => cost > 0);
-    const toggle = `<button type="button" class="hm-batch-row-toggle" data-hm="show-costs" data-region="${esc(row.region_uid)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} costs for region ${safeNumber}"${fresh && hasCosts ? '' : ' disabled'}><span class="ceres-chevron" aria-hidden="true"></span></button>`;
+    const hasCosts = fresh && !idle && Object.values(costs).some(cost => cost > 0);
+    const open = hasCosts && M.costsOpen.has(row.region_uid);
+    const toggle = hasCosts ? `<button type="button" class="hm-batch-costs ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="show-costs" data-region="${esc(row.region_uid)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} costs for region ${safeNumber}">${open ? 'Hide costs' : 'Show costs'}</button>` : '';
     const state = fresh ? batchStatusPill(row.preview || { status: 'nothing', idle: true }) : { label: 'Preview pending', tone: 'is-muted' };
-    const stateColumn = `<span class="hm-batch-region-actions">${state.blocking && !idle ? `<span class="hm-batch-state-label ${state.tone}">${esc(state.label)}</span>` : ''}<span class="hm-batch-state-dot ${state.tone}" data-tip="${esc(state.label)}" aria-label="${esc(state.label)}"></span>${toggle}</span>`;
-    const rowSlots = (kind, values) => slots(values, kind, row.resources, !fresh, kind === 'net' ? row.resources.filter((symbol) => received[symbol] || costs[symbol]) : []);
+    const stateColumn = `<span class="hm-batch-region-actions">${state.blocking && !idle ? `<span class="hm-batch-state-label ${state.tone}">${esc(state.label)}</span>` : ''}${toggle}</span>`;
+    const rowSlots = (kind, values) => slots(values, kind, row.resources, waitingForPreview, kind === 'net' ? row.resources.filter((symbol) => received[symbol] || costs[symbol]) : []);
     const leading = picking ? `<span class="hm-batch-leading">${pick}${plaque}</span>` : plaque;
-    const lines = idle && !(row.preview?.waiting_entries || []).length
+    const lines = idle
       ? `<div class="hm-batch-region-line">${leading}<span class="hm-batch-idle-status hm-batch-state-label ${state.tone}">${esc(state.label)}</span>${stateColumn}</div>`
-      : batchRegionLedgerHtml({ leading, received: rowSlots('received', received), costs: rowSlots('cost', costs), net: rowSlots('net', net), actions: stateColumn, open: open && fresh });
-    const waiting = (row.preview?.waiting_entries || []).map((entry) => {
-      const left = Math.max(0, (Date.parse(entry.next_op_at) - serverNowMs()) / 3.6e6);
-      const amount = entry.ore_ranges?.[entry.token] || Number(entry.net);
-      const available = new Date(entry.next_op_at);
-      const captured = new Date(entry.estimated_at || entry.captured_at);
-      const boardRead = entry.board_read_at ? new Date(entry.board_read_at) : null;
-      const when = Number.isFinite(available.getTime()) ? available.toLocaleString() : entry.next_op_at;
-      const asOf = Number.isFinite(captured.getTime()) ? captured.toLocaleString() : (entry.estimated_at || entry.captured_at);
-      const boardAt = boardRead && Number.isFinite(boardRead.getTime()) ? ` · board read ${boardRead.toLocaleString()}` : '';
-      return `<div class="hm-batch-waiting-row"><span class="hm-batch-waiting-name">${esc(entry.plot || entry.deed_uid || 'Plot')}</span>${batchBadgeHtml(entry.token, amount, 'waiting')}<span class="hm-batch-waiting-note">Estimated accrued as of ${esc(asOf)}${esc(boardAt)} · available at ${esc(when)} · ${left ? `in ${fmtDuration(left)}` : 'refreshing quote'}</span></div>`;
-    }).join('');
-    return `<div class="hm-batch-region${picking ? ' is-picking' : ''}" data-region="${esc(row.region_uid)}">${lines}${waiting}</div>`;
+      : batchRegionLedgerHtml({ leading, received: open ? rowSlots('received', received) : '', costs: open ? rowSlots('cost', costs) : '', net: rowSlots('net', net), actions: stateColumn, open, labels: harvestEstimateLabels });
+    return `<div class="hm-batch-region${picking ? ' is-picking' : ''}" data-region="${esc(row.region_uid)}">${lines}</div>`;
   }).join('');
-  return `${oreSymbols.length ? '<p class="hm-hint">Expected ore ranges; the game determines the split at harvest.</p>' : ''}${routingEntryHtml()}<div class="hm-batch-grid">${batchTotalHtml('Total · net after tax and costs', esc(status), totalToggle, totalLines)}<section class="hm-batch-regions"><h3 class="hm-sec-h">Regions</h3><div class="hm-batch-region-list">${regionLines}</div>${noProduction}</section></div>${(M.preview?.issues || []).length ? `<p class="hm-hint">${esc(M.preview.issues.join(' · '))}</p>` : ''}`;
+  // Owner request 20 Dec 2026: the routing box sits under the harvested resources, not above them.
+  const regionList = `<div class="hm-batch-region-list">${regionLines}</div>${noProduction}`;
+  const regionNames = group => group.map(row => row.region_number).filter(Boolean)
+    .map(String).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).join(', ');
+  const included = regionNames(active);
+  const blockedRegions = regionNames(blocked);
+  const cooling = rows.filter(row => row.preview?.status === 'nothing' && coolLeft(row.preview) > 0);
+  const cooldownRegions = regionNames(cooling);
+  const withoutHarvest = regionNames(rows.filter(row => !active.includes(row) && !blocked.includes(row) && !cooling.includes(row)));
+  const overview = fresh
+    ? [included && `Included: ${included}`, cooldownRegions && `Cooling down: ${cooldownRegions}`, withoutHarvest && `Nothing ready: ${withoutHarvest}`,
+      blockedRegions && `Blocked: ${blockedRegions}`].filter(Boolean).join(' · ')
+    : '';
+  const oreHint = oreSymbols.length ? ' Ore ranges are estimates. The game determines the mix at harvest.' : '';
+  const overviewHtml = allRegions
+    ? `${oreHint ? `<p class="hm-hint">${oreHint.trim()}</p>` : ''}<div class="hm-batch-grid hm-batch-preview">${batchTotalHtml('Total · net after tax and costs', esc(status), totalToggle, totalLines)}<p class="hm-region-overview">${esc(overview)}</p></div>`
+    : `<section class="hm-batch-regions hm-batch-preview" aria-label="Regions"><p class="hm-scope-hint">Select the regions you want to harvest.${oreHint}</p>${M.error ? `<p role="status">${esc(M.error)}</p>` : ''}${regionList}</section>`;
+  return `${overviewHtml}${routingEntryHtml()}${(M.preview?.issues || []).length ? `<p class="hm-hint">${esc(M.preview.issues.join(' · '))}</p>` : ''}`;
 }
 
 // an empty batch says why instead of "0 Posting signatures".
@@ -869,6 +1249,13 @@ function confirmGateAttrs(blocked) {
 }
 
 function footerHtml() {
+  if (M.scopeKind === 'orders') {
+    const state = M.workOrders;
+    const disabled = !claimableWorkOrders(state).length || state.busy || state.pending || state.loading || state.failed || !walletReady(M.player);
+    const claim = `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" data-hm="claim-orders"${disabled ? ' disabled' : ''}>Claim All</button>`;
+    const loadingInitialOrders = state?.loading && !state.orders;
+    return `<footer class="hm-foot"><span class="hm-note" role="status">${esc(loadingInitialOrders ? '' : state?.message || '')}</span><span class="hm-btns"><span class="wallet-sign-pair">${walletControlsHtml(M.player, M.walletControlId)}${claim}</span></span></footer>`;
+  }
   if (M.reviewing) {
     const label = M.scopeKind === 'taxes' ? 'Reviewing taxes…' : 'Reviewing harvest…';
     return `<footer class="hm-foot"><span class="hm-note" role="status" aria-live="polite"><span class="hm-spin" aria-hidden="true"></span>${label}</span><span class="hm-btns"><button type="button" class="hm-btn is-ghost ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="close">Close</button></span></footer>`;
@@ -911,7 +1298,7 @@ function footerHtml() {
   const noteLine = lagText && note ? `${note} · ${esc(lagText)}` : note;   // one line, existing note style
   const primary = !signingOn
     ? `<button type="button" class="hm-btn is-primary is-off ceres-btn ceres-btn--primary" data-control-density="comfortable" disabled${pv ? ' aria-describedby="harvest-signing-note"' : ''}>${pv ? 'Signing unavailable' : 'Preparing harvest…'}</button>`
-    : `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" data-hm="confirm"${confirmGateAttrs(!pv || M.run || (M.mode === 'plot' ? (pv.blocked || !pv.chunks?.length) : (chosenBlocked || !batchSigs)))} data-control-case="commit">${COMMIT_ICON}${label}</button>`;
+    : `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" data-hm="confirm"${confirmGateAttrs(!pv || M.loading || M.error || M.run || (M.mode === 'plot' ? (pv.blocked || !pv.chunks?.length) : (chosenBlocked || !batchSigs)))} data-control-case="commit">${COMMIT_ICON}${label}</button>`;
   return `<footer class="hm-foot">${pv && !signingOn ? `<span class="hm-note" id="harvest-signing-note">${SIGNING_OFF_TEXT}</span>` : ''}<span class="hm-note">${noteLine}</span><span class="hm-btns"><button type="button" class="hm-btn is-ghost ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="close">Close</button>${secondary}<span class="wallet-sign-pair">${walletControlsHtml(M.player, M.walletControlId, { compactRequest: true })}${primary}</span></span></footer>`;
 }
 
@@ -922,18 +1309,30 @@ function tokenCells(obj) {
   return keys.length ? keys.map((t) => tok(t, obj[t])).join('') : '<span class="hm-dim">—</span>';
 }
 
+function harvestRunMetaHtml(run) {
+  const txIds = [...new Set([...(run.txIds || []), ...(run.txId ? [run.txId] : [])])];
+  const tx = txIds.map((id, index) => `<a class="harvest-receipt-transaction" href="https://hivehub.dev/tx/${esc(id)}" target="_blank" rel="noopener">View transaction${txIds.length > 1 ? ` ${index + 1}` : ''} <span>${esc(id.slice(0, 8))}…${esc(id.slice(-6))}</span></a>`).join('');
+  const lagText = M.mode === 'batch' ? M.lag?.text() : '';
+  return `${tx ? `<div class="hm-run-transactions">${tx}</div>` : ''}${lagText ? `<p class="hm-hint">${esc(lagText)}</p>` : ''}`;
+}
+
 function runBodyHtml() {
   const run = M.run;
   if (run.phase === 'success') {
-    return harvestSuccessHtml(run, { tax: isTaxCollection(), costsOpen: M.costsOpen, layout: M.regionLayout });
+    return harvestSuccessHtml(run, { tax: isTaxCollection(), costsOpen: M.costsOpen });
+  }
+  if (run.phase === 'keychain' || run.phase === 'queued' || run.phase === 'confirming' || run.phase === 'pending') {
+    const message = {
+      keychain: () => walletSigningStatus(M.player),
+      queued: () => 'Submitting signed transactions…',
+      confirming: () => 'Ceres is checking for the harvest results.',
+      pending: () => run.message || 'Ceres keeps checking for the harvest results.',
+    }[run.phase]();
+    const stop = run.busy && run.chunks > 1 ? '<button type="button" class="hm-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="stop">Stop after this transaction</button>' : '';
+    return `<div class="hm-run is-waiting" role="status"><span class="hm-spin" aria-hidden="true"></span><span>${esc(message)}</span></div>${harvestRunMetaHtml(run)}${stop}`;
   }
   const banner = {
-    keychain: '',
-    queued: '<div class="hm-run is-busy" role="status"><span class="hm-spin" aria-hidden="true"></span><b>Signed — queued transactions are being submitted…</b></div>',
-    confirming: `<div class="hm-run is-busy" role="status" aria-live="polite"><span class="hm-spin" aria-hidden="true"></span><span><b>Broadcast — confirming…</b> ${run.txId ? `Transaction ${esc(run.txId.slice(0, 12))}… is on its way; reading the game's result.` : ''}</span></div>`,
     failed: `<div class="hm-run is-bad" role="alert"><span class="hm-run-ic" aria-hidden="true">✕</span><span><b>Harvest failed.</b> ${esc(run.message || '')}</span></div>`,
-    // one automatic state line; no manual control (IN-0706). The shared confirmer keeps reading.
-    pending: `<div class="hm-run is-pending" role="status" aria-live="polite"><span class="hm-spin" aria-hidden="true"></span><span><b>Sent — waiting for the game's result.</b> ${esc(run.message || 'Ceres keeps checking automatically; nothing will be sent again.')}</span></div>`,
     never_sent: `<div class="hm-run is-bad" role="alert"><span class="hm-run-ic" aria-hidden="true">✕</span><span><b>Not sent.</b> ${esc(run.message || 'Hive has no record of this harvest. Nothing changed.')}</span></div>`,
   }[run.phase] || '';
   const rows = run.members.map((m) => {
@@ -943,13 +1342,7 @@ function runBodyHtml() {
     return `<div class="hm-rgrid-row" role="row"><span role="cell" data-label="Scope">${where}</span><span role="cell" data-label="Result" class="hm-out is-${outcome}">${esc(OUTCOME_TEXT[outcome] || outcome)}${m.error ? `: ${esc(m.error)}` : ''}</span><span role="cell" data-label="Received · after tax">${tokenCells(m.received_by_token)}</span><span role="cell" data-label="Resources spent">${tokenCells(m.costs_by_token)}</span><span role="cell" data-label="Found">${finds}</span></div>`;
   }).join('');
   const table = `<div class="hm-rgrid" role="table" aria-label="Harvest result"><div class="hm-rgrid-row is-head" role="row"><span role="columnheader">Scope</span><span role="columnheader">Result</span><span role="columnheader">Received · after tax</span><span role="columnheader">Resources spent</span><span role="columnheader">Found</span></div>${rows}</div>`;
-  // a harvest sent as several transactions lists every one, not only the last.
-  const txIds = [...new Set([...(run.txIds || []), ...(run.txId ? [run.txId] : [])])];
-  const tx = txIds.length ? `<p class="hm-hint">${txIds.length > 1 ? 'Transactions' : 'Transaction'} ${txIds.map((id) => `<a href="https://hivehub.dev/tx/${esc(id)}" target="_blank" rel="noopener">${esc(id)}</a>`).join(' · ')}</p>` : '';
-  const lagText = M.mode === 'batch' && run.phase !== 'success' ? M.lag?.text() : '';
-  const lag = lagText ? `<p class="hm-hint">${esc(lagText)}</p>` : '';   // refreshed while the run waits
-  const stop = run.busy && run.chunks > 1 ? '<button type="button" class="hm-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="stop">Stop after this transaction</button>' : '';
-  return `${banner}<div class="hm-card">${table}${tx}${lag}${stop}</div>`;
+  return `${banner}<div class="hm-card">${table}${harvestRunMetaHtml(run)}</div>`;
 }
 
 function resultFooterHtml() {
@@ -961,6 +1354,7 @@ function resultFooterHtml() {
 }
 
 function modalBodyHtml() {
+  if (M.scopeKind === 'orders') return workOrdersHtml();
   if (M.v2) return M.v2.html();
   if (M.routing && !M.harvestPreparing) return M.routing.html();
   if (M.harvestPreparing && !M.run) {
@@ -970,7 +1364,8 @@ function modalBodyHtml() {
     return `${status}${M.routing?.html() || ''}`;
   }
   if (M.run) return runBodyHtml() + auraLabChangesHtml(M.run.auraLabChanges) + (!M.run.busy && M.run.phase !== 'success' && M.mode === 'batch' && M.scopeKind !== 'taxes' && (M.routingRunId || M.run.attemptIds?.length) ? routingEntryHtml(true) : '');
-  return `${scopeHtml()}${M.mode === 'plot' ? plotBodyHtml() : M.scopeKind === 'taxes' ? taxBodyHtml() : batchBodyHtml()}${auraLabChangesHtml(M.preview?.aura_lab_changes)}`;
+  const hint = M.scopeKind === 'taxes' ? 'Tick the Keeps and Castles to collect. Each is one operation, up to 4 per signature.' : '';
+  return `${hint ? `<p class="hm-scope-hint">${hint}</p>` : ''}${M.mode === 'plot' ? plotBodyHtml() : M.scopeKind === 'taxes' ? taxBodyHtml() : batchBodyHtml()}${auraLabChangesHtml(M.preview?.aura_lab_changes)}`;
 }
 
 // L20-1-7: after the buildings release the server names each Aura Lab plot whose type the game changes at this
@@ -981,24 +1376,105 @@ function auraLabChangesHtml(changes) {
   return `<div class="hm-card hm-aura-lab-change" role="note"><ul class="hm-hint">${lines}</ul></div>`;
 }
 
+function renderHarvestTabs(panel, header, content, footer) {
+  const sameOpen = panel.dataset.harvestScreen === 'tabs' && panel.dataset.harvestOpenId === String(M.openId);
+  if (!sameOpen) {
+    panel.innerHTML = `${header}<div class="hm-tab-rail"><div class="ceres-tabs wallet-tabs--icons hm-tabs" role="tablist" aria-label="Harvest"></div>
+      <button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="new-order">New work order</button>
+      <button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="rent-settings">Rent settings</button>
+      <button type="button" class="hm-tab-refresh ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="reload-orders" hidden>Refresh</button></div>
+      <div class="hm-body" id="harvest-tab-panel" role="tabpanel"></div>`;
+    M.tabMarkup = null;
+    M.tabFooter = null;
+  }
+  const tabs = panel.querySelector('.hm-tabs');
+  const choices = harvestTabs();
+  const keys = choices.map(([kind]) => kind).join(',');
+  if (tabs.dataset.kinds !== keys) {
+    tabs.dataset.kinds = keys;
+    tabs.innerHTML = choices.map(([kind, label]) => `<button id="harvest-tab-${kind}" type="button" class="wallet-tab--icon" role="tab" data-hm="scope" data-kind="${kind}" aria-controls="harvest-tab-panel">${label}</button>`).join('');
+  }
+  tabs.querySelectorAll('[role="tab"]').forEach(tab => {
+    const active = tab.dataset.kind === M.scopeKind;
+    tab.setAttribute('aria-selected', String(active));
+    tab.setAttribute('aria-disabled', String(!!M.reviewing));
+    tab.tabIndex = active ? 0 : -1;
+  });
+  const body = panel.querySelector('#harvest-tab-panel');
+  panel.querySelectorAll('[data-hm="new-order"], [data-hm="rent-settings"]').forEach(button => { button.hidden = !keys.includes('orders'); });
+  const refresh = panel.querySelector('.hm-tab-refresh');
+  refresh.hidden = M.scopeKind !== 'orders';
+  refresh.disabled = !M.workOrders || !!(M.workOrders.busy || M.workOrders.pending || M.workOrders.loading);
+  refresh.textContent = M.workOrders?.failed ? 'Retry' : 'Refresh';
+  const previous = body.dataset.kind;
+  if (previous) M.tabScroll.set(previous, body.scrollTop);
+  const waiting = (M.scopeKind === 'orders' && !M.workOrders?.orders && !M.workOrders?.failed)
+    || (M.scopeKind === 'taxes' && taxPlots().some(taxReadPending))
+    || (['all', 'regions'].includes(M.scopeKind) && !M.preview && (M.loading || !M.error));
+  const entered = previous !== M.scopeKind;
+  const loaded = body.getAttribute('aria-busy') === 'true' && !waiting;
+  body.dataset.kind = M.scopeKind;
+  body.setAttribute('aria-labelledby', `harvest-tab-${M.scopeKind}`);
+  body.setAttribute('aria-busy', String(waiting));
+  if (content !== M.tabMarkup || entered) {
+    body.innerHTML = content;
+    M.tabMarkup = content;
+    body.scrollTop = M.tabScroll.get(M.scopeKind) || 0;
+    if ((entered || loaded) && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      body.getAnimations().forEach(animation => animation.cancel());
+      body.animate([{ opacity: .6 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    }
+  }
+  if (footer !== M.tabFooter) {
+    panel.querySelector('.hm-foot')?.remove();
+    panel.insertAdjacentHTML('beforeend', footer);
+    M.tabFooter = footer;
+  }
+  panel.dataset.harvestScreen = 'tabs';
+}
+
 function renderInner() {
   const el = document.getElementById('harvest-modal-overlay');
   if (!el || !M.open) return;
   const panel = el.querySelector('.harvest-panel');
   panel.classList.toggle('is-batch', M.mode === 'batch' && !M.run && !M.v2);
   panel.classList.toggle('is-r3', !!M.v2);
+  const tabbed = M.mode === 'batch' && !M.run && !M.v2 && !M.routing && !M.harvestPreparing;
+  panel.classList.toggle('has-harvest-tabs', tabbed);
+  if (tabbed && !harvestTabs().some(([kind]) => kind === M.scopeKind)) M.scopeKind = 'all';
   const body = modalBodyHtml();
   if (M.v2?.record && patchRoutingWindow(panel.querySelector('.r3-window'), body)) { scrollRouteIndexToActive(panel); updateRouteScrollCue(panel); drawRoutePointers(panel); return; }
-  const focusedKey = document.activeElement?.dataset?.hm ? `[data-hm="${document.activeElement.dataset.hm}"]` : null;
+  const focusedKey = panel.contains(document.activeElement) && document.activeElement?.dataset?.hm && document.activeElement.dataset.hm !== 'scope'
+    ? `[data-hm="${document.activeElement.dataset.hm}"]` : null;
   const focusedRegion = document.activeElement?.dataset?.hm === 'show-costs' ? document.activeElement.dataset.region : null;
+  const focusedCheck = panel.contains(document.activeElement) && document.activeElement.matches('[data-hm-region-check], [data-hm-tax-check]')
+    ? document.activeElement : null;
+  const oldBreakdown = panel.dataset.harvestOpenId === String(M.openId) ? panel.querySelector('.hm-region-breakdown') : null;
+  const breakdownFocus = oldBreakdown?.firstElementChild === document.activeElement;
+  const breakdownScroll = oldBreakdown?.querySelector('.hm-batch-region-list')?.scrollTop || 0;
   const scroll = panel.querySelector('.hm-body')?.scrollTop || 0;
   const routeListScroll = panel.querySelector('.r3-setup .r3-route-index')?.scrollTop || 0;
   // the wallet chooser no longer sits in its own row above the body -- footerHtml()
   // places it directly left of the Sign button, and the routing bundle action (harvest-routing.js)
   // places it left of its own Sign button while M.routing is active.
-  const runFooter = M.run?.busy ? `<footer class="hm-foot"><span class="hm-note${M.run.phase === 'keychain' && walletKind(M.player) === 'hiveauth' ? ' is-action' : ''}" role="status" aria-live="polite">${M.run.phase === 'keychain' ? `<span class="hm-spin" aria-hidden="true"></span>${esc(walletSigningStatus(M.player))}${walletSigningStatus(M.player).endsWith('.') ? '' : '…'}` : ''}</span><span class="hm-btns"><span class="wallet-sign-pair">${walletControlsHtml(M.player, M.walletControlId, { compactRequest: true })}</span></span></footer>` : (M.run?.phase === 'success' ? resultFooterHtml() : '<footer class="hm-foot"><span class="hm-note"></span><span class="hm-btns"><button type="button" class="hm-btn is-ghost ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="close">Close</button></span></footer>');
+  const runFooter = M.run?.busy
+    ? M.run.phase === 'keychain' ? `<footer class="hm-foot"><span class="hm-btns"><span class="wallet-sign-pair">${walletControlsHtml(M.player, M.walletControlId, { compactRequest: true })}</span></span></footer>` : ''
+    : M.run?.phase === 'success' ? resultFooterHtml() : '<footer class="hm-foot"><span class="hm-note"></span><span class="hm-btns"><button type="button" class="hm-btn is-ghost ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="close">Close</button></span></footer>';
   const v2Footer = '<footer class="hm-foot"><button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-hm="routing-back">Back to harvest</button><span class="hm-btns r3-modal-actions"></span></footer>';
-  panel.innerHTML = `<header class="hm-headr"><div>${titleHtml()}</div><button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-hm="close" aria-label="Close">${X_ICON}</button></header><div class="hm-body">${body}</div>${M.v2 ? v2Footer : M.routing ? M.routing.footerHtml() : M.run ? runFooter : footerHtml()}`;
+  const header = `<header class="hm-headr"><div>${titleHtml()}</div><button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-hm="close" aria-label="Close">${X_ICON}</button></header>`;
+  if (tabbed) renderHarvestTabs(panel, header, body, footerHtml());
+  else {
+    panel.innerHTML = `${header}<div class="hm-body">${body}</div>${M.v2 ? v2Footer : M.routing ? M.routing.footerHtml() : M.run ? runFooter : footerHtml()}`;
+    panel.dataset.harvestScreen = 'dialog';
+  }
+  panel.dataset.harvestOpenId = String(M.openId);
+  const breakdown = panel.querySelector('.hm-region-breakdown');
+  if (breakdown && breakdown.dataset.hmRegionBreakdown === oldBreakdown?.dataset.hmRegionBreakdown) {
+    breakdown.open = oldBreakdown.open;
+    const list = breakdown.querySelector('.hm-batch-region-list');
+    if (list) list.scrollTop = breakdownScroll;
+    if (breakdownFocus) breakdown.firstElementChild.focus({ preventScroll: true });
+  }
   const v2Actions = panel.querySelector('.r3-actions');
   if (M.v2 && v2Actions) panel.querySelector('.r3-modal-actions')?.replaceChildren(...v2Actions.content.cloneNode(true).childNodes);
   syncHarvestResourceDividers(panel);
@@ -1015,7 +1491,7 @@ function renderInner() {
     if (select.closest('.r3-setup')) select._csel?.trigger.setAttribute('data-control-density', 'comfortable');
   });
   const newBody = panel.querySelector('.hm-body');
-  if (newBody) newBody.scrollTop = scroll;
+  if (!tabbed && newBody) newBody.scrollTop = scroll;
   // only the route list scrolls, and the selected route
   // stays in view so its pointer reaches the edit panel.
   const routeList = panel.querySelector('.r3-setup .r3-route-index');
@@ -1028,9 +1504,10 @@ function renderInner() {
       else if (chip.offsetTop + chip.offsetHeight + pad > routeList.scrollTop + routeList.clientHeight) routeList.scrollTop = chip.offsetTop + chip.offsetHeight + pad - routeList.clientHeight;
     }
   }
-  if (focusedKey) {
-    const target = focusedRegion ? [...panel.querySelectorAll('[data-hm="show-costs"]')].find((button) => button.dataset.region === focusedRegion) : panel.querySelector(focusedKey);
-    target?.focus?.();
+  if ((focusedKey || focusedCheck) && !panel.contains(document.activeElement)) {
+    const target = focusedCheck ? [...panel.querySelectorAll('[data-hm-region-check], [data-hm-tax-check]')].find(node => node.value === focusedCheck.value)
+      : focusedRegion ? [...panel.querySelectorAll('[data-hm="show-costs"]')].find(button => button.dataset.region === focusedRegion) : panel.querySelector(focusedKey);
+    target?.focus?.({ preventScroll: true });
   }
   layoutOpenWalletDrawers(panel);
   scrollRouteIndexToActive(panel);
@@ -1038,7 +1515,7 @@ function renderInner() {
   drawRoutePointers(panel);
   // a shown cooldown counts down -- one redraw a minute, only while a cooldown is on screen and nothing runs.
   clearTimeout(M.cooldownTimer);
-  if (panel.querySelector('.hm-batch-state-label.is-warn, .hm-status.is-warn, .hm-batch-waiting-row')) {
+  if (panel.querySelector('.hm-batch-state-label.is-warn, .hm-status.is-warn')) {
     M.cooldownTimer = setTimeout(() => { if (M.open && !M.run?.busy && !M.v2) render(); }, 60000);
   }
   scheduleWaitingRefresh();
@@ -1082,6 +1559,27 @@ function render() {
 }
 
 function onTick(now) {
+  if (M.open && M.scopeKind === 'orders') {
+    const orders = document.getElementById('harvest-modal-overlay');
+    orders?.querySelectorAll('[data-order-finish]').forEach(label => {
+      const text = workOrderTimeLeft(label.dataset.orderFinish, now);
+      if (label.textContent !== text) label.textContent = text;
+    });
+    orders?.querySelectorAll('[data-order-begin]').forEach(label => {
+      const text = workOrderStartsIn(label.dataset.orderBegin, now);
+      if (label.textContent !== text) label.textContent = text;
+    });
+    orders?.querySelectorAll('[data-order-start]').forEach(bar => {
+      const progress = workOrderProgress({ status: 2, start_date: bar.dataset.orderStart, end_date: bar.dataset.orderEnd }, now);
+      if (progress == null) return;
+      bar.style.setProperty('--pct', `${progress}%`);
+      bar.setAttribute('aria-valuenow', String(Math.floor(progress)));
+      const label = bar.nextElementSibling;
+      const text = `${Math.floor(progress)}%`;
+      if (label && label.textContent !== text) label.textContent = text;
+    });
+    return;
+  }
   if (!M.open || M.mode !== 'plot' || M.run) return;
   const data = plotHarvest(M.deedUids[0]);
   const p = data?.projection;

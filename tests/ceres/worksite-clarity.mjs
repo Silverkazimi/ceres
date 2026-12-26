@@ -15,6 +15,7 @@ class Element {
   querySelectorAll() { return []; }
   addEventListener(type, cb) { (this.events[type] ||= []).push(cb); }
   focus() {} setAttribute() {}
+  replaceChildren() { this.innerHTML = ''; }
 }
 const document = {getElementById: id => elements.get(id), createElement: () => new Element(), activeElement:null,
   body:{appendChild(el){elements.set(el.id,el);}}};
@@ -37,6 +38,8 @@ const ws=await get('worksite.js'); await ws.evaluate();
 const bp=modules.get('building-preview.js').namespace;
 await ws.namespace.openWorksiteModal(row);
 let html=elements.get('worksite-modal-overlay').querySelector('.worksite-modal-body').innerHTML;
+assert.equal((html.match(/class="worksite-tile-grid"/g) || []).length, 1);
+assert.match(html, /data-worksite-section="options"[\s\S]*class="worksite-tile-grid"[\s\S]*data-worksite-section="current"/);
 assert.match(html,/On this plot[\s\S]*worksite-tile-kind">Worksite/);
 assert.match(html,/Worksites<\/h4>[\s\S]*Harvest one resource every hour into the region/);
 assert.match(html,/Buildings<\/h4>[\s\S]*Make refined resources or items from work orders you place/);
@@ -69,9 +72,10 @@ assert.match(html,/On this plot[\s\S]*Building · level 1/);
 assert.doesNotMatch(html,/<h4>Buildings<\/h4>/);
 assert.match(bp.specializationSummaryHtml({...special,orders:[{...recipes[0],symbol:'PLANKS'}]},'PLANKS'),/2 [\s\S]*Wood[\s\S]*100 effort PP · 3 units\/hour/);
 const construction=bp.buildingConstructionHtml(build,'Plains');
-assert.match(construction,/ws-blueprint[\s\S]*Blueprint needed[\s\S]*1 × Mill level 1 blueprint/);
-assert.match(construction,/Every level needs its own blueprint/);
-assert.match(construction,/Materials \(must be in this plot's region\)/);
-assert.doesNotMatch(construction.match(/<div class="l199-inputs">([\s\S]*?)<\/div><\/section>/)?.[1] || '',/blueprint/);
+assert.match(construction, /ws-blueprint[\s\S]*<b>Blueprint<\/b>[\s\S]*1 Mill level 1 blueprint/);
+assert.match(construction, /Each level is paid separately/);
+const materials = construction.split('Materials in this plot' + String.fromCodePoint(8217) + 's region')[1];
+assert.match(materials, /12 [\s\S]*Wood/);
+assert.doesNotMatch(materials, /blueprint/i);
 assert.doesNotMatch(bp.buildingConstructionHtml({...build,construction:{cost_per_biome:[{biome:'Default',construction_cost:[{symbol:'WOOD',qty:2}]}]}},'Plains'),/ws-blueprint/);
 console.log('rendered clarity contract passed');

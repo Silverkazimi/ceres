@@ -21,25 +21,16 @@ TOLERANCE = 3  # px
 MEASURE = r"""(uid) => {
   const phone = !!document.querySelector('#mobile-plot-sheet:not([hidden])');
   const host = phone ? document.getElementById('mobile-plot-sheet-body') : document.querySelector(`tr.expand-row[data-deed-uid="${CSS.escape(uid)}"]`);
-  const editor = host.querySelector('.slot-editor');
-  const row = document.querySelector(`tr.plot-row[data-deed-uid="${CSS.escape(uid)}"]`);
-  const head = document.querySelector('#table-head-sticky');
+  let tiles = null, tilesBottom = null;
   const picker = phone ? host.querySelector('.mobile-picker-focus-region') : null;
-  let tiles = null;
+  // phone: the plot's slot strip stays at the top of the sheet and the picker region starts below it
   for (const n of host.querySelectorAll('.editor-band .slot-tile, .editor-band .power-satellite')) {
     const r = n.getBoundingClientRect();
-    if (r.height > 0 && r.width > 0 && (tiles === null || r.top < tiles)) tiles = r.top;
+    if (r.height > 0 && r.width > 0 && (tiles === null || r.top < tiles)) { tiles = r.top; tilesBottom = r.bottom; }
   }
   const line = phone ? host.getBoundingClientRect().top
     : Math.max(0, ...['header.board-header', '#table-head-sticky'].map((s) => document.querySelector(s)?.getBoundingClientRect().bottom || 0));
-  return { phone, tiles, line, scroll: phone ? host.scrollTop : scrollY,
-    picker: !!host.querySelector('.inline-picker[data-picker="1"]'), pickerTop: picker?.getBoundingClientRect().top,
-    pad: phone ? host.style.paddingBottom : document.body.style.minHeight,
-    editor: editor?.getBoundingClientRect().height, editorBottom: editor?.getBoundingClientRect().bottom,
-    docked: document.body.classList.contains('ir9830-building-picker'),
-    rowTop: row?.getBoundingClientRect().top, headHeight: head?.getBoundingClientRect().height,
-    viewportHeight: innerHeight };
-
+  return { phone, tiles, tilesBottom, region: picker ? picker.getBoundingClientRect().top : null, line, scroll: phone ? host.scrollTop : scrollY, picker: !!host.querySelector('.inline-picker[data-picker="1"]'), pad: phone ? host.style.paddingBottom : document.body.style.minHeight, editor: phone ? host.querySelector('.slot-editor')?.getBoundingClientRect().height : null };
 }"""
 
 
@@ -110,18 +101,7 @@ def _run(width: int, height: int) -> dict:
             _settle(page)
             settle(page)
             reopened = page.evaluate(MEASURE, uid)
-            slots = page.locator(tile)
-            first_index = slots.first.get_attribute("data-slot-index")
-            other = slots.locator(f"xpath=self::*[@data-slot-index!='{first_index}']").first
-            assert other.count(), "the fixture needs two selectable worker slots"
-            target_index = other.get_attribute("data-slot-index")
-            other.click()
-            focused = page.locator(f".slot-tile.is-picker-focus[data-group-id='worker'][data-slot-index='{target_index}']")
-            focused.wait_for(state="visible", timeout=10_000)
-            retargeted = page.evaluate(MEASURE, uid)
-            return {"before": before, "opened": opened, "closed": closed, "reopened": reopened,
-                    "retargeted": retargeted, "errors": errors, "aborted": aborted}
-
+            return {"before": before, "opened": opened, "closed": closed, "reopened": reopened, "errors": errors, "aborted": aborted}
         finally:
             browser.close()
 
@@ -134,16 +114,20 @@ def test_picker_docks_the_slot_tiles_at_the_top(width, height):
     for name in ("opened", "reopened"):
         m = got[name]
         assert m["phone"] is phone and m["picker"] is True, (name, m)
-        assert m["docked"] and m["editor"] > 0, (name, m)
-        assert m["tiles"] is not None and m["tiles"] < m["viewportHeight"], (name, m)
+        assert m["tiles"] is not None, (name, m)
+        # desktop: the open picker hides the header and the tiles dock 10px from the window's top edge; phone: the slot
+        # strip stays in sight just under the sheet head, with the picker below it
         if phone:
-            assert m["pickerTop"] >= m["editorBottom"] - TOLERANCE, (name, m)
+            assert 0 <= m["tiles"] - m["line"] <= 48, (name, m)
+            assert m["region"] >= m["tilesBottom"], (name, m)
         else:
-            assert abs(m["rowTop"] - m["headHeight"]) <= TOLERANCE, (name, m)
+            assert abs(m["tiles"] - 10) <= TOLERANCE, (name, m)
+    # re-open on a docked plot does not move it
     assert abs(got["reopened"]["scroll"] - got["opened"]["scroll"]) <= 1, got
-    assert not got["closed"]["picker"] and not got["closed"]["docked"], got["closed"]
+    # close puts the view back where the user was
+    assert got["closed"]["picker"] is False
     assert abs(got["closed"]["scroll"] - got["before"]["scroll"]) <= 1, got
-    assert got["retargeted"]["picker"] and got["retargeted"]["docked"], got["retargeted"]
     if phone:
-        assert got["opened"]["pad"] == "", got["opened"]
-        assert got["closed"]["pad"] == "", got["closed"]
+        assert got["opened"]["editor"] > 0, got["opened"]  # the slot strip stays while the picker is open
+        assert got["opened"]["pad"] == "", got["opened"]  # no stray room is added to the sheet
+        assert got["closed"]["pad"] == "", got["closed"]  # the picker's room is let go

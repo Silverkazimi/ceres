@@ -31,7 +31,8 @@ export const CERES_STAGE = [];
 export const CERES_STAGED_WORKSITES = new Map();
 
 export function stageWorksiteBuild(deedUid, entry) {
-  if (CERES_STAGED_WORKSITES.get(deedUid)?.txId) return false;
+  const active = CERES_STAGED_WORKSITES.get(deedUid);
+  if (active?.txId || active?.confirmed || active?.pendingOperations) return false;
   CERES_STAGED_WORKSITES.set(deedUid, { ...entry, blockedReason: null, stagedAt: Date.now() });
   CERES_PREVIEWS.delete(deedUid);
   CERES_PREVIEWS.delete(CERES_PORTFOLIO_KEY);
@@ -59,6 +60,7 @@ export async function releasePendingStageBroadcasts(reviews = [...CERES_PREVIEWS
 export async function unstageWorksiteBuild(deedUid) {
   if (CERES_STAGED_WORKSITES.get(deedUid)?.txId) return false;
   const build = CERES_STAGED_WORKSITES.get(deedUid);
+  if (build?.kind === 'building' && (build.pendingOperations || build.confirmed)) return false;
   const reviews = [CERES_PREVIEWS.get(deedUid), CERES_PREVIEWS.get(CERES_PORTFOLIO_KEY)].filter(Boolean);
   if (!await releasePendingStageBroadcasts(reviews, build ? [build] : [])) return false;
   CERES_STAGED_WORKSITES.delete(deedUid);
@@ -317,9 +319,11 @@ export function stageForSlot(deedUid, groupId, slotIndex, action, assetRef, delt
 }
 
 function clearStageForGroup(deedUid, groupId) {
+  let removed = 0;
   for (let i = CERES_STAGE.length - 1; i >= 0; i--) {
-    if (CERES_STAGE[i].deed_uid === deedUid && CERES_STAGE[i].group_id === groupId) CERES_STAGE.splice(i, 1);
+    if (CERES_STAGE[i].deed_uid === deedUid && CERES_STAGE[i].group_id === groupId) { CERES_STAGE.splice(i, 1); removed += 1; }
   }
+  if (!removed) return; // speed review #11: nothing was staged here, so nothing to reprice, redraw or re-read
   CERES_PREVIEWS.delete(deedUid);
   CERES_PREVIEWS.delete(CERES_PORTFOLIO_KEY);
   refreshStageImpactForRow(deedUid);
@@ -376,6 +380,18 @@ export function refreshStageImpactForRow(deedUid) {
   queueStageImpactForRow(deedUid);
 }
 
+// Speed review #12: an undo of many plots queued one impact refresh per plot, and each redrew the whole Changes
+// panel. Redraws asked for in the same turn now run once, in the next microtask (before the next paint).
+let CHECKOUT_RENDER_QUEUED = false;
+function queueCheckoutRender() {
+  if (CHECKOUT_RENDER_QUEUED) return;
+  CHECKOUT_RENDER_QUEUED = true;
+  queueMicrotask(() => {
+    CHECKOUT_RENDER_QUEUED = false;
+    renderCheckoutSurface();
+  });
+}
+
 function queueStageImpactForRow(deedUid) {
   // Only the latest state waits while a request is in flight. A stale completion
   // never increments the revision or starts a chain of overlapping retries.
@@ -386,7 +402,7 @@ function queueStageImpactForRow(deedUid) {
     const revision = CERES_STAGE_IMPACT_REVISIONS.get(deedUid);
     const entries = stagedEntriesForRow(deedUid).filter((entry) => !entry._plan_invalid_reason && !entry._asset?.planned);
     if (!entries.length) {
-      renderCheckoutSurface();
+      queueCheckoutRender();
       return;
     }
     const row = BOARD?.plots.find((plot) => plot.deed_uid === deedUid);
@@ -396,7 +412,7 @@ function queueStageImpactForRow(deedUid) {
       const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}/stage-impact`), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ moves: entries.map(stageMovePayload),
-          staged_worksite: CERES_STAGED_WORKSITES.get(deedUid)?.target || null }),
+          staged_worksite: CERES_STAGED_WORKSITES.get(deedUid)?.kind === 'building' ? null : CERES_STAGED_WORKSITES.get(deedUid)?.target || null }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.detail || `Stage impact request failed: HTTP ${response.status}`);
@@ -410,7 +426,7 @@ function queueStageImpactForRow(deedUid) {
       CERES_STAGE_IMPACT_IN_FLIGHT.delete(deedUid);
       if (revision !== CERES_STAGE_IMPACT_REVISIONS.get(deedUid)) queueStageImpactForRow(deedUid);
       else {
-        renderCheckoutSurface();
+        queueCheckoutRender();
         updateMountedRow(deedUid);
       }
     }

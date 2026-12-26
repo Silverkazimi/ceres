@@ -271,6 +271,33 @@ def _check_drift(reviewed: dict, fresh: dict) -> None:
             raise HTTPException(409, "Wallet LP quote moved outside the reviewed limit")
 
 
+@router.post("/api/wallet/lp/split")
+async def split(request: Request, player: str | None = None):
+    """Add to a pool from one resource (maintainer 2026-12-26): how much of it to sell so the DEC received pairs with the rest.
+    One pools read, no operation. The sale and the deposit are each previewed and signed on their own afterwards."""
+    body = await _body(request)
+    player = player_for_request(request, player)
+    client_limits.limit(request, "wallet_lp")
+    if "swap_sell" in LP_GATE_REASONS or "add" in LP_GATE_REASONS:
+        raise HTTPException(409, LP_GATE_REASONS.get("swap_sell") or LP_GATE_REASONS.get("add"))
+    try:
+        symbol = operations._swap_symbol(body.get("resource_symbol"))
+        if symbol in TWO_STEP_SELL:
+            raise routing.RoutingError("This pool is outside the game; swap first, then add")
+        pools = await asyncio.to_thread(_pools)
+        if symbol not in pools:
+            raise routing.RoutingError("This pool is unavailable")
+        # The deposit is built again from the DEC the sale really paid, so only the smallest allowed margin is kept here.
+        view = routing.liquidity_funding_split(pools[symbol], body.get("amount"), "0.5")
+    except routing.RoutingError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, "Liquidity pools are unavailable") from exc
+    return {"player": player, "resource_symbol": symbol, "total": view["total_resource"], "sell": view["swap_resource"],
+            "dec": view["estimated_dec"], "rest": view["deposit_resource"], "rest_dec": view["required_dec"],
+            "upstream_calls": {"pools": 1}}
+
+
 @router.post("/api/wallet/lp/quote")
 async def quote(request: Request, player: str | None = None):
     """: a live quote for the swap card while the amount is typed -- exactly one pools read, no
@@ -460,7 +487,8 @@ def _verify(info, player: str, tx: str, body: dict) -> dict:
     if ((expected_kind == "swap_sell" and ("resource_amount" not in payload or "from_symbol" in payload))
             or (expected_kind == "swap_resource" and "from_symbol" not in payload)
             or (expected_kind == "swap_buy" and "dec_amount" not in payload)
-            or ((expected_kind == "transfer") != ("to_player" in payload))):  # only a transfer names another player
+            # a transfer names another player, or moves one resource between the player's own regions
+            or ((expected_kind == "transfer") != ("to_player" in payload or ("from_symbol" in payload and payload["from_symbol"] == payload["to_symbol"])))):
         raise HTTPException(409, "Transaction swap direction does not match the wallet LP intent")
     if {key: value for key, value in payload.items() if key != "app"} != {key: value for key, value in expected.items() if key != "app"}:
         raise HTTPException(409, "Transaction operation, pool, region or nonce differs from the wallet LP intent")
@@ -613,7 +641,7 @@ def _pending_id(effects: dict, key: str):
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
-SPS_BRIDGE_ACCOUNT = "player0021"  # the game's SPS/DEC pool account (a tx <tx id>: params.to)
+SPS_BRIDGE_ACCOUNT = "player0024"  # the game's SPS/DEC pool account (a tx <tx id>: params.to)
 
 
 def sps_funding_operation(player: str, info, tx: str, body: dict) -> dict:

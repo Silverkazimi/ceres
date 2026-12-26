@@ -135,7 +135,7 @@ def powered_worker_slots(
 ) -> int:
     """Return regular worker slots powered in the supplied live or projected state."""
     state = flags if flags is not None else (plot.get("staking_facts") or {})
-    _identity, family = _structure_identity(plot)
+    identity, family = _structure_identity(plot)
     if family == "worksite":
         if state.get("is_power_core_staked") is True or state.get("is_energized") is True:
             return WORKSITE_WORKER_CAPACITY
@@ -144,6 +144,12 @@ def powered_worker_slots(
         return 0
 
     live = _capacity_value(state.get("max_workers_allowed"))
+    if identity is None and live == 0:
+        # A first build still needs a worker staked before construction starts.
+        if state.get("is_power_core_staked") is True or state.get("is_energized") is True:
+            return WORKSITE_WORKER_CAPACITY
+        if state.get("is_runi_staked") is True:
+            return RUNI_ONLY_POWERED_SLOTS
     if flags is None or flags is plot.get("staking_facts"):
         return live or 0
     if state.get("is_power_core_staked") is True or state.get("is_energized") is True:

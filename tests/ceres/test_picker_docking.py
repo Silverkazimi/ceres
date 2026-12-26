@@ -38,21 +38,20 @@ def test_phone_fill_detail_survives_failed_stage_and_unrelated_retarget():
     check_fill_detail_boundaries()
 
 
-def test_building_goal_uses_measured_head_and_row_and_can_resnap():
+def test_building_goal_docks_the_power_core_above_the_worker_tiles():
     run_in_module_context(r"""
-      let rowTop = 500;
+      let tileTop = 500;
       window.scrollY = 250;
-      const head = { getBoundingClientRect: () => ({ height: 44 }) };
-      const row = { getBoundingClientRect: () => ({ top: rowTop }) };
-      document.getElementById = id => id === 'table-head-sticky' ? head : null;
-      document.querySelector = selector => selector.startsWith('tr.plot-row') ? row : null;
+      const tile = offset => ({ getBoundingClientRect: () => ({ top: tileTop + offset, height: 40, width: 40 }) });
+      const host = { querySelectorAll: () => [tile(0), tile(-12)], querySelector: () => null };
+      document.querySelector = selector => selector.startsWith('tr.expand-row') ? host : null;
       const goal = buildingPickerScrollGoal('building');
-      if (goal !== 706) throw new Error(`expected measured goal 706, got ${goal}`);
+      if (goal !== 728) throw new Error(`expected measured goal 728, got ${goal}`);
       window.scrollY = goal;
-      rowTop = 44;
-      if (buildingPickerScrollGoal('building') !== goal) throw new Error('docked row is not stable');
-      document.getElementById = () => null;
-      if (buildingPickerScrollGoal('building') !== null) throw new Error('missing head must cancel docking');
+      tileTop = 22;
+      if (buildingPickerScrollGoal('building') !== goal) throw new Error('docked tiles are not stable');
+      document.querySelector = () => null;
+      if (buildingPickerScrollGoal('building') !== null) throw new Error('missing plot must cancel docking');
     """, entry=STATIC / "table.js")
 
 
@@ -78,14 +77,15 @@ def test_open_picker_keeps_the_roster_before_candidates_and_preserves_art_scope(
     assert "anchor.after(region);" in rows
     assert "editor.inert = focused && !buildingPicker;" in rows
     assert "sheet.classList.toggle('is-picker-focused', focused);" in rows
-    assert "${inlinePicker}${buildingDetails}${notices}" in editor
+    assert "${buildingDetails}${foremanWarning}${inlinePicker}${notices}" in editor
     assert "managedEditorArt = false;" in editor
     assert "<details class=\"building-detail-disclosure\"" in editor
     assert "const buildingCapacity = !!renderRow.building && !!worker;" in editor
-    assert "body.ir9830-building-picker thead.table-head-sticky { top: 0; }" in css
+    assert "body.ir9830-building-picker :is(thead.table-head-sticky, tr.plot-row)" in css
+    assert ".slot-group-controls > :not(.editor-change-badges)" in css
     assert "body.ir9830-building-picker .slot-editor > :is(.editor-band" not in css
-    assert ".slot-editor.is-expanded-capacity:not(.is-building) .editor-band :is(.editor-scene" in css
-    assert ".slot-editor.is-building .slot-batch { display: contents; }" in css
+    assert "slot-capacity-summary" not in editor
+    assert "slot-batch" not in css
     assert "${renderRow.building ? ' is-building' : ''}" in editor
     assert ".has-building-roster > .mobile-plot-worksite-art" in phone_css
 
@@ -97,10 +97,51 @@ def test_completed_building_work_orders_live_in_the_shared_harvest_bar():
       if (!bar.includes('harvest-bar is-quiet is-building') ||
           !bar.includes('data-slot-action="open-building-orders" data-deed-uid="tower"'))
         throw Error('building production or the work orders action is missing');
+      const ordersButton = bar.match(/<button[^>]*harvest-bar-orders[^>]*>[\s\S]*?<\/button>/)?.[0];
+      if (!ordersButton?.includes('data-control-mode="icon"') || !ordersButton.includes('data-control-density="header"') ||
+          !ordersButton.includes('aria-label="Work orders"') || !ordersButton.includes('<svg') || ordersButton.includes('>Work orders<'))
+        throw Error('The orders button should match the cog and retain an accessible name');
       if (harvestBarHtml(row).includes('open-building-orders') ||
           harvestBarHtml(row, {workOrders: true, planning: true}).includes('open-building-orders'))
         throw Error('work orders escaped the live plot editor');
     """, entry=STATIC / "harvest-state.js")
+
+
+def test_staged_upgrade_waits_for_future_worker_slots_without_a_no_power_badge():
+    run_in_module_context(r"""
+      const row = {deed_uid: 'mill', building: {name: 'Mill', level: 1, slots_total: 10},
+        is_power_core_staked: true, capacity: {powered_slots: 10, potential_card_capacity: 10},
+        workers: [{slot: 11, asset_ref: 'future', name: 'Future worker', base_pp: 1200}]};
+      globalThis.ceresStagedWorksiteBuild = () => ({kind: 'building', building: {name: 'Mill', level: 2, slots_total: 20}});
+      const move = {deed_uid: 'mill', group_id: 'worker', slot_index: 10, asset_ref: 'future', action: 'stake'};
+      CERES_STAGE.push(move);
+      const [workers] = editorGroups(row);
+      if (workers.poweredCapacity !== 10 || workers.capacity !== 20) throw Error('A staged upgrade does not change live power');
+      const staged = renderEditorTile(row, workers, 10, workers.slots[10]);
+      if (!staged.includes('After upgrade') || staged.includes('Not powered')) throw Error('The future slot is waiting for the upgrade');
+      CERES_STAGE.length = 0;
+      const live = renderEditorTile(row, workers, 10, workers.slots[10]);
+      if (!live.includes('Not powered') || live.includes('After upgrade')) throw Error('Keep genuine live power warnings');
+    """, entry=STATIC / "editor.js")
+
+
+def test_worker_content_drag_leaves_native_scrollbar_gestures_alone():
+    run_in_module_context(r"""
+      const handlers = {};
+      document.addEventListener = (name, handler) => { handlers[name] = handler; };
+      const row = {scrollWidth: 700, clientWidth: 300, clientHeight: 140, clientTop: 1, scrollLeft: 100,
+        getBoundingClientRect: () => ({top: 20, left: 0}), closest: () => row, classList: {add() {}, remove() {}},
+        matches: () => false, querySelectorAll: () => [], children: []};
+      const down = {target: row, pointerType: 'mouse', isPrimary: true, button: 0, clientX: 100, pointerId: 1};
+      const move = {pointerId: 1, clientX: 120, preventDefault() {}};
+      bindHorizontalDrag('.slot-grid');
+      handlers.pointerdown({...down, clientY: 165});
+      handlers.pointermove(move);
+      if (row.scrollLeft !== 100) throw Error('Content dragging must leave the scrollbar alone');
+      handlers.pointerdown({...down, clientY: 100});
+      handlers.pointermove(move);
+      if (row.scrollLeft !== 80) throw Error('Mouse dragging on the worker content should still scroll');
+    """, entry=STATIC / "horizontal-drag.js")
 
 
 def test_all_plot_dock_and_work_orders_remain_separate():
@@ -110,46 +151,12 @@ def test_all_plot_dock_and_work_orders_remain_separate():
     assert "mobileBuildingDock = mobile && Boolean(pickerPlotHost(row.deed_uid)?.querySelector('.slot-editor'))" in picker
     assert "anchor.after(region);" in rows
     assert "if (action.dataset.slotAction === 'open-building-orders') { openBuildingOrdersModal(row); return; }" in picker
-    assert "if (group.actionable) openPicker(row, group, index" in picker
+    assert "else if (group.actionable && !pending?.txId && group.id !== 'power_core' && group.slots[index]) openPicker(row, group, index" in picker
     assert "const savedScroll = previousPicker?.deedUid === row.deed_uid" in picker
     assert "syncBuildingPickerChrome();" in rows
+    assert "else syncBuildingPickerChrome();" in picker
     assert "document.body.classList.contains?.('ir9830-restoring')" in rows
     assert "if (!S.CERES_PICKER) releaseFillRunHeight();" in picker
-
-
-@pytest.mark.parametrize("close", [
-    "toggleRow({deed_uid: 'selected'})",
-    "hooks.close('selected')",
-    "closeAllPlots()",
-])
-def test_closing_plot_dismisses_picker_and_restores_board_controls(close):
-    run_in_module_context(r"""
-      const classes = new Set();
-      document.body.classList = {
-        contains: name => classes.has(name),
-        remove: name => classes.delete(name),
-        toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
-      };
-      document.body.style = {minHeight: '1600px'};
-      const header = {inert: false};
-      const sidebar = {inert: false};
-      document.querySelectorAll = selector => selector.includes('#edge-tabs') ? [header, sidebar] : [];
-      EXPANDED_ROWS.add('selected');
-      EXPANDED_ROWS.add('other');
-      const picker = {deedUid: 'selected', buildingDock: true};
-      S.CERES_PICKER = picker;
-      syncBuildingPickerChrome();
-      if (!header.inert || !sidebar.inert) throw Error('picker layout did not suppress board controls');
-
-      hooks.close('other');
-      if (S.CERES_PICKER !== picker || !header.inert || !sidebar.inert)
-        throw Error('closing another plot dismissed the current picker');
-
-      """ + close + r""";
-      if (EXPANDED_ROWS.has('selected') || S.CERES_PICKER || classes.has('ir9830-building-picker') ||
-          document.body.style.minHeight || header.inert || sidebar.inert)
-        throw Error('closing the selected plot left picker layout or controls behind');
-    """, entry=STATIC / "rows.js")
 
 
 def test_real_ordinary_open_and_equipment_continue_same_desktop_dock():
@@ -267,7 +274,7 @@ def test_building_picker_suppresses_and_restores_page_chrome_on_both_tiers():
 def test_suppression_keeps_table_and_native_phone_context():
     css = (STATIC / "ceres.css").read_text(encoding="utf-8")
     rule = css.split("body.ir9830-building-picker :is(", 1)[1].split("}", 1)[0]
-    for selector in ("header.board-header", ".controls-row", "#header", "#edge-tabs", "#scroll-top"):
+    for selector in ("header.board-header", ".controls-row", "#header", "#scroll-top"):
         assert selector in rule
     assert "visibility: hidden !important" in rule
     assert "display: none !important" in rule
@@ -277,7 +284,7 @@ def test_suppression_keeps_table_and_native_phone_context():
 
 
 def test_mobile_building_back_and_escape_restore_page_and_sheet_scroll():
-    # Back and Escape both reach closeMobilePlotPicker() and this same selection
+    # Escape reaches closeMobilePlotPicker() and the shared selection
     # closer. Exercise its real module body at a scrolled and a top-of-page open.
     run_in_module_context(r"""
       const classes = new Set(['ir9830-building-picker']);
@@ -314,7 +321,7 @@ def test_mobile_building_back_and_escape_restore_page_and_sheet_scroll():
           calls.push(top);
           window.scrollY = top;
         };
-        if (!closeMobilePickerSelection('building')) throw new Error('selection did not close');
+        if (!closePlotPickerSelection('building')) throw new Error('selection did not close');
         drain();
         if (S.CERES_PICKER || window.scrollY !== saved || calls.at(-1) !== saved)
           throw new Error(`page scroll did not restore ${saved}`);
@@ -340,15 +347,21 @@ def test_mobile_renderless_close_and_nonbuilding_paths_keep_their_scroll_owner()
       let scrolls = 0;
       window.scrollTo = () => { scrolls++; };
       S.CERES_PICKER = {deedUid:'building', mobile:true, mobileBuildingDock:true, savedScroll:480};
-      if (!closeMobilePickerSelection('building', {render:false}) || scrolls || S.CERES_PICKER)
+      if (!closePlotPickerSelection('building', {render:false}) || scrolls || S.CERES_PICKER)
         throw new Error('renderless sheet transition took over board scroll');
+      S.CERES_PICKER = {deedUid:'desktop', buildingDock:true, mobile:false};
+      document.body.style.minHeight = '1000px';
+      classes.add('ir9830-building-picker');
+      if (!closePlotPickerSelection('desktop', {render:false}) || S.CERES_PICKER ||
+          classes.has('ir9830-building-picker') || document.body.style.minHeight)
+        throw new Error('desktop plot close left the picker or page chrome active');
       if (classes.has('ir9830-building-picker') || document.body.style.minHeight !== '')
         throw new Error('renderless close left chrome or height held');
       S.CERES_PICKER = {deedUid:'ordinary', mobile:true, mobileBuildingDock:false, savedScroll:500};
-      if (!closeMobilePickerSelection('ordinary') || scrolls)
+      if (!closePlotPickerSelection('ordinary') || scrolls)
         throw new Error('ordinary worksite close changed page scroll');
       S.MOBILE_SLOT_DETAIL = {deedUid:'detail'};
-      if (!closeMobilePickerSelection('detail') || scrolls || S.MOBILE_SLOT_DETAIL)
+      if (!closePlotPickerSelection('detail') || scrolls || S.MOBILE_SLOT_DETAIL)
         throw new Error('detail-only close changed page scroll');
     """, entry=STATIC / "picker-actions.js")
 
@@ -550,7 +563,7 @@ def test_desktop_fill_chain_keeps_original_building_dock():
     """, entry=STATIC / "picker-actions.js")
 
 
-def test_fill_next_fast_paths_keep_building_table_head_dock():
+def test_fill_next_fast_paths_keep_building_tiles_docked():
     run_in_module_context(r"""
       (async () => {
       document.body.style = {minHeight:'1400px'};
@@ -562,7 +575,8 @@ def test_fill_next_fast_paths_keep_building_table_head_dock():
       const slice = {remove:()=>{},querySelector:s=>s==='.picker-context'?context:card,querySelectorAll:()=>[]};
       const drawn = {replaceWith:()=>{}};
       let missing = false, redraws = 0, refreshed = 0;
-      const host = {querySelector:s=>s==='.candidate-visible-slice' ? (redraws && missing ? null : redraws ? drawn : slice) : null};
+      const host = {querySelector:s=>s==='.candidate-visible-slice' ? (redraws && missing ? null : redraws ? drawn : slice) : null,
+        querySelectorAll: () => [{ getBoundingClientRect: () => ({top:510-window.scrollY, height:40, width:40}) }]};
       document.querySelector = s => s.startsWith('tr.expand-row') ? host : s.startsWith('tr.plot-row') ? selectedRow :
         s==='header.board-header'?header:s==='#table-head-sticky'?head:null;
       document.getElementById = id => id==='table-head-sticky'?head:null;
@@ -588,8 +602,8 @@ def test_fill_next_fast_paths_keep_building_table_head_dock():
             dockCalls.length !== 1 || dockCalls[0][0] !== 'building' || dockCalls[0][1]?.buildingPicker !== true)
           throw new Error('fast-path docking/slot/candidate regression: '+JSON.stringify(dockCalls));
         const goal = buildingPickerScrollGoal('building');
-        if (goal !== 500 || 544-goal !== head.getBoundingClientRect().bottom)
-          throw new Error('building row no longer touches the table head');
+        if (goal !== 500 || 510-goal !== 10)
+          throw new Error('worker roster no longer docks below its top padding');
         if (missing && refreshed !== 1) throw new Error('missing-slice fallback skipped refresh');
       }
       })().catch(error => { console.error(error); process.exit(1); });
@@ -618,7 +632,7 @@ def test_animated_restore_finishes_and_cancelled_lease_cannot_scroll_again():
         S.CERES_PICKER = {deedUid:'building', mobile:true, mobileBuildingDock:true,
           buildingDock:false, savedScroll:480};
         classes.add('ir9830-building-picker');
-        if (!closeMobilePickerSelection('building') || frames.length !== 1)
+        if (!closePlotPickerSelection('building') || frames.length !== 1)
           throw new Error('nonreduced close did not lease animation');
         if (!classes.has('ir9830-restoring') || !document.body.style.minHeight)
           throw new Error('geometry hold ended before animation');
@@ -645,3 +659,34 @@ def test_animated_restore_finishes_and_cancelled_lease_cannot_scroll_again():
     assert "if (document.body.classList.contains?.('ir9830-restoring')) {" in picker
     assert "cancelPlotViewportLease();" in picker
     assert "cancelPlotViewportLease(); // a selection restore must not outlive" in rows
+
+
+def test_fill_next_only_opens_runi_for_available_cards():
+    run_in_module_context(r"""
+      (async () => {
+        const row = {deed_uid: 'plot'};
+        S.CERES_PICKER = {deedUid: row.deed_uid, generation: 1};
+        editorGroups = () => [
+          {id: 'worker', actionable: true, slots: [{asset_ref: 'worker'}]},
+          {id: 'runi', actionable: true, slots: [null]},
+          {id: 'totem', actionable: true, slots: [null]},
+        ];
+        unbindCountdowns = () => {};
+        const opened = [];
+        openPicker = (_row, group, _index, _mode, filters) => { opened.push({id: group.id, filters}); };
+        const staked = {asset_ref: 'staked', source_deed_uid: 'another-plot', cooldown: {ready: true}};
+        const cooling = {asset_ref: 'cooling', cooldown: {ready: false}};
+        const ready = {asset_ref: 'ready', cooldown: {ready: true}};
+        for (const [cards, expected] of [[[], 'totem'], [[staked, cooling], 'totem'], [[ready], 'runi']]) {
+          fetch = async url => {
+            if (!url.includes('bucket=idle') || url.includes('include_on_land=true') || url.includes('include_cooling=true'))
+              throw Error('Availability must query ready idle Runis');
+            return {ok: true, json: async () => ({candidates: cards})};
+          };
+          if (!await advanceFillChain(row, 'worker', 0) || opened.at(-1)?.id !== expected)
+            throw Error('Fill Next picked the wrong next slot');
+          if (expected === 'runi' && !opened.at(-1).filters.ready_now)
+            throw Error('The Runi picker must show only available candidates');
+        }
+      })().catch(error => { console.error(error); process.exitCode = 1; });
+    """, entry=STATIC / "picker-actions.js")

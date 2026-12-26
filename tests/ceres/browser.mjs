@@ -15,7 +15,7 @@ class Element {
   querySelector(sel) { if (!this.children.has(sel)) this.children.set(sel,new Element()); return this.children.get(sel); }
   querySelectorAll() { return []; }
   addEventListener(type, cb) { (this.events[type] ||= []).push(cb); }
-  focus() {} setAttribute() {}
+  focus() {} setAttribute() {} scrollIntoView() {} replaceChildren() { this.innerHTML=''; }
 }
 const document = {getElementById: id => elements.get(id), createElement: () => new Element(), activeElement:null,
   body:{appendChild(el){elements.set(el.id,el);}}};
@@ -36,7 +36,7 @@ const values = {
   confirmOperationBroadcast:async()=>{ signed++; stage.length=0; builds.get(row.deed_uid).txId='synthetic-tx'; },
   prepareStagedWorksiteBuild:async()=>{prepared++; throw Error('duplicate worksite preparation');},
   playerQueryAppend:x=>x, buildingArtPath:x=>x, ASSET_BASE:'assets',
-  resourceFieldMap:()=>({}),
+  resourceFieldMap:()=>({}), workOrderQueue:()=>[], readOrderPlans:()=>({last:{}, plans:[]}), refreshWorkOrderQueue:async()=>[],
 };
 const context=vm.createContext({document,window:{addEventListener(){}}, console, setTimeout, clearTimeout,
   fetch: async(url, options)=> {fetched.push({url, body:JSON.parse(options.body)}); return {ok:false,json:async()=>({detail:'test preview'})}; }});
@@ -46,10 +46,11 @@ async function get(name) {
   const mod = sources[name] ? new vm.SourceTextModule(sources[name],{context,identifier:name}) :
     new vm.SyntheticModule([...names.get(name)],function(){for(const key of names.get(name))this.setExport(key, key in values ? values[key] : ()=> '');},{context,identifier:name});
   modules.set(name,mod);
-  await mod.link(spec=>get(spec.replace('./','')));
   return mod;
 }
-const worksite=await get('worksite.js'); await worksite.evaluate();
+// Link once from the entry: Node links the whole graph itself, cycles included.
+async function load(name) { const mod=await get(name); if(mod.status==='unlinked') await mod.link(spec=>get(spec.replace('./',''))); await mod.evaluate(); return mod; }
+const worksite=await load('worksite.js');
 const building=modules.get('building-preview.js').namespace;
 await worksite.namespace.openWorksiteModal(row);
 const overlay=elements.get('worksite-modal-overlay');
@@ -58,13 +59,13 @@ assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/Mill/);
 assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/25 TC/);
 building.previewBuildingPick(row,'Foundry',1);
 await worksite.namespace.openWorksiteModal(row);
-assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/Foundry · target level 1/);
+assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/Build Foundry · level 1/);
 assert.match(overlay.querySelector('[data-worksite-sign]').innerHTML,/Build Foundry to level 1/);
 assert.doesNotMatch(overlay.querySelector('[data-worksite-sign]').innerHTML,/data-l199-set/);
 building.setBuildingPick(row,'Mill',1);
 await worksite.namespace.openWorksiteModal(row);
 assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/Remove the Mill plan/);
-const click={target:{closest:s=>s==='[data-building-preview]'?{}:null}};
+const click={target:{closest:s=>s.split(', ').includes('[data-building-preview]')?{}:null}};
 for(const cb of overlay.events.click) cb(click);
 await new Promise(r=>setTimeout(r,0));
 assert.equal(fetched.at(-1).body.bldg_type,'mill');
@@ -82,7 +83,7 @@ assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/data-order
 assert.doesNotMatch(overlay.querySelector('.worksite-modal-body').innerHTML,/data-l199-building|data-building-preview/);
 assert.match(overlay.querySelector('#worksite-modal-title').innerHTML,/Work orders/);
 delete row.building;
-const checkout=await get('checkout.js'); await checkout.evaluate();
+const checkout=await load('checkout.js');
 const result=await checkout.namespace.confirmCheckoutWithWorksites({deedUid:row.deed_uid});
 assert.equal(result.ok,true, result.reason);
 assert.equal(signed,1); assert.equal(prepared,0);
@@ -96,7 +97,7 @@ for(const match of sources['operations.js'].matchAll(/(?:import|export)\s*\{([^}
   match[1].split(',').forEach(n=>set.add(n.trim().split(/\s+as\s+/)[0]));names.set(match[2],set);
 }
 modules.clear();
-const operations=await get('operations.js');await operations.evaluate();
+const operations=await load('operations.js');
 await operations.namespace.requestOperationPreview(row);
 assert.equal(fetched.at(-1).body.staged_worksites[0].time_crystals,50);
 assert.equal(fetched.at(-1).body.staged_worksites[0].target,'sps');

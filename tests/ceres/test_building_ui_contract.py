@@ -1,6 +1,7 @@
 """Browser-free contract checks for Land 1.99 building actions."""
 
 from pathlib import Path
+import subprocess
 
 
 ROOT = Path(__file__).parents[2]
@@ -39,5 +40,22 @@ def test_preview_is_server_built_and_sign_uses_shared_gate_and_confirmation():
 
 
 def test_order_optional_regions_are_left_out_when_unset():
-    assert "source_region_uid: overlay.querySelector('[data-order-source]')?.value?.trim() || undefined" in WORKSITE
-    assert "dest_region_uid: overlay.querySelector('[data-order-dest]')?.value?.trim() || undefined" in WORKSITE
+    assert "source_region_uid: value('source') || undefined" in WORKSITE
+    assert "value('dest') ? { dest_region_uid: value('dest') } : {}" in WORKSITE
+
+
+def test_work_order_net_targets_round_up_the_gross_order_quantity():
+    script = """
+        const same = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(JSON.stringify([a, b])); };
+        same(orderYield(100), {gross: 100, tax: 10, transport: 0, net: 90});
+        same(orderYield(100, {targetNet: true}), {gross: 112, tax: 11.2, transport: 0, net: 100.8});
+        same(orderYield(100, {targetNet: true, transported: true}),
+                         {gross: 118, tax: 11.8, transport: 5.9, net: 100.3});
+        same(orderYield(2.55, {targetNet: true, transported: true}).gross, 3);
+        same(orderYield(90000, {targetNet: true}).gross, 100000);
+        same(orderYield(90000.01, {targetNet: true}), null);
+        same(orderYield(1.05), null);
+        same(orderYield(0.001, {targetNet: true}), null);
+    """
+    from tests.ceres.vm_context import run_in_module_context
+    run_in_module_context(script, entry=ROOT / "ceres/static/order-cost.js")

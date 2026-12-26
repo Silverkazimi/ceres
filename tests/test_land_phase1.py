@@ -184,18 +184,18 @@ class LandPhase1Tests(unittest.TestCase):
         self.assertEqual(missing.confidence, "uncertain")
 
     def test_rented_in_card_is_free_but_rented_out_card_stays_blocked(self):
-        """A card rented IN (maintainer player0013, delegated to the player) keeps the rental's market_id and a past listing
-        expiration_date; it is the renter's to stake. Shape recorded from player0023's collection on 2026-10-18."""
+        """A card rented IN (maintainer player0015, delegated to the player) keeps the rental's market_id and a past listing
+        expiration_date; it is the renter's to stake. Shape recorded from player0026's collection on 2026-10-18."""
         rented_in = {
-            "uid": "C2-1053-15A6V5Z4HS", "player": "player0013", "delegated_to": "player0023", "rental_type": "season",
+            "uid": "C2-1053-15A6V5Z4HS", "player": "player0015", "delegated_to": "player0026", "rental_type": "season",
             "market_id": "718dd69c05cf5afb6312f62cf3eab2f79440e482-0", "unlock_date": None,
             "expiration_date": "2025-04-24T18:47:09.000Z", "stake_ref_uid": None, "stake_start_date": None, "stake_end_date": None,
         }
-        self.assertEqual(classify_card(rented_in, AS_OF, "player0023").bucket, "unstaked_apparent")
-        rented_out = dict(rented_in, player="player0023", delegated_to="someone")
-        self.assertEqual(classify_card(rented_out, AS_OF, "player0023").reason, "delegated to someone")
-        listed_for_rent = dict(rented_in, player="player0023", delegated_to=None)
-        self.assertEqual(classify_card(listed_for_rent, AS_OF, "player0023").branch, 2)
+        self.assertEqual(classify_card(rented_in, AS_OF, "player0026").bucket, "unstaked_apparent")
+        rented_out = dict(rented_in, player="player0026", delegated_to="someone")
+        self.assertEqual(classify_card(rented_out, AS_OF, "player0026").reason, "delegated to someone")
+        listed_for_rent = dict(rented_in, player="player0026", delegated_to=None)
+        self.assertEqual(classify_card(listed_for_rent, AS_OF, "player0026").branch, 2)
 
     def test_checked_deed_absence_marks_future_stake_as_cooling_at_exact_end(self):
         """: renamed from `stake_expired_or_historical` to `stake_cooling_down` --

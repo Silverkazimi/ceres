@@ -77,7 +77,7 @@ def test_shared_formatter_prefers_unsigned_stage_over_signed_forecast():
         'console.log("RESULT=" + fmtWorkPerHour(' + json.dumps(row) + '));',
         entry=STATIC / "format.js",
     ).stdout
-    assert "Expected " in result and ">0.00</span>" in result and "iron" in result.lower()
+    assert "Expected " in result and ">0.00</span>" in result and "Ores per hour" in result
     assert "Future " not in result
     row["staged_work_per_hour"]["value"] = 12.5
     decimal = run_in_module_context(
@@ -90,7 +90,7 @@ def test_shared_formatter_prefers_unsigned_stage_over_signed_forecast():
         'console.log("RESULT=" + fmtWorkPerHour(' + json.dumps(row) + '));',
         entry=STATIC / "format.js",
     ).stdout
-    assert "Expected —" in unknown and "iron" in unknown.lower()
+    assert "Expected —" in unknown and "ore_200" in unknown
     row.pop("staged_work_per_hour")
     signed = run_in_module_context(
         'console.log("RESULT=" + fmtWorkPerHour(' + json.dumps(row) + '));',

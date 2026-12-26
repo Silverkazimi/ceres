@@ -65,10 +65,13 @@ const bundle = { id: 'bundle-1', wave: 0, approval: 1, operations: [] };
 const record = { run_id: 'a'.repeat(32), state: 'ready', manifest: { bundles: [bundle], approval_counts: { harvest: 1 } },
   bundles: { 'bundle-1': { state: 'planned' } }, operations: {}, call_budget: { stopped: false, total: 0 } };
 let signatures = 0;
+const handedOff = new Set();
 const api = async (_player, path, body) => {
   if (path === 'run' || path === 'state') return record;
   if (path === 'claim') { record.bundles['bundle-1'].state = 'claimed'; return {
     authority: 'Posting', member_nonces: ['member-1'], operations: [['custom_json', { id: 'sm_land_operation', json: '{"n":"member-1"}' }]] }; }
+  // the server keeps the one-time hand-off mark and refuses a second one (routing_runs_v2.hand_off)
+  if (path === 'handoff') { if (handedOff.has(body.bundle_id)) throw Error('This approval was already handed to the wallet.'); handedOff.add(body.bundle_id); return record; }
   if (path === 'head') return { head_block_number: 1, head_block_id: '0'.repeat(40), time: '2026-09-24T00:00:00' };
   if (path === 'envelope') return { verified_envelope_expiry: 1 };
   if (path === 'attach') { record.bundles['bundle-1'] = { state: 'outcome_unknown', tx_id: body.tx_id }; return record; }
@@ -113,6 +116,7 @@ const api = async (_player, path, body) => {
   calls.push(path + (body?.mode ? ':' + body.mode + (body.operation_index != null ? body.operation_index : '') : ''));
   if (path === 'run' || path === 'state') return record;
   if (path === 'claim') { record.bundles['bundle-1'].state = 'claimed'; return { authority: 'Posting', member_nonces: ['m1', 'm2'], operations: ops }; }
+  if (path === 'handoff') return record;   // one-time hand-off mark, kept by the server
   if (path === 'head') return { head_block_number: 1, head_block_id: '0'.repeat(40), time: '2026-11-03T00:00:00' };
   if (path === 'envelope') return { verified_envelope_expiry: 1 };
   if (path === 'attach') { Object.assign(record.bundles['bundle-1'], { state: 'attached', tx_id: body.tx_id, operation_ids: ['op-1', 'op-2'] }); return record; }
