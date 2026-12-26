@@ -21,7 +21,6 @@ pytestmark = [pytest.mark.browser, pytest.mark.skipif(not (SET / "fixture-manife
 
 MEASURE = r"""(uid) => {
   const row = document.querySelector(`tr.plot-row[data-deed-uid="${CSS.escape(uid)}"]`);
-  const head = document.querySelector('#table-head-sticky');
   const line = Math.max(0, ...['header.board-header', '#table-head-sticky'].map((s) => document.querySelector(s)?.getBoundingClientRect().bottom || 0));
   const flow = [...document.body.children].filter((e) => !['fixed', 'sticky', 'absolute'].includes(getComputedStyle(e).position) && e.getBoundingClientRect().height > 0);
   let tilesTop = null;
@@ -29,9 +28,8 @@ MEASURE = r"""(uid) => {
     const r = n.getBoundingClientRect();
     if (r.height > 0 && r.width > 0 && (tilesTop === null || r.top < tilesTop)) tilesTop = r.top;
   }
-  return { scrollY, line, tilesTop, vh: innerHeight, headHeight: head?.getBoundingClientRect().height,
-    docked: document.body.classList.contains('ir9830-building-picker'),
-    rosterVisible: tilesTop !== null && tilesTop >= line - 2 && tilesTop < innerHeight, contentBottom: Math.max(0, ...flow.map((e) => e.getBoundingClientRect().bottom)) + scrollY, rowTop: row ? row.getBoundingClientRect().top : null, minH: document.body.style.minHeight,
+  const headerShown = getComputedStyle(document.querySelector('#table-head-sticky')).visibility === 'visible';
+  return { headerShown, scrollY, line, tilesTop, vh: innerHeight, contentBottom: Math.max(0, ...flow.map((e) => e.getBoundingClientRect().bottom)) + scrollY, rowTop: row ? row.getBoundingClientRect().top : null, minH: document.body.style.minHeight,
     picker: !!document.querySelector('.inline-picker[data-picker="1"]'),
     maxScroll: document.documentElement.scrollHeight - innerHeight };
 }"""
@@ -144,10 +142,10 @@ def test_picker_brings_the_plot_under_the_header_and_close_scrolls_back(width, h
     for name in ("middle", "last"):
         c = got[name]
         assert c["opened"]["picker"] is True, (name, c)
-        opened = c["opened"]
-        assert opened["docked"] and opened["rosterVisible"], (name, opened)
-        assert abs(opened["rowTop"] - opened["headHeight"]) <= 2, (name, opened)
-        assert not c["closed"]["docked"], (name, c["closed"])
+        # An open worker picker hides the header, so the plot's card tiles dock 10px from the window's top edge.
+        assert c["opened"]["headerShown"] is False and c["before"]["headerShown"] is True, (name, c)
+        assert abs(c["opened"]["tilesTop"] - 10) <= 2, (name, c["opened"])
+        assert c["closed"]["headerShown"] is True, (name, c["closed"])
         assert c["closed"]["picker"] is False
         assert abs(c["closed"]["scrollY"] - c["before"]["scrollY"]) <= 1, (name, c)          # back where the user was
         assert abs(c["closed"]["rowTop"] - c["before"]["rowTop"]) <= 1, (name, c)
@@ -156,4 +154,4 @@ def test_picker_brings_the_plot_under_the_header_and_close_scrolls_back(width, h
     # height the browser could not have scrolled its row up to the line
     last = got["last"]
     assert last["before"]["tilesTop"] - last["before"]["line"] > 50, last["before"]
-    assert last["opened"]["scrollY"] + last["opened"]["vh"] > last["opened"]["contentBottom"] + 50, last["opened"]
+    assert last["opened"]["scrollY"] + last["opened"]["vh"] > last["before"]["contentBottom"] + 50, last["opened"]

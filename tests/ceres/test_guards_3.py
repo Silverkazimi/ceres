@@ -56,6 +56,18 @@ TIMER = re.compile(r"\b(setTimeout|setInterval|AbortSignal\.timeout)\s*\(")
 # Reviewed non-confirmation timers in signing/confirming modules: (file, unique source fragment, why it is not a
 # confirmation wait). Anything else in these modules is a new timer and fails G1d until reviewed here.
 ALLOWED_TIMERS = {
+    ("wallet.js", "clockTimer ??= setInterval(() => {"): "UI: time left to approve on the phone, redrawn in place",
+    ("rent-settings.js", "setTimeout(resolve, pause)"): "after the confirmer proved the change: four re-reads of the building at most before saying it is saved",
+    ("regional-dec.js", "const timeout = setTimeout(() => request.abort(), 25000);"): "transport: one wallet-rewards read bound",
+    ("worksite.js", "orderFundingTimer = setTimeout(async () => {"): "pre-sign: work-order funding quote debounce",
+    ("worksite.js", "const signal = AbortSignal.timeout(20_000);"): "transport: staged building quote bound",
+    ("worksite.js", "await new Promise(resolve => setTimeout(resolve, delay));"): "pre-sign: two re-reads of the building quote after a confirmed Foreman stake",
+    ("checkout.js", "const signal = AbortSignal.timeout(20_000);"): "transport: next building phase's plot read bound",
+    ("checkout.js", "if (delay) await new Promise(resolve => setTimeout(resolve, delay));"): "pre-sign: two plot re-reads before the next building phase",
+    ("checkout.js", "constructionRefreshTimer = setTimeout(async () => {"): "pre-sign: refresh staged building costs or the board while a construction waits",
+    ("harvest-modal.js", "setInterval(refreshReadyOrderCount, 60_000);"): "UI: claimable work-order count on the tab",
+    ("harvest-modal.js", "const response = await fetch(playerQueryAppend('/api/work-orders/ready'), { cache: 'no-store', signal: AbortSignal.timeout(15000) });"): "transport: ready-count read bound",
+    ("harvest-modal.js", "const deadline = setTimeout(() => {"): "pre-sign: give up when the wallet never opens for a work-order claim",
     ("broadcast-gate.js", "timer = setTimeout(() => resolve(null), 5000)"): "admission: one bounded inclusion probe of an EARLIER request before a new send (5 custom ops per block)",
     ("broadcast-gate.js", "autoResolveTimer = setInterval("): "admission: frees the 5-ops-per-block budget held by earlier requests; decides when a new send may go, not an outcome",
     ("broadcast-gate.js", "setTimeout(resolve, BUDGET_WAIT_STEP_MS)"): "admission: next chunk waits for the per-block custom-op budget",
@@ -71,6 +83,9 @@ ALLOWED_TIMERS = {
     ("harvest-modal.js", "M.waitingRefreshTimer = setTimeout(() => {"): "pre-sign: server-clock quote read at waiting eligibility deadlines, with a 15s retry floor; disabled outside active batch preview and never decides a sent transaction outcome or bypasses the shared confirmer",
     ("wallet-lp.js", "st.timer = setTimeout(() => runQuote(ctx, symbol), QUOTE_IDLE_MS);"): "UI: quote debounce",
     ("wallet-lp.js", "x.timer = setTimeout(() => runTransferQuote(ctx, symbol, x), QUOTE_IDLE_MS);"): "UI: quote debounce",
+    ("wallet-lp.js", "p.splitTimer = setTimeout(async () => {"): "UI: quote debounce of the pool split",
+    ("operations.js", "confirmationPillTimer = setTimeout(fadeConfirmationPill, duration - PILL_FADE_MS)"): "UI: schedule the notification fade independently of transaction status",
+    ("operations.js", "confirmationPillTimer = setTimeout(dismissConfirmationPill, PILL_FADE_MS)"): "UI: remove the transient notification after its fade",
     ("operations.js", "setTimeout(resolve, [1000, 2000, 4000][liveAsks] ?? 8000)"): "pre-sign preview: the game's live read for the review is not ready",
     ("operations.js", "setTimeout(resolve, [1000, 2000, 4000][asks] ?? 8000)"): "pre-sign preview: wait for worker details before rebuilding the review",
     ("operations.js", "setTimeout(resolve, 5000); });"): "admission: an earlier wallet request blocks a new send ()",
@@ -78,7 +93,6 @@ ALLOWED_TIMERS = {
     ("card-checkout.js", "tickTimer = setInterval(() => {"): "UI: elapsed-time clock in place",
     ("card-checkout.js", "const timeout = setTimeout(() => controller.abort(), 5000);"): "pre-sign: bound the fresh checkout review request",
     ("combine-dialog.js", "setTimeout(resolve, 250); });"): "pre-sign: idle cards cache for the combine review",
-    ("regional-dec.js", "window.setTimeout(finish, WALLET_SLIDE_DURATION + 80);"): "UI: drawer slide animation",
     ("regional-dec.js", "if (previewPacingTimer == null) previewPacingTimer = setTimeout(() => {"): "pre-sign: stake preview request pacing",
     ("regional-dec.js", "previewTimer = setTimeout(() => {"): "pre-sign: stake preview debounce",
     ("chain-lag.js","const timer = setTimeout(() => controller.abort(), 10000);"): "transport: one public last-block read bound (lag display)",
@@ -114,13 +128,13 @@ def _gap(name: str):
     return pytest.mark.xfail(strict=True, reason=KNOWN_GAPS[name]) if name in KNOWN_GAPS else ()
 
 
-def test_g1_enumeration_finds_the_sixteen_known_entry_points():
+def test_g1_enumeration_finds_the_known_entry_points():
     sites = facade_sites()
     # The IN-0709 count (signing-paths.md). A new call site changes this number: add it to the library page and
     # register it with the shared confirmer, then update the expected count here.
-    assert sum(sites.values()) == 16, sites
+    assert sum(sites.values()) == 22, sites
     assert set(sites) == {"harvest-modal.js", "wallet-lp.js", "wallet-claim.js", "regional-dec.js", "worksite.js", "plot-lock.js",
-                          "operations.js", "card-checkout.js", "harvest-routing.js", "routing-run.js"}, sites
+                          "operations.js", "card-checkout.js", "harvest-routing.js", "routing-run.js", "construction-review.js", "order-screen.js", "rent-settings.js"}, sites
 
 
 def test_g1a_raw_signer_primitives_stay_in_the_signer_layer():
@@ -211,6 +225,19 @@ MANUAL_HOOK = re.compile(r"data-(?:hm|dec|co-action|combine-action|upgrade-actio
 PASTE_INPUT = re.compile(r"<input[^>]*\bid=\\?\"(?:[a-z-]*(?:transaction|recovery-tx|tx-id|txid)[a-z-]*)\\?\"", re.I)
 
 
+# Reviewed wording that never reads a sent transaction.
+NOT_A_CONFIRMATION = {
+    # Re-runs the PRE-signing construction review; focusedConstructionHtml hides it while a transaction is pending.
+    "checkout.js": ('data-construction-step="retry">Check again</button>',),
+    # Reads the game's list of buildings again, before an order is chosen; it knows no transaction.
+    "order-screen.js": ("button('load-again', 'Search again')",),
+    "order-plans.js": ("A required balance is unavailable. Recheck it before signing.",),
+    # Pairing the phone with HiveAuth; no transaction exists yet.
+    "wallet.js": ("If it asks you to add an account it already has, scan again.",),
+    "stage-plans.js": ("waiting for live data. Ceres will check again automatically.",),
+}
+
+
 def surfaces():
     for path in sorted(STATIC.glob("*.js")) + sorted(STATIC.glob("*.html")) + sorted((ROOT / "ceres").glob("templates/**/*.html")):
         if ".min." in path.name or path.name in {"pill-preview.html", "styleguide.html"}:
@@ -223,6 +250,9 @@ def test_g2_no_manual_recheck_control_or_paste_input(request, path):
     if path.name in KNOWN_GAPS:
         request.applymarker(_gap(path.name))
     text = strip_comments(path.read_text(encoding="utf-8")) if path.suffix == ".js" else path.read_text(encoding="utf-8")
+    for allowed in NOT_A_CONFIRMATION.get(path.name, ()):
+        assert text.count(allowed) == 1, f"{path.name}: reviewed wording moved or was repeated: {allowed}"
+        text = text.replace(allowed, "")
     found = sorted({m.group(0) for m in MANUAL_LABEL.finditer(text)} | {m.group(0) for m in MANUAL_HOOK.finditer(text)}
                    | {m.group(0)[:60] for m in PASTE_INPUT.finditer(text)})
     assert not found, f"{path.name} shows a manual confirm control or paste field: {found}"
@@ -262,6 +292,8 @@ POLL_LOOP = re.compile(r"\b(while\s*\(|for\s*\(|do\s*\{)")
 POLL_FUNC = re.compile(r"(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{|(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{")
 SHARED_SCHEDULE_CALL = re.compile(r"\b(?:scheduleOperationPoll|waitThrough|waitForStep|confirmAction)\s*\(")
 ALLOWED_POLLS = {
+    ("worksite.js", "setTimeout(async () => { if (!current()) return; const controller = new AbortContr"): "pre-sign: work-order funding quote debounce",
+    ("worksite.js", "for (const { id } of drafts) { if (!isCurrent()) return confirmed; const draft = r"): "signing loop: one work order after another; each is confirmed by confirmAction",
     ("broadcast-gate.js", "setInterval(() => {       if (!activeAdmissions(name).length)"): "admission rate limit (): frees the per-block budget, never a confirmation",
     ("broadcast-gate.js", "for (const row of rows) {     const inclusion = await probeAdmission"): "admission: one probe per earlier request before a new send",
     ("broadcast-gate.js", "for (let attempt = 0; attempt < BUDGET_WAIT_ATTEMPTS;"): "admission: the next chunk waits for the per-block budget (reviewed G1d timer)",
@@ -422,6 +454,28 @@ console.log('RENDERED ' + JSON.stringify(out));
 """
 
 
+# The wallet window draws the same swap states in the shared signing box.
+RENDERERS["wallet-window.js"] = r"""
+const out = [];
+const receipt = { nonce: 'ab'.repeat(8), tx_id: 'ab'.repeat(20), kind: 'swap_sell', pay: 'SPS', receive: 'DEC', input: 5, output: null };
+for (const [stage, extra] of [['signing', {}], ['confirming', {}], ['confirming', { tx_id: null }], ['settling', {}], ['funding', {}], ['funding-signing', {}], ['done', { output: 2 }], ['refused', {}],
+    ['confirming', { kind: 'transfer', to_player: 'bob' }], ['done', { kind: 'add', symbol: 'SPS', resource: 1, dec: 2 }]]) {
+  const html = lpOutcome('SPS', { stage, receipt: { ...receipt, ...extra } }, 'alice');
+  if (stage === 'confirming' && html.includes('<button')) throw new Error('an unconfirmed request offers a button');
+  out.push(html);
+}
+const rows = Array.from({ length: 40 }, (_, index) => ({ uid: `PR-CEF-${index}` }));
+const shown = regionCards(rows, 'PR-CEF-30').map(row => row.uid).join();
+if (shown !== 'PR-CEF-0,PR-CEF-30') throw new Error('the picked region must stay in sight: ' + shown);
+const held = { account: { DEC: 0, SPS: 0, SPSP: 5, VOUCHER: 2 }, regions: [{ balances: { GRAIN: 0, WOOD: 3 } }] };
+if (ownedFirst(['DEC', 'SPS', 'VOUCHER'], held).join() !== 'SPS,VOUCHER,DEC' || ownedFirst(['GRAIN', 'WOOD'], held).join() !== 'WOOD,GRAIN') throw new Error('empty balances go last');
+const amounts = { regions: [{ region_uid: 'PR-A-1', balances: { GRAIN: 5, WOOD: 100, STONE: 0 } }, { region_uid: 'PR-A-2', balances: { GRAIN: 20, WOOD: 1, STONE: 0 } }] };
+if (largestFirst(['STONE', 'GRAIN', 'WOOD'], amounts).join() !== 'WOOD,GRAIN,STONE') throw new Error('highest amount first');
+if (groupOf('IRON') !== 'ores' || groupOf('TRIFOIL') !== 'basic') throw new Error('Iron is an ore, Trifoil is basic');
+console.log('RENDERED ' + JSON.stringify(out));
+"""
+
+
 def rendered_markup(name: str, source: str | None = None) -> list[str]:
     import json as _json
     from tests.ceres.vm_context import read_entry_source, run_in_module_context
@@ -473,7 +527,7 @@ SWEEP_MODULES = sorted(path.name for path in STATIC.glob("*.js") if HTML_EXPORT.
 SWEEP_SILENT = {
     'badges.js': ['badgeHtml', 'bloodlineCardBadgeHtml', 'bloodlineCompanionBadgeHtml', 'bloodlineTileBadgesHtml', 'costLineHtml', 'foilBadgeHtml'],
     # These four need a real target/tile/recipe. Their missing-argument path deliberately returns no markup.
-    'building-preview.js': ['buildingMakesHtml', 'buildingRecipeInputsHtml', 'specializationHtml', 'worksiteProducesHtml'],
+    "building-preview.js": ['buildingMakesHtml', 'buildingMaterialFundingHtml', 'buildingRecipeInputsHtml', 'specializationHtml', 'specializationSummaryHtml', 'worksiteProducesHtml'],
     'candidates.js': ['bloodlinePairBadgeHtml', 'bloodlineRelationHtml', 'pickerRegionHtml'],
     'card-cart.js': ['cartBundleButtonsHtml', 'cartFootHtml', 'cartMaxButtonHtml', 'cartMenuHtml'],
     'card-checkout.js': ['groupsHtml', 'outcomeHtml', 'quoteRowsHtml'],
@@ -494,12 +548,16 @@ SWEEP_SILENT = {
     'plot-warnings.js': ['plotWarningListHtml', 'plotWarningPillsHtml'],
     'rows.js': ['plotRowCellsHtml'],
     'wallet-claim.js': ['claimHtml'],
-    'wallet-lp.js': ['positionHtml', 'swapHtml'],
-    'worksite.js': ['worksiteChangeButtonHtml'],
+    'wallet-lp.js': ['lpNoteHtml', 'positionHtml', 'swapHtml'],
+    'wallet-window.js': ['walletWindowHtml'],
+    "worksite.js": ['worksiteChangeButtonHtml'],
+    "feed-changes.js": ['constructionRowHtml'],
+    "order-plans.js": ['orderPlansHtml'],
+    "board-work-orders.js": ['boardOrderIconsHtml', 'boardWorkOrderCellHtml'],
 }
 # Modules whose WHOLE sweep is empty. Those in RENDERERS are covered by hand-written states; the others are residual N8
 # (no confirming-screen states rendered by this guard yet; build-report Round 4).
-SWEEP_EMPTY = ['card-combinables.js', 'card-market.js', 'confirm-notices.js', 'editor.js', 'hazard.js', 'planner.js', 'plot-warnings.js', 'wallet-claim.js', 'wallet-lp.js', 'worksite.js']
+SWEEP_EMPTY = ['board-work-orders.js', 'card-combinables.js', 'card-market.js', 'confirm-notices.js', 'editor.js', 'feed-changes.js', 'hazard.js', 'order-plans.js', 'planner.js', 'plot-warnings.js', 'wallet-claim.js', 'wallet-lp.js', 'wallet-window.js']
 
 
 def sweep_result(name: str) -> dict:

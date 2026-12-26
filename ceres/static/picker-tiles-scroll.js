@@ -5,10 +5,11 @@
 // table.js and picker-actions.js do the scrolling. No imports.
 
 // Highest painted top (viewport coordinates) of the plot's slot tiles and Power Core sockets inside `host`, or null.
-export function pickerTilesTop(host) {
+export function pickerTilesTop(host, { includeChanges = false } = {}) {
   if (!host?.querySelectorAll) return null;
   let top = null;
-  for (const node of host.querySelectorAll('.editor-band .slot-tile, .editor-band .power-satellite')) {
+  const tiles = '.editor-band .slot-tile, .editor-band .power-satellite';
+  for (const node of host.querySelectorAll(includeChanges ? `${tiles}, .editor-band .slot-group-controls` : tiles)) {
     const rect = node.getBoundingClientRect();
     if (rect.height > 0 && rect.width > 0 && (top === null || rect.top < top)) top = rect.top;
   }

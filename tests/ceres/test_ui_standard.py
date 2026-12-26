@@ -34,7 +34,7 @@ STATIC = ROOT / "ceres" / "static"
 STANDARD_DOC = ROOT / "library" / "ceres-ui-standards.md"
 BASELINE_PATH = Path(__file__).parent / "fixtures" / "ceres-ui-standard-baseline.json"
 
-CSS_FILES = ("buttons.css", "badge-colours.css", "ceres.css", "wallet.css", "mobile-plot.css", "canonical.css")
+CSS_FILES = ("buttons.css", "badge-colours.css", "ceres.css", "wallet.css", "order-screen.css", "mobile-plot.css", "canonical.css")
 VENDORED_CSS = {"canonical.css"}          # Iris, pull-only (standard §Frozen surfaces)
 PHONE_CSS = {"mobile-plot.css"}
 DEV_ONLY_PAGES = {"assets-preview.html", "pill-preview.html"}  # source_exclusions
@@ -50,6 +50,7 @@ FONT_SIZE_SCALE = {
     ".75rem",                                           # fs-label
     ".7rem",                                            # fs-caption, the readable minimum (11.2px)
     "1.25rem",                                          # fs-h-panel
+    "1.5rem",                                           # fs-h-window
     "2rem", "var(--step-2)",                            # fs-h-display
     "inherit",
 }

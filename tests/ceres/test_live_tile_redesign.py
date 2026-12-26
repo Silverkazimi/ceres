@@ -33,11 +33,9 @@ _ABILITIES = [
     ["STONE", 0.85],
     ["ENERGIZED"],
 ]
-# An Energized worker's abilities ring its Energized satellite as an arc (editor.js
-# renderAbilityRow) that shows up to ABILITY_MAX = 5 icons; the four above all fit. The
-# overflow guards need hidden abilities: with seven, the arc keeps the first four in
-# tier order (Toil and Kin, then the resource bonuses in listing order) and folds the
-# remaining three -- Bountiful Grain, Bountiful Stone, Dark Discount -- into "+3".
+# The paired Toil and Kin has its own tag on the name strip, so four of these five show as icons.
+# Up to six icons fit; with a seventh the first five stay and the rest fold into "+N"
+# (editor.js renderAbilityRow). The list below has seven besides Toil and Kin.
 _OVERFLOW_ABILITIES = [
     ["DD", -0.5],
     ["WOOD", 0.4],
@@ -88,16 +86,13 @@ _NET_QUIET = (
     " return !!s && s.count > 0 && s.inflight === 0 && performance.now() - s.last > 1200; }"
 )
 
-# The tile's design width: editor.js scales every tile decoration (satellite, ability arc)
-# by `cell width / 107.2`, so the frozen satellite geometry is stated in these units.
+# The card's design width: ceres.css states every icon size in 1/107.2 of the card's width.
 _TILE_UNIT = 107.2
 
-# The desktop band is scene-scaled now (`--plot-scene-unit`, ceres.css: the 107.2 px tile is drawn
-# 168.7 px wide at 1920 px), so the anchors the retired fixed band pinned (77.6 / 239.390625) moved.
-# Re-measured on the healthy band at 1920x1080 (two independent mounts): tiles at 119.296875, the
-# Base PP row at 374.890625.
-_TILE_TOP_Y = 119.296875
-_PP_ROW_Y = 374.890625
+# The desktop band is scene-scaled (`--plot-scene-unit`, ceres.css). Measured at 1920x1080 on
+# 2026-12-24; both sit 46.6 px higher than before, when the round Energized badge needed headroom.
+_TILE_TOP_Y = 72.703125
+_PP_ROW_Y = 328.296875
 
 
 def _mount_settled(page: Page, base_url: str, row: dict, candidates: list) -> None:
@@ -150,90 +145,70 @@ def _mount_settled(page: Page, base_url: str, row: dict, candidates: list) -> No
     page.evaluate("() => document.fonts.ready")
 
 
+_ABILITY_ROW = '.slot-editor .slot-tile[data-group-id="worker"] .slot-foot .slot-ability-row'
+
+
 def _mount_tile_fixture(page: Page, base_url: str, row: dict) -> None:
     _mount_settled(page, base_url, row, [])
     page.wait_for_function(_BAND_PRESENTED, timeout=30_000)
-    # Both fixture workers are Energized: their abilities ring the Energized satellite as
-    # an arc (editor.js renderAbilityRow), not a flat row. The arc itself is a zero-size
-    # anchor; its icons are what is visible.
-    page.locator(".slot-ability-arc .ability-icon").first.wait_for(timeout=30_000)
+    page.locator(f"{_ABILITY_ROW} .ability-icon").first.wait_for(timeout=30_000)
 
 
-def test_frozen_bubble_and_single_line_ability_row(live_browser: tuple[Browser, str]) -> None:
-    """MUTATION: changing the satellite size/offset or adding a second ability row
-    makes one of these measured boxes fail. No Eos async path is exercised here.
+def test_four_abilities_share_one_line_inside_the_card(live_browser: tuple[Browser, str]) -> None:
+    """MUTATION: a second line, a smaller icon, or a row outside the card fails here.
 
-    An Energized worker's abilities no longer sit in a flat row inside the tile: they ring
-    the Energized satellite as ONE arc (editor.js renderAbilityRow). The satellite keeps its
-    frozen geometry, stated in tile units (36.8 / 35.2 / -18.4 of a 107.2 tile, the old
-    pixels at the old tile width); the arc is one ring per worker, centred on the satellite,
-    clear of the satellite, the plot controls and the name strip, with full-size icons."""
+    Since 2026-12-21 every ability, Energized included, is an icon in one row above the
+    name; the round Energized badge and its ring of icons are gone."""
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1920, "height": 1080})
-    row = _fixture_row(base_url)
-    _mount_tile_fixture(page, base_url, row)
-    state = page.evaluate("""() => {
+    _mount_tile_fixture(page, base_url, _fixture_row(base_url))
+    cards = page.evaluate("""() => {
       const rect = node => { const r = node.getBoundingClientRect(); return {left:r.left, top:r.top, width:r.width, height:r.height, bottom:r.bottom, right:r.right}; };
-      const band = document.querySelector('.slot-editor .editor-band');
-      const cells = [...band.querySelectorAll('.slot-group[data-group-id="worker"] .slot-tile-cell')]
-        .filter(cell => cell.querySelector('.slot-ability-arc'));
-      return {
-        flatRows: band.querySelectorAll('.slot-ability-row').length,
-        arcs: band.querySelectorAll('.slot-ability-arc').length,
-        controls: rect(band.querySelector('.slot-group-controls')),
-        cells: cells.map(cell => {
-          const tile = cell.querySelector('.slot-tile');
-          return {
-            arcsInCell: cell.querySelectorAll('.slot-ability-arc').length,
-            tile: rect(tile), bubble: rect(cell.querySelector('.slot-energized-satellite')),
-            caption: rect(tile.querySelector('.slot-caption')),
-            items: [...cell.querySelectorAll('.slot-ability-arc > .slot-ability-item')].map(rect),
-            icons: [...cell.querySelectorAll('.slot-ability-arc .ability-icon, .slot-ability-arc .slot-ability-overflow')].map(rect),
-          };
-        }),
-      };
+      return [...document.querySelectorAll('.slot-editor .slot-tile[data-group-id="worker"]:not(.is-empty)')].map(tile => ({
+        tile: rect(tile), name: rect(tile.querySelector('.slot-name')),
+        rows: tile.querySelectorAll('.slot-ability-row').length,
+        lines: [...tile.querySelector('.slot-ability-row').children].map(line => line.children.length),
+        tips: [...tile.querySelectorAll('.slot-ability-row .ability-icon')].map(icon => icon.dataset.tip),
+        icons: [...tile.querySelectorAll('.slot-ability-row .ability-icon')].map(rect),
+      }));
     }""")
-    assert state["flatRows"] == 0
-    assert state["arcs"] == 2 and len(state["cells"]) == 2
-    for cell in state["cells"]:
-        unit = cell["tile"]["width"] / _TILE_UNIT
-        bubble, tile = cell["bubble"], cell["tile"]
-        assert cell["arcsInCell"] == 1
-        assert bubble["width"] == pytest.approx(36.8 * unit, abs=0.2)
-        assert bubble["height"] == pytest.approx(36.8 * unit, abs=0.2)
-        assert bubble["left"] - tile["left"] == pytest.approx(35.2 * unit, abs=0.2)
-        assert bubble["top"] - tile["top"] == pytest.approx(-18.4 * unit, abs=0.2)
-        centre = (bubble["left"] + bubble["width"] / 2, bubble["top"] + bubble["height"] / 2)
-        items = cell["items"]
-        assert len(items) == 4  # Toil and Kin, Bountiful Grain, Bountiful Stone, Dark Discount
-        points = [(item["left"] + item["width"] / 2, item["top"] + item["height"] / 2) for item in items]
-        radii = [((x - centre[0]) ** 2 + (y - centre[1]) ** 2) ** 0.5 for x, y in points]
-        assert max(radii) - min(radii) <= 1, radii  # one ring around the satellite
-        assert min(radii) >= bubble["width"] / 2 + items[0]["width"] / 2 - 0.5, radii  # clear of it
-        for (x1, y1), (x2, y2) in zip(points, points[1:]):
-            assert ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5 >= items[0]["width"] - 0.5  # no two icons touch
-        for item in items:
-            assert item["top"] >= state["controls"]["bottom"]  # clear of Fill plot / Clear workers / Clear plot
-            assert item["bottom"] <= cell["caption"]["top"] - 2.5  # above the name strip
-        assert all(icon["width"] >= 22 * unit - 0.5 and icon["height"] >= 22 * unit - 0.5 for icon in cell["icons"])
+    assert len(cards) == 2
+    for card in cards:
+        unit = card["tile"]["width"] / _TILE_UNIT
+        icons = card["icons"]
+        assert card["rows"] == 1 and card["lines"] == [4], card
+        assert "Energized" in card["tips"] and len(set(card["tips"])) == 4, card
+        for icon in icons:
+            # ceres.css sizes an icon so that five fit across the card: about 17.6 units.
+            assert min(icon["width"], icon["height"]) >= 17 * unit, card
+            assert icon["left"] >= card["tile"]["left"] and icon["right"] <= card["tile"]["right"], card
+            assert icon["top"] >= card["tile"]["top"] and icon["bottom"] <= card["name"]["top"], card
+        assert max(icon["top"] for icon in icons) - min(icon["top"] for icon in icons) <= 0.5, card
+        for left, right in zip(icons, icons[1:]):
+            assert right["left"] >= left["right"] - 0.5, card  # no two icons overlap
     page.close()
 
 
-def test_overflow_tooltip_lists_hidden_abilities(live_browser: tuple[Browser, str]) -> None:
-    """MUTATION: removing the automatic `data-tip` from `.slot-ability-overflow`
-    leaves no portal tooltip and makes this guard fail."""
+def test_overflow_count_opens_the_card_tooltip_with_every_ability(live_browser: tuple[Browser, str]) -> None:
+    """"+N" is a count, not a control: pointing at it opens the card's own tooltip, which lists
+    every ability, the folded ones included.
+    MUTATION: a "+N" that swallows the pointer, or a card tooltip without abilities, fails here."""
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1920, "height": 1080})
     _mount_tile_fixture(page, base_url, _fixture_row(base_url, _OVERFLOW_ABILITIES))
-    overflow = page.locator(".slot-ability-arc .slot-ability-overflow").first
-    overflow.wait_for(timeout=30_000)
-    assert overflow.inner_text() == "+3"
-    overflow.hover()
+    row = page.locator(_ABILITY_ROW).first
+    count = row.locator(".slot-ability-count")
+    count.wait_for(timeout=30_000)
+    assert row.locator(".ability-icon").count() == 5
+    assert count.inner_text() == "+2"
+    box = count.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     tooltip = page.locator("#ceres-tooltip:visible")
     tooltip.wait_for(timeout=5_000)
     text = tooltip.inner_text()
-    for name in ("Bountiful Grain", "Bountiful Stone", "Dark Discount"):
-        assert name in text
+    for name in ("Toil and Kin", "Bountiful Grain", "Bountiful Stone", "Bountiful Wood", "Bountiful Ore",
+                 "Bountiful Essence", "Dark Discount", "Energized"):
+        assert name in text, text
     page.close()
 
 
@@ -320,9 +295,7 @@ def test_band_contains_rail_and_preserves_tile_and_pp_y_anchors(live_browser: tu
             ppTop: rect(pp).top - bandRect.top,
           };
         }""")
-        assert len(values["tileTops"]) == 2
-        assert values["tileTops"] == pytest.approx([_TILE_TOP_Y, _TILE_TOP_Y], abs=0.75)
-        assert values["ppTop"] == pytest.approx(_PP_ROW_Y, abs=0.75)
+        assert [*values["tileTops"], values["ppTop"]] == pytest.approx([_TILE_TOP_Y, _TILE_TOP_Y, _PP_ROW_Y], abs=0.75)
         assert contained["badgesBottom"] <= contained["bandHeight"] + 0.5
         assert contained["footerBottom"] <= contained["bandHeight"] + 0.5
     finally:
@@ -377,7 +350,7 @@ def test_ability_hover_keeps_icon_size_and_has_no_long_task_over_100ms(live_brow
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1920, "height": 1080})
     try:
-        # the overflow fixture, so the arc's "+3" control is hovered as well as its icons
+        # the overflow fixture, so the "+2" count is hovered as well as the icons
         _mount_tile_fixture(page, base_url, _fixture_row(base_url, _OVERFLOW_ABILITIES))
         supported = page.evaluate("""() => {
           if (typeof PerformanceObserver !== 'function') return false;
@@ -391,10 +364,10 @@ def test_ability_hover_keeps_icon_size_and_has_no_long_task_over_100ms(live_brow
           } catch (_) { return false; }
         }""")
         assert supported, "browser lacks the longtask PerformanceObserver required by this guard"
-        icons = page.locator('.slot-ability-arc .ability-icon')
+        icons = page.locator(f'{_ABILITY_ROW} .ability-icon')
         assert icons.count() > 0
         page.mouse.move(0, 0)
-        initial_sizes = page.evaluate("""() => [...document.querySelectorAll('.slot-ability-arc .ability-icon')].map(icon => {
+        initial_sizes = icons.evaluate_all("""icons => icons.map(icon => {
           const rect = icon.getBoundingClientRect();
           return {width: rect.width, height: rect.height};
         })""")
@@ -406,9 +379,11 @@ def test_ability_hover_keeps_icon_size_and_has_no_long_task_over_100ms(live_brow
             assert hovered is not None
             assert abs(hovered["width"] - initial_sizes[index]["width"]) <= 1
             assert abs(hovered["height"] - initial_sizes[index]["height"]) <= 1
-        overflow = page.locator('.slot-ability-arc .slot-ability-overflow')
-        for index in range(overflow.count()):
-            overflow.nth(index).hover()
+        counts = page.locator(f'{_ABILITY_ROW} .slot-ability-count')
+        assert counts.count() == 2
+        for index in range(2):
+            box = counts.nth(index).bounding_box()  # the count lets the pointer through to its card
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
             settle(page)
         durations = page.evaluate("""() => {
           window.__ceresLongTaskObserver?.disconnect();

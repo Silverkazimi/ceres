@@ -18,12 +18,12 @@ export function planningNextEmptySlot(slots, openSlot) {
   return empty.includes(openSlot) ? openSlot : empty.find((index) => index > openSlot) ?? empty[0];
 }
 
-export async function requestPlanningFill({ deedUid, stamp, plan, settings, fetcher, url }) {
+export async function requestPlanningFill({ deedUid, stamp, plan, settings, fetcher, url, excludedAssetRefs = [], holdSlots = [] }) {
   const response = await fetcher(url || `/api/plots/${encodeURIComponent(deedUid)}/fill-proposal`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ capture_generated_at: stamp, settings,
       planning_placements: plan.placements, planning_structure: plan.structures?.[String(deedUid)] || null,
-      planned_moves: [], reserved_asset_refs: [], excluded_asset_refs: [] }),
+      planned_moves: [], reserved_asset_refs: [], excluded_asset_refs: excludedAssetRefs, hold_slots: holdSlots }),
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload?.detail?.message || payload?.detail || `Fill failed (HTTP ${response.status}).`);

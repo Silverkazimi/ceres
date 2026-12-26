@@ -43,6 +43,7 @@ BUCKETS: dict[str, tuple[tuple[int, float], ...]] = {
     "plot_read": ((60, 60.0),),
     "preview": ((30, 60.0),),
     "wallet_lp": ((30, 60.0),),
+    "order_market": ((20, 60.0),),  # the New order screen's building list
     "verify": ((240, 60.0),),     # S1 / L1-05: by-id transaction lookups (DEC, plot lock, inclusion)
     "claim_payout": ((90, 60.0),),  # a confirmed claim's payout, asked about once a second for up to 60 s
     "routing": ((45, 60.0),),     # S1 / L1-05: routing state and preview (own bucket: harvest preflight uses "preview")

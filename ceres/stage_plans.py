@@ -11,7 +11,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from .board import _worker_row, load_details_by_id
 from .candidates import cooldown_state
+from .land199 import active as land199_active
 from .metrics import classify_idle_availability
 from .op_preview import GROUP_STAKE_TYPES, AssetIndex, _asset_record, _facts_for_eligibility, _plot_state
 
@@ -31,7 +33,7 @@ def _slot_occupant(workers_by_deed: dict[str, list[dict[str, Any]]], deed_uid: s
     return next((worker for worker in workers_by_deed.get(deed_uid, []) if str(worker.get("slot")) == str(slot)), None)
 
 
-def _verdict(report, plan, plots, workers_by_deed, account, now, index: AssetIndex | None = None) -> dict[str, Any]:
+def _verdict(report, plan, plots, workers_by_deed, account, now, index: AssetIndex | None = None, details: dict | None = None) -> dict[str, Any]:
     key = plan.get("key")
     deed = str(plan.get("deed_uid") or "")
     group = plan.get("group_id")
@@ -52,6 +54,9 @@ def _verdict(report, plan, plots, workers_by_deed, account, now, index: AssetInd
         return _drop(key, "card_gone")
     facts = record.get("facts") or {}
     live = {"name": facts.get("name"), "level": facts.get("level"), "bcx": facts.get("bcx"), "card_detail_id": facts.get("card_detail_id")}
+    if group == "worker" and action != "unstake" and details is not None:
+        worker = _worker_row(facts, live["level"], None, "known", details, [])
+        live.update(bcx_max=worker["bcx_max"], foreman_cap=worker["foreman_cap"])
     staked_here = bool(record.get("staked")) and str(record.get("deed_uid")) == deed
     if action == "unstake":
         if staked_here:
@@ -106,7 +111,12 @@ def check_plans(report: dict[str, Any], plans: list[dict[str, Any]], *, account:
     plots, workers_by_deed = _plot_state(report)
     # one collection pass per request instead of a linear search per plan.
     index = AssetIndex(report)
-    verdicts = [_verdict(report, plan if isinstance(plan, dict) else {}, plots, workers_by_deed, account, now, index) for plan in plans]
+    details = load_details_by_id() if land199_active() and any(
+        isinstance(plan, dict) and plan.get("group_id") == "worker" and plan.get("action") in {"stake", "replace"}
+        for plan in plans
+    ) else None
+    verdicts = [_verdict(report, plan if isinstance(plan, dict) else {}, plots, workers_by_deed, account, now, index, details)
+                for plan in plans]
     seen: set[str] = set()
     for plan, verdict in zip(plans, verdicts):
         if not isinstance(plan, dict) or plan.get("action") not in {"stake", "replace"} or not plan.get("asset_ref"):

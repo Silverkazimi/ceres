@@ -22,7 +22,7 @@ OLD = {
     "harvest.RESOURCE_ID_SYMBOL": {1: "GRAIN", 2: "SPS", 3: "RESEARCH", 5: "WOOD", 6: "STONE", 7: "IRON", 38: "AURA"},
     "harvest.REGION_BALANCE_SYMBOLS": ("GRAIN", "WOOD", "STONE", "IRON", "RESEARCH", "AURA"),
     "routes_wallet.LAND_RESOURCES": ("GRAIN", "WOOD", "STONE", "IRON", "RESEARCH", "AURA"),
-    "routes_wallet.SOULBOUND": frozenset({"AURA", "RESEARCH"}),
+    "routes_wallet.SOULBOUND": frozenset({"RESEARCH"}),  # Aura has a DEC pool since 15 December 2026
     # Current live /land/liquidity/pools inventory includes the Land 1.99 resource pools (see
     # work/notes//c-settings/live_liquidity_excerpt.json).
     "routes_wallet.SWAP_SYMBOLS": tuple(r.symbol for r in resources.RESOURCES if r.poolable),
@@ -87,6 +87,9 @@ def test_every_derived_server_view_equals_its_old_literal_in_value_type_and_orde
             continue
         if dotted == "board._RESOURCE_ABILITY_CODES":
             assert new == old | {"ORE", *(r.symbol for r in resources.RESOURCES[9:] if r.harvestable)}
+            continue
+        if dotted == "wallet_lp_operations.RESOURCE_SYMBOLS":   # maintainer, 26 Dec 2026: every tradable land resource can be sent
+            assert new == frozenset(resources.symbols_all("regional", "poolable")) and old < new
             continue
         assert type(new) is type(old), dotted
         assert new == old, dotted
@@ -155,9 +158,11 @@ def test_browser_lists_derived_from_the_registry_equal_their_old_literals():
     assert _js_values("wallet-resources.js", ["REGISTRY_WALLET_TABS"]) == {"REGISTRY_WALLET_TABS": list(resources.ORDERS["wallet_tabs"])}
     assert _js_values("harvest-resources.js", ["RESOURCE_ORDER"])["RESOURCE_ORDER"] == OLD_JS["RESOURCE_ORDER"] + list(resources.NEW_LAND199_SYMBOLS)
     assert _js_values("harvest-net.js", ["HARVEST_COST_ORDER"])["HARVEST_COST_ORDER"] == OLD_JS["HARVEST_COST_ORDER"] + list(resources.NEW_LAND199_SYMBOLS)
-    assert _js_values("wallet-lp.js", ["TRANSFER_SYMBOLS"]) == {"TRANSFER_SYMBOLS": OLD_JS["TRANSFER_SYMBOLS"]}
+    assert _js_values("wallet-lp.js", ["TRANSFER_SYMBOLS"]) == {"TRANSFER_SYMBOLS": list(resources.symbols_all("regional", "poolable"))}
     assert _js_values("harvest-modal.js", ["COST_ORDER"]) == {"COST_ORDER": OLD_JS["COST_ORDER"]}
-    assert _js_values("routing-setup.js", ["HARVEST_ROUTE_RESOURCES"] ) == {"HARVEST_ROUTE_RESOURCES": OLD_JS["HARVEST_ROUTE_RESOURCES"]}
+    # Owner request 20 Dec 2026 ( release): routing offers every regional harvested resource with a pool, the Land 1.99 ones included.
+    assert _js_values("routing-setup.js", ["HARVEST_ROUTE_RESOURCES"] ) == {"HARVEST_ROUTE_RESOURCES": [s for s in resources.symbols_all("regional", "harvestable", "poolable") if s != "AURA"]}
+    assert OLD_JS["HARVEST_ROUTE_RESOURCES"] == list(resources.symbols_all("regional", "harvestable", "poolable"))[:4]
     assert _js_values("routing-setup.js", ["ROUTE_RESOURCE_ORDER"])["ROUTE_RESOURCE_ORDER"] == OLD_JS["ROUTE_RESOURCE_ORDER"] + list(resources.NEW_LAND199_SYMBOLS)
     chainable = run_in_module_context("process.stdout.write(JSON.stringify([...CHAINABLE_SALE_SYMBOLS]));",
                                       entry=STATIC / "harvest-routing.js")
@@ -166,9 +171,13 @@ def test_browser_lists_derived_from_the_registry_equal_their_old_literals():
 
 def test_routing_setup_symbols_constant_is_unchanged():
     # `SYMBOLS` is a common name, so it is read from routing-setup.js's own scope by a source check instead.
+    # Owner request 20 Dec 2026: the routing list widened from the four transferable resources to every regional harvested resource with a pool.
     source = (STATIC / "routing-setup.js").read_text(encoding="utf-8")
-    assert "const SYMBOLS = resourceSymbolsWhere('regional', 'transferable');" in source
-    assert list(resources.symbols_all("regional", "transferable")) == OLD_JS["SYMBOLS"]
+    assert "const SYMBOLS = resourceSymbolsWhere('regional', 'harvestable', 'poolable').filter(symbol => symbol !== 'AURA');" in source
+    # Owner, 26 Dec 2026: every tradable land resource can be sent to another player.
+    assert resources.symbols_all("regional", "transferable") == resources.symbols_all("regional", "poolable")
+    assert list(resources.symbols_all("regional", "harvestable", "poolable")) == OLD_JS["SYMBOLS"] + [
+        "AURA", "VIRTULIUM", "SEED", "SPARKSTONE", "STORM", "SOUL", "HELIO", "ESSENCE"]
 
 
 def test_token_labels_and_icons_are_unchanged_and_unknown_codes_stay_raw():

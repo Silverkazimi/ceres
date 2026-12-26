@@ -128,15 +128,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .editor-band {
   background: var(--bg2);
 }
 
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.mobile-plot-sheet .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  grid-auto-flow: row;
-  align-items: start;
-  gap: 0.35rem;
-  padding: 0.75rem 0 0.5rem;
-  overflow: visible;
-}
 
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-group[data-group-id="worker"] > .slot-grid > .slot-tile-cell {
   display: flex;
@@ -145,6 +136,7 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-group[data-group
   inline-size: 100%;
   min-inline-size: 0;
 }
+
 
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-group[data-group-id="worker"] > .slot-grid .slot-tile {
   inline-size: 100%;
@@ -208,12 +200,12 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-assets > 
 
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-total-pp {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
   margin: 0.8rem 0 0;
 }
 
-/* Base PP left of Total PP, one box each. */
+/* Keep the plot's PP breakdown in the same order as the board. */
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-pp-stat {
   display: grid;
   place-items: center;
@@ -235,7 +227,7 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-total-pp 
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-total-pp dd {
   margin: 0.15rem 0 0;
   color: var(--heading);
-  font-size: 1.65rem;
+  font-size: clamp(1.05rem, 5vw, 1.65rem);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
@@ -319,6 +311,13 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-focused .mob
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .mobile-picker-focus-region .candidate-list {
   max-block-size: 46dvh;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .mobile-picker-focus-region .inline-picker[data-picker-group="worker"] > .candidate-list.is-card-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .mobile-picker-focus-region .inline-picker[data-picker-group="worker"] > .candidate-list {
+  max-block-size: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -429,7 +428,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279.ceres-lw-le-767 .plot-card-group {
 }
 
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-group[data-group-id="worker"] { container-type: inline-size; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.mobile-plot-sheet .editor-band .slot-group[data-group-id="worker"] > .slot-grid { padding-block-start: 5cqi; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-harvest-band {
   --hv-pad: 0.35rem;
   --hv-edge: 4px;
@@ -489,7 +487,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .picker-context { max-
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-boostable-pp .editor-base-pp-cell { padding-block: var(--ceres-pp-block-pad); padding-inline: 0; max-inline-size: 100%; }
 
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters [hidden] { display: none; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .picker-filter-field:has([data-picker-filter="q"]) { grid-column: 1 / -1; }
 @media (orientation: landscape) {
   html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-worksite > .mobile-plot-worksite-art { block-size: 45svh; aspect-ratio: auto; }
   html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-worksite-art .editor-worksite-art { --mobile-art-height: 45svh; }
@@ -538,19 +535,20 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-slot-action {
 }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-assets .mobile-slot-action { font-size: max(0.8125rem, 6cqi); }
 
-/* The eight slots share one scale and one three-column rhythm. */
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.mobile-plot-sheet .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: calc(9cqi + 0.5rem) 0.75rem;
-  padding: 9cqi 0 0.5rem;
-}
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-grid > :not(.slot-grid-divider) { grid-column: span 2; container-type: inline-size; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-grid > :nth-child(7) { grid-column: 2 / span 2; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-grid > :nth-child(8) { grid-column: 4 / span 2; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-grid .slot-power-large > .slot-tile { block-size: auto; min-block-size: 0; max-block-size: none; aspect-ratio: 6.7 / 9.4; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-affinity { --eos-affinity-size: max(1.25rem, 4cqi); background: none; border: 0; box-shadow: none; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-slot-action[hidden] { display: none; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-remove { display: none; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-worksite > .slot-remove {
+  display: inline-flex;
+  inset-inline-end: .5rem;
+  inset-block-start: .5rem;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  opacity: 1;
+  pointer-events: auto;
+}
+
 /* phone keeps native tile units and an independent lower metadata queue. */
 html.ceres-lw-le-1919.ceres-lw-le-1279:not(.bf-off) .mobile-plot-sheet .slot-tile .slot-tags { left: 3px; right: 3px; bottom: 2px; height: var(--bf-h); gap: var(--bf-gap); }
 html.ceres-lw-le-1919.ceres-lw-le-1279:not(.bf-off) .mobile-plot-sheet .slot-tile .slot-tags :is(.slot-kin-badge, .slot-flag) { block-size: var(--bf-h); min-height: var(--bf-h); font-size: var(--bf-size); }
@@ -561,7 +559,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279:not(.bf-off) .mobile-plot-sheet .slot-til
 html.ceres-lw-le-1919.ceres-lw-le-1279:not(.bf-off) .mobile-plot-sheet .slot-tile .slot-tags .slot-kin-more { inline-size: var(--bf-h); block-size: var(--bf-h); padding: 0; }
 html.ceres-lw-le-1919.ceres-lw-le-1279:not(.bf-off) .mobile-plot-sheet .slot-tile .slot-wait-badge:not(.is-planned) { block-size: var(--bf-h); min-height: var(--bf-h); font-size: var(--bf-size); }
 html.ceres-lw-le-1919.ceres-lw-le-1279:not(.bf-off) .mobile-plot-sheet .slot-tile .slot-wait-badge.is-planned { block-size: 24px; min-height: 24px; line-height: 10px; }
-html.ceres-lw-le-1919.ceres-lw-le-1279:not(.bf-off) .mobile-plot-sheet.mobile-plot-sheet .editor-band .slot-group[data-group-id="worker"] > .slot-grid:has(.slot-ability-arc.is-vov) { padding-top: max(9cqi, 58px); row-gap: max(calc(9cqi + 0.5rem), 72px); }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-slot-details { padding: 0.85rem; border: 1px solid var(--border-bright); border-radius: var(--radius); background: var(--bg2); margin-block-end: 0.85rem; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-slot-details-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 0.85rem; align-items: start; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-slot-details-top > .slot-tile { container-type: inline-size; inline-size: 100%; block-size: auto; min-block-size: 0; max-block-size: none; aspect-ratio: 6.7 / 9.4; pointer-events: none; }
@@ -615,26 +612,12 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .harvest-bar-amt { blo
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .harvest-bar-state { white-space: normal; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-detail-level-foil { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-detail-level-foil .foil-badge { position: static; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .candidate-abilities:has(> :nth-child(5)) {
-  display: grid; grid-template-columns: repeat(var(--mobile-ability-columns), minmax(0, 1fr)); gap: var(--icon-gap);
-}
 
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .picker-sort-chips { grid-row: auto; grid-column: 1 / -1; }
 
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .candidate-worker-affinity,
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .picker-filter-field:has([data-picker-filter="q"]),
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .picker-sort-chips { flex-basis: 100%; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-picker-filters .picker-filter-field:has(select) { flex: 1 0 max-content; }
 
-/* one inset around the tile grid; row clearance still accommodates the power control. */
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet {
-  --mobile-plot-tile-inset: 0.85rem;
-}
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .editor-band > .editor-main {
   padding-block: 0;
-}
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.mobile-plot-sheet .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
-  padding-block: var(--mobile-plot-tile-inset);
 }
 
 /* reserve both touch controls before sizing the amount on narrow screens. */
@@ -717,9 +700,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .harvest-routing {
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor-footer > .harvest-bar.is-quiet {
   grid-template-columns: auto minmax(0, 1fr);
 }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor-footer > .harvest-bar.is-quiet:has(.harvest-bar-power) {
-  grid-template-columns: auto auto minmax(0, 1fr);
-}
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .harvest-bar.is-quiet .harvest-bar-state {
   min-inline-size: 0;
   overflow-wrap: anywhere;
@@ -768,35 +748,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-sheet-hea
   font-weight: 600;
   white-space: nowrap;
 }
-html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]),
-html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) tbody {
-  display: block;
-  inline-size: 100%;
-}
-html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) colgroup {
-  display: none;
-}
-html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) tr {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.6rem;
-  padding-block: 0.75rem;
-}
-html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) td {
-  display: block;
-  min-inline-size: 0;
-  inline-size: auto;
-  padding: 0;
-  border: 0;
-  text-align: start;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) .ch-status {
-  display: block;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 
 /* (2026-09-19, the owner: "...the logo larger on mobile"): this file
  loads AFTER ceres.css and wins the cascade for this selector, so the +25%
@@ -837,11 +788,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .board-header .player-input {
   box-sizing: border-box;
 }
 
-html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-table:has([data-planner-dismiss]) .ch-link {
-  max-inline-size: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 
 /* illustrated identities over quiet, readable financial metrics. */
 html.ceres-lw-le-1919.ceres-lw-le-1279 .plot-card { padding: 0; overflow: hidden; }
@@ -992,7 +938,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 :is(.plot-card, .mobile-plot-worksite) .p
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--rar) 70%, var(--hi)), inset 0 1px 2px color-mix(in srgb, var(--shadow) 70%, transparent), 1.5px 1.5px 0 var(--shadow);
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--rar) 60%, transparent)); }
 /* while the wallet is open the page behind it cannot scroll, and the wallet's own list never hands its scroll on. */
-html.ceres-lw-le-1919.ceres-lw-le-1279:has(#regional-dec-drawer[open]), html.ceres-lw-le-1919.ceres-lw-le-1279:has(#regional-dec-drawer[open]) body { overflow: hidden; overscroll-behavior: none; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-drawer, html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-drawer .dec-drawer-content { overscroll-behavior: contain; }
 /* the resource tabs are one
  row of 44 px icon buttons in the Iris slider strip, sliding sideways when they do not all fit, instead of a wrapped
@@ -1003,7 +948,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-drawer .wallet-tab--icon { 
 html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-button { display: none; }
 /* the LP swap on a phone. The desktop two-column box is too narrow at 390, so it stacks: the label, the four
  percent buttons across the full width, the resource beside its amount field, then the balance/region line wrapping. */
-html.ceres-lw-le-1919.ceres-lw-le-1279 .wallet-swap-box:has(> .wallet-swap-asset > .wallet-swap-amount) { grid-template-columns: auto minmax(0, 1fr); row-gap: .45rem; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .wallet-swap-box .wallet-swap-pcts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .wallet-swap-box .wallet-swap-pcts > .ceres-btn { min-inline-size: 0; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .wallet-swap-sub, html.ceres-lw-le-1919.ceres-lw-le-1279 .wallet-swap-where { flex-wrap: wrap; row-gap: .35rem; }
@@ -1013,7 +957,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 header.board-header { --hdr-scene: url('a
 /* . On the phone Harvest is part of
  the page: the page scrolls (the browser bar can hide), the board and bottom bar step aside while it is open, the header
  scrolls away, and only the wallet + sign row stays pinned at the bottom. */
-html.ceres-lw-le-1919.ceres-lw-le-1279:has(#harvest-modal-overlay:not([hidden])) :is(#board-main, header.board-header, #mobile-action-bar, #scroll-top-btn) { display: none !important; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay:not([hidden]) { position: relative; inset: auto; display: block; min-block-size: 100dvh; overflow: visible; background: var(--bg); }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .harvest-panel { position: static; display: block; inline-size: 100%; max-inline-size: none; max-block-size: none; block-size: auto; margin: 0; overflow: visible; border: 0; border-radius: 0; box-shadow: none; transform: none; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-body { overflow: visible; max-block-size: none; block-size: auto; padding: .6rem .75rem 1rem; }
@@ -1023,12 +966,22 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-headr :is(p, .
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot { position: sticky; inset-block-end: 0; z-index: 5; padding: .5rem .75rem calc(.5rem + env(safe-area-inset-bottom)); background: var(--bg2); box-shadow: 0 -6px 14px -8px var(--shadow); }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot .hm-note { font-size: .75rem; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot [data-hm="close"] { display: none; }
+/* The account Harvest tabs share a screen-sized frame. Individual plot harvests still scroll with the page. */
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay > .harvest-panel.has-harvest-tabs {
+  display: flex; block-size: calc(var(--ceres-vh, 1dvh) * 100); overflow: hidden;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .has-harvest-tabs .hm-body { overflow: auto; min-block-size: 0; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .has-harvest-tabs .hm-foot { position: static; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-expanded-leading .hm-batch-ledger-label { text-align: start; }
 /* Resources: each region is its plaque line, then its resources as desktop-style tiles, two per row; resources a region
  does not have take no room, so the list grows to any number of resources. */
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay :is(.hm-batch-region-line, .hm-batch-ledger-line) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .4rem; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay :is(.hm-batch-region-line, .hm-batch-ledger-line) > .hm-batch-viewport { grid-column: 1 / -1; grid-row: 2; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-viewport { inline-size: auto; max-inline-size: none; overflow: visible; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; inline-size: auto; min-inline-size: 0; transform: none; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-preview .hm-batch-slots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-preview .hm-batch-region-list { padding-inline: calc(.65rem + 2px); }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-preview .hm-batch-region-line > .hm-batch-ledger-label { justify-self: start; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-badge.is-empty { display: none; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-badge { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .35rem; inline-size: auto; min-inline-size: 0; min-block-size: 2.4rem; padding: .25rem .5rem; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-badge .hm-batch-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8rem; }
@@ -1054,7 +1007,6 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-total-he
 /* The wallet + sign row sits at the screen's bottom even when the content is short, and nothing is left below it. */
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .harvest-panel { display: flex; flex-direction: column; min-block-size: 100dvh; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-body { flex: 1 0 auto; }
-html.ceres-lw-le-1919.ceres-lw-le-1279:has(#harvest-modal-overlay:not([hidden])) body { padding-block-end: 0; }
 /* Region plaques keep their own width beside the tick box (they stretched across the row in Harvest → Regions). */
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-leading { display: inline-flex; align-items: center; gap: .5rem; justify-self: start; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay :is(.hm-batch-region-line, .hm-batch-ledger-line) .hm-batch-plaque { inline-size: auto; min-inline-size: 0; justify-self: start; }
@@ -1067,6 +1019,9 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-badge { 
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-badge .hm-batch-name { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-badge { position: relative; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-badge .hm-batch-number { justify-self: end; font-size: .95rem; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-preview .hm-batch-badge { min-block-size: 2rem; padding: .15rem .35rem; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-preview .hm-batch-badge .hm-batch-icon img { inline-size: 1.65rem; block-size: 1.65rem; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-batch-preview .hm-batch-badge.is-range .hm-batch-number { font-size: .85rem; }
 /* phone routing polish. One route per row on one line with normal plaques;
  the review heading's note under the title; the form in two columns (Resource | %, Route kind | Slippage); the footer's
  Back and main action on one row; a 44 px protected-DEC field. */
@@ -1081,15 +1036,10 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .r3-edit > label:f
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .r3-edit > :is(button, .r3-allocation-note, .r3-moved-note) { grid-column: 1 / -1; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .r3-edit--lp > label:nth-of-type(4) { grid-column: 1 / -1; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .r3-protected-setting .ceres-wide-input { min-block-size: 44px; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) { display: flex; flex-wrap: nowrap; align-items: center; gap: .5rem; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot > [data-hm="routing-back"] { flex: 0 0 auto; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot > .r3-modal-actions { flex: 1 1 auto; display: flex; gap: .5rem; min-inline-size: 0; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot > .r3-modal-actions > * { flex: 1 1 auto; min-inline-size: 0; }
 /* the routing footer is two rows (Back + Add route, then wallet + Sign) instead of three stacked buttons squeezed beside Back. */
-html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) { flex-wrap: wrap; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) > .r3-modal-actions { display: contents; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) > [data-hm="routing-back"], html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) > .r3-modal-actions > button { flex: 1 1 0; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) > .r3-modal-actions > .wallet-sign-pair { flex: 1 1 100%; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 :is(.r3-window, .r3-setup) .r3-destination--two > strong { white-space: normal; overflow-wrap: anywhere; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .r3-edit :is(.csel-wrap, .csel-trigger, .board-filter-field .ceres-btn.csel-trigger) { inline-size: 100%; min-inline-size: 0; max-inline-size: 100%; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .r3-edit .csel-value { min-inline-size: 0; overflow: hidden; }
@@ -1100,70 +1050,78 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .r3-edit .csel-tri
 /* like Harvest, the plot sheet is part of the page on the phone -- the page
  scrolls (the browser bar can hide), its header scrolls away, the board and bottom bar step aside while it is open. */
 html.ceres-lw-le-1919.ceres-lw-le-1279 body.mobile-plot-sheet-open { overflow: visible; padding-block-end: 0; }
-html.ceres-lw-le-1919.ceres-lw-le-1279:has(#mobile-plot-sheet:not([hidden])) :is(header.board-header, #mobile-action-bar, #scroll-top-btn, #board-main > :not(#mobile-plot-sheet)) { display: none !important; }
-html.ceres-lw-le-1919.ceres-lw-le-1279:has(#mobile-plot-sheet:not([hidden])) #board-main { padding: 0; margin: 0; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet:not([hidden]) { position: relative; inset: auto; z-index: auto; display: block; min-block-size: 100dvh; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet-body { overflow: visible; min-block-size: 0; }
 /* Tighter: no empty band between the worker cards and the Totem/Title row; "You receive" at the readable minimum. */
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .harvest-bar-lbl { font-size: .7rem !important; }
-/* The worker grid's row gap leaves room for the ability icons above a worker row; the Totem/Title row needs none. */
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-grid > .asset-slot { margin-block-start: -1.55rem; }
 
 /* the building roster scrolls inside the plot, three readable tiles per row. */
-/* The phone sheet already paints the terrain and official building in its
- native worksite frame; the editor's desktop scene would repeat that art. */
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster { padding-block-start: 50cqi; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster > .mobile-plot-worksite-art {
-  position: absolute;
-  inset: 0;
-  block-size: 100%;
-  aspect-ratio: auto;
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .mobile-plot-worker-actions {
+  display: flex;
+  padding: .65rem;
 }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .mobile-plot-worker-actions { display: none; }
+/* Keep the terrain in the worksite header above the building roster. */
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster > .mobile-plot-worksite-art::before {
   background-size: cover;
   background-position: center;
 }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster .slot-editor { position: relative; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster .editor-band { background: transparent; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .has-building-roster { padding-block-start: 25cqi; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .has-building-roster .editor-worksite-art { --mobile-art-height: 25cqi; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .has-building-roster :is(.mobile-plot-harvest-band, .building-detail-disclosure) { display: none; }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .slot-editor.is-building { --building-tile-pp-room: 0rem; }
+html.ceres-lw-le-1279 .mobile-plot-worksite > .editor-plot-warning {
+  position: absolute;
+  z-index: 5;
+  inset: .6rem 3rem auto .6rem;
+}
+html.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .editor-plot-warning { display: none; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked :is(
+  .mobile-plot-worksite-art, .mobile-plot-rarity-corner, .mobile-plot-affinity,
+  .slot-group-controls, .mobile-plot-harvest-band, .building-detail-disclosure, #mobile-plot-sheet-subtitle,
+  .mobile-staged-changes > h3
+) { display: none; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.is-picker-docked .mobile-plot-worksite { padding-block-start: 10px; }
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .has-building-roster .harvest-bar.is-building {
   display: flex;
   justify-content: center;
   flex-wrap: wrap;
 }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.is-expanded-capacity:not(.is-building) .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
-  grid-template-columns: minmax(0, 1fr);
-  block-size: auto; max-block-size: min(29rem, 55dvh);
-  gap: .75rem .5rem; padding: .5rem .35rem 1rem;
-  overflow-x: hidden; overflow-y: auto; overflow-anchor: none;
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor-footer > .harvest-bar.is-resource-summary {
+  display: flex;
+  justify-content: center;
+  flex-wrap: nowrap;
+  column-gap: .7rem;
 }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.is-expanded-capacity:not(.is-building) .slot-batch {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  grid-column: 1 / -1; inline-size: 100%; gap: .75rem .5rem;
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .harvest-bar-resource-icon .harvest-bar-res {
+  inline-size: 100%;
+  block-size: 100%;
 }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.is-expanded-capacity:not(.is-building) .slot-batch > .slot-batch-label {
-  grid-column: 1 / -1; container-type: normal; inline-size: 100%;
-}
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.is-expanded-capacity:not(.is-building) .slot-batch > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame) {
-  grid-column: span 2; inline-size: 100%;
-}
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.mobile-plot-sheet .slot-editor.is-building .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.mobile-plot-sheet .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
   --slot-w: clamp(5rem, 29cqi, 6.7rem);
   display: flex;
   flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: .75rem;
   overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: var(--worker-strip-snap, inline proximity);
+  pointer-events: auto;
   block-size: auto;
-  padding-block-start: max(2rem, calc(var(--slot-w) * .62));
-  padding-block-end: calc(var(--building-tile-pp-room) + var(--building-tile-shadow-room));
+  padding-block: .45rem;
 }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.is-building .slot-batch > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame) {
+/* The scrolling row needs extra top clearance only for icons above the cards. */
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .slot-group[data-group-id="worker"] > .slot-grid > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame) {
   flex: 0 0 var(--slot-w);
   inline-size: var(--slot-w);
+  container-type: inline-size;
+  scroll-snap-align: start;
 }
-html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet:has(.slot-editor.is-expanded-capacity) .mobile-plot-harvest-band > .mobile-plot-actions { margin-block-start: 0; }
+html.ceres-lw-le-1279 .mobile-plot-sheet .slot-editor.uses-building-roster { --roster-arrow-width: 2.75rem; }
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet.mobile-plot-sheet:not(.is-picker-docked) .slot-editor.uses-building-roster .editor-band .slot-group[data-group-id="worker"] > .slot-grid {
+  margin-inline: calc(var(--roster-arrow-gutter) + var(--building-tile-shadow-room)) var(--roster-arrow-gutter);
+  padding-block-end: var(--building-scrollbar-gap);
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .editor-band[data-plot-state="ready"] > .eos-status {
+  padding: 0;
+}
 html.ceres-lw-le-1919.ceres-lw-le-1279 .mobile-plot-sheet .l199-building-table-scroll > table {
   min-inline-size: 44rem;
 }
@@ -1195,3 +1153,17 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .harvest-receipt-s
 /* the LP shares / minimum amount is a normal-size line that may wrap, not a headline. */
 html.ceres-lw-le-1919.ceres-lw-le-1279 :is(.r3-window, .r3-setup) .r3-destination > strong { font-size: 1rem; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
 /* 's desktop-only Cards button is the Plots | Cards switcher now, on phones too (ceres.css). */
+
+html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ch-building-step-copy > b {
+  display: block;
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ws-building-funding dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .35rem .65rem;
+}
+html.ceres-lw-le-1919.ceres-lw-le-1279 #changes-overlay .ws-building-funding dt {
+  font-size: .8rem;
+}

@@ -8,13 +8,17 @@ import { planningFillSettings, requestPlanningFill, placePlanningFill } from './
 import { candidateDelta, signedPp } from './candidates.js';
 import { renderCheckoutSurface } from './checkout.js';
 import { editorGroups, editorOccupant, planningEditorRow, renderPreviewSatellite, renderPreviewTile, stagePreviewState } from './editor.js';
-import { esc, formatPlotLabel, num } from './format.js';
+import { EDITION_LABEL, editionDisplayLabel, esc, formatPlotLabel, num } from './format.js';
+import { initCustomSelect, selectValues } from './customSelect.js';
+import { bindHorizontalDrag } from './horizontal-drag.js';
 import { territoryCellHtml } from './icons.js';
 import { EXPANDED_DATA_LOADED, loadPlotDetail, updateMountedRow } from './rows.js';
-import { CERES_STAGE, mutateEditorSlot, stageForSlot, stagedWorksiteBuild, stageMovePayload, stageToast } from './staging.js';
+import { stagedStructureInput, stagedWorksitePresentation } from './staged-worksite-view.js';
+import { CERES_STAGE, mutateEditorSlot, stageForSlot, stageMovePayload, stageToast } from './staging.js';
 import { removeCheckoutStage } from './checkout.js';
 import { pendingIncomingRefElsewhere } from './stage-plans.js';
 import { holdTooltipsUntilPointerMoves, tipAttrs } from './tooltip.js';
+import { applyTerrainSplinterSelection, bindTerrainAffinityOverflow, seedTerrainSplinterSelection, terrainAffinityHtml } from './terrainAffinity.js';
 
 const X_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const SWITCHES = [
@@ -24,7 +28,7 @@ const SWITCHES = [
 const RULES = [
   ['keep_current', 'Keep current cards'],
   ['skip_staged', 'Skip staged cards'], // on by default
-  ['terrain_bonus_only', 'Terrain bonus only'],
+  ['one_companion', 'One Bloodline companion'],
 ];
 // the second row -- off by default, each one a real switch.
 const ALSO = [
@@ -32,11 +36,82 @@ const ALSO = [
   ['allow_staked', 'Cards on other plots', 'Staged orange: their unstake there signs now, the stake here waits for the cooldown.'],
   ['allow_survival', 'Survival cards', 'Cards dead from Survival: staged red until they are back.'],
 ]; // no "Rented cards" switch -- Fill never uses rented-in cards
-const M = { open: false, deedUid: null, settings: null, proposal: null, loading: false, error: null, token: 0, returnFocus: null, excluded: new Map(), planning: false, planningPlan: null, planningGroup: null }; // excluded: slot key -> the move the maintainer clicked away ()
+const M = { open: false, deedUid: null, settings: null, proposal: null, loading: false, error: null, pricingError: false, token: 0, returnFocus: null, excluded: new Map(), planning: false, planningPlan: null, planningGroup: null }; // excluded: slot key -> the move the maintainer clicked away ()
 
 function defaults() {
-  return { land_cards: true, workers: true, summoners: true, monsters: true, runis: true, totems: true, titles: true, power_cores: true, keep_current: false, skip_staged: true, terrain_bonus_only: false, min_gain: 0, allow_cooling: false, allow_staked: false, allow_survival: false };
+  return { land_cards: true, workers: true, summoners: true, monsters: true, runis: true, totems: true, titles: true, power_cores: true, keep_current: false, skip_staged: true, one_companion: false, neutral_splinter: true, fill_all_workers: false, extra_land_cards: false, min_gain: 0, allow_cooling: false, allow_staked: false, allow_survival: false };
 }
+const FILL_FILTERS_KEY = 'ceres.fillPlot.filters.v1';
+function editionIds() {
+  return Object.keys(EDITION_LABEL).map(Number).sort((a, b) => a - b);
+}
+
+function readFillFilters() {
+  const settings = { ...defaults(), min_pp: null, max_pp: null, editions: [] };
+  try {
+    const saved = JSON.parse(localStorage.getItem(FILL_FILTERS_KEY));
+    for (const [key, fallback] of Object.entries(settings)) {
+      const value = saved?.[key];
+      if (typeof fallback === 'boolean' ? typeof value === 'boolean' : Number.isFinite(value) && value >= 0) {
+        settings[key] = value;
+      }
+    }
+    settings.editions = Array.isArray(saved?.editions) ? editionIds().filter(id => saved.editions.includes(id)) : [];
+    if (Array.isArray(saved?.splinter_groups)) settings.splinter_groups = saved.splinter_groups;
+  } catch {}
+  return settings;
+}
+
+function updateFillSplinters(value, row) {
+  const selected = (M.settings.splinter || '').split(',').filter(Boolean);
+  applyTerrainSplinterSelection(M.settings, row, selected.includes(value)
+    ? selected.filter(splinter => splinter !== value) : [...selected, value]);
+  M.settings.allow_terrain_penalised = M.settings.include_terrain_penalised;
+}
+
+function saveFillFilters() {
+  if (M.planning) return;
+  try { localStorage.setItem(FILL_FILTERS_KEY, JSON.stringify(M.settings)); } catch {}
+}
+
+function hasOpenWorkerRefill() {
+  return [...M.excluded.keys()].some(key => key.startsWith('worker|'));
+}
+
+function updateProposalFilters() {
+  saveFillFilters();
+  if (hasOpenWorkerRefill()) { M.refillMessage = null; render(); }
+  else requestProposal();
+}
+
+function applyWorkerFilterDrafts(form) {
+  const min = form.querySelector('[data-fp-pp="min_pp"]');
+  const max = form.querySelector('[data-fp-pp="max_pp"]');
+  if (!min.reportValidity() || !max.reportValidity()) return false;
+  if (min.value !== '' && max.value !== '' && min.valueAsNumber > max.valueAsNumber) {
+    max.setCustomValidity('Minimum worker PP cannot exceed maximum worker PP.');
+    max.reportValidity();
+    return false;
+  }
+  M.settings.editions = M.editionDraft.length === editionIds().length ? [] : [...M.editionDraft];
+  M.editionDraft = [...M.settings.editions];
+  M.settings.min_pp = min.value === '' ? null : min.valueAsNumber;
+  M.settings.max_pp = max.value === '' ? null : max.valueAsNumber;
+  M.ppDraft = { min_pp: min.value, max_pp: max.value };
+  M.ppDirty = false;
+  return true;
+}
+
+function markWorkerFiltersDirty(el) {
+  M.ppDirty = true;
+  const accept = el.querySelector('[data-fp="accept"]');
+  if (accept) {
+    accept.disabled = true;
+    el.querySelector('.hm-note').textContent = hasOpenWorkerRefill()
+      ? 'Choose an empty worker slot to search with these filters.' : 'Apply filters to update the proposal.';
+  }
+}
+
 function overlay() {
   let el = document.getElementById('fill-plot-overlay');
   if (el) return el;
@@ -52,6 +127,13 @@ function overlay() {
     const action = event.target.closest('[data-fp]');
     if (!action) return;
     if (action.dataset.fp === 'close') closeFillPlotModal({ returnFocus: false });
+    else if (action.dataset.fp === 'splinter') {
+      const row = BOARD?.plots.find(plot => plot.deed_uid === M.deedUid);
+      if (!row) return;
+      updateFillSplinters(action.dataset.splinter.toLowerCase(), row);
+      saveFillFilters();
+      requestProposal();
+    }
     else if (action.dataset.fp === 'accept') acceptProposal().catch((error) => {
       M.error = error?.message || String(error);
       render();
@@ -59,51 +141,42 @@ function overlay() {
     else if (action.dataset.fp === 'retry') requestProposal();
   });
   el.addEventListener('change', (event) => {
+    const editionSelect = event.target.closest('[data-fp-editions]');
+    if (editionSelect) {
+      M.editionDraft = selectValues(editionSelect).map(Number);
+      markWorkerFiltersDirty(el);
+      return;
+    }
     const number = event.target.closest('[data-fp-number]');
-    if (number) { M.settings[number.dataset.fpNumber] = Math.max(0, Number(number.value) || 0); requestProposal(); return; }
+    if (number) { M.settings[number.dataset.fpNumber] = Math.max(0, Number(number.value) || 0); updateProposalFilters(); return; }
     const box = event.target.closest('[data-fp-setting]');
     if (!box) return;
     M.settings[box.dataset.fpSetting] = box.checked;
-    requestProposal();
+    updateProposalFilters();
   });
   el.addEventListener('input', (event) => {
     const field = event.target.closest('[data-fp-pp]');
     if (!field) return;
     M.ppDraft[field.dataset.fpPp] = field.value;
-    M.ppDirty = true;
     el.querySelector('[data-fp-pp="max_pp"]').setCustomValidity('');
-    const accept = el.querySelector('[data-fp="accept"]');
-    if (accept) {
-      accept.disabled = true;
-      el.querySelector('.hm-note').textContent = 'Apply the PP range to update the proposal.';
-    }
+    markWorkerFiltersDirty(el);
   });
   el.addEventListener('submit', (event) => {
     if (!event.target.matches('[data-fp-range]')) return;
     event.preventDefault();
-    const min = event.target.querySelector('[data-fp-pp="min_pp"]');
-    const max = event.target.querySelector('[data-fp-pp="max_pp"]');
-    if (min.value !== '' && max.value !== '' && min.valueAsNumber > max.valueAsNumber) {
-      max.setCustomValidity('Minimum worker PP cannot exceed maximum worker PP.');
-      max.reportValidity();
-      return;
-    }
-    M.settings.min_pp = min.value === '' ? null : min.valueAsNumber;
-    M.settings.max_pp = max.value === '' ? null : max.valueAsNumber;
-    M.ppDraft = { min_pp: min.value, max_pp: max.value };
-    M.ppDirty = false;
-    requestProposal();
+    if (applyWorkerFilterDrafts(event.target)) updateProposalFilters();
   });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && M.open) { event.preventDefault(); closeFillPlotModal(); } });
   el.addEventListener('keydown', (event) => {
     if (event.key !== 'Tab') return;
-    const focusable = [...el.querySelectorAll('button:not([disabled]), input:not([disabled])')];
+    const focusable = [...el.querySelectorAll('button:not([disabled]), input:not([disabled]), .fp-roster')];
     if (!focusable.length) return;
     const first = focusable[0]; const last = focusable[focusable.length - 1];
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   });
   document.body.appendChild(el);
+  bindHorizontalDrag('#fill-plot-overlay .fp-roster');
   return el;
 }
 
@@ -112,8 +185,11 @@ export function openFillPlotModal(row, { planningGroup = null } = {}) {
   const el = overlay();
   M.returnFocus = document.activeElement;
   M.planning = boardPlanningActive(); M.planningPlan = M.planning ? boardPlanningPlan() : null; M.planningGroup = planningGroup;
-  M.open = true; M.deedUid = row.deed_uid; M.settings = M.planning ? planningFillSettings(planningGroup) : defaults(); M.proposal = null; M.error = null; M.excluded = new Map();
-  M.ppDraft = { min_pp: '', max_pp: '' };
+  M.open = true; M.deedUid = row.deed_uid; M.settings = M.planning ? planningFillSettings(planningGroup) : readFillFilters(); M.proposal = null; M.error = null; M.excluded = new Map();
+  seedTerrainSplinterSelection(M.settings, row);
+  M.settings.allow_terrain_penalised = M.settings.include_terrain_penalised;
+  M.editionDraft = [...(M.settings.editions || [])];
+  M.ppDraft = { min_pp: String(M.settings.min_pp ?? ''), max_pp: String(M.settings.max_pp ?? '') };
   M.ppDirty = false;
   el.hidden = false;
   render();
@@ -139,9 +215,6 @@ export function closeFillPlotModal({ returnFocus = true } = {}) {
 function plannedMoves() {
   return CERES_STAGE.filter((entry) => entry.deed_uid === M.deedUid && !entry.txId && !entry._synthetic).map(stageMovePayload);
 }
-function stagedWorksiteTarget() {
-  return stagedWorksiteBuild(M.deedUid)?.target || null;
-}
 // every asset staged as incoming anywhere else in the browser.
 function stagedElsewhereRefs() {
   return [...new Set(CERES_STAGE.filter((entry) => entry.deed_uid !== M.deedUid && !entry._synthetic && entry.action !== 'unstake' && entry.asset_ref
@@ -151,12 +224,18 @@ function stagedElsewhereRefs() {
 
 async function requestProposal() {
   const token = ++M.token;
+  const excludedAssetRefs = [...M.excluded.values()].map(move => String(move.asset_ref));
+  const holdSlots = [...M.excluded.keys()].map(key => {
+    const [group, index] = key.split('|');
+    return { group_id: group, slot_index: Number(index) || 0 };
+  });
   M.loading = true; M.error = null; M.proposal = null; M.priced = null; M.pricing = false;
+  M.refilling = null; M.refillMessage = null; M.pricingError = false;
   render();
   if (M.planning) {
     try {
       const payload = await requestPlanningFill({ deedUid: M.deedUid, stamp: BOARD?.generated_at,
-        plan: M.planningPlan, settings: M.settings, fetcher: fetch,
+        plan: M.planningPlan, settings: M.settings, fetcher: fetch, excludedAssetRefs, holdSlots,
         url: playerQueryAppend(`/api/plots/${encodeURIComponent(M.deedUid)}/fill-proposal`) });
       if (token !== M.token) return;
       M.loading = false; M.proposal = payload; render();
@@ -171,9 +250,8 @@ async function requestProposal() {
     try {
       response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(M.deedUid)}/fill-proposal`), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ capture_generated_at: BOARD?.generated_at || null, settings: M.settings, planned_moves: plannedMoves(), staged_worksite: stagedWorksiteTarget(),
-          excluded_asset_refs: [...M.excluded.values()].map((move) => String(move.asset_ref)), reserved_asset_refs: stagedElsewhereRefs(),
-          hold_slots: [...M.excluded.keys()].map((key) => ({ group_id: key.split('|')[0], slot_index: Number(key.split('|')[1]) || 0 })) }),
+        body: JSON.stringify({ capture_generated_at: BOARD?.generated_at || null, settings: M.settings, planned_moves: plannedMoves(), ...stagedStructureInput(M.deedUid),
+          excluded_asset_refs: excludedAssetRefs, reserved_asset_refs: stagedElsewhereRefs(), hold_slots: holdSlots }),
       });
       payload = await response.json().catch(() => ({}));
     } catch (error) {
@@ -210,16 +288,20 @@ function basePpBadge(asset, afterCapByRef = {}) {
   const clipped = Number.isFinite(afterCap) && afterCap < base - 1e-6;
   const counted = clipped ? afterCap : base;
   const value = counted * (1 + terrain);
-  const terrainText = terrain ? `${terrain > 0 ? '+' : '−'}${Math.round(Math.abs(terrain) * 100)}% terrain` : 'neutral terrain';
+  const terrainText = terrain ? `${terrain > 0 ? '+' : '−'}${Math.round(Math.abs(terrain) * 100)}% terrain` : 'no terrain bonus';
   const tip = tipAttrs({ title: 'Boostable PP', body: `${num(base)} Base PP · ${terrainText}${clipped ? ` · the plot's cap takes ${num(base - afterCap)}` : ''}. What this plot's boosts multiply.` });
   const cls = clipped ? ' is-cap-clipped' : terrain > 0 ? ' is-terrain-bonus' : terrain < 0 ? ' is-terrain-penalised' : '';
   return `<span class="editor-base-pp-cell is-filled${cls}"${tip}><b>${esc(num(value))}</b></span>`;
 }
 
-// a click on a proposed tile leaves that card out (its slot stays empty, the totals are re-priced by the
-// server); a click on the dimmed tile brings it back.
-// leaving a card out never re-runs the search -- the remaining proposal is re-priced as it is.
+// Reprice the remaining proposal without searching. A second click on a worker slot starts a search for that slot only.
 function toggleExcluded(key) {
+  if (M.refilling) return;
+  M.refillMessage = null;
+  if (key.startsWith('worker|') && M.excluded.has(key)) {
+    refillWorkerSlot(key);
+    return;
+  }
   if (M.excluded.has(key)) M.excluded.delete(key);
   else {
     const move = (M.proposal?.moves || []).find((item) => `${item.group_id}|${item.group_id === 'worker' ? item.slot_index : 0}` === key);
@@ -231,9 +313,58 @@ function toggleExcluded(key) {
 function keptMoves() {
   return (M.proposal?.moves || []).filter((move) => !M.excluded.has(`${move.group_id}|${move.group_id === 'worker' ? move.slot_index : 0}`));
 }
+
+function proposalContext() {
+  return M.planning ? { planning_placements: M.planningPlan.placements,
+    planning_structure: M.planningPlan.structures?.[String(M.deedUid)] || null } : stagedStructureInput(M.deedUid);
+}
+
+async function refillWorkerSlot(key) {
+  if (BOARD?.generated_at !== M.proposal?.generated_at) {
+    M.refillMessage = 'The board changed. Reopen Fill Plot to get a current proposal.';
+    render();
+    return;
+  }
+  const form = overlay().querySelector('[data-fp-range]');
+  if (!applyWorkerFilterDrafts(form)) return;
+  saveFillFilters();
+  const token = ++M.token;
+  const slot = Number(key.split('|')[1]);
+  M.refilling = key;
+  M.pricing = false;
+  render();
+  const fixedMoves = keptMoves().map(({ group_id, slot_index, action, asset_ref, evict_asset_ref }) =>
+    ({ group_id, slot_index, action, asset_ref, evict_asset_ref }));
+  try {
+    const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(M.deedUid)}/fill-proposal`), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ capture_generated_at: M.proposal.generated_at, settings: M.settings,
+        planned_moves: M.planning ? [] : plannedMoves(), ...proposalContext(), refill_slot: slot, fixed_moves: fixedMoves,
+        excluded_asset_refs: [...M.excluded.values()].map(move => String(move.asset_ref)), reserved_asset_refs: stagedElsewhereRefs(),
+      }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (token !== M.token) return;
+    if (!response.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail : 'The slot search could not finish.');
+    const move = payload.moves?.find(item => item.group_id === 'worker' && item.slot_index === slot);
+    if (move) {
+      M.proposal.moves = M.proposal.moves.filter(item => item.group_id !== 'worker' || item.slot_index !== slot).concat(move);
+      M.excluded.delete(key);
+    }
+    M.refillMessage = move ? `Worker slot ${slot + 1} updated.` : `No eligible card found for worker slot ${slot + 1}.`;
+  } catch (error) {
+    if (token === M.token) M.refillMessage = error.message || 'The slot search could not finish.';
+  } finally {
+    if (token === M.token) {
+      M.refilling = null;
+      await repriceRemaining();
+    }
+  }
+}
+
 async function repriceRemaining() {
   const token = ++M.token;
-  M.pricing = true; render();
+  M.pricing = true; M.pricingError = false; render();
   const moves = keptMoves().map((move) => ({ group_id: move.group_id, slot_index: move.slot_index, action: move.action, asset_ref: move.asset_ref, evict_asset_ref: move.evict_asset_ref || null,
     base_pp: (move.candidate || {}).base_pp ?? null, splinter: (move.candidate || {}).splinter ?? null,
     source_deed_uid: (move.candidate || {}).source_deed_uid ?? null, name: move.name || (move.candidate || {}).name || null }));
@@ -241,13 +372,15 @@ async function repriceRemaining() {
     const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(M.deedUid)}/fill-proposal`), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ capture_generated_at: BOARD?.generated_at || null, settings: M.settings, planned_moves: M.planning ? [] : plannedMoves(), price_moves: moves,
-        ...(M.planning ? { planning_placements: M.planningPlan.placements,
-          planning_structure: M.planningPlan.structures?.[String(M.deedUid)] || null } : { staged_worksite: stagedWorksiteTarget() }) }),
+        ...proposalContext() }),
     });
     const payload = await response.json().catch(() => ({}));
     if (token !== M.token) return;
-    if (response.ok) M.priced = payload; else M.error = typeof payload?.detail === 'string' ? payload.detail : 'The re-pricing did not answer.';
-  } catch (error) { if (token === M.token) M.error = 'The re-pricing did not answer.'; }
+    if (response.ok) M.priced = payload;
+    else M.pricingError = true;
+  } catch {
+    if (token === M.token) M.pricingError = true;
+  }
   if (token === M.token) { M.pricing = false; render(); }
 }
 
@@ -273,14 +406,20 @@ function movesHtml(row, proposal) {
     const excluded = M.excluded.get(key) || null;
     const move = byKey.get(key) || null;
     const shown = move || excluded;
-    return { move, excluded, occupant: shown ? editorOccupant(candidateAsset(shown.candidate, group.id), group.id) : (group.slots[index] || null) };
+    const occupant = excluded && group.id === 'worker' ? null
+      : shown ? editorOccupant(candidateAsset(shown.candidate, group.id), group.id) : group.slots[index] || null;
+    return { move, excluded, occupant };
   };
-  // A proposed tile is clickable (leave it out); an excluded one too (bring it back). Wrapped, never a tile action.
-  const clickable = (html, key, excluded) => `<span class="fp-slot${excluded ? ' is-fp-excluded' : ''}" data-fp-slot="${esc(key)}" role="button" tabindex="0"${tipAttrs(excluded ? { title: 'Left out', body: 'Click to put it back into the proposal.' } : { title: 'Proposed', body: 'Click to leave it out.' })}>${html}</span>`;
+  // The slot wrapper handles the click without invoking a plot-editor tile action.
+  const clickable = (html, key, excluded) => `<span class="fp-slot${excluded && !key.startsWith('worker|') ? ' is-fp-excluded' : ''}" data-fp-slot="${esc(key)}" role="button" tabindex="0"${tipAttrs(excluded ? key.startsWith('worker|') ? { title: 'Refill worker slot', body: 'Search this slot using the current filters. The other choices stay in place.' } : { title: 'Left out', body: 'Click to put it back into the proposal.' } : { title: 'Proposed', body: 'Click to leave it out.' })}>${html}</span>`;
   const tile = (group, index) => {
     const { move, excluded, occupant } = occupantAt(group, index);
-    const html = renderPreviewTile(group, occupant, { highlight: excluded ? false : stateOf(move), tip: !(move || excluded) }); // one tooltip per slot
-    return move || excluded ? clickable(html, `${group.id}|${index}`, Boolean(excluded)) : html;
+    const html = renderPreviewTile(group, occupant, { highlight: excluded ? false : stateOf(move), tip: !(move || excluded),
+      ...(excluded && group.id === 'worker' ? { emptyLabel: M.refilling === `${group.id}|${index}` ? 'Searching…' : 'Find worker' } : {}) });
+    if (!move && !excluded) return html;
+    const label = excluded ? `Find worker for slot ${index + 1}` : `Leave ${move.name || 'worker'} out of slot ${index + 1}`;
+    return `<span class="fp-worker-choice">${html}<button type="button" class="fp-worker-action" data-fp-slot="worker|${index}"
+      aria-label="${esc(label)}"${tipAttrs({ title: label })}>${excluded ? '' : '<span aria-hidden="true">×</span>'}</button></span>`;
   };
   const workers = groups.find((group) => group.id === 'worker');
   const capacity = Math.max(workers?.capacity || 0, proposal.worker_capacity || 0);
@@ -326,8 +465,8 @@ function movesHtml(row, proposal) {
   const empty = !proposal.moves.length
     ? `<p class="hm-dim">Nothing to change. ${proposal.empty_slots_left ? 'No ready card would raise this plot\'s Total PP with the current switches.' : 'This plot is already as full as your ready cards allow.'}</p>` : '';
   const worksitePrompt = proposal.worksite_prompt ? `<p class="hm-dim">${esc(proposal.worksite_prompt)}</p>` : '';
-  return `<div class="hm-card"><div class="fp-tiles slot-grid">${workerTiles}<span class="slot-grid-divider" aria-hidden="true"></span>${itemTiles}</div>`
-    + `<div class="fp-badge-row editor-base-pp-row" aria-label="Per-card Boostable PP">${ppBadges}<span class="editor-base-pp-divider" aria-hidden="true"></span>${itemBadges}</div>${worksitePrompt}${empty}</div>`;
+  return `<div class="hm-card"><div class="fp-roster" role="region" aria-label="Proposed worker and item slots" tabindex="0"><div class="fp-tiles slot-grid">${workerTiles}<span class="slot-grid-divider" aria-hidden="true"></span>${itemTiles}</div>`
+    + `<div class="fp-badge-row editor-base-pp-row" aria-label="Per-card Boostable PP">${ppBadges}<span class="editor-base-pp-divider" aria-hidden="true"></span>${itemBadges}</div></div>${worksitePrompt}${empty}</div>`;
 }
 
 function render() {
@@ -336,35 +475,48 @@ function render() {
   const panel = el.querySelector('.fill-panel');
   const liveRow = BOARD?.plots.find((plot) => plot.deed_uid === M.deedUid);
   const row = M.planning && liveRow && M.planningPlan ? planningEditorRow(liveRow, M.planningPlan) : liveRow;
-  const sub = [row?.terrain, row?.worksite_type].filter(Boolean).map(esc).join(' · ');
+  const stage = M.planning ? null : stagedWorksitePresentation(row);
+  const stagedBuilding = !M.planning && stagedStructureInput(M.deedUid).staged_building ? stage?.building : null;
+  const building = stagedBuilding || row?.building;
+  const sub = [row?.terrain, stage?.label || row?.worksite_type].filter(Boolean).map(esc).join(' · ');
   const active = document.activeElement;
-  const focusAttribute = ['data-fp-setting', 'data-fp-number', 'data-fp-pp', 'data-fp-apply'].find((name) => active?.hasAttribute(name));
+  const focusAttribute = ['data-fp-setting', 'data-fp-number', 'data-fp-pp', 'data-fp-apply', 'data-splinter', 'data-fp-slot'].find((name) => active?.hasAttribute(name));
   // everything on one row -- the switches, then the not-yet-available ones; the explanations are tooltips.
-  const tips = { keep_current: { title: 'Keep current cards', body: 'Only empty slots are filled; no card on the plot is replaced.' },
+  const tips = { keep_current: { title: 'Keep current cards', body: 'On: fill empty slots only. Off: replace workers outside your filters when a match is available, even if this plot loses PP. Valid Foremen and bloodline pairs stay in place.' },
+    one_companion: { title: 'One Bloodline companion', body: 'Use your filters to find one match for an unpaired worker with Toil and Kin. Fill the other slots as usual.' },
     summoners: { title: 'Summoners', body: 'Include summoner cards when proposing workers.' },
     monsters: { title: 'Monsters', body: 'Include monster cards when proposing workers.' },
     fill_all_workers: { title: 'Fill all worker slots', body: 'Keep seated workers and fill every open slot possible. Use low base PP cards to reach the foreman and building cap.' },
     extra_land_cards: { title: 'Allow extra land cards', body: 'Allow more than one land-ability card on this building. Only one card is the foreman.' },
-    skip_staged: { title: 'Skip staged cards', body: 'A card already staged for any plot (in Changes) is not proposed.' },
-    terrain_bonus_only: { title: 'Terrain bonus only', body: 'Only workers whose splinter this plot boosts are proposed; neutral ones are left out.' } };
-  if (row?.building) tips.land_cards = { title: 'Foreman', body: 'Allow a land-ability card to fill the foreman role.' };
+    skip_staged: { title: 'Skip staged cards', body: 'A card already staged for any plot (in Changes) is not proposed.' } };
+  if (building) tips.land_cards = { title: 'Foreman', body: 'Allow a land-ability card to fill the foreman role.' };
   const switch_ = ([key, label]) => `<label class="hm-check"${tipAttrs(tips[key] || { title: label, body: 'Off: no card of this kind in the proposal; one already on the plot may be replaced.' })}><input type="checkbox" data-fp-setting="${key}"${M.settings[key] ? ' checked' : ''}> ${esc(label)}</label>`;
-  const switches = SWITCHES.map(([key, label]) => switch_([key, row?.building && key === 'land_cards' ? 'Foreman' : label])).join('');
-  const rules = RULES.filter(([key]) => !M.planning || key !== 'skip_staged').map(switch_).join('');
+  const switches = SWITCHES.map(([key, label]) => switch_([key, building && key === 'land_cards' ? 'Foreman' : label])).join('');
+  const rules = RULES.filter(([key]) => !M.planning || !['skip_staged', 'one_companion'].includes(key)).map(switch_).join('');
   const also = ALSO.filter(([key]) => !M.planning || key !== 'allow_staked').map(([key, label, body]) => `<label class="hm-check"${tipAttrs({ title: label, body })}><input type="checkbox" data-fp-setting="${key}"${M.settings[key] ? ' checked' : ''}> ${esc(label)}</label>`).join('');
   // the minimum gain a slot must bring (PP) -- below it the slot is left as it is.
   const minGain = `<label class="hm-check fp-min"${tipAttrs({ title: 'Min gain (PP)', body: 'A slot is only changed when it gains at least this much Total PP.' })}>Min gain <input type="number" min="0" step="1000" data-fp-number="min_gain" value="${esc(String(M.settings.min_gain || 0))}"></label>`;
-  const settingsCard = `<div class="hm-card fp-settings"><div class="hm-checks fp-row" data-fp-span="2"><span class="hm-lbl">Use</span>${switches}</div><div class="hm-checks fp-row" data-fp-span="4"><span class="hm-lbl">Also use</span>${also}</div><div class="hm-checks fp-row" data-fp-span="3"><span class="hm-lbl">Rules</span>${rules}${minGain}</div></div>`;
-  const buildingRules = row?.building
+  const affinity = M.planningGroup && M.planningGroup !== 'worker' ? '' : `<span class="fp-splinters">${terrainAffinityHtml(row, 'fill', M.settings.splinter)}</span>`;
+  const settingsRow = (label, controls) => `<span class="hm-lbl">${label}</span><div class="hm-checks fp-row">${controls}</div>`;
+  const settingsCard = `<div class="hm-card fp-settings">${settingsRow('Use', switches)}${settingsRow('Also use', also)}${settingsRow('Rules', rules + minGain + affinity)}</div>`;
+  const buildingRules = building
     ? switch_(['fill_all_workers', 'Fill all worker slots']) + switch_(['extra_land_cards', 'Allow extra land cards']) : '';
-  const ppRange = M.planningGroup && M.planningGroup !== 'worker' ? '' : `<form class="hm-card hm-checks" data-fp-range aria-label="Worker base PP">
+  const ppRange = M.planningGroup && M.planningGroup !== 'worker' ? '' : `<form class="hm-card fp-filter-form" data-fp-range aria-label="Worker filters">
     <span class="hm-lbl">Card type</span>
-    ${switch_(['summoners', 'Summoners'])}${switch_(['monsters', 'Monsters'])}
+    <div class="hm-checks">
+      ${switch_(['summoners', 'Summoners'])}${switch_(['monsters', 'Monsters'])}
+      <select multiple data-fp-editions aria-label="Edition filter">
+        <option value="">All editions</option>
+        ${editionIds().map(id => `<option value="${id}"${M.editionDraft.includes(id) ? ' selected' : ''}>${esc(editionDisplayLabel(id))}</option>`).join('')}
+      </select>
+    </div>
     <span class="hm-lbl">Worker base PP</span>
-    <label class="hm-check fp-min">Min <input type="number" min="0" step="any" placeholder="Any" data-fp-pp="min_pp" value="${esc(M.ppDraft.min_pp)}"></label>
-    <label class="hm-check fp-min">Max <input type="number" min="0" step="any" placeholder="Any" data-fp-pp="max_pp" value="${esc(M.ppDraft.max_pp)}"></label>
-    <button type="submit" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-fp-apply>Apply PP range</button>
-    ${buildingRules}
+    <div class="hm-checks">
+      <label class="hm-check fp-min">Min <input type="number" min="0" step="any" placeholder="Any" data-fp-pp="min_pp" value="${esc(M.ppDraft.min_pp)}"></label>
+      <label class="hm-check fp-min">Max <input type="number" min="0" step="any" placeholder="Any" data-fp-pp="max_pp" value="${esc(M.ppDraft.max_pp)}"></label>
+      ${buildingRules}
+    </div>
+    <button type="submit" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-fp-apply>Apply filters</button>
   </form>`;
   let body;
   let note = '';
@@ -415,15 +567,28 @@ function render() {
       : M.settings.min_pp != null || M.settings.max_pp != null ? ' with the selected PP range'
       : Number.isFinite(p.cap_room) ? ` (only ${num(p.cap_room)} Base PP left under the cap)` : '';
     const search = `Best found from ${num(p.search.pool_seen)} ready candidates${p.empty_slots_left ? ` · ${p.empty_slots_left} slot${p.empty_slots_left === 1 ? ' stays' : 's stay'} empty${emptyReason}` : ''}.`;
-    note = M.ppDirty ? 'Apply the PP range to update the proposal.' : M.pricing ? 'Re-pricing…' : n ? `${n} change${n === 1 ? '' : 's'} ${M.planning ? 'saved to this setup on Accept' : 'staged on Accept, not signed'}${left} · ${search}` : `Nothing to accept${left} · ${search}`;
-    accept = `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" data-fp="accept"${n && !M.pricing && !M.ppDirty ? '' : ' disabled'}>Accept ${n ? `${n} change${n === 1 ? '' : 's'}` : ''}</button>`;
+    note = M.refilling ? 'Searching one worker slot…' : M.pricing ? 'Re-pricing…'
+      : M.pricingError ? 'Could not update the totals. Refresh the proposal to continue.'
+      : M.refillMessage || (hasOpenWorkerRefill() ? 'Choose an empty worker slot to search with these filters.'
+        : M.ppDirty ? 'Apply filters to update the proposal.' : n ? `${n} change${n === 1 ? '' : 's'} ${M.planning ? 'saved to this setup on Accept' : 'staged on Accept, not signed'}${left} · ${search}` : `Nothing to accept${left} · ${search}`);
+    accept = M.pricingError ? '<button type="button" class="hm-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-fp="retry">Refresh proposal</button>'
+      : `<button type="button" class="hm-btn is-primary ceres-btn ceres-btn--primary" data-control-density="comfortable" data-fp="accept"${n && !M.refilling && !M.pricing && !M.ppDirty ? '' : ' disabled'}>Accept ${n ? `${n} change${n === 1 ? '' : 's'}` : ''}</button>`;
   } else body = '';
   const scroll = panel.querySelector('.hm-body')?.scrollTop || 0;
+  const rosterScroll = panel.querySelector('.fp-roster')?.scrollLeft || 0;
+  const editionWasOpen = panel.querySelector('.csel-wrap:has([data-fp-editions]) > [aria-expanded="true"]') !== null;
+  panel.querySelectorAll('.terrain-affinity-viewport').forEach(node => node._terrainAffinityCleanup?.());
   panel.innerHTML = `<header class="hm-headr"><div><h2 id="fill-plot-title">Fill plot ${plotBadge(row)}</h2><p>${sub}</p></div><button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-fp="close" aria-label="Close">${X_ICON}</button></header>`
     + `<div class="hm-body">${settingsCard}${ppRange}${body}</div>`
-    + `<footer class="hm-foot"><span class="hm-note">${esc(note)}</span><span class="hm-btns"><button type="button" class="hm-btn is-ghost ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-fp="close">Cancel</button>${accept}</span></footer>`;
+    + `<footer class="hm-foot"><span class="hm-note" role="status">${esc(note)}</span><span class="hm-btns"><button type="button" class="hm-btn is-ghost ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-fp="close">Cancel</button>${accept}</span></footer>`;
+  if (M.refilling) panel.querySelectorAll('.fp-settings, [data-fp-range]').forEach(control => { control.inert = true; });
+  initCustomSelect(panel.querySelector('[data-fp-editions]'), { ariaLabel: 'Edition filter', emptyLabel: 'All editions', pluralNoun: 'editions' });
+  bindTerrainAffinityOverflow(panel);
+  if (editionWasOpen) panel.querySelector('.csel-wrap:has([data-fp-editions]) > .csel-trigger')?.click();
   const newBody = panel.querySelector('.hm-body');
   if (newBody) newBody.scrollTop = scroll;
+  const roster = panel.querySelector('.fp-roster');
+  if (roster) roster.scrollLeft = rosterScroll;
   if (focusAttribute) panel.querySelector(`[${focusAttribute}="${active.getAttribute(focusAttribute)}"]`)?.focus();
 }
 
@@ -432,7 +597,7 @@ async function acceptProposal() {
   const proposal = M.proposal;
   const row = BOARD?.plots.find((plot) => plot.deed_uid === M.deedUid);
   const kept = keptMoves();
-  if (!proposal || !row || !kept.length || M.ppDirty) return;
+  if (!proposal || !row || !kept.length || M.ppDirty || M.pricing || M.pricingError || M.refilling) return;
   if (M.planning) {
     try {
       const placed = await placePlanningFill({ moves: kept, plan: M.planningPlan, currentPlan: boardPlanningPlan,

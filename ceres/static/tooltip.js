@@ -1,5 +1,6 @@
 // esc from escape.js, not format.js (whose imports reach the whole board graph), so /cards can run this engine.
 import { esc } from './escape.js';
+import { BLUEPRINT_ICON_SRC } from './button-icons.js';
 import { ASSET_BASE } from './state.js';
 
 const PEER_DEPTHS = Object.freeze({
@@ -51,15 +52,15 @@ const ICON_PATH = /^[a-z0-9/_-]+\.(?:svg|png|webp)$/i;
 // to golden rule 1 (his shrunk copy of the Splinterlands image). Served locally.
 export const DARK_ENERGY_ICON = 'land/dark-energy.png';
 export const DARK_ENERGY_SRC = `${ASSET_BASE}/${DARK_ENERGY_ICON}`;
-// Remote icon addresses allowed through the tooltip renderer; none are needed now.
-const REMOTE_ICONS = new Set();
-
+// The Dark Energy Crystal itself, for DEC that is locked in a building.
+export const DEC_TOKEN_ICON = 'land/token-dec.png';
+export const DEC_TOKEN_SRC = `${ASSET_BASE}/${DEC_TOKEN_ICON}`;
 function isIcon(path) {
-  return REMOTE_ICONS.has(String(path || '')) || ICON_PATH.test(String(path || ''));
+  return path === BLUEPRINT_ICON_SRC || ICON_PATH.test(String(path || ''));
 }
 
 function iconSrc(path) {
-  return REMOTE_ICONS.has(path) ? path : `${ASSET_BASE}/${path}`;
+  return path === BLUEPRINT_ICON_SRC ? BLUEPRINT_ICON_SRC : `${ASSET_BASE}/${path}`;
 }
 const SEVERITIES = new Set(['info', 'caution', 'danger', 'success', 'neutral']);
 let TOOLTIP_EL = null;
@@ -692,7 +693,7 @@ export function tipAttrs(model, severity) {
 function normalizeItems(items) {
   if (!Array.isArray(items) || !items.length) return null;
   const normalized = items.map((item) => ({
-    icon: item?.icon && ICON_PATH.test(String(item.icon)) ? String(item.icon) : null,
+    icon: isIcon(item?.icon) ? String(item.icon) : null,
     labelIcon: item?.labelIcon && ICON_PATH.test(String(item.labelIcon)) ? String(item.labelIcon) : null,
     name: typeof item?.name === 'string' ? item.name : '',
     effect: typeof item?.effect === 'string' ? item.effect : '',

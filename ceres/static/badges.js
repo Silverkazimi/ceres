@@ -320,7 +320,7 @@ export function bloodlineCompanionRelations(row, occupant) {
       const key = `${holder.name}|${entry[2]}`;
       if (seen.has(key)) return;
       seen.add(key);
-      relations.push({ holderName: holder.name, entry });
+      relations.push({ holderName: holder.name, holderRef: holder.asset_ref, entry });
     });
   });
   return relations;
@@ -424,10 +424,12 @@ function resourceWorksite(resource, iconAfter = false) {
   return iconAfter ? `${article} ${resource} ${icon}${resource === 'Aura' ? 'Lab' : 'worksite'}` : `${article} ${icon}${place}`;
 }
 
+const ORE_MINE = () => `an ${tipIcon(tooltipIconPath('resource', 'ore'))}Ore Mine (all five ores)`;
+
 export function abilityRowText(entry, { resourceIconAfter = false } = {}) {
   const code = Array.isArray(entry) ? entry[0] : entry;
   const rate = abilityRate(entry);
-  if (code === 'IRON' || code === 'ORE') return `${signedRate(rate)} on an Ore Mine (all five ores)`;
+  if (code === 'IRON' || code === 'ORE') return `${signedRate(rate)} on ${ORE_MINE()}`;
   if (code === 'AURA' || code === 'ESSENCE') return `${signedRate(rate)} on an Essence worksite`;
   if (RESOURCE_ABILITY[code]) return `${signedRate(rate)} on ${resourceWorksite(RESOURCE_ABILITY[code], resourceIconAfter)}`.trim();
   if (code === 'DD') return `${reductionRate(rate)} ${resourceIconAfter ? `DEC ${tipIcon(DEC_ICON)}` : `${tipIcon(DEC_ICON)}DEC`} stake needed`.trim();
@@ -458,7 +460,7 @@ export function abilityTipModel(entry) {
   // Toil and Kin keeps its live text -- the tooltip he quoted as the model ().
   if (code === 'BLOODLINE') return { ...bloodlineAbilityTip(entry), icon };
   const title = ABILITY_NAME[code] || code;
-  if (code === 'IRON' || code === 'ORE') return { title, icon, body: `${signedRate(rate)} production on an Ore Mine (all five ores) · plot-wide, best holder counts` };
+  if (code === 'IRON' || code === 'ORE') return { title, icon, body: `${signedRate(rate)} production on ${ORE_MINE()} · plot-wide, best holder counts` };
   if (code === 'AURA' || code === 'ESSENCE') return { title, icon, body: `${signedRate(rate)} Essence production · plot-wide, best holder counts` };
   if (RESOURCE_ABILITY[code]) return { title, icon, body: `${signedRate(rate)} production on ${resourceWorksite(RESOURCE_ABILITY[code])} · plot-wide, best holder counts`.trim() };
   if (code === 'DD') return { title, icon, body: `${abilityRowText(entry)} · no effect with a Runi` };

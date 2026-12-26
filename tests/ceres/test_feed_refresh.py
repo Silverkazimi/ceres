@@ -212,7 +212,7 @@ def test_confirmed_feed_rerenders_open_harvest_box_from_fresh_projection(live_br
     # the box not repainting off the fresh projection, not a broadcast/verification failure).
     assert not feed.is_visible(), "confirmed feed left the stale Feed workers control in the open plot"
     assert bar.locator('[data-harvest-action="open-plot"]').is_visible(), "confirmed feed did not show the active harvest action"
-    assert "You receive" in bar.inner_text(), "confirmed feed left the open harvest box in its stale build state"
+    assert bar.locator("[data-tip^='You receive ']").count() == 1, "confirmed feed left the open harvest box in its stale build state"
     assert len(fresh_reads) == 1, f"expected one forced harvest read after the feed, got {fresh_reads}"
     assert expanded.is_visible(), "the plot detail closed during the feed refresh"
     assert page.locator("#worksite-modal-overlay").is_hidden()

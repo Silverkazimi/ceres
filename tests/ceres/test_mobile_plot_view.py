@@ -75,34 +75,36 @@ def test_every_mobile_plot_rule_is_doubly_scoped_and_uses_palette_tokens() -> No
     selectors = list(_css_selectors(CSS))
     assert selectors
     for selector in selectors:
-        assert selector.startswith("html.ceres-lw-le-1919.ceres-lw-le-1279"), selector
+        assert selector.startswith((
+            "html.ceres-lw-le-1919.ceres-lw-le-1279 ",
+            "html.ceres-lw-le-1279 .mobile-plot-",  # the phone tier alone; those elements exist only on a phone
+        )) or selector.startswith("html.ceres-lw-le-1919.ceres-lw-le-1279"), selector
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", CSS)
     assert not re.search(r"(?:^|[;{])\s*(?:color|background(?:-color)?|border(?:-color)?)\s*:\s*(?:white|black|red|blue|green|orange)\b", CSS, re.I)
 
 
-def test_ordinary_worker_grid_and_scrollable_building_roster() -> None:
-    # Keep the ordinary grid while buildings use a single scrolling row.
+def test_worker_rosters_share_a_single_horizontal_strip() -> None:
     editor = (STATIC / "editor.js").read_text(encoding="utf-8")
-    assert "grid-template-columns: repeat(5, minmax(0, 1fr));" in CSS
-    assert "for (let start = 0; start < group.capacity; start += 5)" in editor
-    assert 'Power &amp; items</div>${gridCells.slice(group.capacity).join(\'\')}' in editor
-    assert 'Power &amp; items</div>${cells.slice(group.capacity).join(\'\')}' in editor
-    assert ".slot-editor.is-expanded-capacity:not(.is-building) .slot-batch {" in CSS
-    assert "grid-template-columns: repeat(6, minmax(0, 1fr));" in CSS
-    assert "grid-column: span 2; inline-size: 100%;" in CSS
+    main_css = (STATIC / "ceres.css").read_text(encoding="utf-8")
+    assert "slot-batch" not in editor + CSS + main_css + ROWS
+    assert "${zeroState}${gridCells.join('')}" in editor
+    assert "class=\"slot-grid\">${cells.join('')}</div>" in editor
+    selector = '.editor-band .slot-group[data-group-id="worker"] > .slot-grid {'
+    phone = next(rule for rule in CSS.split("}") if selector in rule and "overflow: auto hidden" in rule)
+    assert all(value in phone for value in ("display: flex;", "flex-wrap: nowrap;", "pointer-events: auto;"))
+    assert ".is-expanded-capacity " + selector in main_css
+    assert "worker.capacity > DEFAULT_WORKER_SLOTS || buildingCapacity" in editor
+    assert ".slot-editor.uses-building-roster" in main_css and ".slot-editor.uses-building-roster" in ROWS
     assert "const tile = cell.querySelector?.('.slot-tile');" in ROWS
-    assert "cell.querySelector('.slot-power') ? 'runi' : tile.dataset.groupId" in ROWS
-    assert "if (!groupedCells.length && groupId === 'worker' && tile.classList.contains('is-empty'))" in ROWS
     assert "Boostable PP" in ROWS
     assert "Worker slot ${Number(slotIndex) + 1}" in ROWS
-    building = CSS.split('.slot-editor.is-building .editor-band .slot-group[data-group-id="worker"] > .slot-grid {', 1)[1].split("}", 1)[0]
-    assert "display: flex;" in building and "flex-wrap: nowrap;" in building
 
 
 def test_back_button_uses_shared_contract() -> None:
-    assert 'id="mobile-plot-sheet-close"' in HTML
-    assert "back?.classList.add('ceres-btn', 'ceres-btn--secondary', 'mobile-plot-back');" in ROWS
-    assert "back?.setAttribute('data-control-density', 'touch');" in ROWS
+    # The way back is now the shared chevron close button, written in the page itself.
+    close = re.search(r'<button[^>]*id="mobile-plot-sheet-close"[^>]*>', HTML).group(0)
+    assert 'class="btn-close chevron-close"' in close and 'aria-label="Close plot"' in close
+    assert "mobile-plot-back" not in ROWS
     assert not re.search(r"\.mobile-plot-back\s*\{", CSS)
 
 

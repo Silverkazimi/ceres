@@ -52,6 +52,11 @@
 // safe": it stays pending with CLAIM_HELD_NEVER_ASKED until the server's own proof
 // the ending text of every flow comes from `walletNeverAskedText`; the Keychain payment flows (SPS pool funding
 // market purchase) whose prompt stayed open past the lifetime use PAYMENT_PROMPT_OPEN_ENDING (pending maintainer question).
+// HiveAuth check 2026-12-25 (narrows IN-0888)
+// no attempt ends "not sent" while Hive could not be read: every IN-0888 ending needs an own-history read that
+// succeeded, was asked for after the request had ended (plus HISTORY_SETTLE_MS) and does not show the action
+// an error the phone or the relay reported ends the wallet request (`markWalletFailed`): its reason is kept and shown
+// and the attempt ends by the same rule. The error itself proves nothing (the phone may fail after it broadcast).
 const PREFIX = 'ceres:confirm:v2:';
 const INDEX_KEY = 'ceres:confirm:v2-index';
 const LEGACY_KEY = 'ceres:confirm:v1';
@@ -73,6 +78,8 @@ export const PAYMENT_PROMPT_OPEN_ENDING = 'Not sent: your wallet never asked you
 // Aletheia r4 3: an attempt whose claim only the server can release (routing v2) is never told "Starting again is safe".
 export const CLAIM_HELD_NEVER_ASKED = 'Your wallet never asked you. This step stays reserved because Ceres cannot prove it was not sent; nothing is sent again.';
 const HIVEAUTH_EXPIRY_MARGIN_MS = 5000;   // over the measured browser lead: skew read error and relay-vs-server clock
+const HISTORY_SETTLE_MS = 15000;          // a transaction signed at the last moment is in the account's history by then
+const HISTORY_AGAIN_MS = 60000;           // one node's history may lag: a second read, at least this long after the end, must agree
 function isPayment(operations) {
   const body = operations?.[0]?.[1];
   if (!body || operations.length !== 1) return false;
@@ -85,6 +92,13 @@ function isPayment(operations) {
 export function walletNeverAskedText(operations, cause = 'lifetime') {
   if (cause === 'lifetime' && isPayment(operations)) return PAYMENT_PROMPT_OPEN_ENDING;
   return WALLET_NEVER_ASKED;
+}
+// What the phone or the relay reported, as one sentence. `state`: 'checking' (history not read yet), 'ended', 'held'.
+export function walletFailedText(reason, state = 'ended') {
+  const said = `The wallet reported: ${String(reason || 'an error').replace(/[.\s]+$/, '')}.`;
+  if (state === 'checking') return `${said} Ceres checks your Hive history before it offers signing again. This takes about a minute.`;
+  if (state === 'held') return `${said} This step stays reserved because Ceres cannot prove it was not sent; nothing is sent again.`;
+  return `Not sent. ${said} Starting again is safe.`;
 }
 export const STORAGE_FULL = "This browser's storage is full: keep this tab open until the action is confirmed";
 const WALLET_EXPIRED_WATCH_MS = 24 * 3600 * 1000;   // after the ending, the finder keeps looking this long for a late hit
@@ -438,7 +452,7 @@ export function markAnswered(account, operations, { attempt = null, closed = fal
   const now = new Date(clock.now()).toISOString();
   if (row.state === 'never-sent' && (row.neverSentBy === 'history' || row.neverSentBy === 'wallet-expired')) {
     saveRow({ ...row, state: 'pending', neverSentBy: null, error: '', message: '', reanchor: true, reopens: (row.reopens || 0) + 1,
-      hiveAuthExpiredAt: null, answeredAt: now, closedAt: closed ? now : null,
+      hiveAuthExpiredAt: null, walletFailedAt: null, walletError: null, cleanReadAt: null, answeredAt: now, closedAt: closed ? now : null,
       perOp: row.operations.map((_, index) => ({ index, state: 'pending' })) });
     findRow(row.id).catch(() => {});   // the finder carries `reanchor` to the server
     return;
@@ -468,6 +482,28 @@ export function markWalletNeverAsked(account, operations, { attempt = null } = {
   findRow(next.id).catch(() => {});   // the finder applies the ending (and a late chain hit still wins)
   return next;
 }
+// The phone or the relay reported an error: the request is over (it cannot be approved later) and its reason is known.
+// Never over a known id, a final verdict or an ending. `openForMs`: the error may belong to an earlier request (the relay
+// names none), so this one may still be approved for that long.
+export function markWalletFailed(account, operations, reason, { attempt = null, openForMs = 0 } = {}) {
+  const row = rowForAttempt(confirmationState(account, operations), attempt);
+  if (!row || row.state !== 'pending' || row.txId || row.walletFailedAt) return row;
+  markAnswered(account, operations, { attempt, closed: !openForMs });
+  const next = saveRow({ ...loadRow(row.id), walletFailedAt: clock.now() + openForMs, walletError: String(reason || ''),
+    message: walletFailedText(reason, 'checking') });
+  finderWakes.get(`${next.id}#${next.attempt || 1}`)?.();
+  findRow(next.id).catch(() => {});
+  return next;
+}
+// When this attempt's wallet request ended (browser ms). Null: it is still open, or the server clock is not known yet.
+function requestEndedAt(row) {
+  return Number.isFinite(row?.walletFailedAt) ? row.walletFailedAt : hiveAuthEndsAt(row);
+}
+// Did the server really read the account's own history back to the signing moment, without finding this action? A "wait"
+// an unavailable node or an unfinished scan is no evidence.
+function historyWasRead(answer) {
+  return answer?.covered === true || (answer?.status === 'unproven' && ['open', 'newest-edge'].includes(answer.reason));
+}
 // When HiveAuth's reported expiry may be applied (browser ms), or null while the server clock is not known yet.
 function hiveAuthEndsAt(row) {
   if (!Number.isFinite(row?.hiveAuthExpiredAt) || !serverSkewKnown) return null;
@@ -486,9 +522,10 @@ function endNeverAsked(id, cause) {
   const row = loadRow(id);
   if (!row || row.state !== 'pending' || row.txId) return row;
   if (row.holdsServerClaim) {
-    return row.neverAskedAt ? row : saveRow({ ...row, neverAskedAt: new Date(clock.now()).toISOString(), message: CLAIM_HELD_NEVER_ASKED });
+    return row.neverAskedAt ? row : saveRow({ ...row, neverAskedAt: new Date(clock.now()).toISOString(),
+      message: cause === 'wallet-error' ? walletFailedText(row.walletError, 'held') : CLAIM_HELD_NEVER_ASKED });
   }
-  const text = walletNeverAskedText(row.operations, cause);
+  const text = cause === 'wallet-error' ? walletFailedText(row.walletError) : walletNeverAskedText(row.operations, cause);
   return markRow(id, 'never-sent', { by: 'wallet-expired', error: text, message: text, neverAskedCause: cause,
     neverAskedGeneration: (row.neverAskedGeneration || 0) + 1 });
 }
@@ -874,17 +911,19 @@ export function confirmAction({ account, operations, txId = null, check, onUpdat
       return;
     }
     if (FINAL_STATES.has(current.state)) { const answer = { state: current.state, perOp: current.perOp, error: current.error || '' }; onUpdate?.(answer); finish(answer); return; }
-    if (current.state === 'never-sent') { const answer = { state: 'never-sent', error: current.error || '', by: current.neverSentBy || null }; onUpdate?.(answer); finish(answer); return; }
+    if (current.state === 'never-sent') { const answer = { state: 'never-sent', error: current.error || '', by: current.neverSentBy || null, walletError: current.walletError || null }; onUpdate?.(answer); finish(answer); return; }
     if (current.txId) { start(current); return; }
-    onUpdate?.({ state: 'pending', txId: null, message: 'Signed in the wallet; finding the transaction on Hive. Nothing will be sent again.' });
-    let shownMessage = null;
+    // Only a wallet that answered without an error may have signed; silence and HiveAuth's expiry say nothing of the kind.
+    let shownMessage = current.walletFailedAt ? current.message : current.answeredAt
+      ? 'Signed in the wallet; finding the transaction on Hive. Nothing will be sent again.' : WALLET_SILENT;
+    onUpdate?.({ state: 'pending', txId: null, message: shownMessage });
     const stop = subscribeConfirmation(account, operations, next => {
       if (started) return;
       // The finder's own line (open request, newest edge, CLAIM_HELD_NEVER_ASKED) reaches the flow's pending line.
       if (next?.state === 'pending' && !next.txId && next.message && next.message !== shownMessage) {
         shownMessage = next.message; onUpdate?.({ state: 'pending', txId: null, message: next.message });
       }
-      if (next?.state === 'never-sent' && !next.txId) { stop(); const answer = { state: 'never-sent', error: next.error || '', by: next.neverSentBy || null }; onUpdate?.(answer); finish(answer); return; }
+      if (next?.state === 'never-sent' && !next.txId) { stop(); const answer = { state: 'never-sent', error: next.error || '', by: next.neverSentBy || null, walletError: next.walletError || null }; onUpdate?.(answer); finish(answer); return; }
       if (next?.txId) { stop(); start(next); }
     });
     findSignedTransaction(account, operations).catch(() => {});
@@ -913,6 +952,7 @@ const UNPROVEN = 'Your latest Hive operations do not show this action yet. Nothi
 const UNCOVERED = 'Ceres could not yet read back to the moment you signed, so it cannot prove whether this action was sent. Nothing will be sent again; Ceres keeps reading.';
 const OPEN_REQUEST = 'The wallet never answered this request, so it may still be approved there. Ceres keeps looking in your own Hive operations and tells you when it appears; nothing will be sent again.';
 const NEWEST_EDGE = 'Ceres can prove this was not sent once your account shows a newer Hive operation. Nothing will be sent again; Ceres keeps checking.';
+const WALLET_SILENT = 'Your wallet did not say whether it signed. Ceres checks your Hive history; nothing will be sent again.';
 const UNMATCHABLE = 'This action carries no reference Ceres can find in your Hive history. Nothing will be sent again.';
 async function finderSleep(key, ms) {
   await Promise.race([clock.sleep(Math.max(0, ms)), new Promise(resolve => finderWakes.set(key, resolve))]);
@@ -984,6 +1024,7 @@ async function findRow(rowId) {
       if (!current || (current.attempt || 1) !== attempt || !stillLooking(current)) return current?.txId || null;
       if (current.txId) return current.txId;
       let answer = null;
+      const askedAt = clock.now(), clockKnown = serverSkewKnown;   // `covered` is judged from the signing time this request names
       try {
         const exclude = otherAttemptTxIds(current);
         const response = await boundedJson(`/api/confirm/find?player=${encodeURIComponent(current.account)}`, {
@@ -1025,12 +1066,19 @@ async function findRow(rowId) {
         return null;
       }
       if (answer?.status === 'unmatchable') { if (now.state === 'pending') saveRow({ ...now, message: UNMATCHABLE }); return null; }
-      // IN-0888: no wallet answer at all for the transaction's whole lifetime (server clock), or HiveAuth's own expiry
-      // once this browser's lead over the server clock has passed too: the request expired unsigned.
-      const hiveAuthAt = now.state === 'pending' ? hiveAuthEndsAt(now) : null;
-      if (now.state === 'pending' && !now.answeredAt && !now.neverAskedAt
-          && (walletNeverAnswered(now, answer) || (hiveAuthAt != null && clock.now() >= hiveAuthAt))) {
-        endNeverAsked(now.id, walletNeverAnswered(now, answer) ? 'lifetime' : 'hiveauth');
+      // IN-0888: the request is over (HiveAuth's own expiry, an error the wallet reported, or no answer at all for the
+      // transaction's whole lifetime by the server's clock) AND own-history reads asked for after that end succeeded
+      // without showing the action: two of them after an expiry or an error, because one node may lag behind another.
+      // A failed read never ends an attempt: signing again could then order twice.
+      const failed = Boolean(now.walletFailedAt);
+      const endedAt = now.state === 'pending' && (failed || !now.answeredAt) && !now.neverAskedAt ? requestEndedAt(now) : null;
+      const clean = clockKnown && historyWasRead(answer);
+      const agreed = endedAt != null && clean && now.cleanReadAt >= endedAt + HISTORY_SETTLE_MS && askedAt >= endedAt + HISTORY_AGAIN_MS;
+      if (endedAt != null && clean && !now.cleanReadAt && askedAt >= endedAt + HISTORY_SETTLE_MS) now = saveRow({ ...now, cleanReadAt: askedAt });
+      const decidesAt = endedAt == null ? null : endedAt + (now.cleanReadAt ? HISTORY_AGAIN_MS : HISTORY_SETTLE_MS);
+      if (now.state === 'pending' && (failed || !now.answeredAt) && !now.neverAskedAt
+          && (agreed || (walletNeverAnswered(now, answer) && historyWasRead(answer)))) {
+        endNeverAsked(now.id, failed ? 'wallet-error' : walletNeverAnswered(now, answer) ? 'lifetime' : 'hiveauth');
         now = loadRow(now.id) || now;     // a held claim stays pending: never write an older copy over its line
         if (now.state !== 'pending') continue;
       }
@@ -1038,12 +1086,13 @@ async function findRow(rowId) {
       // The line changes only when the wait is long (the expiry read) or the proof could not be completed yet.
       const message = answer?.status === 'unproven' ? (answer.reason === 'open' ? OPEN_REQUEST : answer.reason === 'newest-edge' ? NEWEST_EDGE : UNCOVERED)
         : answer?.status === 'wait' && delayS > WINDOW_MS / 1000 ? UNPROVEN : null;
-      if (message && !now.overflow && now.state === 'pending' && !now.neverAskedAt && now.message !== message) saveRow({ ...now, message });
+      if (message && !now.overflow && now.state === 'pending' && !now.neverAskedAt && !now.walletFailedAt && now.message !== message) saveRow({ ...now, message });
       let sleepMs = Number.isFinite(delayS) && delayS >= 0 ? delayS * 1000 : FINDER_RETRY_MS;
       // A held routing claim can return an already-due read forever. Its browser watcher must yield to
       // the server's next scheduled opportunity rather than spin at zero delay.
       // (Without any server answer yet the skew is unknown: the next answer measures it; no faster retry.)
-      if (hiveAuthAt != null && now.state === 'pending') sleepMs = Math.min(sleepMs, Math.max(0, hiveAuthAt - clock.now()));
+      // Ask as soon as a read may decide; after that moment the server's own schedule sets the pace (never a zero delay).
+      if (decidesAt != null && now.state === 'pending' && decidesAt > clock.now()) sleepMs = Math.min(sleepMs, decidesAt - clock.now());
       if (now.holdsServerClaim && now.neverAskedAt && sleepMs < 15000) sleepMs = 15000;
       await finderSleep(key, sleepMs);
     }

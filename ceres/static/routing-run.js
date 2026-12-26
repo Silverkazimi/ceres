@@ -35,39 +35,16 @@ function queueClaims(player) {
   return claims;
 }
 
-function memberClaims(player) {
-  const value = JSON.parse(localStorage.getItem(`ceres:routing-v2-members:${player}`) || '[]');
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) throw new Error('Saved routing claims cannot be checked.');
-  return new Set(value);
-}
-
-function reserveMembers(player, nonces) {
-  const used = memberClaims(player);
-  const queued = queueClaims(player);
-  if (nonces.some(nonce => used.has(nonce) || queued.has(nonce))) throw new Error('A route share already has a wallet claim; Ceres is confirming it. No second signature is allowed.');
-  nonces.forEach(nonce => used.add(nonce));
-  localStorage.setItem(`ceres:routing-v2-members:${player}`, JSON.stringify([...used]));
-}
-
-function unreserveMembers(player, nonces) {
-  const used = memberClaims(player);
-  const queued = queueClaims(player);
-  nonces.filter(nonce => !queued.has(nonce)).forEach(nonce => used.delete(nonce));
-  localStorage.setItem(`ceres:routing-v2-members:${player}`, JSON.stringify([...used]));
-  return nonces.every(nonce => !queued.has(nonce));
-}
+// the share journal and the excluded shares live in the server run record (hand-off and exclude); nothing of a run's choices is kept in this browser.
 
 export function createRoutingRun({ player, onRender, isCurrent, api = request,
   sign = requestSignatureThroughGate, prepare = prepareSigningBatch } = {}) {
   const S = { record: null, busy: false, error: '', errorKind: 'alert', runId: null, token: null, active: true, pendingReview: null };
   const call = (name, body) => api(player, name, body, 'POST', S.token);   // every call of this run carries the run's own token
   const key = `ceres:routing-v2-run:${player}`;
-  const excludedKey = `ceres:routing-v2-excluded:${player}`;
-  const excluded = new Set();
-  try {
-    const saved = JSON.parse(localStorage.getItem(excludedKey) || '[]');
-    if (Array.isArray(saved)) saved.filter(item => typeof item === 'string').forEach(item => excluded.add(item));
-  } catch (_) {}
+  // the shares left out live in the server run (other tabs follow it). This page shows a click at once (S.excludedView) and its claim names
+  // exactly the shares the player sees unticked, so a slow or failed save can never put a deselected share into the wallet request.
+  const excludedSet = () => S.excludedView ? new Set(S.excludedView) : new Set(Array.isArray(S.record?.excluded_route_ids) ? S.record.excluded_route_ids : []);
   // the wallet half of a signing failure happens in the browser; send its reason and size to the Ceres log.
   // Allowlisted fields only (no operation bodies, no signed bytes); never throws and never blocks the screen.
   const report = (stage, error, extra = {}) => {
@@ -103,11 +80,9 @@ export function createRoutingRun({ player, onRender, isCurrent, api = request,
   async function create(preview) {
     if (S.record?.preview_id === preview.preview_id) return S.record;
     // an earlier run never blocks a new one (the server retires it and keeps only what may have been sent); this page just starts over.
-    S.record = null; S.runId = null; S.pendingReview = null; try { localStorage.removeItem(key); } catch (_) {}
+    S.record = null; S.runId = null; S.pendingReview = null; S.excludedView = null; try { localStorage.removeItem(key); } catch (_) {}
     // nothing of an earlier routing is kept or checked: its claim journal goes with it (a new run has new nonces).
-    try { localStorage.removeItem(`ceres:routing-v2-members:${player}`); localStorage.removeItem(tokenKey(player)); } catch (_) {}
-    excluded.clear();
-    try { localStorage.removeItem(excludedKey); } catch (_) {}
+    try { localStorage.removeItem(tokenKey(player)); } catch (_) {}
     S.token = null;
     const created = await call('run', { preview_id: preview.preview_id, preview_digest: preview.preview_digest });
     S.token = created.run_token || null;   // shown once; kept only by this page (and its pointer, so a later page can delete the run)
@@ -200,14 +175,13 @@ export function createRoutingRun({ player, onRender, isCurrent, api = request,
     try {
       if (!walletReady(player)) throw new Error('Connect your Posting wallet before signing.');
       if (!navigator.locks?.request) throw new Error('Safe routing coordination requires browser Web Locks.');
-      const bundleMembers = bundle.operations.flatMap(operation => operation.members);
-      const excludedRouteIds = bundleMembers
-        .filter(member => member.kind === 'sale_dec' && excluded.has(member.route_id))
-        .map(member => member.route_id);
       stage = 'claim';
       const handoff = S.pendingReview || await navigator.locks.request(`ceres:routing-v2:${player}`, async () => {
         store(await call('state', { run_id: S.runId }));   // drawn once, after the claim
         if (bundleStatus(bundle).state !== 'planned') throw new Error('This route bundle was already claimed; Ceres is confirming it.');
+        const shown = excludedSet();
+        const excludedRouteIds = bundle.operations.flatMap(operation => operation.members)
+          .filter(member => member.kind === 'sale_dec' && shown.has(member.route_id)).map(member => member.route_id);
         const claim = await call('claim', { run_id: S.runId, bundle_id: bundle.id, excluded_route_ids: excludedRouteIds });
         update(await call('state', { run_id: S.runId }));
         if (claim.skipped) return claim;
@@ -230,7 +204,11 @@ export function createRoutingRun({ player, onRender, isCurrent, api = request,
           throw new Error('This approval was released by Ceres while it waited for your review. Nothing was signed or sent.');
         }
       }
-      await navigator.locks.request(`ceres:routing-v2:${player}`, async () => reserveMembers(player, handoff.member_nonces));
+      await navigator.locks.request(`ceres:routing-v2:${player}`, async () => {
+        const queued = queueClaims(player);
+        if (handoff.member_nonces.some(nonce => queued.has(nonce))) throw new Error('A route share already has a wallet claim; Ceres is confirming it. No second signature is allowed.');
+        await call('handoff', { run_id: S.runId, bundle_id: bundle.id });   // the server refuses a second hand-off of this claim
+      });
       S.pendingReview = null;
       if (!S.active || !walletReady(player)) throw new Error('Routing window or wallet changed before handoff. No new signature was requested.');
       let prepared = null;
@@ -325,7 +303,7 @@ export function createRoutingRun({ player, onRender, isCurrent, api = request,
   function discardFinished() {
     if (!S.record || !['complete', 'stopped'].includes(S.record.state)
         || Object.values(S.record.bundles).some(status => ['claimed', 'attached', 'checking', 'outcome_unknown'].includes(status.state))) return false;
-    S.record = null; S.runId = null; S.pendingReview = null; try { localStorage.removeItem(key); } catch (_) {} notify();
+    S.record = null; S.runId = null; S.pendingReview = null; S.excludedView = null; try { localStorage.removeItem(key); } catch (_) {} notify();
     return true;
   }
 
@@ -341,7 +319,7 @@ export function createRoutingRun({ player, onRender, isCurrent, api = request,
 
   return { get runId() { return S.runId; }, get busy() { return S.busy; }, get record() { return S.record; },
     get counts() { return routingApprovalCounts(S.record?.manifest); },
-    html: () => S.record ? routingWindowHtml(S.record, { player, busy: S.busy, error: S.error, errorKind: S.errorKind, beginFailedBundleId: S.beginFailedBundle || null, excludedRouteIds: excluded, viewBundleId: S.viewBundle,
+    html: () => S.record ? routingWindowHtml(S.record, { player, busy: S.busy, error: S.error, errorKind: S.errorKind, beginFailedBundleId: S.beginFailedBundle || null, excludedRouteIds: excludedSet(), viewBundleId: S.viewBundle,
       confirming: S.confirming, confirmMessage: S.confirmMessage,
       changedAmountReview: S.pendingReview?.changed_amount_review || [] }) : '',
     action: (name, node) => {
@@ -350,9 +328,15 @@ export function createRoutingRun({ player, onRender, isCurrent, api = request,
       if (name === 'toggle-member') {
         const routeId = node?.dataset.r3Route;
         if (!routeId || !current() || bundleStatus(current()).state !== 'planned') return;
-        if (node.checked) excluded.delete(routeId); else excluded.add(routeId);
-        localStorage.setItem(excludedKey, JSON.stringify([...excluded]));
-        notify();
+        const bundleId = current().id;
+        const shown = excludedSet();
+        if (node.checked) shown.delete(routeId); else shown.add(routeId);
+        S.excludedView = [...shown]; S.error = '';
+        notify();   // shown at once; the claim sends this exact choice
+        Promise.resolve().then(() => call('exclude', { run_id: S.runId, bundle_id: bundleId, route_id: routeId, excluded: !node.checked }))
+          // A reply that arrives after Sign started (the claim already carried this choice) changes nothing on screen and shows no error.
+          .then(record => { if (!S.busy && current()?.id === bundleId && bundleStatus(current()).state === 'planned') update(record); },
+            error => { if (S.busy || current()?.id !== bundleId || bundleStatus(current()).state !== 'planned') return; S.error = String(error?.message || error); notify(); });
         return;
       }
       return ({ sign: signAll, stop })[name]?.();   // no manual check or find control

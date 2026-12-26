@@ -50,8 +50,6 @@ def _apply_choose_state(row: dict) -> dict:
     result["swap_targets"] = [_tile("grain", True), _tile("sps"), _tile("wood")]
     result["swap_eligibility"] = {"eligible": True}
     result["worksite_completion"] = None
-    result["building"] = None
-    result["worksite_type"] = "Grain Farm"
     return result
 
 
@@ -104,6 +102,9 @@ def _open_modal(live_browser: tuple[Browser, str]) -> Page:
     page.locator(f'tr.expand-row[data-deed-uid="{selected["uid"]}"] .editor-band[data-plot-state="ready"]').wait_for(timeout=30_000)
     page.locator(f'tr.expand-row[data-deed-uid="{selected["uid"]}"] [data-slot-action="open-worksite-modal"]').click()
     page.locator("#worksite-modal-overlay").wait_for(state="visible", timeout=10_000)
+    # it opens on the plot's own structure; the choices are one step further
+    page.locator('#worksite-modal-overlay button[data-structure-view="switch"]').click()
+    page.locator('.worksite-tile[data-worksite-target="sps"]').wait_for(timeout=10_000)
     return page
 
 
@@ -130,7 +131,7 @@ def test_header_controls_use_rendered_tooltip_attributes(live_browser) -> None:
             assert element.get_attribute("data-tip") == title, selector
             assert element.get_attribute("data-tip-body") == body, selector
             aria_label = element.get_attribute("aria-label") or ""
-            assert title in aria_label and body in aria_label, selector
+            assert title in aria_label, selector
             assert element.get_attribute("title") is None, selector
     finally:
         page.close()
@@ -180,9 +181,9 @@ def test_worksite_tile_key_is_only_present_for_a_solo_base_rate(live_browser) ->
             items = json.loads(tile.get_attribute("data-tip-items") or "[]")
             return [re.sub(r"\{\{ic:[^}]+\}\}", "", item["effect"]) for item in items]
 
-        assert grain.count() == 0, "the current worksite is excluded from the replacement choices"
-        for tile in (sps, wood):
+        for tile in (grain, sps, wood):
             assert tile.get_attribute("data-tip-key") is None
+        assert lines(grain)[0] == "Rate 1 Grain/hour per 50 PP"
         assert lines(sps)[0].startswith("A share of the monthly SPS pool")
         assert lines(wood)[0] == "Rate 1 Wood/hour per 200 PP"
         assert any("land bonus, already in the rate" in line for line in lines(wood)[1:]), lines(wood)

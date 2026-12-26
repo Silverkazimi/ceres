@@ -22,7 +22,8 @@ def seeded_preview(player: str, quantity: str) -> dict:
     quote = routing.swap_quote("GRAIN", "DEC", quantity, {"GRAIN": pool}, "2.5")
     step = dict(base["steps"][0], quantity=quantity, quote=quote.public())
     manifest = routing_plan.compile_manifest(rules=[rule], steps=[step], pools={"GRAIN": pool}, account=player, regions=1, enabled_kinds={"sale_dec"})
-    return dict(copy.deepcopy(base), rules=[rule], steps=[step], manifest=manifest)
+    # a run starts only from a preview of the stored setup, which carries this binding.
+    return dict(copy.deepcopy(base), rules=[rule], steps=[step], manifest=manifest, setup_revision=1, setup_etag='"g:1"')
 
 
 def main() -> None:

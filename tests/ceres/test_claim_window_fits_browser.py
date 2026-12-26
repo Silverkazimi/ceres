@@ -36,9 +36,9 @@ window.hive_keychain = {
 # or the card, its flow or the drawer content scrolls sideways.
 MEASURE = """() => {
   const d = document.querySelector('dialog[open]');
-  const flow = d && d.querySelector('.wallet-claim-flow');
+  const flow = d && d.querySelector('.ww-detail .os-outcome');
   if (!flow) return { missing: true };
-  const card = flow.closest('.wallet-card') || flow;
+  const card = flow;
   const panel = d.querySelector('.dec-drawer-panel') || d;
   const content = d.querySelector('.dec-drawer-content');
   const box = card.getBoundingClientRect(), pbox = panel.getBoundingClientRect();
@@ -46,17 +46,20 @@ MEASURE = """() => {
     + (e.dataset && e.dataset.dec ? `[${e.dataset.dec}]` : '');
   const bad = [];
   for (const e of [flow, ...flow.querySelectorAll('*')]) {
-    if (e.closest('[inert]')) continue;
     const r = e.getBoundingClientRect();
-    if (!r.width || !r.height) continue;
+    if (e.closest('.os-outcome-foot')) {   // on a phone the buttons sit in the bar at the bottom of the screen
+      if (r.width && (r.right > innerWidth + 0.5 || r.left < -0.5 || r.bottom > innerHeight + 0.5)) bad.push({ el: name(e) + ' off screen' });
+      continue;
+    }
+    if (!r.width || !r.height || getComputedStyle(e).visibility === 'hidden') continue;   // the closed wallet menu keeps its box
     if (r.right > box.right + 0.5 || r.bottom > box.bottom + 0.5 || r.left < box.left - 0.5)
       bad.push({ el: name(e), right: Math.round(r.right - box.right), bottom: Math.round(r.bottom - box.bottom), left: Math.round(box.left - r.left), text: (e.textContent || '').trim().slice(0, 60) });
   }
   if (box.right > pbox.right + 0.5 || box.left < pbox.left - 0.5) bad.push({ el: 'card outside panel', right: Math.round(box.right - pbox.right), left: Math.round(pbox.left - box.left) });
   for (const [label, e] of [['flow', flow], ['card', card], ['content', content]])
     if (e && e.scrollWidth > e.clientWidth + 1) bad.push({ el: `${label} scrolls sideways`, scrollWidth: e.scrollWidth, clientWidth: e.clientWidth });
-  const extra = [...flow.querySelectorAll('p, .wallet-meta, .wallet-wait, details')].filter(e => !e.closest('.wallet-controls') && e.getBoundingClientRect().height > 0).map(e => name(e) + ': ' + e.textContent.replace(/\\s+/g, ' ').trim().slice(0, 80));
-  return { heading: flow.querySelector('h4')?.textContent.trim(), cls: flow.className, bad, extra };
+  const extra = [...flow.querySelectorAll('.os-outcome-body > p, .wallet-meta, details')].filter(e => !e.closest('.wallet-controls') && e.getBoundingClientRect().height > 0).map(e => name(e) + ': ' + e.textContent.replace(/\\s+/g, ' ').trim().slice(0, 80));
+  return { heading: flow.querySelector('h3')?.textContent.trim(), cls: flow.className, bad, extra };
 }"""
 
 
@@ -64,7 +67,7 @@ def measure_all(pg, state, results):
     for w, h in SIZES:
         pg.set_viewport_size({"width": w, "height": h})
         pg.wait_for_timeout(450)
-        pg.evaluate("() => document.querySelector('dialog[open] .wallet-claim-flow')?.scrollIntoView({ block: 'start' })")
+        pg.evaluate("() => document.querySelector('dialog[open] .ww-detail .os-outcome')?.scrollIntoView({ block: 'start' })")
         pg.wait_for_timeout(150)
         m = pg.evaluate(MEASURE)
         results[f"{state}@{w}"] = m
@@ -87,7 +90,7 @@ def open_claim(pg, base, hold=False):
 
 
 def heading(pg):
-    return pg.evaluate("() => document.querySelector('dialog[open] .wallet-claim-flow h4')?.textContent.trim() || null")
+    return pg.evaluate("() => document.querySelector('dialog[open] .ww-detail .os-outcome h3')?.textContent.trim() || null")
 
 
 def wait_heading(pg, want, seconds):
@@ -110,17 +113,17 @@ def run(server, cases):
                 if state == "review":
                     pass
                 elif state == "asked":
-                    pg.click('[data-dec="claim:sign"]'); wait_heading(pg, ["Check Keychain for approval"], 10)
+                    pg.click('[data-dec="claim:sign"]'); wait_heading(pg, ["Approve the claim in your wallet"], 10)
                 elif state == "confirming":
-                    pg.click('[data-dec="claim:sign"]'); wait_heading(pg, ["Confirming claim", "Claim sent"], 10)
+                    pg.click('[data-dec="claim:sign"]'); wait_heading(pg, ["Waiting for the game"], 10)
                 elif state == "late":
-                    wait_heading(pg, ["Claim not confirmed"], 60)
+                    wait_heading(pg, ["Not confirmed yet"], 60)
                 elif state == "claimed":
-                    pg.click('[data-dec="claim:sign"]'); wait_heading(pg, ["SPS rewards claimed"], 30)
+                    pg.click('[data-dec="claim:sign"]'); wait_heading(pg, ["SPS claimed"], 30)
                     # the split rows follow when the validator shows the payout (real lag: about 33 s after the claim)
-                    pg.wait_for_selector(".wallet-claim-flow [data-claim-payout]", timeout=60000)
+                    pg.wait_for_function("() => /To SPS delegators/.test(document.querySelector('dialog[open] .ww-detail .os-outcome')?.textContent || '')", timeout=60000)
                 elif state == "rejected":
-                    pg.click('[data-dec="claim:sign"]'); wait_heading(pg, ["Claim rejected"], 30)
+                    pg.click('[data-dec="claim:sign"]'); wait_heading(pg, ["The claim did not work"], 30)
                 measure_all(pg, state, results)
             pg.close()
         b.close()
@@ -141,8 +144,7 @@ def test_every_claim_window_state_fits_its_box(server):
     assert not any(m.get("missing") for m in results.values()), results
     broken = {k: m["bad"] for k, m in results.items() if m["bad"]}
     assert not broken, json.dumps(broken, indent=1)
-    # no explanatory text in any state; the rejected card keeps one line, the game's reason.
+    # wallet window of 2026-12-26: at most one line of text in any state; the rejected box shows the game's reason.
     for k, m in results.items():
-        want = 1 if k.startswith("rejected@") else 0
-        assert len(m["extra"]) == want, (k, m["extra"])
+        assert len(m["extra"]) <= 1, (k, m["extra"])
     assert "Test reason from the game" in results["rejected@390"]["extra"][0]

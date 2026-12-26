@@ -33,7 +33,7 @@ def test_changes_signing_regions_stay_inside_the_panel_without_overflow() -> Non
     assert all(rule.get("box-sizing") == "border-box" for rule in status)
     assert any(rule.get("min-inline-size") == "0" for rule in status)
     assert any(rule.get("overflow-wrap") == "anywhere" for rule in status)
-    assert not _fixed_block_size(status) and not _fixed_block_size(_rules("#changes-overlay .ch-signing-status"))
+    assert not _fixed_block_size(status)
     compact = _rules(".changes-panel .ch-signing-status>.op-preview-review.is-compact")
     assert all(rule.get("box-sizing") == "border-box" and rule.get("margin-block-end") == "0" for rule in compact)
     assert all(rule.get("min-block-size", "0") == "0" for rule in compact) and not _fixed_block_size(compact)
@@ -60,6 +60,6 @@ def test_changes_signing_focus_shows_exact_current_operations_and_hides_plan_con
     assert "<details open" not in OPERATIONS.split("export function signingFocusHtml", 1)[1].split("\nfunction ", 1)[0]
     assert "review.signingStates[index] = 'current'" in OPERATIONS
     assert "review.signingStates[index] = result?.state === 'domain-confirmed' ? 'confirmed' : 'signed'" in OPERATIONS
-    assert "if (review?.broadcasting)" in CHECKOUT
+    assert "const focusedSigning = Boolean(review?.broadcasting || CERES_WORKSITE_SIGNING);" in CHECKOUT
     assert "signingFocusHtml(review)" in CHECKOUT
     assert "Only this signing run is shown until every request is handled." in OPERATIONS

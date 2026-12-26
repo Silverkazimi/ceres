@@ -73,7 +73,7 @@ const ops=[['custom_json', {id:'sm_land_operation', required_auths:[], required_
 const sleeps=[];
 __setConfirmerClock({now:()=>Date.now(), sleep:ms=>{sleeps.push(ms); return new Promise(()=>{});}});
 beginAttempt('alice', ops, {holdsServerClaim:true});
-fetch = async () => ({ok:true, status:200, json:async()=>({status:'wait', next_in_s:0,
+fetch = async () => ({ok:true, status:200, json:async()=>({status:'wait', covered:true, next_in_s:0,
   unanswered_for_s:3901, server_now:Date.now()})});
 findSignedTransaction('alice', ops).catch(()=>{});
 for(let i=0;i<20;i++) await Promise.resolve();

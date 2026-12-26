@@ -300,6 +300,7 @@ function _rebuildOptions(selectEl) {
       li.innerHTML = _valueHtml("", optionText);
     }
     if (multi) li.insertAdjacentHTML("beforeend", '<span class="csel-check" aria-hidden="true"></span>');
+    if (deco?.trailingIcon) li.insertAdjacentHTML("beforeend", `<span class="csel-option-trailing">${deco.trailingIcon}</span>`);
     if (opt.disabled) { li.classList.add("is-disabled"); li.setAttribute("aria-disabled", "true"); }
     if (multi ? (opt.value ? opt.selected : !anyChosen) : opt.value === selectEl.value) {
       li.classList.add("is-selected");
@@ -453,6 +454,7 @@ function _open(selectEl) {
   list.hidden = false;
   if (list.hasAttribute("popover")) list.showPopover();
   _positionList(trigger, list);
+  selectEl._csel.opened = { at: performance.now(), box: trigger.getBoundingClientRect() };
   trigger.setAttribute("aria-expanded", "true");
   // Focus the currently selected item
   const selected = list.querySelector(".is-selected");
@@ -476,6 +478,23 @@ function _closeAll() {
   });
 }
 
+// A scroll closes every open list. A scroll event is delivered a frame late, though, so one from just before the click
+// (a plot still gliding into place) used to close the list the click had just opened. Right after opening, a scroll
+// that did not move the trigger is that late event and is ignored.
+const LATE_SCROLL_MS = 250;
+function _closeOnScroll() {
+  document.querySelectorAll(".csel-list:not([hidden])").forEach(list => {
+    const sel = list.closest(".csel-wrap")?.querySelector("select");
+    if (!sel?._csel) return;
+    const { opened, trigger } = sel._csel;
+    if (opened && performance.now() - opened.at < LATE_SCROLL_MS) {
+      const now = trigger.getBoundingClientRect();
+      if (Math.abs(now.top - opened.box.top) <= 1 && Math.abs(now.left - opened.box.left) <= 1) return;
+    }
+    _close(sel);
+  });
+}
+
 // One CAPTURE-phase document listener for the whole page (idempotent -- a
 // module-level flag, not per-selectEl), closing any open dropdown whose
 // `.csel-wrap` does not contain the click target. CAPTURE phase, not bubble
@@ -492,7 +511,8 @@ function _wireDocumentOutsideClick() {
     // A text field scrolling its own text (a long search term scrolls back to its start when
     // the field loses focus -- e.g. on the click that opens a drop-down) moves no anchor.
     if (event.target instanceof Element && event.target.matches("input, textarea")) return;
-    if (!(event.target instanceof Element) || !event.target.closest(".csel-list")) _closeAll();
+    if (event.target instanceof Element && event.target.closest(".csel-list")) return;
+    _closeOnScroll();
   }, true);
   document.addEventListener("click", (e) => {
     document.querySelectorAll(".csel-wrap").forEach((wrap) => {

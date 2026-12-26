@@ -288,3 +288,22 @@ def test_unassigned_items_missing_entirely_reports_not_captured(report, details_
         assert unassigned[family]["capturable"] is False
         assert unassigned[family]["count"] is None
         assert unassigned[family]["reason"]
+
+
+def test_foreman_capacity_survives_temporarily_unavailable_card_level():
+    from ceres.board import _worker_row
+
+    card = {"card_detail_id": 1031, "edition": 21, "card_set": "land",
+            "bcx": 160, "gold": False, "foil": 0}
+    details = {1031: {"name": "Frostbark Elder", "rarity": 1,
+                      "stats": {"land_abilities": [[["BLOODLINE"]]] * 10}}}
+    worker = _worker_row(card, None, None, "unavailable", details, [])
+    assert worker["is_ability_holder"] is True
+    assert worker["foreman_cap"] == 40_000
+    assert worker["level"] is None
+    assert worker["land_abilities"] is None
+
+    details[1031]["stats"]["land_abilities"][0] = []
+    worker = _worker_row(card, None, None, "unavailable", details, [])
+    assert worker["is_ability_holder"] is False
+    assert worker["foreman_cap"] is None

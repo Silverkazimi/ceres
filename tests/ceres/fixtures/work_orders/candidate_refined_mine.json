@@ -1,0 +1,58 @@
+{
+ "_note": "TBAR x100, is_mine_only=1. Trimmed to 1 of 1 rows; names, plot ids, tract and plot numbers invented. Recorded 2026-12-24.",
+ "status": "success",
+ "data": {
+  "total_candidates": 1,
+  "time_crystal_value": 10000,
+  "buildings": [
+   {
+    "plot_id": 900001,
+    "building_type": "foundry",
+    "building_owner": "player_owner",
+    "magic_type": "",
+    "plot_status": "natural",
+    "region_uid": "PR-BRL-41",
+    "territory": "Broken Lands",
+    "region_number": 41,
+    "tract_number": 2,
+    "plot_number": 36,
+    "biome": "Caldera",
+    "building_level": 2,
+    "is_rentable": false,
+    "rent_percent": 0.1,
+    "building_work_order_pp": 52560,
+    "min_items_in_work_order": 1,
+    "max_items_in_work_order": 100000,
+    "max_work_order_hours": 720,
+    "queued_orders": 2,
+    "max_queue_size": 4,
+    "total_base_pp_after_cap": 40000,
+    "grain_food_discount": 0,
+    "lite_food_discount": -0.2,
+    "work_order_pp_discount": -0.1,
+    "recipe": {
+     "type": "LR",
+     "inputs": [
+      {
+       "qty": 1,
+       "type": "LR",
+       "symbol": "WOOD"
+      },
+      {
+       "qty": 10,
+       "type": "LR",
+       "symbol": "TIN"
+      }
+     ],
+     "food_symbol": "DREIDAK",
+     "pp_required": 2000,
+     "food_required": 5,
+     "output_symbol": "TBAR"
+    },
+    "duration_hours": 3.425,
+    "expected_start_date": "2026-12-24T16:53:13.200Z",
+    "expected_end_date": "2026-12-24T20:18:43.200Z"
+   }
+  ]
+ }
+}

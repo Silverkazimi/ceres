@@ -133,8 +133,20 @@ def test_harvest_wallet_stays_in_final_layout_after_late_render(
         toggle = page.locator("#harvest-modal-overlay .hm-foot .wallet-sign-pair [data-wallet-toggle]")
         toggle.wait_for(state="visible", timeout=30_000)
         page.wait_for_function("typeof window.__ir8331_finishRestore === 'function'")
+        # The footer still changes width while the harvest loads; the menu is about a late wallet restore, so start from a settled footer.
+        page.evaluate("""async () => {
+          const at = () => { const r = document.querySelector('#harvest-modal-overlay .hm-foot [data-wallet-toggle]').getBoundingClientRect(); return `${r.x},${r.y},${r.width}`; };
+          let last = at(), since = performance.now();
+          const end = since + 20000;
+          while (performance.now() - since < 1000) {
+            if (performance.now() > end) throw Error('the harvest footer never settled');
+            await new Promise(resolve => setTimeout(resolve, 50));
+            if (at() !== last) { last = at(); since = performance.now(); }
+          }
+        }""")
         toggle.click()
         before = page.evaluate(SNAPSHOT)
+        foot = page.locator("#harvest-modal-overlay .hm-foot").inner_text()
         page.evaluate("window.__ir8331_drawerBefore = document.querySelector('#harvest-modal-overlay .wallet-drawer'); window.__ir8331_finishRestore();")
         after_restore = page.evaluate(SNAPSHOT)
         page.evaluate("window.__ir8331_drawerBefore = document.querySelector('#harvest-modal-overlay .wallet-drawer'); window.dispatchEvent(new CustomEvent('ceres:wallet-changed'))")
@@ -147,7 +159,8 @@ def test_harvest_wallet_stays_in_final_layout_after_late_render(
             assert abs(state["rect"][3] - 62) <= 1, state
             assert state["upward"], state
         assert after_restore["detachedPrevious"], after_restore
-        assert after_event["detachedPrevious"], after_event
-        assert before["rect"] == after_restore["rect"] == after_event["rect"]
+        # an event that changes nothing leaves the open menu alone
+        assert after_event["detachedPrevious"] is False, after_event
+        assert before["rect"] == after_restore["rect"] == after_event["rect"], (before, after_restore, after_event, foot, page.locator("#harvest-modal-overlay .hm-foot").inner_text())
     finally:
         page.close()

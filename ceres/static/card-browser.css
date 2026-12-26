@@ -26,27 +26,7 @@ html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls .ceres-wide-inp
 html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls .cb-pp-pair { display: contents; }
 html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls .controls-sep { display: none; }
 /* Phone-only placements keep the Cards rows full without changing desktop DOM order. */
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-q) { grid-area: 1 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-set) { grid-area: 1 / 2; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-rarity) { grid-area: 2 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-foil) { grid-area: 2 / 2; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-splinter) { grid-area: 3 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-status) { grid-area: 3 / 2; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-level) { grid-area: 4 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-ability) { grid-area: 4 / 2; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > .cb-pp-pair > label:has(#cb-min-pp) { grid-area: 5 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > .cb-pp-pair > label:has(#cb-max-pp) { grid-area: 5 / 2; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-mode-combine) { grid-area: 6 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-sort) { grid-area: 6 / 2; }
 /* Market has one fewer filter pair; its final Max / Sort row uses both cells. */
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cb-maxed) { grid-area: 4 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser[data-cb-mode="market"] .cb-controls > label:has(#cb-splinter) { grid-area: 3 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser[data-cb-mode="market"] .cb-controls > .cb-pp-pair > label:has(#cb-min-pp) { grid-area: 3 / 2; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser[data-cb-mode="market"] .cb-controls > .cb-pp-pair > label:has(#cb-max-pp) { grid-area: 4 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767[data-cb-start="market"] .card-browser:not([data-cb-mode]) .cb-controls > label:has(#cb-splinter) { grid-area: 3 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767[data-cb-start="market"] .card-browser:not([data-cb-mode]) .cb-controls > .cb-pp-pair > label:has(#cb-min-pp) { grid-area: 3 / 2; }
-html.ceres-lw-le-1279.ceres-lw-le-767[data-cb-start="market"] .card-browser:not([data-cb-mode]) .cb-controls > .cb-pp-pair > label:has(#cb-max-pp) { grid-area: 4 / 1; }
-html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser .cb-controls > label:has(#cm-sort) { grid-area: 4 / 2; }
 html.ceres-lw-le-1279.ceres-lw-le-767 .card-browser[data-cb-mode="purchases"] .cb-controls.controls-row { display: none; }
 html.ceres-lw-le-1279.ceres-lw-le-767[data-cb-start="purchases"] .card-browser:not([data-cb-mode]) .cb-controls.controls-row { display: none; }
 .card-browser .cb-grid { --candidate-grid-card-min: 13.5rem; --candidate-grid-gap: 0.75rem; align-items: stretch; padding: 0; }
@@ -463,28 +443,24 @@ html.ceres-lw-le-1919.ceres-lw-le-1279 .card-browser header.board-header .board-
 .card-browser .cb-grid > .cb-tile.cm-fold-tile .cb-art .cm-tag.cm-fold-count::before { content: ""; flex: none; box-sizing: border-box; inline-size: 0.9rem; block-size: 0.9rem; margin-block-start: 0.3rem; border: 2px solid var(--accent); border-radius: 3px; box-shadow: 3px -3px 0 -1px var(--bg2), 3px -3px 0 1px var(--accent), 6px -6px 0 -1px var(--bg2), 6px -6px 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
 .card-browser .cb-grid > .cb-tile.cm-fold-tile .cb-art .cb-caption .slot-name { color: var(--heading); text-shadow: none; }
 .card-browser .cb-grid > .cb-tile.cm-fold-tile .candidate-grid-metrics, .card-browser .cb-grid > .cb-tile.cm-fold-tile .cm-tile-actions { visibility: hidden; }
-/* (; "keep the wallet on top of the openen menus, in case a swap is
- required to get the required DEC"). The board's wallet (cards-wallet.js mounts regional-dec.js). Desktop: the edge slide-out
- and its panel sit above this page's dialogs (1200), so a swap for DEC can happen mid-checkout without closing it. Phone: the
- drawer is a modal <dialog> in the top layer; its trigger is an icon-only header button beside the player switch, and the
- checkout footer carries the same wallet button because its overlay covers the header. */
-.card-browser .edge-tabs { z-index: 1210; }
-html:not(.ceres-lw-le-1279) body.card-browser .dec-drawer { z-index: 1209; }
-html.ceres-lw-le-1279 body.card-browser #regional-dec-button { order: 10; flex: none; margin-inline-start: 0; }
+
+/* (maintainer): the wallet opens over this page's dialogs (a modal <dialog>), also from the checkout footer, so that DEC can be
+ swapped mid-checkout. */
+html.ceres-lw-le-1279 body.card-browser #regional-dec-button { order: 10; flex: none; }
+html:not(.ceres-lw-le-1279) body.card-browser #regional-dec-button { order: 4; }
+/* the width the closed Iris picker needs (card-browser.js placeThemeDock measures the same 44px), so the header does not move after the first paint */
+html:not(.ceres-lw-le-1279) body.card-browser header.board-header { padding-inline-end: var(--hdr-pad-right, 2.75rem); }
+html:not(.ceres-lw-le-1279) body.card-browser .player-avatar { margin-inline-start: 0; }
 /* the mode buttons share line 2 with the wallet button and the switcher (; ceres.css starts line 2) */
-.card-browser #regional-dec-button > span { display: none; }
 .card-browser #regional-dec-button > img { inline-size: var(--ceres-control-icon-size); block-size: var(--ceres-control-icon-size); object-fit: contain; }
-html:not(.ceres-lw-le-1279) .card-browser .co-wallet-btn { display: none; }
 .card-browser .co-wallet-btn { margin-inline-end: auto; }
 .card-browser .co-wallet-btn > img { inline-size: var(--ceres-control-icon-size); block-size: var(--ceres-control-icon-size); object-fit: contain; }
 /* the phone wallet drawer as on the board (mobile-plot.css / , which this page does not load): the page
  behind it does not scroll, the resource tabs are one sliding row of 44 px icons, and the swap box stacks. */
-html.ceres-lw-le-1279:has(body.card-browser #regional-dec-drawer[open]), html.ceres-lw-le-1279 body.card-browser:has(#regional-dec-drawer[open]) { overflow: hidden; overscroll-behavior: none; }
 html.ceres-lw-le-1279 body.card-browser #regional-dec-drawer, html.ceres-lw-le-1279 body.card-browser #regional-dec-drawer .dec-drawer-content { overscroll-behavior: contain; }
 html.ceres-lw-le-1279 body.card-browser #regional-dec-drawer .wallet-tabs--icons { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; }
 html.ceres-lw-le-1279 body.card-browser #regional-dec-drawer .wallet-tabs--icons::-webkit-scrollbar { display: none; }
 html.ceres-lw-le-1279 body.card-browser #regional-dec-drawer .wallet-tab--icon { flex: 0 0 44px; inline-size: 44px; scroll-snap-align: start; }
-html.ceres-lw-le-1279 body.card-browser .wallet-swap-box:has(> .wallet-swap-asset > .wallet-swap-amount) { grid-template-columns: auto minmax(0, 1fr); row-gap: .45rem; }
 html.ceres-lw-le-1279 body.card-browser .wallet-swap-box .wallet-swap-pcts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
 html.ceres-lw-le-1279 body.card-browser .wallet-swap-box .wallet-swap-pcts > .ceres-btn { min-inline-size: 0; }
 html.ceres-lw-le-1279 body.card-browser .wallet-swap-sub, html.ceres-lw-le-1279 body.card-browser .wallet-swap-where { flex-wrap: wrap; row-gap: .35rem; }

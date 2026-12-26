@@ -237,10 +237,11 @@ def _base_figures(page: Page) -> list[int]:
     """Each worker slot's Base PP after the plot cap, as its footer cell's tooltip states it
     ("<raw> Base PP · <terrain>[ · the plot's <cap> cap takes <n>]"); an empty slot is 0."""
     worker_slots = page.locator(".slot-group[data-group-id='worker'] .slot-tile-cell").count()
-    cells = page.locator(".editor-base-pp-row .editor-base-pp-cell[data-group-id='worker']")
+    cells = page.locator(".editor-base-pp-cell[data-group-id='worker']")
     values = []
     for index in range(worker_slots):
-        body = (cells.nth(index).get_attribute("data-tip-body") or "") if index < cells.count() else ""
+        cell = cells.and_(page.locator(f"[data-slot-index='{index}']"))
+        body = (cell.first.get_attribute("data-tip-body") or "") if cell.count() else ""
         raw = re.match(r"([\d,]+) Base PP", body)
         taken = re.search(r"cap takes ([\d,]+)", body)
         value = int(raw.group(1).replace(",", "")) if raw else 0
@@ -251,10 +252,11 @@ def _base_figures(page: Page) -> list[int]:
 def _raw_figures(page: Page) -> list[int]:
     """Each worker slot's own Base PP before the cap, from its footer cell's tooltip; empty is 0."""
     worker_slots = page.locator(".slot-group[data-group-id='worker'] .slot-tile-cell").count()
-    cells = page.locator(".editor-base-pp-row .editor-base-pp-cell[data-group-id='worker']")
+    cells = page.locator(".editor-base-pp-cell[data-group-id='worker']")
     values = []
     for index in range(worker_slots):
-        body = (cells.nth(index).get_attribute("data-tip-body") or "") if index < cells.count() else ""
+        cell = cells.and_(page.locator(f"[data-slot-index='{index}']"))
+        body = (cell.first.get_attribute("data-tip-body") or "") if cell.count() else ""
         raw = re.match(r"([\d,]+) Base PP", body)
         values.append(int(raw.group(1).replace(",", "")) if raw else 0)
     return values
@@ -289,7 +291,7 @@ def _stage_replace(page: Page, base_url: str, row: dict, worker: dict, candidate
     slot_index = int(worker["slot"]) - 1
     tile = page.locator(f".slot-tile[data-group-id='worker'][data-slot-index='{slot_index}']")
     tile.click()
-    page.locator(".candidate-row").first.wait_for(timeout=30_000)
+    page.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     target = None
     for index in range(page.locator(".candidate-row").count()):
         candidate_row = page.locator(".candidate-row").nth(index)
@@ -307,7 +309,7 @@ def _stage_replace(page: Page, base_url: str, row: dict, worker: dict, candidate
 def _stage_stake(page: Page, candidate: dict, slot_index: int) -> None:
     tile = page.locator(f".slot-tile[data-group-id='worker'][data-slot-index='{slot_index}']")
     tile.click()
-    page.locator(".candidate-row").first.wait_for(timeout=30_000)
+    page.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     target = None
     for index in range(page.locator(".candidate-row").count()):
         candidate_row = page.locator(".candidate-row").nth(index)
@@ -374,11 +376,12 @@ def test_g2_replace_positive_raw_base_delta(live_browser: tuple[Browser, str]) -
     raw_before, before = _raw_figures(page), _base_figures(page)
     _stage_replace(page, base_url, row, worker, candidate)
     raw_after, after = _raw_figures(page), _base_figures(page)
-    badge = _base_badge(page)
-    # the replaced slot's own Base PP rises, and the plot's Total Base badge reports exactly
-    # the change of the per-card figures after the cap (on a capped plot that can be 0)
     assert raw_after[slot_index] - raw_before[slot_index] > 0
-    assert _badge_value(badge) == sum(after) - sum(before)
+    effective_delta = sum(after) - sum(before)
+    if effective_delta:
+        assert _badge_value(_base_badge(page)) == effective_delta
+    else:
+        assert page.locator(".editor-change-badge").filter(has_text=re.compile(r"^Total Base ")).count() == 0
 
 
 def _unknown_base_badge_assertion_js() -> str:
@@ -430,8 +433,8 @@ def test_g6_unknown_base_badge_mutation_is_red() -> None:
     """
     source = read_entry_source()
     mutated = source.replace(
-        "if (stageTotal?.estimate?.status === 'point') {",
-        "if (stageTotal) {",
+        "stageTotal?.estimate?.status === 'point' && stageTotal.effectiveAfter !== stageTotal.effectiveNow",
+        "stageTotal && stageTotal.effectiveAfter !== stageTotal.effectiveNow",
         1,
     )
     assert mutated != source, "renderChangeBadges point-estimate gate mutation target is missing"

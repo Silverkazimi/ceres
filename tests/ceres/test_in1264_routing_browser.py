@@ -109,6 +109,13 @@ def test_real_routing_sign_refusal_alert_and_stop(tmp_path, monkeypatch):
             page = context.new_page()
             page.add_init_script(_keychain_script(next(counter)))
             install_routes(page, SET)
+            # Routes are read only from the signed-in player's own space, so the page gets a login and that stored setup.
+            page.add_init_script("sessionStorage.setItem(" + json.dumps(f"ceres:space-session:v1:{PLAYER}") + ", JSON.stringify({ token: 't'.repeat(43), wallet: 'keychain', expires: Date.now() + 3600000 }))")
+            stored = {"account": PLAYER, "kind": "routing", "generation": "g", "revision": 1, "saved_at": 1000000,
+                      "payload": {"rules": preview["rules"], "deleted": [], "protected_wallet_dec": "0"}}
+            page.route("**/api/me/**", lambda route: route.fulfill(status=200, content_type="application/json", body='{"exists": false}'))
+            page.route("**/api/me/routing*", lambda route: route.fulfill(status=200, content_type="application/json", headers={"ETag": '"g:1"'}, body=json.dumps(stored)))
+            page.route("**/api/auth/session*", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({"account": PLAYER})))
             calls = []
             page.on("response", lambda r: calls.append({"method": r.request.method, "path": r.url.replace(base, ""), "status": r.status})
                     if "/api/harvest/routing" in r.url or "/api/confirm" in r.url else None)
@@ -127,12 +134,13 @@ def test_real_routing_sign_refusal_alert_and_stop(tmp_path, monkeypatch):
             tag = str(width)
             # A. the real claim passes the real intent router and Keychain opens once with the claim's own operations.
             page, calls, preview = open_window(width, height)
-            # Attachment is the durable transition into verification. The checking
-            # message can be replaced before the browser samples it.
-            with page.expect_response(lambda response: "/api/harvest/routing/v2/attach" in response.url, timeout=20_000) as attached:
-                page.locator('[data-r3="start"]').click()
-            assert attached.value.ok
-            page.locator(".r3-window").wait_for(state="visible", timeout=10_000)
+            try:
+                page.locator('[data-r3="start"]:enabled').click(timeout=15_000)
+            except Exception as error:
+                raise AssertionError(f"Sign never became available; the window shows {page.locator('.r3-setup').inner_text()[:900]!r}; calls {calls}") from error
+            page.wait_for_function("window.__keychain.length >= 1", timeout=20_000)
+            page.wait_for_selector(".r3-window", timeout=10_000)
+            page.wait_for_function("document.querySelector('.r3-window .r3-summary-status')?.textContent.includes('Checking')", timeout=20_000)
             sent = keychain(page)
             intent = [c for c in calls if c["path"].startswith("/api/confirm/intent")]
             assert intent and all(c["status"] == 200 for c in intent), calls

@@ -24,12 +24,11 @@ def test_lock_review_button_and_handler_are_gone() -> None:
 def test_lock_is_counted_and_can_reach_active_keychain_signing() -> None:
     assert "readyLocks = [...STAGED_PLOT_LOCKS.values()].filter(entry => !entry.txId && !entry.blockedReason)" in CHECKOUT
     assert "!stagedBuilds && readyLocks.length === 0" in CHECKOUT
-    assert "stagedBuilds || readyLocks.length > 0" in CHECKOUT
-    assert "const signatureCount = postingSignatures + readyLocks.length" in CHECKOUT
+    assert "const signatureCount = postingSignatures + readyLocks.length + orderCount" in CHECKOUT
     assert "readyLocks.length ? `${readyLocks.length} Active (deed ${readyLocks.length === 1 ? readyLocks[0].action : 'locks/unlocks'})` : ''" in CHECKOUT
     assert 'data-checkout-action="sign-worksites"' in CHECKOUT
     assert "await signPlotLockReview(fresh)" in CHECKOUT
-    assert "hasStagedWorksiteBuilds() || [...STAGED_PLOT_LOCKS.values()]" in PICKER
+    assert "[...STAGED_PLOT_LOCKS.values()].some(lock => !lock.txId && !lock.blockedReason)" in PICKER
     assert "'Active', { reviewedActiveLock: witness }" in LOCK
     assert "'Active', review.prepared" in LOCK
 

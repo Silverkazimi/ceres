@@ -283,7 +283,7 @@ const context = {
   // URL: wallet.js's walletLogo() builds a `new URL(...)` to resolve vendor asset paths; the sandbox
   // previously exposed URLSearchParams only.
   URL,
-  crypto: require("node:crypto").webcrypto,   // the OPTIONAL Posting-key login and the player's own server space (root routing setup, later staged changes).: the optional login hashes and draws random bytes in the page
+  crypto: require("node:crypto").webcrypto,   // the OPTIONAL Posting-key login and the player's own server space (the routing setup, staged changes).: the optional login hashes and draws random bytes in the page
   TextEncoder,
   AbortController,
   AbortSignal,
@@ -408,9 +408,12 @@ vm.runInNewContext(__ceresModuleSource, context, {{filename: {_js_string_literal
 context.process = process;
 vm.runInNewContext({_js_string_literal(body_js)}, context, {{filename: 'vm_context body_js'}});
 """
-    return subprocess.run(
-        ["node", "-e", script], input=source, check=check, capture_output=True, text=True
-    )
+    result = subprocess.run(["node", "-e", script], input=source, capture_output=True, text=True)
+    if check and result.returncode:
+        # The bare CalledProcessError prints this whole script and hides Node's own message.
+        print(result.stderr[-4000:])
+        raise subprocess.CalledProcessError(result.returncode, ["node", "-e", "<script>"], result.stdout, result.stderr)
+    return result
 
 
 def _js_string_literal(value: str) -> str:

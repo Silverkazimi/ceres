@@ -1,21 +1,22 @@
 """: running constructions and "Feed the workers" in the Changes window.
 
 Proves, against the running app with the board and wallet mocked:
-- a building plot shows a gold waiting row with its ready time and is not signed; a stalled one is not listed at all (: it has its own Stalled badge on the plot);
-- a finished one shows "Feed the workers" with its Grain cost and is signed from Changes;
+- a building plot shows a waiting row with its finish time and nothing to sign; a stalled one is not listed at all (: it has its own Stalled badge on the plot);
+- a finished one is reviewed ("Review completion": the live terms with the Grain cost) and signed from Changes;
 - its operation is the worksite window's own, field for field (same request body, same account and operations);
-- a feed whose preview fails is set aside as waiting and does not stop the ready one.
+- a completion the server refuses says why, offers no signature and does not stop the ready one.
 """
 from __future__ import annotations
 
 import copy
 import json
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from playwright.sync_api import Browser, TimeoutError as PlaywrightTimeoutError
 
-from .conftest import settle, spawn_live_ceres
+from .conftest import spawn_live_ceres
 
 
 def _iso(delta: timedelta) -> str:
@@ -50,9 +51,10 @@ def test_constructions_wait_and_feed_signs_from_changes(live_browser: tuple[Brow
     page.add_init_script(
         "try { localStorage.clear(); } catch (_) {}"
         "window.__s16649Calls = []; window.hive_keychain = {requestBroadcast(account, ops, key, callback) "
-        "{ window.__s16649Calls.push({account, ops, key}); callback({success: true, result: {id: 's16649-tx-' + window.__s16649Calls.length}, data: {key}}); }};"
+        "{ window.__s16649Calls.push({account, ops, key}); callback({success: true, result: {id: 'd'.repeat(40)}, data: {key}}); }};"
     )
     uids: dict[str, str] = {}
+    live_rows: dict[str, dict] = {}
     preview_bodies: list[tuple[str, dict]] = []
 
     def board_route(route) -> None:
@@ -72,6 +74,7 @@ def test_constructions_wait_and_feed_signs_from_changes(live_browser: tuple[Brow
         }
         for name, shaped in shapes.items():
             uids[name] = shaped["deed_uid"]
+            live_rows[shaped["deed_uid"]] = shaped
             payload["plots"][payload["plots"].index(next(p for p in payload["plots"] if p.get("deed_uid") == shaped["deed_uid"]))] = shaped
         route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
 
@@ -83,15 +86,19 @@ def test_constructions_wait_and_feed_signs_from_changes(live_browser: tuple[Brow
                           body=json.dumps({"detail": f"operation construction refused: worksite completion is not ready on '{uid}'"}))
             return
         operation = ["custom_json", {
-            "id": "sm_land_operation", "required_auths": [], "required_posting_auths": ["player0006"],
+            "id": "sm_land_operation", "required_auths": [], "required_posting_auths": ["sample01"],
             "json": json.dumps({"op": "update_worksite", "deed_uid": uid, "project_id": f"p-{uid}", "n": "0123456789abcdef"}),
         }]
         route.fulfill(status=200, content_type="application/json", body=json.dumps({
-            "kind": "worksite_completion", "account": "player0006", "key_tier": "Posting", "deed_uid": uid,
+            "kind": "worksite_completion", "account": "sample01", "key_tier": "Posting", "deed_uid": uid,
             "grain_cost": 120, "chunks": [{"index": 0, "operations": [operation], "op_count": 1}], "operations": [operation],
         }))
 
     page.route("**/api/board*", board_route)
+    # the review reads the plot live before it shows any terms
+    page.route("**/api/plots/*/expand*", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps({
+            **live_rows[route.request.url.split("/api/plots/")[1].split("/")[0]], "assets_loaded": True, "asset_fetch": {"status": "ok"}})))
     page.route("**/worksite-preview*", preview_route)
     # the review registration (POST /api/confirm/review) is part of every sign path now; served here like the begin below.
     page.route("**/api/confirm/review*", lambda route: route.fulfill(
@@ -128,45 +135,49 @@ def test_constructions_wait_and_feed_signs_from_changes(live_browser: tuple[Brow
     feed_bodies = [body for uid, body in preview_bodies if uid == uids["feed"]]
     assert feed_bodies == [{"action": "complete"}, {"action": "complete"}], feed_bodies
 
-    count = page.locator("#checkout-count")
-    page.wait_for_function("document.querySelector('#checkout-count')?.textContent === '2'", timeout=8_000)
-    assert count.inner_text() == "2", "both finished feeds count before their check; building and stalled rows never do"
+    # Finished constructions are not staged changes: the button says how many wait for a review.
+    count = page.locator("#checkout-waiting")
+    try:
+        page.wait_for_function("document.querySelector('#checkout-waiting')?.textContent === '2 to review'", timeout=8_000)
+    except PlaywrightTimeoutError:
+        pytest.fail("Changes never counted both finished feeds; the button shows " + repr(page.locator("#checkout-btn").evaluate("b => b.outerHTML")), pytrace=False)
+    assert count.inner_text() == "2 to review", "both finished feeds count before their check; building and stalled rows never do"
     page.locator("#checkout-btn").click()
     panel = page.locator("#checkout-panel")
-    # The construction rows proper; the "Ready now" summary at the top of Changes reuses the row
-    # class for its items (`.is-ready-item`, checkout.js / ready-feed.js) and is not counted here.
-    rows = panel.locator(".ch-worksite-build-row:not(.is-ready-item)")
-    page.wait_for_function(
-        "() => [...document.querySelectorAll('#checkout-panel .ch-worksite-build-row')].some((row) => row.innerText.includes('the game has not finished this build yet'))",
-        timeout=8_000,
-    )
-    assert count.inner_text() == "1", "a feed whose preview failed is set aside and leaves the count"
     building = panel.locator('[data-construction-kind="building"]')
-    assert building.count() == 1 and "Building Logging Camp" in building.inner_text()
-    assert "Waiting · ready" in building.inner_text() and "(in 1d 2h)" in building.inner_text()
+    building.wait_for(timeout=8_000)
+    assert building.count() == 1 and "Logging Camp" in building.inner_text() and "Under construction" in building.inner_text()
+    assert "Finishes" in building.inner_text() and "in 1d 2h" in building.inner_text()
     assert building.locator(".ch-status.is-waiting").count() == 1
-    assert panel.locator('[data-construction-kind="stalled"]').count() == 0, ": a stalled build is a plot state with its own badge, never a Changes row"
+    assert building.locator("button[data-construction-review]").count() == 0, "a running construction offers nothing to sign"
+    assert panel.locator('[data-construction-kind="stalled"]').count() == 0, "a stalled build is a plot state with its own badge, never a Changes row"
     feeds = panel.locator('[data-construction-kind="feed"]')
-    assert feeds.count() == 2
-    texts = feeds.all_inner_texts()
-    assert any("Feed the workers" in t and "120 Grain" in t and "Ready to sign" in t for t in texts), texts
-    assert any("Waiting · the game has not finished this build yet" in t for t in texts), texts
-    assert rows.count() == 3, rows.all_inner_texts()
+    assert feeds.count() == 2 and all("Finish construction" in text for text in feeds.all_inner_texts()), feeds.all_inner_texts()
+    assert page.evaluate("window.__s16649Calls") == [], "opening Changes signs nothing"
 
-    sign = panel.page.locator('#changes-overlay [data-checkout-action="sign-worksites"]:not([disabled])')
-    sign.click(timeout=8_000)
+    # A completion the server refuses says why and never offers a signature; the other one stays available.
+    panel.locator(f'[data-construction-review="{uids["refused"]}"]').click()
+    review = panel.locator(".ch-completion-review")
+    review.get_by_text("worksite completion is not ready").wait_for(timeout=8_000)
+    assert panel.locator('[data-construction-step="sign"]').count() == 0
+    panel.locator('[data-construction-step="back"]').click()
+
+    panel.locator(f'[data-construction-review="{uids["feed"]}"]').click()
+    review.get_by_text("Pay 120 Grain").wait_for(timeout=8_000)
+    assert page.evaluate("window.__s16649Calls") == [], "reviewing signs nothing"
+    panel.locator('[data-construction-step="sign"]:not([disabled])').click(timeout=8_000)
     try:
         page.wait_for_function("window.__s16649Calls.length === 1", timeout=8_000)
     except PlaywrightTimeoutError:
         pytest.fail("the Keychain stub was never called after Sign; page said: " + " | ".join(page_log[-12:])
-                    + " | toast/panel: " + page.evaluate("document.querySelector('#checkout-panel')?.innerText?.slice(0, 600) || ''"), pytrace=False)
-    settle(page)
+                    + " | panel: " + panel.inner_text()[:600], pytrace=False)
+    try:
+        review.get_by_text(re.compile(r"Waiting for (the transaction to reach the game|game confirmation)")).wait_for(timeout=8_000)
+    except PlaywrightTimeoutError:
+        pytest.fail("no waiting state after the wallet approved; the window shows: " + panel.inner_text()[:600] + " | " + " | ".join(page_log[-8:]), pytrace=False)
+    assert panel.locator('[data-construction-step="sign"]').count() == 0, "a sent completion cannot be signed twice"
     calls = page.evaluate("window.__s16649Calls")
-    assert len(calls) == 1, "only the ready feed is signed; waiting rows never reach the wallet"
-    assert calls[0]["account"] == "player0006" and calls[0]["key"] == "Posting"
-    assert calls[0]["ops"] == proof["modal"]["operations"], "the signed feed differs from the worksite window's operation"
-    page.wait_for_function(
-        "() => [...document.querySelectorAll('#checkout-panel [data-construction-kind=\"feed\"]')].some((row) => row.innerText.includes('Signed'))",
-        timeout=8_000,
-    )
+    assert len(calls) == 1, "only the reviewed completion is signed; the others never reach the wallet"
+    assert calls[0]["account"] == "sample01" and calls[0]["key"] == "Posting"
+    assert calls[0]["ops"] == proof["modal"]["operations"], "the signed completion differs from the worksite window's operation"
     page.close()

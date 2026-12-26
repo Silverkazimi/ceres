@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request
 from praetoria.api import SplinterlandsClient
 from praetoria.land_analysis import LandClient
-from praetoria.singleflight import singleflight
+from praetoria.singleflight import recent, singleflight
 from praetoria.transport import API_ORIGIN, FixedGetTransport
 
 from .routes_board import _require_same_origin
@@ -100,10 +100,16 @@ def _text(value: Decimal) -> str:
     return format(value.quantize(Decimal("0.001")), "f")
 
 
+# Speed review #14: seconds a display read is shared between the wallet drawer and the DEC panel (see
+# praetoria.singleflight.recent: cleared on every transaction lookup and every write request).
+WALLET_READ_TTL_SECONDS = 10.0
+
+
 def _balances(player: str) -> list[dict]:
-    rows = singleflight(
+    rows = recent(
         ("GET", "/players/balances", ("username", player)),
         lambda: SplinterlandsClient(timeout=10, retries=1).balances(player),
+        WALLET_READ_TTL_SECONDS,
     ).data
     return [row for row in rows if isinstance(row, dict) and row.get("player") == player]
 
@@ -309,9 +315,11 @@ def wallet(request: Request, player: str | None = None):
     land = LandClient(timeout=10, retries=1)
     try:
         return build_wallet(player, _balances,
-                            lambda p: land.regional_balances(p).data, _pools,
+                            lambda p: land.regional_balances(p).data,
+                            lambda: recent(("wallet", "/land/liquidity/pools"), _pools, WALLET_READ_TTL_SECONDS),
                             lambda p: land.stake_dec_overall(p).data,
-                            lambda p: land.stake_dec_staked(p).data,
+                            lambda p: recent(("GET", "/land/stake/decstaked", ("player", p)),
+                                             lambda: land.stake_dec_staked(p).data, WALLET_READ_TTL_SECONDS),
                             bool(request.app.state.ceres_config.wallet_lp_signing_enabled))
     except Exception as exc:
         raise HTTPException(502, "The wallet could not be loaded. Please retry.") from exc

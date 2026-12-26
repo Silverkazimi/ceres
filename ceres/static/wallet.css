@@ -18,6 +18,7 @@
 .wallet-request-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; inline-size: 100%; min-inline-size: 0; }
 .wallet-request-close { flex: 0 0 auto; color: var(--danger); }
 .wallet-status { display: flex; align-items: center; gap: .5rem; margin: 0; overflow-wrap: anywhere; }
+.wallet-scan-hint { margin: 0; max-inline-size: 22rem; text-wrap: balance; }
 .wallet-pairing { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; align-items: center; justify-items: center; inline-size: min(100%, 10.5rem); max-inline-size: 100%; min-inline-size: 0; }
 .wallet-pairing a { inline-size: 100%; min-inline-size: 0; white-space: normal; text-decoration: none; }
 .wallet-qr { min-inline-size: 0; inline-size: 100%; aspect-ratio: 1; overflow: hidden; }
@@ -36,9 +37,9 @@ html.ceres-lw-le-1279 [data-wallet-open-keychain] { display: inline-flex; }
 .wallet-sign-pair { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .6rem; min-inline-size: 0; }
 .wallet-sign-pair .wallet-controls { --wallet-anchor-border: color-mix(in srgb, var(--heading) 70%, var(--bg3)); --wallet-anchor-radius: 8px; flex: 0 0 auto; inline-size: auto; position: relative; }
 .wallet-sign-pair > .wallet-controls-slot { flex-basis: auto; }
-.wallet-tabs--icons, #wallet-picker .edge-tray { cursor: grab; }
-.wallet-tabs--icons.is-dragging, #wallet-picker .edge-tray.is-dragging { cursor: grabbing; user-select: none; }
-.wallet-tabs--icons img, #wallet-picker .edge-tray img { -webkit-user-drag: none; }
+.wallet-tabs--icons { cursor: grab; }
+.wallet-tabs--icons.is-dragging { cursor: grabbing; user-select: none; }
+.wallet-tabs--icons img { -webkit-user-drag: none; }
 /* The drawer is always anchored (never in normal flow) here -- unlike the standalone full-width
  row, a footer-hosted toggle must not let its own (collapsed, invisible) drawer stretch the
  footer's width. Default opens below the toggle; .is-upward flips it above when the footer
@@ -117,11 +118,273 @@ html.ceres-lw-le-1279 [data-wallet-open-keychain] { display: inline-flex; }
   .wallet-transfer .wallet-transfer-section:has(> .wallet-swap-asset > .wallet-swap-amount) .wallet-swap-pcts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
   .wallet-transfer .wallet-transfer-section:has(> .wallet-swap-asset > .wallet-swap-amount) .wallet-swap-pcts > .ceres-btn { min-inline-size: 0; }
 }
-/* desktop, board and Cards page alike. The open slide-out (#wallet-picker, which opens together with the wallet panel) is as wide
- as the panel below it: the panel's width is .dec-drawer's min(34rem, 100vw - 2rem) and both end at the right page edge, so the
- tray takes that width minus the closed handle (--edge-w). Its left edge meets the panel's left edge; the resource icons stay
- packed beside the handle and the slide-in chevron rides the left end. The tray's existing max-width slide carries the motion
- (no new transition, M-4); closed, the handle is unchanged. */
-html:not(.ceres-lw-le-1279) .edge-picker .edge-tray { flex: none; inline-size: calc(min(34rem, 100vw - 2rem) - var(--edge-w, 48px)); }
-html:not(.ceres-lw-le-1279) .edge-picker[data-open="true"] .edge-tray { max-width: calc(min(34rem, 100vw - 2rem) - var(--edge-w, 48px)); }
-html:not(.ceres-lw-le-1279) .edge-picker .edge-tray-chevron { margin-inline-end: auto; }
+
+/* The wallet window on computer screens (wallet-window.js): balances left, the chosen one right. */
+html:not(.ceres-lw-le-1279) .dec-drawer.wallet-window { inset: 0; inline-size: 100%; block-size: 100dvh; max-inline-size: none; max-block-size: none; overflow: hidden; background: color-mix(in srgb, var(--shadow) 65%, transparent); }
+html:not(.ceres-lw-le-1279) .dec-drawer.wallet-window .dec-drawer-backdrop { inset: 0; inline-size: 100%; }
+html:not(.ceres-lw-le-1279) .dec-drawer.wallet-window .dec-drawer-panel { position: absolute; inset: clamp(1rem, 6vh, 3.5rem) 2.5rem; inline-size: auto; block-size: auto; max-inline-size: 100rem; max-block-size: 62rem; margin: auto; transform: none; transition: none; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--primary); border-radius: var(--radius); background: var(--bg2); box-shadow: 0 0 18px -3px var(--primary); backdrop-filter: none; color: var(--body); font-size: 1rem; line-height: 1.25; }
+.wallet-window :is(h2, h3, h4, p, dl, dd) { margin: 0; }
+.wallet-window [hidden][hidden][hidden] { display: none; }
+.wallet-window :is(.is-warn) { color: var(--warn); }
+.wallet-window :is(.is-ok) { color: var(--ok); }
+.ww-head { flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: .75rem 1.25rem; border-block-end: 1px solid var(--border); }
+.ww-head h2 { color: var(--heading); font-family: var(--font-body); font-size: 1.5rem; font-weight: 800; }
+.ww-head > div { display: flex; gap: .75rem; }
+.ww-head > div:last-child { justify-content: flex-end; }
+.ww-body { flex: 1; min-block-size: 0; display: grid; grid-template-columns: 27rem minmax(0, 1fr); }
+.ww-list { display: flex; flex-direction: column; gap: .75rem; min-block-size: 0; overflow-y: auto; padding: 1rem; background: var(--bg); border-inline-end: 1px solid var(--border); }
+.wallet-window .ww-rows { flex: none; display: grid; border: 1px solid var(--border-bright); border-radius: var(--radius); overflow: hidden; background: var(--bg3); }
+.wallet-window .ww-row { inline-size: 100%; justify-content: flex-start; border-radius: 0; box-shadow: none; transform: none; display: flex; align-items: center; gap: 1rem; min-block-size: 2.75rem; padding: .35rem 1rem; border: 0; border-block-start: 1px solid var(--border); background: none; color: inherit; font: inherit; font-size: 1.25rem; text-align: start; cursor: pointer; }
+.wallet-window .ww-row:first-child { border-block-start: 0; }
+.wallet-window .ww-row img { flex: none; inline-size: 2rem; block-size: 2rem; object-fit: contain; }
+.wallet-window .ww-row > span { flex: 1; min-inline-size: 0; display: grid; }
+.wallet-window .ww-row small { font-size: 1rem; }
+.wallet-window .ww-row :is(strong, b) { color: var(--heading); }
+.wallet-window .ww-row b { font-variant-numeric: tabular-nums; }
+.wallet-window .ww-row:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.wallet-window .ww-row[aria-pressed="true"] { background: color-mix(in srgb, var(--primary) 28%, var(--bg3)); box-shadow: inset 4px 0 var(--primary); }
+.wallet-window .ww-row:disabled:not([aria-pressed="true"]) { opacity: .5; cursor: default; }
+.wallet-window :is(.ww-row, .ww-coin, .ww-region):focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.ww-groups { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.ww-groups .ceres-btn, .ww-views .ceres-btn { inline-size: 100%; min-inline-size: 0; padding-inline: .35rem; font-size: 1rem; }
+.wallet-window :is(.ww-groups, .ww-views) .ceres-btn[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 28%, var(--bg3)); box-shadow: inset 0 -3px var(--primary); color: var(--heading); }
+.wallet-window .ww-detail { display: flex; flex-direction: column; gap: 1rem; min-block-size: 0; overflow-y: auto; padding: 1.25rem 1.5rem; }
+.ww-detail > * { flex: none; }
+.ww-title { display: flex; align-items: center; gap: 1.25rem; }
+.ww-title > img { inline-size: 3.75rem; block-size: 3.75rem; object-fit: contain; }
+.ww-title h3 { color: var(--heading); font-family: var(--font-body); font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
+.ww-title strong { color: var(--heading); font-size: 2rem; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+/* DEC and SPS: a band of its own, what is free and what is staked side by side. */
+.wallet-window .ww-hero { gap: 1.25rem; padding: 1.25rem 1.75rem; border: 1px solid color-mix(in srgb, var(--primary) 60%, var(--bg3)); border-radius: var(--radius); background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 26%, var(--bg3)), var(--bg3)); }
+.ww-hero dl { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-inline-start: 1rem; }
+.ww-hero dl > div { display: grid; gap: .35rem; padding-inline: 1.75rem; border-inline-start: 1px solid var(--border-bright); }
+.ww-hero dt { font-size: 1rem; line-height: 1.2; }
+.wallet-window .ww-hero dd { color: var(--heading); font-size: 2rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+/* The account's own money: larger cards above the resources, DEC over the full width. */
+.ww-money { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: .5rem; }
+.wallet-window .ww-coin { display: grid; grid-template-columns: auto minmax(0, 1fr); justify-content: stretch; align-items: center; align-content: center; gap: 0 .5rem; min-inline-size: 0; padding: .5rem .6rem; border: 1px solid color-mix(in srgb, var(--primary) 60%, var(--bg3)); border-radius: var(--radius); background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 26%, var(--bg3)), var(--bg3)); box-shadow: none; transform: none; color: var(--text); font-weight: 400; text-align: start; }
+.wallet-window .ww-coin > img { grid-row: 1 / 3; inline-size: 2rem; block-size: 2rem; object-fit: contain; }
+.wallet-window .ww-coin > b { grid-column: 2; grid-row: 1; color: var(--heading); font-size: 1.5rem; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.wallet-window .ww-coin > span { grid-column: 2; grid-row: 2; display: grid; min-inline-size: 0; }
+.wallet-window .ww-coin strong { color: var(--heading); font-size: 1rem; line-height: 1.25; }
+.wallet-window .ww-coin small { font-size: 1rem; line-height: 1.25; }
+.wallet-window .ww-coin .is-warn { color: var(--warn); }
+.wallet-window .ww-coin .is-ok { color: var(--ok); }
+.wallet-window .ww-coin-main { grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: .75rem; }
+.wallet-window .ww-coin-main > img { grid-row: 1; inline-size: 3rem; block-size: 3rem; }
+.wallet-window .ww-coin-main > span { grid-column: 2; grid-row: 1; }
+.wallet-window .ww-coin-main > b { grid-column: 3; align-self: center; font-size: 2rem; }
+.wallet-window .ww-coin:hover:not(:disabled) { border-color: var(--primary); }
+.wallet-window .ww-coin[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 38%, var(--bg3)); box-shadow: 0 0 0 1px var(--primary); }
+.ww-regions { display: grid; gap: .5rem; }
+.ww-regions h4 { color: var(--heading); font-family: var(--font-body); font-size: 1.25rem; font-weight: 600; }
+.ww-regions-head { display: flex; align-items: center; gap: .75rem; }
+.ww-regions-head h4 { margin-inline-end: auto; }
+.wallet-window .ww-search { inline-size: 18rem; }
+.ww-region-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+.wallet-window .ww-region { box-sizing: border-box; display: grid; justify-content: stretch; justify-items: stretch; box-shadow: none; transform: none; font-weight: 400; align-content: center; gap: .35rem; min-inline-size: 0; min-block-size: 5.25rem; padding: .6rem .9rem; border: 1px solid var(--border-bright); border-radius: var(--radius); background: var(--bg3); color: inherit; font: inherit; text-align: start; }
+.wallet-window button.ww-region { cursor: pointer; }
+.wallet-window button.ww-region:hover:not(:disabled) { border-color: var(--primary); }
+.wallet-window button.ww-region:disabled { cursor: default; }
+.wallet-window .ww-region[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 28%, var(--bg3)); box-shadow: 0 0 0 1px var(--primary); }
+.ww-region b { display: flex; align-items: center; gap: .4rem; color: var(--heading); font-size: 1.5rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.ww-region b img { flex: none; inline-size: 1.75rem; block-size: 1.75rem; object-fit: contain; }
+.ww-region small { font-size: 1rem; }
+.ww-region b.is-warn { color: var(--warn); }
+.ww-region-name { display: flex; align-items: center; gap: .6rem; min-inline-size: 0; }
+.ww-region-sum { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.ww-region-sum b { gap: .3rem; font-size: 1.25rem; }
+.ww-region-sum b img { inline-size: 1.5rem; block-size: 1.5rem; }
+.wallet-window .ww-region-sum small { flex: none; inline-size: max-content; }
+.ww-region-name small { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wallet-window .ch-plot-badge { flex: none; font-size: 1rem; }
+.wallet-window .ww-region-zero { place-content: center; border-style: dashed; background: none; }
+.wallet-window .ww-region-more { place-items: center; border-style: dashed; }
+.ww-region-more strong { color: var(--heading); font-size: 1.25rem; }
+/* The whole list of regions scrolls by itself, so the search and Back stay in reach. */
+.wallet-window .ww-regions.is-list { flex: 1 1 0; min-block-size: 14rem; grid-template-rows: auto minmax(0, 1fr); }
+.ww-region-all { align-content: start; overflow-y: auto; padding: 2px; }
+.ww-views { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .5rem; }
+.wallet-window .ww-note { font-size: 1.25rem; }
+.wallet-window .ww-note.is-bad { color: var(--danger); font-weight: 600; }
+/* Swap, send and pool: the two sides next to each other. The form is the drawer's own; the regions and tabs above it replace its pickers. */
+.wallet-window .ww-detail .wallet-card.wallet-swap { box-shadow: none; background: none; border: 0; padding: 0; margin: 0; }
+.wallet-window .wallet-swap { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 1rem .75rem; margin: 0; padding: 0; border: 0; background: none; }
+.wallet-window .wallet-swap > * { grid-column: 1 / -1; }
+.wallet-window :is(.wallet-swap-head, .wallet-swap-tabs, .wallet-swap-where .csel-wrap, .wallet-swap-where select) { display: none; }
+.wallet-window .wallet-transfer-found .wallet-swap-where .csel-wrap { display: inline-block; }
+.wallet-window .wallet-swap-box { box-sizing: border-box; min-inline-size: 0; align-content: space-between; gap: .9rem; padding: 1rem; border: 1px solid var(--border-bright); border-radius: var(--radius); background: var(--bg3); font-size: 1rem; }
+.wallet-window .wallet-swap > .wallet-swap-box:not(.wallet-transfer-flow, .wallet-transfer-review) { grid-column: 1; }
+.wallet-window .wallet-swap > :is([data-lp-flip], .wallet-swap-arrow) { grid-column: 2; align-self: center; font-size: 1.5rem; rotate: -90deg; } /* the down arrow of the phone layout, turned to point right: from pay to receive */
+.wallet-window .wallet-swap > .wallet-swap-box ~ .wallet-swap-box { grid-column: 3; }
+.wallet-window .wallet-pool > .wallet-swap-box { grid-column: 1; }
+.wallet-window .wallet-swap > .wallet-swap-box:has(> .wallet-swap-asset > .wallet-swap-amount) { grid-template-columns: minmax(0, 1fr) auto; }
+.wallet-window .wallet-swap-box:has(> .wallet-swap-asset > .wallet-swap-amount) > :is(.wallet-swap-line, .wallet-swap-asset) { display: flex; grid-column: 1 / -1; }
+.wallet-window .wallet-swap-box img { inline-size: 2.75rem; block-size: 2.75rem; object-fit: contain; }
+.wallet-window .wallet-swap-name > strong { font-size: 1.25rem; white-space: normal; }
+.wallet-window .wallet-swap-name > img { flex: none; }
+.wallet-window .wallet-swap-amount.ceres-wide-input { --ceres-control-min-block: 3.25rem; --ceres-control-font-size: 1.5rem; flex: 1 0 8.5rem; inline-size: 8.5rem; max-inline-size: 13rem; border: 2px solid var(--primary); background: var(--bg); color: var(--heading); }
+.wallet-window .wallet-swap-asset { justify-content: space-between; }
+.wallet-window .wallet-swap-sub { font-size: 1rem; min-block-size: 1.75rem; color: var(--body); }
+.wallet-window .wallet-swap-note { margin: 0; font-size: 1.25rem; color: var(--body); }
+.wallet-window .wallet-swap-note.is-warn { color: var(--warn); }
+.wallet-window .wallet-swap-note.is-danger { color: var(--danger); }
+.wallet-window .wallet-swap-details { grid-column: 1 / 3; align-content: start; }
+.wallet-window .wallet-swap-details:has(.wallet-swap-grid) { grid-column: 1 / -1; }
+.wallet-window .wallet-swap > [data-lp-primary], .wallet-window .wallet-swap-sign { grid-column: 2 / -1; justify-self: end; inline-size: auto; }
+.wallet-window .wallet-swap > .wallet-swap-details:not(:has(.wallet-swap-grid)) { grid-column: 1; }
+.wallet-window .wallet-swap [data-lp-primary] { flex: none; inline-size: auto; min-block-size: 2.75rem; padding-inline: 1.25rem; font-size: 1rem; }
+.wallet-window .wallet-pool-figure { font-size: 1.5rem; color: var(--heading); }
+.wallet-window .wallet-pool-actions { justify-self: start; }
+.wallet-window .wallet-pool-actions > .ceres-btn { min-inline-size: 8rem; }
+.wallet-window .wallet-pool .dec-figures { display: flex; flex-wrap: wrap; gap: .5rem 2rem; font-size: 1rem; }
+.wallet-window .wallet-pool .dec-figures :is(dt, dd) { font-size: 1rem; }
+.wallet-window .wallet-pool .dec-figures > div { display: flex; gap: .5rem; }
+.wallet-window .wallet-pool > p { font-size: 1rem; }
+/* Send: who gets it, how much, what arrives. */
+.wallet-window .wallet-swap > .wallet-transfer-flow { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(15.5rem, 1.1fr) minmax(0, 1.05fr) minmax(0, 1.3fr); align-content: stretch; gap: .75rem; padding: 0; border: 0; background: none; }
+.wallet-window .wallet-transfer .wallet-transfer-section.wallet-transfer-section { box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .9rem; padding: 1rem; border: 1px solid var(--border-bright); border-radius: var(--radius); background: var(--bg3); }
+.wallet-window .wallet-transfer .wallet-transfer-section.wallet-transfer-section > :is(.wallet-swap-line, .wallet-swap-asset) { display: flex; flex-wrap: wrap; }
+.wallet-window .wallet-transfer .wallet-transfer-section .wallet-swap-amount { inline-size: 100%; }
+.wallet-window .wallet-transfer .wallet-transfer-section > .wallet-transfer-to { flex-wrap: nowrap; }
+.wallet-window .wallet-transfer .wallet-transfer-to > input { --ceres-control-min-block: 3.25rem; --ceres-control-font-size: 1.25rem; }
+.wallet-window .wallet-transfer .wallet-transfer-section img { inline-size: 2.25rem; block-size: 2.25rem; }
+.wallet-window .wallet-transfer .wallet-transfer-found { flex-wrap: wrap; font-size: 1rem; }
+.wallet-window .wallet-transfer .wallet-swap-grid { font-size: 1rem; }
+.wallet-window .wallet-swap > .wallet-transfer-review { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem 2.5rem; }
+.wallet-window .wallet-transfer-review > .wallet-swap-grid { grid-column: 2; grid-row: 1 / 7; align-content: start; }
+.wallet-window .wallet-transfer-review > :not(.wallet-swap-grid) { grid-column: 1; }
+.wallet-window .wallet-transfer .wallet-transfer-found .wallet-swap-where { flex-wrap: wrap; min-inline-size: 0; max-inline-size: 100%; }
+.wallet-window .wallet-transfer .wallet-transfer-actions { display: flex; flex-direction: row-reverse; gap: .75rem; }
+/* Readable without leaning in: no text below 1rem in the window. */
+.wallet-window .dec-drawer-panel :is(.ceres-btn, .wallet-method, .csel-trigger, .csel-list, small) { font-size: 1rem; }
+.wallet-window .wallet-transfer-found :is(button, span) { font-size: 1rem; }
+.wallet-window .wallet-swap .wallet-swap-pcts .ceres-btn { padding-inline: .5rem; }
+.wallet-window .wallet-transfer .wallet-swap-pcts { inline-size: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
+.wallet-window .wallet-transfer .wallet-swap-pcts > .ceres-btn { min-inline-size: 0; padding-inline: 0; }
+.wallet-window .wallet-transfer .wallet-swap-sub { flex-wrap: wrap; }
+.wallet-window .wallet-swap [data-lp-flip] { min-inline-size: 2.75rem; padding: 0; }
+/* DEC on land */
+.ww-dec { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem .75rem; align-items: stretch; }
+.ww-dec > .wallet-swap-box { display: grid; }
+.ww-line { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.ww-line dd { color: var(--heading); font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ww-line.is-warn dd { color: var(--warn); }
+.ww-line.is-ok dd { color: var(--ok); }
+.ww-shortcuts { display: flex; gap: .5rem; }
+.ww-actions { display: flex; justify-content: flex-end; align-self: end; }
+.wallet-window .ww-claim { display: grid; gap: 1rem; }
+.wallet-window .ww-claim .wallet-card { margin: 0; font-size: 1rem; background: var(--bg3); }
+.wallet-window .ww-claim :is(h3, small, .wallet-region-plots) { font-size: 1rem; }
+.wallet-window .ww-claim .wallet-claim-actions .ceres-btn { flex: none; inline-size: auto; }
+.wallet-window .ww-claim .wallet-claim-actions { display: flex; justify-content: flex-end; margin: 0; }
+/* Signing and result */
+.wallet-window .ww-outcome { display: grid; gap: 1rem; }
+.wallet-window .os-outcome { margin: 0; inline-size: 100%; }
+.wallet-window .os-outcome-head { padding: .9rem 1.25rem; }
+.wallet-window .os-outcome-body { gap: 1.1rem; padding: 1.25rem; }
+.wallet-window .os-outcome-body > p { font-size: 1.25rem; }
+.wallet-window .os-outcome dl { gap: .6rem; font-size: 1.25rem; }
+.wallet-window .os-name { display: inline-flex; align-items: center; gap: .5rem; }
+.wallet-window .os-name img { inline-size: 1.75rem; block-size: 1.75rem; object-fit: contain; }
+@media (max-width: 1400px) { .ww-body { grid-template-columns: 25rem minmax(0, 1fr); } .ww-list { padding: .75rem; gap: .6rem; } .wallet-window .ww-row { font-size: 1rem; min-block-size: 2.4rem; padding-block: .2rem; } }
+@media (max-height: 820px) { .wallet-window .ww-detail .os-outcome-head { padding-block: .5rem; } .wallet-window .ww-detail .os-outcome-body { gap: .7rem; padding: .9rem 1.25rem; } .wallet-window .wallet-transfer .wallet-transfer-section .wallet-swap-grid > * { padding-block: .15rem; line-height: 1.2; } .wallet-window .wallet-transfer .wallet-transfer-section .wallet-swap-grid { gap: 0; } .wallet-window .ww-detail .wallet-transfer .wallet-transfer-section.wallet-transfer-section { gap: .45rem; padding: .65rem .8rem; } .wallet-window .wallet-transfer .wallet-swap-amount, .wallet-window .wallet-transfer .wallet-transfer-to > input { --ceres-control-min-block: 2.75rem; } .wallet-window .ww-detail { gap: .7rem; padding-block: .8rem; } .ww-title > img { inline-size: 2.75rem; block-size: 2.75rem; } .ww-title > div { display: flex; align-items: baseline; gap: .9rem; } .ww-title strong { font-size: 1.5rem; } .wallet-window .ww-note { font-size: 1rem; } .wallet-window .wallet-swap-box, .wallet-window .wallet-transfer .wallet-transfer-section.wallet-transfer-section { gap: .6rem; padding: .8rem; } }
+/* The light grounds need a darker amber to read. */
+html:is([data-theme="light"], [data-theme="wood"]) .wallet-window :is(small, p, b, .ww-line).is-warn, html:is([data-theme="light"], [data-theme="wood"]) .wallet-window .ww-line.is-warn dd, html:is([data-theme="light"], [data-theme="wood"]) .wallet-window .wallet-unavailable { color: color-mix(in srgb, var(--warn) 45%, var(--text)); }
+@media (max-height: 820px) { .wallet-window .ww-hero { padding: .9rem 1.5rem; } .ww-hero > img { inline-size: 3rem; block-size: 3rem; } }
+.wallet-window .wallet-transfer-who { display: inline-flex; gap: .4rem; }
+.wallet-window .wallet-transfer-who .ceres-btn[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 28%, var(--bg3)); box-shadow: inset 0 -3px var(--primary); color: var(--heading); }
+.ww-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; color: var(--heading); font-size: 1.25rem; text-align: center; }
+.ww-pair > div { display: grid; justify-items: center; gap: .35rem; min-inline-size: 0; }
+.ww-pair > span { font-size: 2rem; }
+.ww-pair img { inline-size: 6rem; block-size: 6rem; object-fit: contain; }
+.ww-pair b { font-size: 1.25rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* The wallet on phones: the list, then the chosen balance, each over the full screen. The main button keeps its place at the bottom. */
+html.ceres-lw-le-1279 .wallet-window { --dec-panel-width: 100%; --ww-bar: calc(4.75rem + env(safe-area-inset-bottom)); }
+html.ceres-lw-le-1279 .wallet-window .dec-drawer-panel { border: 0; background: var(--bg); backdrop-filter: none; box-shadow: none; }
+html.ceres-lw-le-1279 .ww-head { grid-template-columns: 3rem minmax(0, 1fr) 3rem; gap: .5rem; padding: .6rem .9rem; background: var(--bg2); }
+html.ceres-lw-le-1279 .ww-head > .ceres-btn { inline-size: 3rem; block-size: 3rem; min-block-size: 3rem; padding: 0; }
+html.ceres-lw-le-1279 .ww-head h2 { display: flex; align-items: center; justify-content: center; gap: .6rem; min-inline-size: 0; font-size: 1.25rem; line-height: 1.2; text-align: center; }
+html.ceres-lw-le-1279 .ww-head h2 img { flex: none; inline-size: 2rem; block-size: 2rem; }
+html.ceres-lw-le-1279 .ww-body { display: flex; flex-direction: column; }
+html.ceres-lw-le-1279 .ww-body[data-step="list"] > .ww-detail, html.ceres-lw-le-1279 .ww-body[data-step="detail"] > .ww-list { display: none; }
+html.ceres-lw-le-1279 .wallet-window .ww-body > :is(.ww-list, .ww-detail) { box-sizing: border-box; flex: 1 1 0; inline-size: min(100%, 40rem); margin-inline: auto; padding: .9rem; border: 0; gap: .75rem; background: none; overscroll-behavior: contain; }
+html.ceres-lw-le-1279 .ww-foot { flex: none; padding: .75rem .9rem calc(.75rem + env(safe-area-inset-bottom)); border-block-start: 1px solid var(--border); background: var(--bg2); }
+html.ceres-lw-le-1279 .ww-foot .wallet-toggle { inline-size: 100%; min-block-size: 3rem; }
+html.ceres-lw-le-1279 .wallet-window .ww-row { min-block-size: 3.5rem; font-size: 1rem; }
+html.ceres-lw-le-1279 .wallet-window .ww-row[aria-pressed="true"] { background: none; box-shadow: none; }
+html.ceres-lw-le-1279 .wallet-window .ww-coin[aria-pressed="true"] { border-color: color-mix(in srgb, var(--primary) 60%, var(--bg3)); box-shadow: none; }
+html.ceres-lw-le-1279 .wallet-window :is(.ww-groups, .ww-views) .ceres-btn { min-block-size: 2.9rem; }
+html.ceres-lw-le-1279 .wallet-window .ww-hero { padding: 0; }
+html.ceres-lw-le-1279 .ww-hero > :is(img, h3) { display: none; }
+html.ceres-lw-le-1279 .ww-hero dl { margin: 0; }
+html.ceres-lw-le-1279 .ww-hero dl > div { padding: .8rem 1rem; }
+html.ceres-lw-le-1279 .ww-hero dl > div:first-child { border: 0; }
+html.ceres-lw-le-1279 .wallet-window .ww-hero dd { font-size: 1.5rem; }
+/* Regions: two in a row; the whole list is one column. */
+html.ceres-lw-le-1279 .ww-region-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+html.ceres-lw-le-1279 .wallet-window .ww-region { min-block-size: 0; padding: .6rem .75rem; }
+html.ceres-lw-le-1279 .wallet-window .ww-region b { font-size: 1.25rem; }
+html.ceres-lw-le-1279 .wallet-window .ww-region:is(.ww-region-zero, .ww-region-more) { grid-column: 1 / -1; min-block-size: 2.9rem; }
+html.ceres-lw-le-1279 .ww-region-all { grid-template-columns: minmax(0, 1fr); }
+html.ceres-lw-le-1279 .ww-regions.is-list .ww-regions-head > :is(h4, .ceres-btn) { display: none; }
+html.ceres-lw-le-1279 .wallet-window .ww-search { inline-size: 100%; --ceres-control-min-block: 3rem; }
+html.ceres-lw-le-1279 .ww-region-all .ww-region { grid-template-columns: minmax(0, 1fr) auto; min-block-size: 3.5rem; }
+/* Forms: one under the other, the arrow between them. */
+html.ceres-lw-le-1279 .wallet-window .wallet-swap { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap > :is(*, .wallet-swap-box, [data-lp-flip], .wallet-swap-arrow, .wallet-swap-details, .wallet-swap-box:not(.wallet-transfer-flow, .wallet-transfer-review), .wallet-swap-box ~ .wallet-swap-box) { grid-column: 1; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap > :is([data-lp-flip], .wallet-swap-arrow) { justify-self: center; rotate: none; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap [data-lp-flip] { inline-size: 3.25rem; min-block-size: 2.75rem; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap-box { gap: .6rem; padding: .75rem; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap-box .wallet-swap-pcts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .4rem; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap-box > .wallet-swap-line:has(.wallet-swap-pcts) { flex-wrap: wrap; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap-line > .wallet-swap-pcts { flex: 1 0 100%; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap .wallet-swap-pcts .ceres-btn { min-inline-size: 0; min-block-size: 2.75rem; padding-inline: 0; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap > .wallet-transfer-flow { grid-template-columns: minmax(0, 1fr); }
+html.ceres-lw-le-1279 .wallet-window .wallet-transfer .wallet-transfer-section.wallet-transfer-section { gap: .6rem; padding: .75rem; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap > .wallet-transfer-review { grid-template-columns: minmax(0, 1fr); }
+html.ceres-lw-le-1279 .wallet-window .wallet-transfer-review > .wallet-swap-grid { grid-column: 1; grid-row: auto; }
+html.ceres-lw-le-1279 .wallet-window .wallet-pool-actions { justify-self: stretch; display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+html.ceres-lw-le-1279 .wallet-window .wallet-pool-actions > .ceres-btn { min-block-size: 2.9rem; }
+html.ceres-lw-le-1279 .ww-dec { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+html.ceres-lw-le-1279 .wallet-window :is(.ww-note, .wallet-swap-note) { font-size: 1rem; }
+/* The bar at the bottom: room below the scrolling part, the button or buttons fixed inside it. */
+html.ceres-lw-le-1279 .ww-body[data-step="detail"]:has(.ww-detail :is([data-lp-primary], .ww-actions, .wallet-claim-actions, .os-outcome-foot)) { padding-block-end: var(--ww-bar); background: linear-gradient(var(--border), var(--border)) 0 calc(100% - var(--ww-bar)) / 100% 1px no-repeat, linear-gradient(var(--bg2), var(--bg2)) 0 100% / 100% var(--ww-bar) no-repeat; }
+html.ceres-lw-le-1279 .wallet-window .ww-detail :is(.wallet-swap > [data-lp-primary], .wallet-swap-sign, .wallet-transfer-actions, .ww-actions, .wallet-claim-actions, .os-outcome-foot):not(:is(.wallet-transfer-actions, .ww-actions, .wallet-claim-actions, .os-outcome-foot) *) { position: fixed; z-index: 2; inset-inline: max(.9rem, calc(50% - 19.1rem)); inset-block-end: calc(.8rem + env(safe-area-inset-bottom)); inline-size: min(100vw - 1.8rem, 38.2rem); box-sizing: border-box; min-block-size: 3.15rem; margin: 0; }
+html.ceres-lw-le-1279 .wallet-window .ww-detail :is(.wallet-swap-sign, .wallet-transfer-actions, .ww-actions, .wallet-claim-actions, .os-outcome-foot, .wallet-sign-pair) { display: flex; flex-flow: row nowrap; align-items: stretch; gap: .6rem; }
+html.ceres-lw-le-1279 .wallet-window .ww-detail :is(.ww-actions, .wallet-claim-actions, .os-outcome-foot, .wallet-transfer-actions) > :is(.wallet-sign-pair, .ceres-btn, a), html.ceres-lw-le-1279 .wallet-window .ww-detail .wallet-sign-pair > .ceres-btn { flex: 1 1 0; min-inline-size: 0; }
+html.ceres-lw-le-1279 .wallet-window .os-outcome-foot a { display: grid; place-items: center; margin: 0; padding-inline: .5rem; border: 1px solid var(--border-bright); border-radius: 8px; background: var(--bg3); font-weight: 600; text-align: center; text-decoration: none; }
+html.ceres-lw-le-1279 .wallet-window .ww-detail > .ww-outcome { margin-block: auto; }
+html.ceres-lw-le-1279 .wallet-window .os-outcome-head h3 { font-size: 1.25rem; }
+html.ceres-lw-le-1279 .wallet-window .os-outcome-body > p { font-size: 1rem; }
+html.ceres-lw-le-1279 .wallet-window .os-outcome dl { font-size: 1rem; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap > .wallet-transfer-flow.wallet-swap-box { padding: 0; }
+html.ceres-lw-le-1279 .wallet-window .wallet-swap-amount.ceres-wide-input { min-block-size: 3.25rem; font-size: 1.5rem; }
+html.ceres-lw-le-1279 .wallet-window .ww-region-zero { display: none; }
+html.ceres-lw-le-1279 .wallet-window .wallet-transfer-actions > [data-dec="lp:transfer-edit"] { flex: 0 0 auto; }
+/* Pool: where the DEC comes from, and the two steps of selling half first. */
+.wallet-window :is(.wallet-pool-way, .wallet-pool-stop) { display: flex; flex-wrap: wrap; gap: .4rem; grid-column: 1 / -1; }
+.wallet-window .wallet-pool-way .ceres-btn[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 28%, var(--bg3)); box-shadow: inset 0 -3px var(--primary); color: var(--heading); }
+.wallet-window .wallet-pool-steps { display: flex; flex-wrap: wrap; gap: .4rem 1.5rem; grid-column: 1 / -1; margin: 0; padding: 0; list-style: none; font-size: 1rem; }
+.wallet-window .wallet-pool-steps li { display: flex; align-items: center; gap: .5rem; }
+.wallet-window .wallet-pool-steps b { display: grid; place-items: center; inline-size: 1.75rem; block-size: 1.75rem; border: 1px solid var(--border-bright); border-radius: 50%; }
+.wallet-window .wallet-pool-steps [aria-current] { color: var(--heading); font-weight: 700; }
+.wallet-window .wallet-pool-steps [aria-current] b { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 40%, var(--bg3)); }
+.wallet-window .wallet-pool-steps [data-done] b { border-color: var(--ok); }
+.wallet-window .wallet-pool-split { display: grid; gap: .4rem; margin: 0; padding-block-start: .6rem; border-block-start: 1px solid var(--border); font-size: 1rem; }
+.wallet-window .wallet-pool-split > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .1rem .75rem; }
+.wallet-window .wallet-pool-split dd { margin: 0; color: var(--heading); font-weight: 600; font-variant-numeric: tabular-nums; }
+html.ceres-lw-le-1279 .wallet-window .wallet-pool-way { display: grid; grid-template-columns: 1fr 1fr; }
+html.ceres-lw-le-1279 .wallet-window :is(.wallet-pool-way, .wallet-pool-stop) .ceres-btn { min-block-size: 2.9rem; }
+html.ceres-lw-le-1279 .wallet-window .wallet-pool[data-lp-pool="add"] .dec-figures > div:last-child { display: none; }
+html.ceres-lw-le-1279 .wallet-window .wallet-pool-stop .ceres-btn { inline-size: 100%; }
+.wallet-window .wallet-swap.wallet-pool > .wallet-pool-total.wallet-pool-total.wallet-pool-total { grid-column: 1 / -1; }
+html:not(.ceres-lw-le-1279) .wallet-window .wallet-pool:has(> .wallet-pool-way) > .wallet-pool-actions { grid-column: 1; }
+html:not(.ceres-lw-le-1279) .wallet-window .wallet-pool > .wallet-pool-way { grid-column: 3; justify-self: end; }
+html:not(.ceres-lw-le-1279) .wallet-window .wallet-pool[data-lp-half] > .dec-figures { display: none; }
+html:not(.ceres-lw-le-1279) .wallet-window .wallet-pool > .wallet-pool-stop { grid-column: 1; align-self: center; }
+html:not(.ceres-lw-le-1279) .wallet-window .wallet-pool > .wallet-pool-stop ~ :is([data-lp-primary], .wallet-swap-sign) { grid-column: 3; }
+html.ceres-lw-le-1279 .ww-foot .wallet-providers { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; overflow: visible; }
+html.ceres-lw-le-1279 .ww-foot .wallet-providers .ceres-btn { inline-size: 100%; min-block-size: 3rem; }
+.wallet-window .ww-dec details pre { max-block-size: 12rem; overflow: auto; font-size: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }

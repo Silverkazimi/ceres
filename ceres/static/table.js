@@ -5,6 +5,7 @@ import { EXPANDED_HEIGHTS, EXPANDED_ROWS, renderRow, renderTotalsStrip, attachMo
 // render() resets S.IDLE_CARDS_CACHE ( reland: dropping this import broke ).
 import { PLOT_TABLE_COLUMN_COUNT, S } from './state.js';
 import { pickerTilesTop, tilesScrollGoal } from './picker-tiles-scroll.js';
+import { trackBoardWorkOrderSort } from './board-work-orders.js';
 
 // Measured (never hardcoded) sticky-header offset for the main table's `th`
 // (board-polish batch 19, item 16 -- see ceres.css's `.table-scroll`
@@ -81,7 +82,7 @@ export function updateHeaderHeightVar() {
 
 // 9840: one reversible maintainer for page chrome on both picker tiers.
 // Inert removes hidden controls from keyboard navigation as well as pointer use.
-const BUILDING_PICKER_CHROME = 'header.board-header, .controls-row, #header, #edge-tabs, #scroll-top, #badge-flag, #badge-filter-tray';
+const BUILDING_PICKER_CHROME = 'header.board-header, .controls-row, #header, #scroll-top, #badge-flag, #badge-filter-tray';
 const buildingPickerChromeInert = new Map();
 export function syncBuildingPickerChrome(forceClosed = false) {
   const picker = S.CERES_PICKER;
@@ -202,6 +203,7 @@ export function maybeRenderOnBoardPresentationChange() {
 export function render(isNewDataset) {
   syncBuildingPickerChrome(!BOARD);
   if (!BOARD) {
+    trackBoardWorkOrderSort([]);
     if (isNewDataset) document.body.style.minHeight = '';
     return;
   }
@@ -223,7 +225,15 @@ export function render(isNewDataset) {
   // CURRENT_ROWS is recomputed HERE (filter+sort over the full dataset, once)
   // renderTable() below mounts it -- see the big comment above CURRENT_ROWS'S OWN
   // declaration for the background-progressive-fill design (batch 19, item 13).
+  const previousRows = CURRENT_ROWS;
   CURRENT_ROWS = sortRows(BOARD.plots.filter(matchesFilters));
+  const sortWorkOrders = S.SORT_KEY === 'production' && document.documentElement.dataset.land199 === 'true'
+    && document.body.dataset.boardMode !== 'planning';
+  trackBoardWorkOrderSort(sortWorkOrders ? CURRENT_ROWS : [], () => {
+    if (S.SORT_KEY !== 'production') return;
+    const sorted = sortRows(CURRENT_ROWS);
+    if (sorted.some((row, index) => row !== CURRENT_ROWS[index])) render();
+  });
   // `.table-scroll` no longer scrolls vertically (board-polish batch 19, item 16)
   // the PAGE does, so "start at the top" on a fresh board load/player switch
   // means scrolling the window, not the (now content-height) table-scroll div.
@@ -238,7 +248,12 @@ export function render(isNewDataset) {
   const hasPerf = typeof performance !== 'undefined' && typeof performance.mark === 'function';
   if (hasPerf) performance.mark('ceres-board-render-start');
   const renderStart = hasPerf ? performance.now() : Date.now();
-  renderTable(isNewDataset);
+  ROWS_BEFORE_RENDER = previousRows;
+  try {
+    renderTable(isNewDataset);
+  } finally {
+    ROWS_BEFORE_RENDER = null;
+  }
   if (hasPerf) {
     performance.mark('ceres-board-render-end');
     try { performance.measure('ceres-board-render', 'ceres-board-render-start', 'ceres-board-render-end'); } catch (_) { /* older engines */ }
@@ -257,7 +272,11 @@ export function render(isNewDataset) {
   // render IDLE_CARDS_CACHE
   // are gone, but every combine door still reads the cache directly, so it is
   // reset and refetched here exactly as before.
-  if (isNewDataset) {
+  // Speed review #11: only a new dataset (board load, player switch, refresh) or a confirmed plot change can change the
+  // idle cards; every filter, sort or stage render used to re-read the whole list (megabytes on a large account).
+  // The stale mark is cleared when a read really starts, so one blocked by an older read in flight is made up next draw.
+  if (isNewDataset) S.IDLE_CARDS_STALE = true;
+  if (S.IDLE_CARDS_STALE || S.IDLE_CARDS_CACHE == null) {
     S.IDLE_CARDS_CACHE = null;
     prefetchIdleCardsCache();
   }
@@ -474,6 +493,8 @@ export function captureTableAnchor() {
 
 function restoreTableAnchor(anchor) {
   if (!anchor?.uid || viewportLease || anchor.viewportEpoch !== viewportEpoch) return;
+  // The docked worker roster owns the viewport while its picker is open.
+  if (S.CERES_PICKER?.buildingDock && S.CERES_PICKER.groupId === 'worker') return;
   const row = document.querySelector(`tr.plot-row[data-deed-uid="${CSS.escape(anchor.uid)}"]`);
   if (!row) return;
   const delta = row.getBoundingClientRect().top - anchor.top; // V
@@ -495,12 +516,11 @@ export function plotRowScrollGoal(deedUid) {
   const top = row ? row.getBoundingClientRect().top : index !== undefined && table ? table.getBoundingClientRect().top + rowOffset(index) : null; // V
   return top === null ? null : Math.max(0, window.scrollY + top - plotHeaderLine()); // V
 }
-// Measure the table head so the selected row and its open plot dock together.
+// The worker picker starts at the highest painted roster item.
 export function buildingPickerScrollGoal(deedUid) {
-  const row = document.querySelector(`tr.plot-row[data-deed-uid="${CSS.escape(deedUid)}"]`);
-  const head = document.getElementById('table-head-sticky');
-  if (!row || !head) return null;
-  return Math.max(0, window.scrollY + row.getBoundingClientRect().top - head.getBoundingClientRect().height); // V
+  const host = document.querySelector(`tr.expand-row[data-deed-uid="${CSS.escape(deedUid)}"]`);
+  const includeChanges = !host?.querySelector('.inline-picker[data-picker-group="worker"]');
+  return tilesScrollGoal(window.scrollY, pickerTilesTop(host, { includeChanges }), 10); // V
 }
 // where the open picker docks the plot -- its slot tiles (highest painted point) on the same line, like Echo.
 export function plotTilesScrollGoal(deedUid) {
@@ -734,7 +754,79 @@ export function renderMobileCards() {
 // replaces the prior virtualized/windowed table). Mounts the first screenful
 // synchronously, then -- only if more rows remain -- background-fills the rest in
 // idle-time chunks that never unmount anything and never react to scroll.
+// Speed review #6: a sort or filter change used to dispose and rebuild every row (15,000 nodes at 400 plots). When
+// the board is drawn eagerly (not windowed) and every row still listed is already on screen, the same row nodes are
+// kept: rows that left the filter are unmounted, the rest are moved into the new order and get their new position
+// (zebra stripe, counting column). Anything else -- the windowed board, the phone cards, a row that failed to render
+// a new dataset -- takes the full rebuild below, exactly as before.
+let REUSE_ROWS_ONCE = false;
+let ROWS_BEFORE_RENDER = null;
+export function renderReusingRows() {
+  REUSE_ROWS_ONCE = true;
+  try {
+    render();
+  } finally {
+    REUSE_ROWS_ONCE = false;
+  }
+}
+
+function setListedPosition(tr, index) {
+  tr.classList.toggle('row-alt', index % 2 === 1);
+  tr.dataset.rowIndex = String(index);
+  const count = tr.querySelector(':scope > .count-cell');
+  if (count) count.textContent = String(index + 1);
+}
+
+function reuseMountedRows(previousRows) {
+  if (isMobileBoardTier() || !Array.isArray(previousRows)) return false;
+  const tbody = document.getElementById('plot-tbody');
+  if (!tbody) return false;
+  if (CURRENT_ROWS.length > VIRTUALIZE_THRESHOLD || previousRows.length > VIRTUALIZE_THRESHOLD) return false;
+  if (FRONT_SPACER || BACK_SPACER || LAST_BOARD_PRESENTATION_TIER !== 'table') return false;
+  if (MOUNTED_START !== 0 || MOUNTED_END !== previousRows.length || MOUNTED_NODES.size !== previousRows.length) return false;
+  const byUid = new Map();
+  for (const [index, nodes] of MOUNTED_NODES) {
+    const uid = previousRows[index]?.deed_uid;
+    const [tr, expand] = nodes;
+    if (!uid || !tr || !expand || tr.dataset.deedUid !== uid || tr.parentNode !== tbody || tr.nextSibling !== expand) return false;
+    byUid.set(uid, nodes);
+  }
+  if (!CURRENT_ROWS.every((row) => byUid.has(row.deed_uid))) return false;
+  cancelPlotViewportLease();
+  const listed = new Set(CURRENT_ROWS.map((row) => row.deed_uid));
+  for (const [uid, nodes] of byUid) {
+    if (listed.has(uid)) continue;
+    ROW_RESIZE_OBSERVER?.unobserve(nodes[0]);
+    unmountPlotPresentation(uid);
+    nodes.forEach((node) => node.parentNode === tbody && tbody.removeChild(node));
+  }
+  MOUNTED_NODES.clear();
+  let cursor = tbody.firstChild;
+  CURRENT_ROWS.forEach((row, index) => {
+    const [tr, expand] = byUid.get(row.deed_uid);
+    if (cursor === tr) cursor = expand.nextSibling;
+    else {
+      tbody.insertBefore(tr, cursor);
+      tbody.insertBefore(expand, cursor);
+    }
+    setListedPosition(tr, index);
+    MOUNTED_NODES.set(index, [tr, expand]);
+  });
+  CURRENT_INDEX_BY_UID = new Map(CURRENT_ROWS.map((row, index) => [row.deed_uid, index]));
+  const listedTotal = document.querySelector('#table-head-sticky .count-total');
+  if (listedTotal) listedTotal.textContent = String(CURRENT_ROWS.length);
+  rebuildRowOffsets();
+  MOUNTED_START = 0;
+  MOUNTED_END = CURRENT_ROWS.length;
+  measureMountedRowHeights();
+  mountedExpandedHeightChanges();
+  updateVirtualSpacers();
+  notifyTableLayout();
+  return true;
+}
+
 function renderTable(isNewDataset) {
+  if (REUSE_ROWS_ONCE && !isNewDataset && CURRENT_ROWS.length && reuseMountedRows(ROWS_BEFORE_RENDER)) return;
   cancelPlotViewportLease();
   disposeMountedPlots();
   if (isNewDataset) {

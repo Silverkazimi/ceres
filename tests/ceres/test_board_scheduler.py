@@ -6,7 +6,7 @@ def test_scheduler_queues_unmounted_rows_on_edit_and_setup_switch():
     body = r"""
 (async () => {
   document.body.dataset = { boardMode: 'planning' };
-  BOARD = { player: 'player0014', generated_at: 'stamp', plots: [
+  BOARD = { player: 'player0016', generated_at: 'stamp', plots: [
     { deed_uid: 'a', plot: '1' }, { deed_uid: 'b', plot: '2' }, { deed_uid: 'c', plot: '3' }], totals: {} };
   const calls = [];
   fetch = async (url, init) => {

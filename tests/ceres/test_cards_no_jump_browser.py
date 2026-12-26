@@ -67,7 +67,7 @@ MARKET = {"player": "sample01", "read_at": "2026-10-15T12:00:00Z", "filters": {}
 
 def _page_html() -> str:
     html = (STATIC / "cards.html").read_text(encoding="utf-8")
-    return html.replace("{{CERES_VERSION}}", "t").replace("{{CERES_RELEASED_VERSION}}", "1.0.0").replace("{{CERES_LOCAL_MARKER}}", "")
+    return html.replace("{{CERES_VERSION}}", "t").replace("{{CERES_RELEASED_VERSION}}", "1.0.0").replace("{{CERES_LOCAL_MARKER}}", "").replace("{{CERES_IMPORTMAP}}", "")
 
 
 def _serve():
@@ -151,14 +151,11 @@ def _run(width: int, height: int, mode: str) -> dict:
 
 def _header_only(shift: dict) -> bool:
     # design 4: the desktop header row spans the width, so the controls at its right end (Harvest, the player field)
-    # are what the late --hdr-pad-right moves, not the row itself; they are the same known header slide (xfail below).
-    header = ("DIV#.board-header-row", "SPAN#.player-switch", "BUTTON#cb-harvest-btn.", "BUTTON#cm-cart-btn.")
+    # are what the late --hdr-pad-right moves, not the row itself; the header test below checks them.
+    header = ("DIV#.board-header-row", "SPAN#.player-switch", "BUTTON#cb-harvest-btn.", "BUTTON#cm-cart-btn.", "BUTTON#regional-dec-button.")
     return bool(shift["nodes"]) and all(n.startswith(header) for n in shift["nodes"])
 
 
-@pytest.mark.xfail(strict=True, reason=" header row: card-browser.js placeThemeDock() sets --hdr-pad-right from the measured "
-                   "theme picker after the first paint (ceres.css fallback 4.25rem = 68 px, measured 44 px at 1536), so the header "
-                   "controls slide 24 px right; remove this xfail when the header reserves its final padding before the first paint")
 @pytest.mark.parametrize("mode", ["cards", "market"])
 def test_header_does_not_move_from_first_paint_to_loaded(mode):
     got = _run(1536, 864, mode)

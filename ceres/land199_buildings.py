@@ -6,10 +6,12 @@ Refined Resource Production Costs and Item Production Costs (2026-12-15 copy).
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
 
+from fides_land.ops import BUILDING_BOX_COST
 from praetoria.land_deeds import WORKSITE_NAMES
 
 LEVELS = {
@@ -149,6 +151,62 @@ def building_level_limits(name: str, level: int) -> tuple[int, float, int, float
     return _level_limits(_static_level_for(STATIC_BY_NAME.get(name), level), level)
 
 
+def project_staged_building(report: dict[str, Any], deed_uid: str, staged_building: str) -> dict[str, Any]:
+    """Apply a staged building to a read-only preview without clearing its roster."""
+    from .land199 import active
+
+    shorthand, _, raw_level = staged_building.partition(":")
+    target = BUILDING_SHORTHANDS.get(shorthand)
+    plot = next((row for row in report.get("plots", []) if str(row.get("deed_uid")) == str(deed_uid)), None)
+    if plot is None:
+        raise KeyError(deed_uid)
+    facts = plot.get("facts") or {}
+    current, current_level = building_identity(facts)
+    # A regular worksite can be replaced by a level-one building.
+    current_building = current in STATIC_BY_NAME
+    level_now = (current_level or 0) if current_building else 0
+    if (not active() or not target or raw_level not in {"1", "2", "3", "4", "5"}
+            or int(raw_level) not in {level_now, level_now + 1} or (current_building and current != target)):
+        raise ValueError("Invalid staged building target")
+    level = int(raw_level)
+    if current_building and level == level_now:
+        return report
+    slots, cap, _, _ = building_level_limits(target, level)
+    staking = plot.get("staking_facts") or {}
+    powered = staking.get("is_power_core_staked") is True or staking.get("is_energized") is True
+    projected = {
+        **plot,
+        "facts": {**facts, "building_type": target, "building_level": level, "worksite_type": target},
+        "staking_facts": {**staking, "max_workers_allowed": slots if powered else 0, "total_base_pp_cap": cap},
+        "worksite_facts": {**(plot.get("worksite_facts") or {}), "project_type": f"building_{shorthand}_{level}",
+                           "resource_recipe": None},
+        "diagnostics": [item for item in (plot.get("diagnostics") or [])
+                        if not isinstance(item, dict) or item.get("type") != "no_worksite"],
+    }
+    return {**report, "plots": [projected if row is plot else row for row in report["plots"]]}
+
+
+LITE_FOOD_DISCOUNT_PP_LIMIT = 20_000
+
+
+def _finite(value: Any) -> float | None:
+    number = _num(value)
+    return number if number is not None and math.isfinite(number) else None
+
+
+def lite_food_discount(staking: dict[str, Any]) -> float:
+    """The Light Rationing discount the game applies: none above 20,000 Base PP, although the staking facts still list it."""
+    base_pp = _finite(staking.get("total_base_pp_after_cap"))
+    if base_pp is None or base_pp > LITE_FOOD_DISCOUNT_PP_LIMIT:
+        return 0.0
+    return _finite(staking.get("lite_food_discount")) or 0.0
+
+
+def food_discount(staking: dict[str, Any]) -> float:
+    """The plot's whole food discount as a negative fraction, by the game client's own rule (rounded, never below -0.99)."""
+    return max(-0.99, round((_finite(staking.get("grain_food_discount")) or 0.0) + lite_food_discount(staking), 3))
+
+
 def building_projection(name: str, level: int, terrain: str, workers: list[dict[str, Any]],
                         *, production_boost: float = 0, rarity_boost: float = 0,
                         status_boost: float = 0, dec_discount: float = 0,
@@ -186,6 +244,7 @@ def building_projection(name: str, level: int, terrain: str, workers: list[dict[
             terrain_pp += allocated * float(construction) / post_cap
         elif allocated:
             terrain_known = False
+    available_base = sum(max(0.0, float(worker.get('base_pp') or 0)) for worker in used)
     boost = max(0.0, 1 + float(production_boost or 0) - float(rarity_boost or 0) - float(status_boost or 0))
     slots_used = len(used)
     pp_source = 'workers'
@@ -241,10 +300,12 @@ def building_projection(name: str, level: int, terrain: str, workers: list[dict[
     return {
         'name': name, 'shorthand': static_building.get('shorthand') if static_building else name.lower().replace(' ', '_'),
         'can_specialize': bool(static_building and static_building.get('can_specialize')),
-        'level': level, 'slots_used': slots_used, 'slots_total': slots,
+        'level': level, 'terrain': terrain, 'slots_used': slots_used, 'slots_total': slots,
+        'box_cost': BUILDING_BOX_COST.get(level),
         'level_cap': level_cap, 'foreman_cap': foreman_limit, 'cap': cap,
         'foreman': foreman.get('name') if foreman else None,
         'foreman_asset_ref': foreman.get('asset_ref') if foreman else None,
+        'foreman_limited_base_pp': max(0.0, min(level_cap, available_base) - base_used),
         'base_pp_used': base_used,
         'pp_per_hour': pp_per_hour, 'pp_source': pp_source, 'boost': boost,
         'queue_slots': queue, 'discount': discount,

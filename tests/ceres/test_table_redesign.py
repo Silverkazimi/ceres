@@ -120,9 +120,7 @@ def test_sort_chevron_markup_and_css():
     assert thead_match, "could not find #table-head-sticky thead"
     thead_html = thead_match.group(0)
     ths = re.findall(r"<th\b[^>]*>.*?</th>", thead_html, re.S)
-    # 20 header cells (PLOT_TABLE_COLUMN_COUNT, state.js): 19 sortable data-key
-    # columns (Lock joined after DEC stake) plus the trailing listed-plots counter
-    # (`th.col-w-count`), which is not a sort key and so carries no chevron.
+    # Work Orders and the listed-plots counter are the two non-sortable columns.
     assert len(ths) == PLOT_TABLE_COLUMN_COUNT == 20
     controls = re.findall(r'<(?:th|button)\b[^>]*\bdata-key="[^"]+"', thead_html)
     assert len(controls) == 19
@@ -130,7 +128,9 @@ def test_sort_chevron_markup_and_css():
     assert len(sortable) == 19
     for th in sortable:
         assert 'sort-chevron' in th
-    assert [th for th in ths if 'data-key="' not in th] == [th for th in ths if 'class="col-w-count"' in th]
+    assert [th for th in ths if 'data-key="' not in th] == [
+        th for th in ths if 'col-w-work-orders' in th or 'class="col-w-count"' in th
+    ]
     assert all('sort-chevron' not in th for th in ths if 'data-key="' not in th)
     assert "th[data-key] .sort-chevron" in CSS
     assert "--ceres-chevron-art" in CSS  # reuses the existing shared chevron mask, no new icon family
@@ -204,7 +204,6 @@ def test_column_count_and_markup_unchanged():
     # colgroup for #plot-table only (mobile/other tables aren't this markup).
     colgroup_match = re.search(r'<table class="plot-table" id="plot-table">\s*<colgroup>(.*?)</colgroup>', HTML, re.S)
     assert colgroup_match
-    # 20 since the Lock column (after DEC stake); kept in lockstep with state.js.
     assert len(re.findall(r"<col\b", colgroup_match.group(1))) == PLOT_TABLE_COLUMN_COUNT == 20
 
 
@@ -567,7 +566,7 @@ const rows = [
 const rendered = rows.map(row => plotRowCellsHtml(row));
 const totemIndexes = rendered.map(html => [...html.matchAll(/<td\b/g)].findIndex(match => html.slice(match.index).startsWith('<td class="totem-cell"')));
 const titleIndexes = rendered.map(html => [...html.matchAll(/<td\b/g)].findIndex(match => html.slice(match.index).startsWith('<td class="title-cell"')));
-if (totemIndexes.some(index => index !== 8) || titleIndexes.some(index => index !== 9)) throw new Error(`Totem/Title indexes drifted: ${totemIndexes}/${titleIndexes}`);
+if (totemIndexes.some(index => index !== 9) || titleIndexes.some(index => index !== 10)) throw new Error(`Totem/Title indexes drifted: ${totemIndexes}/${titleIndexes}`);
 if (rendered.some(html => (html.match(/<td\b/g) || []).length !== PLOT_TABLE_COLUMN_COUNT)) throw new Error('every row must render PLOT_TABLE_COLUMN_COUNT cells');
 if (rendered.some(html => /totem-title-pair|totem-title-slot/.test(html))) throw new Error('paired Totem/Title wrapper survived');
 """)

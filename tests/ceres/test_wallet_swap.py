@@ -23,8 +23,10 @@ if (grain.includes('lp:flip') || grain.includes('Receive into')) throw new Error
 if (!/data-dec="lp:swap"[^>]*disabled/.test(grain)) throw new Error('Swap must wait for a live quote: ' + grain);
 if (/Illustrative|unavailable|expired|Custom/i.test(grain)) throw new Error('forbidden text: ' + grain);
 if (!grain.includes('ceres-wide-input')) throw new Error('amount must use the shared input: ' + grain);
-if (swapHtml('WOOD', wallet, 'player0006', true) !== '') throw new Error('no card without a balance to sell');
-for (const tab of ['DEC', 'SPS', 'VOUCHER', 'RESEARCH', 'AURA'])
+// A resource the player holds none of keeps its card and says so; nothing can be typed or signed (maintainer, 26 Dec 2026).
+const none = swapHtml('WOOD', wallet, 'player0006', true);
+if (!none.includes('You have no Wood') || !/data-lp-amount="WOOD"[^>]* disabled/.test(none) || !/data-dec="lp:swap"[^>]*disabled/.test(none)) throw new Error('empty sell side: ' + none);
+for (const tab of ['DEC', 'SPS', 'VOUCHER', 'RESEARCH'])
   if (swapHtml(tab, wallet, 'player0006', true) !== '') throw new Error(tab + ' must not get a swap card');
 // the phone shows the same swap card (was hidden by ).
 if (!swapHtml('GRAIN', wallet, 'player0006').includes('class="wallet-card wallet-swap"')) throw new Error('phone gets the swap card');
@@ -84,10 +86,10 @@ def test_swap_css_is_scoped_and_uses_shared_controls():
 
 def test_regional_dec_wires_the_swap_card_after_the_wallet_resource_view():
     js = (ROOT / "ceres" / "static" / "regional-dec.js").read_text()
-    # the pool position card closes the tab, after the swap card
-    assert "withClaimInRewards(walletResourceHtml(D.tab, D.wallet, D.walletBusy), D.tab === 'SPS' ? claimHtml(D) : '') + (D.walletBusy ? '' : swapHtml(D.tab, D.wallet, D.player) + positionHtml(D.tab, D.wallet, D.player))" in js  # the Claim button sits inside the rewards card
+    window = (ROOT / "ceres" / "static" / "wallet-window.js").read_text()
+    assert "swapHtml(tab, wallet, player)" in window and "positionHtml(tab, wallet, player)" in window
     assert "if (action.startsWith('lp:')) { await swapAction(swapContext(), action.slice(3), target); return; }" in js
-    assert "|| !!swapLocked(D.player);" in js
+    assert "!swapLocked(D.player) && tabSwitchAllowed(" in js
 
 
 def test_flip_turns_the_card_into_dec_to_resource_with_receive_into_a_region():
@@ -124,9 +126,12 @@ const quotedOpen = swapHtml('GRAIN', wallet, 'player0006', true);
 if (!quoted.includes('data-lp-receive="GRAIN"') || !quoted.includes('value="104.201"') ||  // "You receive" is an input
     !quotedOpen.includes('101.595 Grain') || !quotedOpen.includes('0.100 DEC')) throw new Error('buy figures: ' + quotedOpen);
 if (!quotedOpen.includes('11.000') || !quotedOpen.includes('Region 41 Grain after') || !quotedOpen.includes('9,104.201')) throw new Error('buy after rows: ' + quotedOpen);
-// No resource anywhere: the card still offers the buy side (nothing to sell, so no flip).
+// No resource anywhere: the card opens on the buy side and still turns round (maintainer, 26 Dec 2026: both ways for every resource).
 const wood = swapHtml('WOOD', wallet, 'player0006', true);
-if (!wood.includes('DEC</span>→<span>') || wood.includes('lp:flip')) throw new Error('wood buy-only: ' + wood);
+if (!wood.includes('DEC</span>→<span>') || !wood.includes('lp:flip')) throw new Error('wood opens on buy: ' + wood);
+swapState('player0006', 'WOOD').direction = 'sell';
+const woodSell = swapHtml('WOOD', wallet, 'player0006', true);
+if (!woodSell.includes('data-lp-direction="sell"') || !woodSell.includes('You have no Wood')) throw new Error('wood sell side: ' + woodSell);
 // The preview body per direction is the maintainer's proven shape (sell: resource_amount, buy: dec_amount).
 const b = previewBody('GRAIN', 'buy', 'PR-BRL-41', '1');
 if (JSON.stringify(b) !== JSON.stringify({ kind: 'swap_buy', resource_symbol: 'GRAIN', region_uid: 'PR-BRL-41', dec_amount: '1' })) throw new Error(JSON.stringify(b));
@@ -134,3 +139,14 @@ const s2 = previewBody('GRAIN', 'sell', 'PR-CEF-65', '1');
 if (JSON.stringify(s2) !== JSON.stringify({ kind: 'swap_sell', resource_symbol: 'GRAIN', region_uid: 'PR-CEF-65', resource_amount: '1' })) throw new Error(JSON.stringify(s2));
 """
     run_in_module_context(body_js, entry=STATIC / "wallet-lp.js")
+
+
+def test_the_swap_arrow_points_from_what_you_pay_to_what_you_receive():
+    """Owner, 26 Dec 2026. The phone stacks the boxes (down); the window sets them side by side and turns the same arrow right."""
+    from pathlib import Path
+    static = Path(__file__).parents[2] / "ceres" / "static"
+    js = (static / "wallet-lp.js").read_text(encoding="utf-8")
+    css = (static / "wallet.css").read_text(encoding="utf-8")
+    assert "btn('flip', '↓'," in js and '⇅' not in js
+    rule = css.split(".wallet-window .wallet-swap > :is([data-lp-flip], .wallet-swap-arrow) {", 1)[1].split("}", 1)[0]
+    assert "rotate: -90deg" in rule

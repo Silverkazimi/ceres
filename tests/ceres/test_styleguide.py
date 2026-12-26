@@ -76,7 +76,9 @@ def test_every_real_stylesheet_is_linked_with_the_served_cache_key():
     # the page's own CSS comes last, so it can never win over a component rule by order
     links = re.findall(r'<link rel="stylesheet" href="/static/([^"?]+)', html)
     assert links[-1] == "styleguide.css"
-    assert links[:-1] == ["ceres.css", "buttons.css", "badge-colours.css", "mobile-plot.css", "card-browser.css", "card-checkout.css"]
+    # speed review #1: each sheet's phone-tier :has() rules follow it in their own sheet (always on in the style guide)
+    assert links[:-1] == ["ceres.css", "ceres-phone.css", "buttons.css", "badge-colours.css", "mobile-plot.css",
+                          "mobile-plot-phone.css", "card-browser.css", "card-browser-phone.css", "card-checkout.css"]
 
 
 HEADER_ICONS_JS = STATIC / "header-icons.js"  # the header switcher's icons (plain script, no reads)

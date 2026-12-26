@@ -1,0 +1,9 @@
+{
+ "_note": "Answer when a region filter matches nothing. Recorded 2026-12-24.",
+ "status": "success",
+ "data": {
+  "total_candidates": 0,
+  "time_crystal_value": 0,
+  "buildings": []
+ }
+}

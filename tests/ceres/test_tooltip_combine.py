@@ -67,16 +67,20 @@ def test_plot_wide_tooltip_body_has_scope_sentence() -> None:
         count = _expand_until_ability_tooltip(page)
         assert count, "No rendered ability tooltip was found after expanding the plot rows."
         tips = [page.locator("[data-ability-tip]").nth(index) for index in range(count)]
-        plot_wide = [tip for tip in tips if tip.get_attribute("data-tip") == "Toil and Kin"]
-        assert plot_wide, "The fixture must render a plot-wide ability."
-        for tip in plot_wide:
-            body = tip.get_attribute("data-tip-body") or ""
-            assert body.endswith("Affects every worker on this plot.")
-        non_plot_wide = [tip for tip in tips if tip.get_attribute("data-tip") != "Toil and Kin"]
+        # Toil and Kin is a labelled badge now: its tooltip speaks about the plot, not the card alone.
+        kin = page.locator(".slot-kin-badge[data-tip^='Toil and Kin']")
+        assert kin.count(), "The fixture must render a Toil and Kin badge."
+        for index in range(kin.count()):
+            assert re.search(r"\b(to|on) this plot\b", kin.nth(index).get_attribute("data-tip-body") or "")
+        resource = [tip for tip in tips if (tip.get_attribute("data-tip") or "").startswith("Bountiful ")]
+        assert resource, "The fixture must render a plot-wide ability."
+        for tip in resource:
+            assert (tip.get_attribute("data-tip-body") or "").endswith("plot-wide, best holder counts")
+        non_plot_wide = [tip for tip in tips if tip not in resource]
         assert non_plot_wide, "No non-plot-wide ability rendered alongside the plot-wide ability."
         for tip in non_plot_wide:
             body = tip.get_attribute("data-tip-body") or ""
-            assert not body.endswith("Affects every worker on this plot.")
+            assert "plot-wide" not in body
 
 
 # INJECTION: leaking the tool name or API vocabulary into player-facing labels.

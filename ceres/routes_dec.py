@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request
 from praetoria.api import SplinterlandsClient
 from praetoria.land_analysis import LandClient
-from praetoria.singleflight import singleflight
+from praetoria.singleflight import recent, singleflight
 from praetoria.transport import API_ORIGIN, LAND_ORIGIN, FixedGetTransport
 from .routes_board import _require_same_origin
 from . import client_limits
@@ -28,6 +28,7 @@ from . import receipt_model
 router = APIRouter()
 _REGION = re.compile(r"PR-[A-Z]{3}-[1-9][0-9]{0,3}")
 _ACTIONS = {"stake": "sm_dec_powerup_region", "unstake": "sm_dec_powerdown_region"}
+DEC_READ_TTL_SECONDS = 10.0  # speed review #14: shared with the wallet drawer's reads (praetoria.singleflight.recent)
 
 
 def _read(path, **params):
@@ -59,9 +60,10 @@ def _region(player, uid):
 
 
 def _balance(player):
-    rows = singleflight(
+    rows = recent(
         ("GET", "/players/balances", ("username", player)),
         lambda: SplinterlandsClient(timeout=10, retries=1).balances(player),
+        DEC_READ_TTL_SECONDS,
     ).data
     matches = [r for r in rows if r.get("token") == "DEC" and r.get("player") == player]
     if len(matches) != 1:
@@ -76,7 +78,9 @@ def overview(request: Request, player: str | None = None):
     try:
         with ThreadPoolExecutor(max_workers=3) as pool:
             owned_future = pool.submit(lambda: LandClient(timeout=10, retries=1).owned_deed_counts(player).data["data"])
-            stakes_future = pool.submit(lambda: _data(_read("/land/stake/decstaked", player=player), list))
+            stakes_future = pool.submit(lambda: _data(recent(("GET", "/land/stake/decstaked", ("player", player)),
+                                                             lambda: _read("/land/stake/decstaked", player=player),
+                                                             DEC_READ_TTL_SECONDS), list))
             balance_future = pool.submit(_balance, player)
             owned = owned_future.result()
             stakes = stakes_future.result()

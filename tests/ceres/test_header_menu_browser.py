@@ -32,7 +32,7 @@ BOXES_JS = """() => {
   const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect();
     return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 100) / 100); };
   return { header: box('header.board-header'), iris: box('#header .theme-picker'), irisToggle: box('#header .theme-toggle'),
-           wallet: box('#wallet-picker'), walletChip: box('#wallet-edge-tab'), menu: box('#hdr-menu-btn'), place: box('#hdr-place'), harvest: box('#harvest-btn, #cb-harvest-btn'),
+           wallet: box('#regional-dec-button'), menu: box('#hdr-menu-btn'), place: box('#hdr-place'), harvest: box('#harvest-btn, #cb-harvest-btn'),
            input: box('#player-input'), go: box('.player-switch .player-go-btn'), changes: box('#checkout-btn') };
 }"""
 VISIBLE_JS = "(sel) => { const e = document.querySelector(sel); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; }"
@@ -63,8 +63,10 @@ def _board(p, base, root, width=1536, height=864):
     page.goto(f"{base}/?player={SAMPLE}", timeout=15_000)
     page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row, #plot-card-list > *').length > 0", timeout=30_000)
     if width > 1279:
-        page.wait_for_selector("#edge-tabs.edge-tabs-revealed", timeout=60_000)
+        page.wait_for_selector("#badge-flag.badge-flag-revealed", timeout=60_000)
     page.wait_for_timeout(400)  # the theme dock's second centring pass (app.js, 300 ms)
+    # The theme picker slides in for 1 s after load; the board can be ready before that ends.
+    page.wait_for_function("() => document.querySelector('.theme-picker').getAnimations().every(a => a.playState !== 'running')", timeout=10_000)
     return browser, page
 
 
@@ -75,33 +77,33 @@ def test_board_desktop_header_menu(board_set):
             closed = page.evaluate(BOXES_JS)
             assert round(closed["header"][3]) == 81, closed["header"]
             assert page.inner_text("#hdr-place") == "Plots"
-            assert closed["menu"][0] < closed["place"][0] < closed["harvest"][0] < closed["input"][0] < closed["go"][0]
-            assert "Harvest" in page.inner_text("#harvest-btn")
+            assert closed["menu"][0] < closed["place"][0] < closed["harvest"][0] < closed["input"][0]
+            assert closed["harvest"][0] < closed["wallet"][0] < closed["input"][0] and closed["wallet"][2] == closed["harvest"][2], "a square button beside the others"
+            assert page.get_attribute("#harvest-btn", "aria-label") == "Harvest"
             for gone in (".ceres-page-switch", "#account-menu-btn"):
                 assert not _visible(page, gone), gone
                 assert page.locator(gone).count() == 1, f"{gone} stays in the DOM for the phone header"
-            # the player field: the same element, avatar medallion first, then field and go button, at the row's right end
             same = page.evaluate("""() => { const s = document.querySelector('.board-header-row > .player-switch');
-              return !!s && s.contains(document.getElementById('player-avatar')) && s.contains(document.getElementById('player-input'))
-                && s.contains(document.getElementById('player-go-btn')) && document.querySelectorAll('.player-switch').length === 1; }""")
+              return !!s && s.querySelector('#player-input + #player-avatar') &&
+                !document.getElementById('player-go-btn') && document.querySelectorAll('.player-switch').length === 1; }""")
             assert same
             ring = page.evaluate("""() => { const a = document.getElementById('player-avatar');
               a.hidden = false; a.dataset.refreshState = 'loading';
               const r = a.getBoundingClientRect(), i = document.getElementById('player-input').getBoundingClientRect();
-              const cs = getComputedStyle(a); const out = { w: r.width, h: r.height, overlap: r.right - i.left, radius: cs.borderRadius,
+              const cs = getComputedStyle(a); const out = { w: r.width, h: r.height, overlap: i.right - r.left, rightOfInput: r.right > i.right, radius: cs.borderRadius,
                 anim: cs.animationName, input: i.width };
               a.hidden = true; delete a.dataset.refreshState; return out; }""")
-            assert ring["w"] == 60 and ring["h"] == 60 and ring["overlap"] > 0 and ring["radius"] == "50%"
+            assert ring["w"] == 60 and ring["h"] == 60 and ring["overlap"] > 0 and ring["rightOfInput"] and ring["radius"] == "50%"
             assert ring["anim"] == "avatar-refresh-border" and ring["input"] == 176
             # Changes: hidden while nothing is staged, shown (left of Harvest) with today's state classes once something is
             assert not _visible(page, "#checkout-btn")
             staged = page.evaluate("""() => { const b = document.getElementById('checkout-btn'); b.hidden = false;
               b.classList.add('is-icon-only'); const iconOnly = b.getClientRects().length > 0;
-              b.classList.remove('is-icon-only'); b.classList.add('is-changes-ready');
+              b.classList.remove('is-icon-only');
               const c = document.getElementById('checkout-count'); c.hidden = false; c.textContent = '3';
               const r = b.getBoundingClientRect(), h = document.getElementById('harvest-btn').getBoundingClientRect();
               const out = { iconOnly, shown: b.getClientRects().length > 0, leftOfHarvest: r.right <= h.left, height: r.height };
-              b.classList.remove('is-changes-ready'); b.classList.add('is-icon-only'); b.hidden = true; return out; }""")
+              b.classList.add('is-icon-only'); b.hidden = true; return out; }""")
             assert staged == {"iconOnly": False, "shown": True, "leftOfHarvest": True, "height": 34}
 
             # open: dialog under Menu, focus on the current place, ten entries in three columns
@@ -117,7 +119,7 @@ def test_board_desktop_header_menu(board_set):
                 cols: p.querySelectorAll('.hdr-menu-col').length }; }""")
             assert info == {"role": "dialog", "label": "hdr-menu-title", "expanded": "true", "left": 0, "top": 8, "width": 720,
                             "focus": "plots", "current": ["plots"], "names": ENTRY_NAMES, "cols": 3}
-            for key in ("header", "iris", "irisToggle", "wallet", "walletChip", "input", "go"):
+            for key in ("header", "iris", "irisToggle", "wallet", "input", "go"):
                 assert opened[key] == closed[key], key
             page.keyboard.press("ArrowDown")
             assert page.evaluate("document.activeElement.dataset.menuEntry") == "myCards"
@@ -132,7 +134,7 @@ def test_board_desktop_header_menu(board_set):
             page.click("#hdr-menu [data-menu-close]")
             assert page.locator("#hdr-menu").is_hidden() and page.evaluate("document.activeElement.id") == "hdr-menu-btn"
             after = page.evaluate(BOXES_JS)
-            for key in ("header", "iris", "irisToggle", "wallet", "walletChip"):
+            for key in ("header", "iris", "irisToggle", "wallet"):
                 assert after[key] == closed[key], key
 
             # each entry presses today's control
@@ -174,8 +176,9 @@ def test_board_phone_header_unchanged(board_set):
         try:
             for hidden in ("#hdr-menu-btn", "#hdr-place", "#harvest-btn"):
                 assert not _visible(page, hidden), hidden
-            for shown in ("#page-switch-plots", "#page-switch-cards", "#account-menu-btn", "#player-input", "#player-go-btn"):
+            for shown in ("#page-switch-plots", "#page-switch-cards", "#account-menu-btn", "#player-input"):
                 assert _visible(page, shown), shown
+            assert page.locator("#player-go-btn").count() == 0
             order = page.evaluate("""() => { const b = (id) => document.getElementById(id).getBoundingClientRect();
               return { switchLast: b('page-switch-cards').right >= b('account-menu-btn').right,
                        twoLines: b('page-switch-cards').top > b('player-input').bottom - 1 }; }""")

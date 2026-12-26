@@ -49,7 +49,7 @@ def check_phone_return(kind, page, sheet_y, reduced=False, cancel=False):
         returnFocus:{{groupId:'worker',slotIndex:0}}}};
       S.CERES_PICKER=picker;
       if(kind==='choice') closeGridPickerAfterChoice({{deed_uid:'plot'}},picker);
-      else if(!closeMobilePickerSelection('plot')) throw Error('Back did not close');
+      else if(!closePlotPickerSelection('plot')) throw Error('Back did not close');
       const drain=()=>{{let safety=0;while(frames.length){{
         if(++safety>40)throw Error('unbounded restoration');
         currentFrame++;frames.shift()(performance.now()+currentFrame*16);

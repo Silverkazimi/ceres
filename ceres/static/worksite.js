@@ -1,25 +1,30 @@
 import { resourceFieldMap } from './resources.js';
 import { initCustomSelect, syncCustomSelect } from './customSelect.js';
-import { balancesChanged } from './balances-bus.js';
-import { COMMIT_ICON } from './button-icons.js';
-import { walletSignLabelHtml, walletReady, walletName, walletControlsHtml } from './wallet.js';
+import { BALANCES_CHANGED, balancesChanged } from './balances-bus.js';
+import { COMMIT_ICON, RETURN_ICON } from './button-icons.js';
+import { outcomeHtml, stepScreenStyles } from './step-screen.js';
+import { walletAsk, walletClockHtml, walletGateLabelHtml, walletSignLabelHtml, walletKind, walletReady, walletName, walletControlsHtml } from './wallet.js';
 import { retryBackgroundLayers, worksiteTileArtPath, buildingArtPath } from './art.js';
 import { prepareSigningBatch, requestBroadcastThroughGate, requestSignatureThroughGate } from './broadcast-gate.js';
 import { confirmAction, confirmationState, registerReview } from './shared-confirmer.js';
 import { BOARD, BOARD_GENERATION, CURRENT_PLAYER, catalogNotice, noticeMessage, playerQueryAppend, renderNotices } from './board.js';
-import { esc, fmtSpsPerPp, formatPlotLabel, num, regionLabel } from './format.js';
+import { buildingLevelLabel, esc, fmtSpsPerPp, formatPlotLabel, humanizeInstant, num, regionLabel } from './format.js';
 import { refreshPlotHarvest, serverNowMs, workOrderIconHtml } from './harvest-state.js';
-import { orderCosts } from './order-cost.js';
-import { refreshWorkOrderQueue, workOrderProgress } from './work-order-queue.js';
-import { decorateResourceMentions, resourceIconHtml, territoryCellHtml, tooltipIconPath } from './icons.js';
+import { lastWorkOrderQuantity, openMaterialsPlan, readOrderPlans, rememberWorkOrder, rememberWorkOrderQuantity, saveOrderPlan, stagedWorkOrderRoute, updateStagedOrderSubmission } from './order-plans.js';
+import { minimumNetFor, orderCosts, orderYield } from './order-cost.js';
+import { invalidateWorkOrderQueues, refreshWorkOrderQueue, workOrderProgress, workOrderQueue } from './work-order-queue.js';
+import { decorateResourceMentions, resourceIconHtml, territoryCellHtml, territorySlug, tooltipIconPath } from './icons.js';
 import { operationSignButtonHtml, renderOperationReview, setConfirmationBannerState } from './operations.js';
 import { handleSlotEditorClick } from './picker-actions.js';
+import { renderCheckoutSurface } from './checkout.js';
 import { plotPoweredAfterStage, stagedWorkersForPlot } from './hazard.js';
 import { refreshBoardTotals, updateMountedRow } from './rows.js';
-import { applyStageToRow, reconcileCapPrediction, stageToast, stagedWorksiteBuild, stageWorksiteBuild, stagedEntriesForRow } from './staging.js';
+import { applyStageToRow, reconcileCapPrediction, stageToast, stagedWorksiteBuild, stageWorksiteBuild, stagedEntriesForRow, stagePricedRemovals } from './staging.js';
+import { editorGroups } from './editor.js';
 import { loadSpsRate, spsRateNow } from './sps-rate.js';
 import { ASSET_BASE, S } from './state.js';
-import { clearBuildingPick, clearPlanningBuildingPreview, previewBuildingPick, previewPlanningBuildingPick, buildingFactsHtml, buildingConstructionHtml, buildingItemLabel, buildingRecipeSymbol, buildingPreview, planningBuildingPreview, plannedBuilding, buildingMakesHtml, worksiteProducesHtml, worksiteGroupsHtml, specializationHtml, specializationSummaryHtml } from './building-preview.js';
+import { clearBuildingPick, clearPlanningBuildingPreview, previewBuildingPick, previewPlanningBuildingPick, buildingFactsHtml, buildingConstructionHtml, BLUEPRINT_SYMBOL, buildingItemLabel, buildingOrderOptionLabel, buildingOutputSymbols, buildingRecipeSymbol, buildingPreview, planningBuildingPreview, plannedBuilding, buildingMakesHtml, worksiteProducesHtml, worksiteGroupsHtml, specializationHtml, specializationSummaryHtml } from './building-preview.js';
+import { buildingDecFundingHtml, buildingDecShortfallMessage, buildingMaterialFundingHtml, foremanFit, strongestBuildingForeman } from './building-preview.js';
 import { CURRENT_ROWS } from './table.js';
 import { boardPlanningActive, boardPlanningPlan, boardPlanningStore } from './board-planning.js';
 import { tipAttrs, tipIcon } from './tooltip.js';
@@ -33,24 +38,36 @@ import { tipAttrs, tipIcon } from './tooltip.js';
 // closes, Tab wraps within the panel, focus returns to the trigger on close. Broadcasts go through
 // `requestBroadcastThroughGate` resolves after submission; Keychain signatures are queued separately.
 let WORKSITE_MODAL_RETURN_FOCUS = null;
+let returnFromPlanQueue = null;
 // The currently-selected (non-current) tile's target, or null -- reset on every open.
 export let WORKSITE_MODAL_SELECTED = null;
 let WORKSITE_MODAL_TC = false; // the "build instantly" opt-in; reset on every open, never sticky
 let WORKSITE_PREVIEW_TOKEN = 0; // a preview answer for an older pick, opt-in or session is dropped
 let BUILDING_ACTION_REVIEW = null;
 let BUILDING_REVIEW_TOKEN = 0;
+let worksiteOpenId = 0;
 // One title verb per body state (R-23 §3.7).
 const WORKSITE_MODAL_TITLE = { choose: 'Change worksite', refused: 'Cannot change worksite', completion: 'Complete worksite' };
 const X_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
 let BUILDING_MODE = 'construct';
+let buildingForm = null;
+
+function availableBuildingTargets(row) {
+  const level = row.building ? Number(row.building.level) + 1 : 1;
+  return (row.building_targets || []).filter(target =>
+    target.level === level && (!row.building || target.name === row.building.name));
+}
 
 function selectedBuilding(row) {
-  if (WORKSITE_MODAL_SELECTED) return null;
-  if (boardPlanningActive()) return planningBuildingPreview(row);
-  const picked = buildingPreview(row) || plannedBuilding(row);
-  if (picked && (!row.building || (picked.name === row.building.name && picked.level > row.building.level))) return picked;
-  return row.building ? (row.building_targets || []).find(t => t.name === row.building.name && t.level === Number(row.building.level) + 1) || null : null;
+  if (WORKSITE_MODAL_SELECTED || (!row.building && document.getElementById('worksite-modal-overlay')?.dataset.structureView === 'switch')) return null;
+  const targets = availableBuildingTargets(row);
+  const staged = stagedWorksiteBuild(row.deed_uid);
+  const picked = boardPlanningActive() ? planningBuildingPreview(row)
+    : buildingPreview(row) || (staged?.kind === 'building' && { name: staged.building?.name, level: staged.level })
+      || plannedBuilding(row);
+  return targets.find(target => target.name === picked?.name && target.level === picked?.level)
+    || (row.building && !boardPlanningActive() ? targets[0] : null) || null;
 }
 
 // Both kinds of option use the existing worksite tile component and its states.
@@ -61,26 +78,191 @@ function optionTileHtml({ classes: extraClasses, attributes, inner }) {
 
 function buildingTilesHtml(row) {
   const selected = selectedBuilding(row);
-  const targets = (row.building_targets || []).filter(t => row.building
-    ? t.name === row.building.name && t.level > row.building.level : t.level === 1);
+  const targets = availableBuildingTargets(row);
   return targets.map(t => optionTileHtml({
     classes: `l199-building-choice${selected?.name === t.name && selected?.level === t.level ? ' is-selected' : ''}`,
     attributes: `data-l199-building="${esc(t.name)}" data-l199-tile-level="${t.level}" aria-pressed="${selected?.name === t.name && selected?.level === t.level}"`,
     inner: `<div class="worksite-tile-check" aria-hidden="true">✓</div><div class="worksite-tile-kind">Building</div><div class="worksite-tile-name">${esc(t.name)}${row.building ? ` · level ${t.level}` : ''}</div>`
-      + `<div class="worksite-tile-art ws-building-art"><img src="${buildingArtPath(t.name)}" alt=""></div>`
+      + `<div class="worksite-tile-art ws-building-art"><img src="${buildingArtPath(t.name, t.level)}" alt=""></div>`
       + buildingMakesHtml(t)
       + `<div class="worksite-tile-rate-block"><div class="worksite-tile-rate">${t.slots_total ?? '—'} <span class="worksite-tile-rate-unit">worker slots</span></div><div class="worksite-tile-rate-sub">${t.queue_slots ?? '—'} queue slots · −${num(t.discount * 100, 0)}% order effort</div></div>`,
   })).join('');
 }
 
 function currentStructureHtml(row) {
-  const current = (row.swap_targets || []).find(t => t.is_current);
+  const current = (row.swap_targets || []).find(tile => tile.is_current);
+  if (current) return worksiteTileHtml(current, row.terrain, row);
+  return '<div class="worksite-tile is-current ws-empty-plot" data-worksite-section="current"><div class="worksite-tile-name">No worksite or building</div></div>';
+}
+
+function structureSwitchButton(label, view) {
+  const icon = view === 'switch' && label === 'Switch structure' ? '⇄' : RETURN_ICON;
+  return `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-structure-view="${view}"><span class="ceres-btn__icon" aria-hidden="true">${icon}</span>${label}</button>`;
+}
+
+function catalogBuildingOutputs(target, current) {
+  if (current) return currentBuildingOutputsHtml(target);
+  const localSymbols = Object.keys(target.order_recipes || {});
+  const available = localSymbols.length ? new Set(localSymbols) : null;
+  const recipes = (target.orders || []).filter(recipe => recipe.level == null || recipe.level <= target.level);
+  const products = new Map(recipes.map(recipe => [buildingRecipeSymbol(recipe), recipe.name]).filter(([symbol]) =>
+    symbol && (!available || available.has(symbol))));
+  for (const symbol of localSymbols) {
+    if (!products.has(symbol)) products.set(symbol, buildingItemLabel(symbol));
+  }
+  if (!products.size) return '';
+  const outputs = [...products].map(([symbol, name]) =>
+    `<li>${workOrderIconHtml(symbol)}<span>${esc(name)}</span></li>`).join('');
+  return `<div class="ws-catalog-outputs"><h4>${target.can_specialize ? 'Choose one output' : 'Produces'}</h4><ul>${outputs}</ul></div>`;
+}
+
+function catalogBuildingCard(target, row, { current = false, compare = true, selection = '' } = {}) {
+  const name = esc(target.name);
+  const key = `building:${target.name}`;
+  const selected = selection === key;
+  const art = buildingArtPath(target.name, target.level);
+  const actions = current ? '' : compare
+    ? catalogPickButton(key, target.name, selected)
+    : `<button type="button" class="ceres-btn ceres-btn--choice" data-control-density="comfortable" data-l199-building="${name}" data-l199-tile-level="${target.level}" aria-pressed="${selected}">Select ${name}</button>`;
+  return `<article class="hm-card ws-catalog-card${current ? ' is-current' : selected ? ' is-selected' : ''}"${current ? '' : ` data-structure-option="${esc(key)}"`}>
+    <div class="ws-catalog-art">${art ? `<img src="${esc(art)}" alt="">` : ''}</div>
+    <header class="ws-catalog-card-title"><h3>${name}</h3><span>${current ? 'On this plot · ' : ''}Level ${num(target.level, 0)}</span></header>
+    <dl class="ws-manage-stats ws-catalog-stats">
+      <div><dt>Worker slots</dt><dd>${num(target.slots_total, 0)}</dd></div>
+      <div><dt>Queue slots</dt><dd>${num(target.queue_slots, 0)}</dd></div>
+      <div><dt>Base PP limit</dt><dd>${num(target.level_cap ?? target.cap, 0)}</dd></div>
+    </dl>
+    ${catalogBuildingOutputs(target, current)}
+    ${current ? '' : buildingConstructionHtml(target, row.terrain, { compact: true })}
+    ${!current && target.box_cost ? `<p class="ws-catalog-box">Or ${num(target.box_cost, 0)} × Building in a Box</p>` : ''}
+    ${actions}
+  </article>`;
+}
+
+function catalogPickButton(key, name, selected) {
+  return `<button type="button" class="ceres-btn ceres-btn--choice" data-control-density="comfortable" data-structure-pick="${esc(key)}" aria-label="Select ${esc(name)}" aria-pressed="${selected}">Select</button>`;
+}
+
+function replacementCatalogHtml(row, selection) {
+  const targets = (row.building_targets || []).filter(target =>
+    target.level === 1 && target.name !== row.building.name);
+  const worksites = (row.swap_targets || []).filter(target => !target.is_current);
+  const option = (kind, key, label) => {
+    const value = `${kind}:${key}`;
+    return `<option value="${esc(value)}"${value === selection ? ' selected' : ''}>${esc(label)}</option>`;
+  };
+  return `<div class="ws-replacement">
+    <div class="ws-catalog-toolbar">
+      <div><h3 class="hm-sec-h">Buildings</h3><p>Compare level-one options for this plot.</p></div>
+      <select aria-label="Find a structure" data-structure-replacement hidden tabindex="-1">
+        <option value="">Find a structure</option>
+        ${targets.length ? `<optgroup label="Buildings">${targets.map(target => option('building', target.name, target.name)).join('')}</optgroup>` : ''}
+        ${worksites.length ? `<optgroup label="Worksites">${worksites.map(target => option('worksite', target.target, target.worksite_name)).join('')}</optgroup>` : ''}
+      </select>
+    </div>
+    <div class="ws-catalog-grid">${catalogBuildingCard(row.building, row, { current: true })}${targets.map(target =>
+      catalogBuildingCard(target, row, { selection })).join('')}</div>
+    ${worksites.length ? `<section class="ws-catalog-worksites"><h3 class="hm-sec-h">Worksites</h3><div class="ws-catalog-grid">${worksites.map(tile => {
+      const key = `worksite:${tile.target}`;
+      const selected = selection === key;
+      const art = worksiteTileArtPath(tile.target, row.terrain);
+      return `<article class="hm-card ws-catalog-card${selected ? ' is-selected' : ''}" data-structure-option="${esc(key)}">
+        <div class="ws-catalog-art">${art ? `<img src="${esc(art)}" alt="">` : ''}</div>
+        <header class="ws-catalog-card-title"><h3>${esc(tile.worksite_name)}</h3></header>
+        ${worksiteProducesHtml(tile)}${worksiteRateHtml(tile)}
+        ${worksiteTileNeedsRow(tile.needs_inputs, tile, row)}
+        ${tile.tc_cost == null ? '' : `<p class="ws-catalog-box">${num(tile.tc_cost, 0)} Time Crystals to finish instantly</p>`}
+        ${catalogPickButton(key, tile.worksite_name, selected)}
+      </article>`;
+    }).join('')}</div></section>` : ''}
+  </div>`;
+}
+
+function updateReplacementSelection(overlay, row, value, jump = false) {
+  if (!row) return;
+  const target = (row.swap_targets || []).find(tile => !tile.is_current && value === `worksite:${tile.target}`);
+  WORKSITE_MODAL_TC = false;
+  WORKSITE_PREVIEW_TOKEN += 1;
+  S.WORKSITE_MODAL_PREVIEW = null;
+  WORKSITE_MODAL_SELECTED = target?.target ?? null;
+  overlay.dataset.replacement = value;
+  const select = overlay.querySelector('[data-structure-replacement]');
+  if (select && select.value !== value) {
+    select.value = value;
+    syncCustomSelect(select);
+  }
+  for (const card of overlay.querySelectorAll('[data-structure-option]')) {
+    const selected = card.dataset.structureOption === value;
+    card.classList.toggle('is-selected', selected);
+    card.querySelector('[data-structure-pick]')?.setAttribute('aria-pressed', String(selected));
+    if (selected && jump) {
+      card.scrollIntoView({ block: 'nearest' });
+      card.querySelector('[data-structure-pick]')?.focus({ preventScroll: true });
+    }
+  }
+  if (target) requestWorksitePreview(row, target.target, 0);
+  else renderWorksiteModalBody(row);
+  if (jump) overlay.querySelector('.ws-catalog-card.is-selected [data-structure-pick]')?.focus({ preventScroll: true });
+}
+
+function replacementActionHtml(row, selection) {
+  if (!selection) return '';
+  const region = /(?:^|-)0*(\d+)$/.exec(String(row.region))?.[1];
+  const gameUrl = region && row.plot_id
+    ? `https://splinterlands.com/land/overview/praetoria/${region}/${encodeURIComponent(row.plot_id)}`
+    : 'https://splinterlands.com/land/overview/praetoria';
+  return `<a class="ceres-btn ceres-btn--primary" data-control-density="comfortable" href="${esc(gameUrl)}" target="_blank" rel="noopener noreferrer">Open Land in Splinterlands</a>`;
+}
+
+const WORKSITE_SLOT_LIMIT = 5;
+
+function pendingWorksiteConstruction(row) {
+  const pending = row?.pending_change;
+  return Boolean(pending?.kind === 'worksite_change' && pending.to);
+}
+
+export function worksiteOverflowWorkers(row) {
+  if ((!pendingWorksiteConstruction(row) && !row.worksite_completion) || row.asset_fetch?.status === 'failed') return [];
+  const group = editorGroups(row).find(item => item.id === 'worker');
+  return (group?.slots || []).flatMap((occupant, index) => index >= WORKSITE_SLOT_LIMIT && occupant?.asset_ref
+    ? [{ group, index, occupant }] : []);
+}
+
+function overflowRemovals(row) {
+  const changes = stagedEntriesForRow(row.deed_uid);
+  return worksiteOverflowWorkers(row).filter(({index}) =>
+    !changes.some(entry => entry.group_id === 'worker' && entry.slot_index === index));
+}
+
+function worksiteConversionHtml(row) {
+  const pending = row.pending_change;
+  const count = overflowRemovals(row).length;
+  return `<section class="hm-card"><h3 class="hm-sec-h">${esc(pending.to_label || 'Worksite')} construction</h3>
+    ${count || row.building ? '<p>Finish construction to release any DEC staked to the plot. Sign removals from slots 6 and up in Changes before finishing.</p>' : ''}
+    ${count ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-stage-worksite-overflow>Stage ${count} worker removal${count === 1 ? '' : 's'}</button>` : ''}</section>`;
+}
+
+function manageBuildingHtml(row) {
   const building = row.building;
-  const name = building?.name || current?.worksite_name || 'No worksite';
-  const art = building ? `<img class="l199-building-art" src="${buildingArtPath(name)}" alt="">`
-    : current ? `<div class="ws-current-art">${worksiteTileArtHtml(current.target, row.terrain)}</div>` : '';
-  return `<section class="hm-card ws-current" data-worksite-section="current"><h3 class="hm-sec-h">On this plot</h3><div class="ws-current-summary">${art}<div>${building || current ? `<div class="worksite-tile-kind">${building ? `Building · level ${building.level}` : 'Worksite'}</div>` : ''}<h3>${esc(name)}</h3>`
-    + `<p>${esc(row.terrain || '')}${building ? ` · ${building.slots_used}/${building.slots_total} worker slots` : current ? '' : ' · Choose a worksite or building below.'}</p>${current ? worksiteRateHtml(current) : ''}</div></div></section>`;
+  const number = value => value == null ? '—' : num(value, 0);
+  const stats = [
+    ['Production PP/hour', number(building.pp_per_hour)],
+    ['Base PP cap', number(building.cap ?? building.level_cap)],
+    ['Workers', `${number(building.slots_used)} / ${number(building.slots_total)}`],
+    ['Queue slots', number(building.queue_slots)],
+    ['Foreman', building.foreman || 'None assigned'],
+    ['DEC staked', number(building.dec_stake)],
+  ];
+  const overview = `<section class="hm-card ws-manage-current" data-worksite-section="current">
+    <header class="ws-manage-heading">
+      <img class="ws-manage-art" src="${buildingArtPath(building.name, building.level)}" alt="">
+      <div><h3>${esc(building.name)}</h3><span class="ws-manage-level">Level ${esc(String(building.level))}</span></div>
+    </header>
+    <dl class="ws-manage-stats">${stats.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+    ${currentBuildingOutputsHtml(building)}
+  </section>`;
+  const upgrade = buildingSelectorHtml(row) || `<section class="hm-card ws-manage-no-upgrade"><h3>${availableBuildingTargets(row).length ? 'Choose the next upgrade above' : 'No further upgrade available'}</h3></section>`;
+  return `<div class="ws-manage-layout">${overview}${upgrade}</div>`;
 }
 
 function regionBadge(plot) {
@@ -88,15 +270,241 @@ function regionBadge(plot) {
   return `<span class="ch-plot-badge ${cls}">${esc(regionLabel(plot.region))}</span>`;
 }
 
+let orderFundingTimer = null;
+let orderDraftId = null;
+let orderFundingRequest = null;
+const recentOrderBalances = new Map();
+
+function orderRegions(row) {
+  const regions = new Map();
+  for (const plot of [row, ...(BOARD?.plots || [])]) {
+    const id = String(plot.region || '');
+    if (id && (!regions.has(id) || (!regions.get(id).region_name && plot.region_name))) regions.set(id, plot);
+  }
+  return regions;
+}
+
+function orderCrystals(overlay) {
+  return overlay.querySelector('[data-order-use-tc]')?.checked
+    ? Number(overlay.querySelector('[data-order-tc]').value || 0) : 0;
+}
+
+function orderRequestBody(overlay, result) {
+  const value = field => overlay.querySelector(`[data-order-${field}]`)?.value?.trim();
+  const symbol = value('symbol');
+  return { symbol, qty: result.gross, time_crystals: orderCrystals(overlay),
+    source_region_uid: value('source') || undefined,
+    ...(!BLUEPRINT_SYMBOL.test(symbol) && value('dest') ? { dest_region_uid: value('dest') } : {}) };
+}
+
+// From the click on Sign until the result, one box takes the place of the form and its buttons: the same box as on the
+// New work order screen. `step`: 0 check, 1 approve, 2 game, 3 done; null puts the form back.
+const ORDER_CHECK_FIRST = 'Check Harvest, Work Orders before you order again.';
+const orderSigning = { rows: [], asked: null, checking: false };
+function setOrderSigningProgress(overlay, step, title = '', text = '', tone = 'wait', { asked = null, txId = null, stuck = false } = {}) {
+  const panel = overlay?.querySelector('[data-order-signing]');
+  if (!panel) return;
+  Object.assign(orderSigning, { asked, checking: step === 0 && tone === 'wait' });
+  panel.hidden = step === null;
+  if (step === null) { panel.innerHTML = ''; return; }
+  const button = (action, label, primary) => `<button type="button" class="ceres-btn ceres-btn--${primary ? 'primary' : 'secondary'}" data-control-density="comfortable" data-order-box="${action}">${label}</button>`;
+  panel.innerHTML = outcomeHtml({ step, title, text, tone, txId, rows: orderSigning.rows, clock: walletClockHtml(asked),
+    // HiveAuth shows its request, a new QR code and its cancel button in the wallet box.
+    wallet: asked && walletKind() !== 'keychain' ? walletControlsHtml() : '',
+    actions: tone === 'wait' ? '' : tone === 'good' ? button('close', 'Done', true) : stuck ? button('close', 'Close') : button('back', 'Back to the order') });
+  panel.querySelector?.('[data-order-box]')?.focus({ preventScroll: true });
+}
+
+function orderSigningRows(overlay, row, result, body) {
+  const queue = workOrderQueue(row.deed_uid, { wholePlot: true });
+  const finish = queue && estimatedWorkOrderFinish(row, body, queue);
+  const ready = finish && humanizeInstant(new Date(finish).toISOString(), { compactDate: true });
+  const elsewhere = body.dest_region_uid && body.dest_region_uid !== row.region;
+  return [['You receive', `<span class="os-name">${workOrderIconHtml(body.symbol, 'os-icon')}${num(result.net, 3)} ${esc(buildingItemLabel(body.symbol))}</span>`],
+    ['Building', `<span class="os-name">${esc(row.building.name)}${worksitePlotBadgeHtml(row)}</span>`],
+    ...(ready ? [['Ready', esc(`${ready.local} (${ready.relative})`)]] : []), ...(elsewhere ? [['Delivery to', esc(regionLabel(body.dest_region_uid))]] : [])];
+}
+
+function updateOrderSigning(overlay) {
+  if (BUILDING_MODE !== 'place' || boardPlanningActive()) return;
+  const sign = overlay.querySelector('[data-order-sign]');
+  if (!sign) return;
+  const { ready, queueFull, checking, queueChecking, short } = overlay.querySelector('[data-order-funding]')?.dataset || {};
+  const signing = overlay.dataset.orderSigning === 'true';
+  sign.disabled = signing || ready !== 'true' || queueFull === 'true' || !walletReady();
+  // A faded button says why. While the order is being signed, the steps beside it do.
+  const waits = !signing && (checking === 'true' || queueChecking === 'true');
+  const why = signing || waits ? '' : queueFull === 'true' ? (queueChecking === 'failed' ? 'Queue not checked' : 'Queue is full')
+    : short === 'true' ? 'Not enough inputs' : ready !== 'true' ? 'Order not ready' : '';
+  const label = why || walletGateLabelHtml(walletSignLabelHtml(), waits);
+  if (sign.dataset.label === label) return;
+  sign.dataset.label = label;
+  sign.innerHTML = label;
+}
+
+function fundingBalanceKey(account, region, source, symbol) {
+  return JSON.stringify([account, source === 'wallet' ? 'wallet' : region, symbol]);
+}
+
+function orderFundingCards(items, { checking = false, quantity } = {}) {
+  const exact = value => num(value, 8);
+  return items.map(({ symbol, source, required, available, shortfall }) => {
+    const known = Number.isFinite(available);
+    const status = checking || !known ? '' : shortfall > 0 ? 'is-short' : 'is-funded';
+    const balance = known ? num(available, 3) : checking ? 'Checking…' : 'Unavailable';
+    const unitCost = quantity > 0 && symbol !== 'TC' ? `<div><dt>Per unit</dt><dd>${esc(exact(required / quantity))}</dd></div>` : '';
+    return `<li class="ws-order-funding-card ${status}">
+      ${workOrderIconHtml(symbol, 'ws-order-resource-icon')}
+      <div class="ws-order-funding-name"><strong>${esc(buildingItemLabel(symbol))}</strong><small>${source === 'wallet' ? 'Wallet' : 'Regional inventory'}</small></div>
+      <dl>${unitCost}<div><dt>Required</dt><dd>${esc(exact(required))}</dd></div><div><dt>Available</dt><dd>${esc(balance)}</dd></div></dl>
+      ${!checking && shortfall > 0 ? `<small class="ws-order-shortfall">${esc(exact(shortfall))} short</small>` : ''}
+    </li>`;
+  }).join('');
+}
+
+const orderFundingProblem = overlay => overlay.querySelector('[data-order-funding]')?.dataset.short === 'true'
+  ? 'You do not have enough of every input' : 'Some balances could not be checked';
+
+function showOrderFunding(overlay, payload) {
+  const output = overlay.querySelector('[data-order-funding]');
+  if (!output) return false;
+  const ready = payload.order_ready === true;
+  const items = payload.order_funding || [];
+  const account = CURRENT_PLAYER || BOARD?.player;
+  if (account) {
+    for (const { symbol, source, available } of items) {
+      recentOrderBalances.set(fundingBalanceKey(account, payload.source_region_uid, source, symbol),
+        { available, timestamp: Date.now() });
+    }
+  }
+  output.dataset.ready = String(ready);
+  output.dataset.checking = 'false';
+  output.dataset.short = String(items.some(item => item.shortfall > 0));
+  output.innerHTML = orderFundingCards(items, { quantity: Number(output.dataset.gross) });
+  overlay.querySelector('[data-order-cost]').textContent = ready ? (items.length ? 'All inputs available.' : 'No resources needed.')
+    : items.some(item => item.available == null) || !items.length ? 'Some balances could not be checked.'
+    : '';
+  updateOrderSigning(overlay);
+  return ready;
+}
+
+function scheduleOrderFunding(overlay, row, result, costs) {
+  const output = overlay.querySelector('[data-order-funding]');
+  if (!output || BUILDING_MODE !== 'place' || boardPlanningActive()) return;
+  const status = overlay.querySelector('[data-order-cost]');
+  const body = result && orderRequestBody(overlay, result);
+  const key = body ? JSON.stringify(body) : '';
+  if (output.dataset.quote === key) return;
+  const firstRead = output.dataset.quote === undefined;
+  output.dataset.quote = key;
+  output.dataset.ready = 'false';
+  output.dataset.checking = String(Boolean(body));
+  output.dataset.short = 'false';
+  clearTimeout(orderFundingTimer);
+  orderFundingRequest?.abort();
+  updateOrderSigning(overlay);
+  if (!body) {
+    output.replaceChildren();
+    status.textContent = 'Choose a recipe and enter a valid quantity.';
+    return;
+  }
+  const account = CURRENT_PLAYER || BOARD?.player;
+  const items = [...costs].map(([symbol, required]) => {
+    const source = symbol === 'TC' ? 'wallet' : 'regional';
+    const cached = recentOrderBalances.get(fundingBalanceKey(account, body.source_region_uid || row.region, source, symbol));
+    const available = cached && Date.now() - cached.timestamp < 30000 ? cached.available : null;
+    return { symbol, source, required, available };
+  });
+  output.dataset.gross = String(body.qty);
+  output.innerHTML = orderFundingCards(items, { checking: true, quantity: body.qty });
+  status.textContent = items.some(item => item.available != null)
+    ? 'Refreshing available balances…' : 'Checking available balances…';
+  const current = () => output.isConnected && !overlay.hidden && overlay.dataset.deedUid === row.deed_uid
+    && account === (CURRENT_PLAYER || BOARD?.player) && output.dataset.quote === key && BUILDING_MODE === 'place';
+  orderFundingTimer = setTimeout(async () => {
+    if (!current()) return;
+    const controller = new AbortController();
+    orderFundingRequest = controller;
+    try {
+      const quote = await fetchBuildingPreview(row, body, 'place', controller.signal);
+      if (current() && !controller.signal.aborted) showOrderFunding(overlay, quote);
+    } catch (error) {
+      if (current() && !controller.signal.aborted) {
+        output.innerHTML = orderFundingCards(items.map(item => ({ ...item, available: null })), { quantity: body.qty });
+        status.textContent = error.message || 'Could not check balances.';
+        output.dataset.checking = 'false';
+        updateOrderSigning(overlay);
+      }
+    }
+  }, firstRead ? 0 : 140);
+}
+
+// Running and waiting orders take a slot. A finished order that waits for a claim (status 1) does not.
+function usedQueueSlots(queue) {
+  return queue.filter(order => [2, 3].includes(order.status)).length;
+}
+
+function updateOrderSchedule(overlay, row, result = null) {
+  const panel = overlay.querySelector('[data-order-schedule]');
+  if (!panel) return;
+  const queue = workOrderQueue(row.deed_uid, { wholePlot: true });
+  const capacity = row.building.queue_slots;
+  const occupied = queue && usedQueueSlots(queue);
+  panel.querySelector('[data-order-queue-summary]').textContent = Number.isInteger(capacity) && occupied != null
+    ? `${occupied} of ${capacity} slots used${occupied >= capacity ? ' · Queue full' : ''}` : 'Queue availability unknown';
+  const finishLabel = panel.querySelector('[data-order-finish-summary]');
+  const body = result && orderRequestBody(overlay, result);
+  const finish = body && queue && occupied < capacity ? estimatedWorkOrderFinish(row, body, queue) : null;
+  const end = finish == null ? null : humanizeInstant(new Date(finish), { compactDate: true });
+  finishLabel.textContent = end ? `Estimated finish ${end.local}` : '';
+}
+
+function estimatedWorkOrderFinish(row, body, queue) {
+  const recipe = row.building.order_recipes?.[body.symbol];
+  const rate = row.building.pp_per_hour;
+  if (!(recipe?.pp_required > 0) || !(rate > 0)) return null;
+  const queuedFinishes = queue.filter(order => [2, 3].includes(order.status)).map(order => Date.parse(order.end_date));
+  if (queuedFinishes.some(end => !Number.isFinite(end))) return null;
+  const start = Math.max(serverNowMs(), ...queuedFinishes);
+  // The live work-order queue reports 10,000 PP per Time Crystal.
+  const effort = Math.max(0, recipe.pp_required * body.qty * (1 - (row.building.discount || 0)) - body.time_crystals * 10000);
+  const finish = start + effort / rate * 3600000;
+  return Number.isFinite(finish) && finish < 8.64e15 ? finish : null;
+}
+
 function updateOrderCosts(overlay, row) {
   const output = overlay.querySelector('[data-order-cost]');
   if (!output || !row?.building) return;
   const value = field => overlay.querySelector(`[data-order-${field}]`).value;
-  const costs = orderCosts(row.building, row.terrain, value('symbol'), Number(value('qty')), Number(value('tc')));
-  output.innerHTML = costs ? [...costs].map(([symbol, qty]) =>
-    `<span class="l199-ing">${workOrderIconHtml(symbol)} ${qty.toLocaleString('en-US', { maximumFractionDigits: 8 })} ${esc(symbol === 'TC' && qty !== 1 ? 'Time Crystals' : buildingItemLabel(symbol))}</span>`
-  ).join('') : 'Check the quantity and Time Crystals. No cost available for this selection.';
-  return costs;
+  const symbol = value('symbol');
+  const useCrystals = overlay.querySelector('[data-order-use-tc]').checked;
+  overlay.querySelector('[data-order-crystal-count]').hidden = !useCrystals;
+  overlay.querySelector('[data-order-tc]').disabled = !useCrystals;
+  const targetNet = overlay.querySelector('[data-order-target-net]').checked;
+  const blueprint = BLUEPRINT_SYMBOL.test(symbol);
+  overlay.querySelector('[data-order-destination-field]').hidden = blueprint;
+  overlay.querySelector('[data-order-blueprint-destination]').hidden = !blueprint;
+  const quantity = overlay.querySelector('[data-order-qty]');
+  quantity.dataset.recipe = symbol;
+  const precision = blueprint ? 3 : 2;
+  quantity.step = blueprint ? '0.001' : targetNet ? '0.01' : '1';
+  quantity.min = targetNet ? quantity.step : '1';
+  overlay.querySelector('[data-order-qty-label]').textContent = targetNet ? 'Minimum net amount' : 'Order quantity';
+  const destination = value('dest') || row.region;
+  const requested = quantity.valueAsNumber;
+  const result = symbol && orderYield(requested, { targetNet, blueprint, transported: String(destination) !== String(row.region) });
+  const roundedUp = result && targetNet && result.net - requested > 1e-8;
+  const resultPanel = overlay.querySelector('[data-order-yield]');
+  resultPanel.innerHTML = result ? `<strong>${workOrderIconHtml(symbol)} Estimated claim · ${num(result.net, precision)} ${esc(buildingItemLabel(symbol))}</strong>`
+    + `<small>Produces ${num(result.gross, precision)} before fees · 10% tax (−${num(result.tax, precision)})${result.transport ? ` · 5% transport (−${num(result.transport, 2)})` : ''}</small>`
+    + (blueprint && result.net < 1 ? '<small class="ws-order-net-warning">This order claims less than one usable blueprint.</small>' : '')
+    + (roundedUp && !blueprint ? `<small>Orders use whole units, so the estimate rounds up to meet your minimum of ${num(requested, 2)}.</small>` : '')
+    : symbol ? '<small>Enter a valid quantity. The limit is 100,000 units per order before deductions.</small>' : '';
+  const costs = result && orderCosts(row.building, row.terrain, symbol, result.gross, orderCrystals(overlay));
+  scheduleOrderFunding(overlay, row, costs ? result : null, costs);
+  updateOrderSchedule(overlay, row, costs ? result : null);
+  if (result && !costs) output.textContent = 'Recipe costs are unavailable for this selection.';
+  return costs ? result : null;
 }
 
 function buildingOrdersHtml(row) {
@@ -110,91 +518,249 @@ function buildingOrdersHtml(row) {
   const selectable = row.building.can_specialize
     ? recipes.filter(r => (row.building.specializations || []).includes(r.symbol))
     : recipes;
-  const regions = [...new Map((BOARD?.plots || []).filter(p => p.region).map(p => [p.region, p.region_name || regionLabel(p.region)])).entries()];
-  const options = '<option value="">This plot’s region</option>' + regions.map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join('');
-  return `<section class="hm-card ws-orders" data-worksite-section="orders"><h3 class="hm-sec-h">${esc(row.building.name)} work orders</h3>`
-    + `<div class="ws-order-tabs" role="group" aria-label="Work order views"><button type="button" class="ceres-btn ceres-btn--secondary" data-work-order-view="place" aria-pressed="${BUILDING_MODE === 'place'}">Place order</button><button type="button" class="ceres-btn ceres-btn--secondary" data-work-order-view="claim" aria-pressed="${BUILDING_MODE === 'claim'}">Queue</button></div><div data-work-order-form${BUILDING_MODE === 'claim' ? ' hidden' : ''}>`
-    + `<p>Plot region ${regionBadge(row)}</p><div class="ws-fields"><label>Work order<select data-order-symbol aria-label="Work order"${selectable.length ? '' : ' disabled'}>${selectable.length ? selectable.map(r => `<option value="${esc(r.symbol)}">${esc(r.name)}</option>`).join('') : '<option value="">No eligible recipes available</option>'}</select></label>`
-    + `<label>Quantity<input class="ceres-wide-input" data-control-density="comfortable" type="number" data-order-qty min="1" value="1"></label><label><span>${workOrderIconHtml('TC')} Time Crystals</span><input class="ceres-wide-input" data-control-density="comfortable" type="number" data-order-tc min="0" value="0"></label>`
-    + `<label>Source region<select data-order-source aria-label="Source region">${options}</select></label><label>Destination region<select data-order-dest aria-label="Destination region">${options}</select></label></div>`
-    + '<section data-order-summary><h4>Total cost</h4><div class="l199-inputs" data-order-cost aria-live="polite"></div></section>'
-    + `</div><div data-work-order-queue${BUILDING_MODE === 'place' ? ' hidden' : ''}><p>Loading work order queue…</p></div></section>`;
+  const options = [...orderRegions(row)].map(([id, plot]) =>
+    `<option value="${esc(id)}"${id === String(row.region) ? ' selected' : ''}>${esc(plot.region_name || regionLabel(id))}</option>`).join('');
+  const readyCount = workOrderQueue(row.deed_uid)?.filter(order => order.status === 1).length || 0;
+  const place = BUILDING_MODE === 'place';
+  const tab = (view, label, active) => `<button id="ws-order-tab-${view}" type="button" class="wallet-tab--icon"
+    role="tab" data-work-order-view="${view}" aria-controls="ws-order-panel-${view}" aria-selected="${active}" tabindex="${active ? 0 : -1}">${label}</button>`;
+  return `<section class="ws-orders" data-worksite-section="orders">
+    <div class="hm-tab-rail ws-order-tab-rail"><div class="ceres-tabs wallet-tabs--icons hm-tabs" role="tablist" aria-label="Work order views">
+      ${tab('place', 'Place order', place)}
+      ${tab('claim', `Queue<span data-ready-order-count>${readyCount ? ` · ${readyCount} ready` : ''}</span>`, !place)}
+    </div><p class="ws-order-schedule" data-order-schedule${place ? '' : ' hidden'}><span data-order-queue-summary></span><span data-order-finish-summary></span></p>${boardPlanningActive() ? '' : '<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-rent-settings>Rent settings</button>'}</div>
+    <div id="ws-order-panel-place" role="tabpanel" aria-labelledby="ws-order-tab-place" data-work-order-form${place ? '' : ' hidden'}>
+      <div class="ws-order-layout">
+        <section class="hm-card ws-order-composer" aria-label="Order details">
+          <div class="ws-select-field ws-order-select"><select data-order-symbol aria-label="Recipe"${selectable.length ? '' : ' disabled'}>
+            ${selectable.length ? selectable.map(r => `<option value="${esc(r.symbol)}">${esc(buildingOrderOptionLabel(r.symbol, r.name))}</option>`).join('') : '<option value="">No eligible recipes available</option>'}
+          </select></div>
+          <div class="ws-order-quantity-row">
+            <label><span data-order-qty-label>Minimum net amount</span><input class="ceres-wide-input" data-control-density="comfortable" type="number" data-order-qty min="0.01" max="100000" step="0.01" value="${BLUEPRINT_SYMBOL.test(selectable[0]?.symbol || '') ? 1 : lastWorkOrderQuantity()}"></label>
+            <label class="hm-check ws-net-quantity"><input type="checkbox" data-order-target-net checked>Set minimum net amount</label>
+          </div>
+          <div class="ws-order-regions">
+            <div class="ws-select-field"><span>Source region</span><select data-order-source aria-label="Source region">${options}</select></div>
+            <div class="ws-select-field" data-order-destination-field><span>Destination region</span><select data-order-dest aria-label="Destination region">${options}</select></div>
+            <div class="ws-order-blueprint-destination" data-order-blueprint-destination hidden><strong>Destination</strong><span>Blueprint balance</span></div>
+          </div>
+          <div class="ws-order-crystals">
+            <label class="hm-check"><input type="checkbox" data-order-use-tc>Use Time Crystals</label>
+            <label data-order-crystal-count hidden><span class="sr-only">Time Crystal amount</span><input class="ceres-wide-input" data-control-density="compact" type="number" data-order-tc min="0" value="0" disabled></label>
+          </div>
+          <div class="ws-order-yield" data-order-yield aria-live="polite"></div>
+        </section>
+        <section class="hm-card ws-order-inputs" data-order-summary>
+          <div class="ws-order-inputs-heading"><h3 class="hm-sec-h">Inputs and availability</h3>
+            <button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-order-funding-retry>Refresh balances</button>
+          </div>
+          <p data-order-cost role="status"></p><ul class="ws-building-costs" data-order-funding></ul>
+        </section>
+      </div>
+    </div>
+    <div id="ws-order-panel-claim" role="tabpanel" aria-labelledby="ws-order-tab-claim" data-work-order-queue${place ? ' hidden' : ''}></div>
+  </section>`;
 }
 
-async function showWorkOrderQueue(overlay, row) {
-  const panel = overlay.querySelector('[data-work-order-queue]');
-  panel.innerHTML = '<p role="status">Loading work order queue…</p>';
-  try {
-    const orders = await refreshWorkOrderQueue(row.deed_uid, { force: true });
-    if (overlay.hidden || panel !== overlay.querySelector('[data-work-order-queue]')) return;
-    const statuses = { 1: 'Ready to claim', 2: 'In progress', 3: 'Queued' };
-    const priority = { 2: 0, 3: 1, 1: 2 };
-    const ordered = [...orders].sort((a, b) => (priority[a.status] ?? 3) - (priority[b.status] ?? 3)
-      || (Date.parse(a.start_date) || 0) - (Date.parse(b.start_date) || 0));
-    panel.innerHTML = ordered.length ? `<ul class="ws-order-list">${ordered.map(order => {
+function renderWorkOrderQueue(overlay, panel, orders) {
+  const wholePlot = overlay.dataset.queueScope === 'plot';
+  const ready = orders.filter(order => order.status === 1).length;
+  const count = overlay.querySelector('[data-ready-order-count]');
+  if (count) count.textContent = ready ? ` · ${ready} ready` : '';
+  const claim = overlay.querySelector('[data-claim-orders]');
+  if (claim) claim.disabled = ready === 0;
+  if (!orders.length) {
+    panel.innerHTML = '<div class="hm-card ws-order-empty">No work orders on this plot.</div>';
+    return;
+  }
+  const groups = [[1, wholePlot ? 'Awaiting claim' : 'Ready to claim'], [2, 'In progress'], [3, 'Queued']];
+  const section = (title, items) => items.length ? `<section class="hm-order-group"><h3 class="hm-sec-h">${title}</h3>
+    <ul class="hm-order-grid">${items.map(order => {
+      const symbol = order.item_symbol || '';
+      const name = buildingItemLabel(symbol);
       const progress = workOrderProgress(order, serverNowMs());
-      const status = statuses[order.status] || 'Status unavailable';
-      const name = buildingItemLabel(order.item_symbol || '');
-      const net = order.player_quantity != null && order.player_quantity !== order.total_quantity
-        ? `<small>You receive ${num(order.player_quantity, 2)}</small>` : '';
-      return `<li><div class="ws-queue-line"><strong>${workOrderIconHtml(order.item_symbol)} ${num(order.total_quantity, 0)} ${esc(name)}</strong><span>${status}</span></div>${net}${order.status === 2 && progress !== null ? `<progress value="${progress}" max="100" aria-label="${esc(name)} work order progress"></progress>` : ''}</li>`;
-    }).join('')}</ul>` : '<p>No work orders on this plot.</p>';
+      const finish = order.status !== 1 ? humanizeInstant(order.end_date, { compactDate: true }) : null;
+      const amount = order.status === 1 ? order.player_quantity ?? order.total_quantity : order.total_quantity;
+      const focused = overlay.dataset.focusOrder !== undefined && String(order.work_order_id) === overlay.dataset.focusOrder;
+      return `<li class="hm-order-card${order.status === 1 ? ' is-ready' : ''}"${focused ? ' data-queue-order-focused tabindex="-1"' : ''}>
+        <div class="hm-order-item">${workOrderIconHtml(symbol, 'hm-order-icon')}
+          <div><span class="hm-order-quantity">${num(amount, BLUEPRINT_SYMBOL.test(symbol) ? 3 : 2)}</span><strong>${esc(name)}</strong></div></div>
+        ${order.status === 2 && progress !== null ? `<div class="hm-order-progress"><span class="hm-meter" role="progressbar"
+          aria-label="${esc(name)} work order progress" aria-valuenow="${Math.floor(progress)}" style="--pct:${progress}%"><i></i></span>
+          <small aria-hidden="true">${Math.floor(progress)}%</small></div>` : ''}
+        ${finish ? `<small class="hm-order-finish"><time datetime="${esc(order.end_date)}" aria-label="${order.status === 3 ? 'Estimated finish' : 'Finishes'} ${esc(finish.absolute)}">${esc(finish.absolute)}</time></small>` : ''}
+      </li>`;
+    }).join('')}</ul></section>` : '';
+  panel.innerHTML = groups.map(([status, title]) => section(title, orders.filter(order => order.status === status)
+    .sort((a, b) => (Date.parse(a.end_date) || Infinity) - (Date.parse(b.end_date) || Infinity)))).join('')
+    + section('Other orders', orders.filter(order => ![1, 2, 3].includes(order.status)));
+}
+
+async function showWorkOrderQueue(overlay, row, { force = false } = {}) {
+  const panel = overlay.querySelector('[data-work-order-queue]');
+  const wholePlot = overlay.dataset.queueScope === 'plot';
+  const cached = workOrderQueue(row.deed_uid, { wholePlot });
+  if (cached) renderWorkOrderQueue(overlay, panel, cached);
+  else panel.innerHTML = '<div class="hm-card ws-order-empty" role="status">Loading work order queue…</div>';
+  try {
+    const orders = await refreshWorkOrderQueue(row.deed_uid, { force, wholePlot });
+    if (overlay.hidden || panel !== overlay.querySelector('[data-work-order-queue]') || BUILDING_MODE !== 'claim') return;
+    renderWorkOrderQueue(overlay, panel, orders);
+    if (overlay.dataset.focusOrder !== undefined) {
+      const target = panel.querySelector('[data-queue-order-focused]');
+      if (target) {
+        target.scrollIntoView({ block: 'nearest' });
+        target.focus({ preventScroll: true });
+      } else {
+        panel.insertAdjacentHTML('afterbegin', '<p class="hm-card" role="status">That order is no longer in this queue. Refresh the material plan for the latest estimate.</p>');
+      }
+    }
   } catch {
     if (panel === overlay.querySelector('[data-work-order-queue]')) {
-      panel.innerHTML = '<p role="status">Could not load the work order queue.</p><button type="button" class="ceres-btn ceres-btn--secondary" data-work-order-retry>Retry</button>';
+      panel.innerHTML = '<div class="hm-card ws-order-empty"><p role="status">Could not load the work order queue.</p><button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-work-order-retry>Retry</button></div>';
     }
   }
 }
 
-function specializationChoices(target) {
-  if (!target?.can_specialize) return [];
+function currentBuildingOutputsHtml(building) {
+  if (building.can_specialize && !Array.isArray(building.specializations)) {
+    return '<p class="worksite-tile-makes" data-specialties-status role="status">Checking saved specializations…</p>';
+  }
+  const symbols = [...new Set(buildingOutputSymbols(building)
+    .map(symbol => BLUEPRINT_SYMBOL.test(symbol) ? 'BLUEPRINT' : symbol))];
+  if (!symbols.length) return building.can_specialize ? '<p class="worksite-tile-makes">No specializations selected.</p>' : '';
+  return '<div class="worksite-tile-makes ws-current-outputs"><strong>Current outputs</strong><ul>' + symbols.map(symbol =>
+    `<li>${workOrderIconHtml(symbol)}${esc(symbol === 'BLUEPRINT' ? 'Building blueprints' : buildingItemLabel(symbol))}</li>`
+  ).join('') + '</ul></div>';
+}
+
+function specializationChoices(target, current) {
+  if (!target?.can_specialize || (current?.can_specialize && !Array.isArray(current.specializations))) return [];
+  const existing = new Set(current?.specializations || []);
   const labels = resourceFieldMap('label');
   return (target.orders || []).map(recipe => ({
     name: recipe.name,
     symbol: buildingRecipeSymbol(recipe) || Object.keys(labels).find(key => labels[key] === recipe.name)?.toUpperCase(),
-  })).filter(recipe => recipe.symbol);
+  })).filter(recipe => recipe.symbol && !existing.has(recipe.symbol));
+}
+
+export function buildingBoxCountHtml(available) {
+  return `<small data-building-box-balance>${available == null ? '(balance unavailable)' : `(${num(available, 0)} available)`}</small>`;
+}
+
+const boxBalances = new Map();
+window.addEventListener(BALANCES_CHANGED, ({ detail }) => {
+  recentOrderBalances.clear();
+  if (detail?.player && detail.assets?.includes('BIB')) boxBalances.delete(detail.player);
+});
+
+export function refreshBuildingBoxCount() {
+  const account = CURRENT_PLAYER || BOARD?.player;
+  if (!account) return;
+  const existing = boxBalances.get(account);
+  if (existing?.pending || existing?.expires > Date.now()) return;
+  const state = { available: existing?.available, pending: true };
+  boxBalances.set(account, state);
+  fetch(playerQueryAppend('/api/building-box-balance'), { cache: 'no-store' }).then(async response => {
+    if (!response.ok) return;
+    const { available } = await response.json();
+    if (Number.isFinite(available) && available >= 0) state.available = available;
+  }).catch(() => {}).finally(() => {
+    state.pending = false;
+    state.expires = Date.now() + 30_000;
+    if (account !== (CURRENT_PLAYER || BOARD?.player) || state.available == null) return;
+    document.querySelectorAll('[data-building-box-balance]').forEach(label => {
+      label.textContent = `(${num(state.available, 0)} available)`;
+    });
+  });
+}
+
+export function currentBuildingBoxCount() {
+  return boxBalances.get(CURRENT_PLAYER || BOARD?.player)?.available;
 }
 
 function buildingTargetLabel(row, target) {
   return `${row.building ? 'Upgrade' : 'Build'} ${esc(target.name)} to level ${target.level}`;
 }
 
-function buildingSelectorHtml(row) {
+function buildingSelectorHtml(row, { showProduction = !row.building } = {}) {
   const selected = selectedBuilding(row);
   if (!selected) return '';
   const nextLevel = row.building ? Number(row.building.level) + 1 : 1;
   const crystalCost = selected.construction?.construction_pp_required != null ? Math.ceil(selected.construction.construction_pp_required / 10000) : null;
-  const specialties = specializationChoices(selected);
-  return `<section class="hm-card l199-building-selector" data-worksite-section="details"><h3 class="hm-sec-h">${esc(selected.name)} · target level ${selected.level}</h3>`
-    + specializationHtml(selected, specialties)
-    + `<div class="ws-fields"><label class="hm-check"><input type="checkbox" data-building-tc>Use Time Crystals${crystalCost == null ? '' : ` · ${num(crystalCost, 0)} TC`} for construction</label></div>`
-    + buildingFactsHtml(selected, { compact: true }) + buildingConstructionHtml(selected, row.terrain)
-    + `<p class="l199-note">The foreman takes one worker slot. Only Land cards you own count; rented or delegated ones do not.</p>`
+  const specialties = specializationChoices(selected, row.building);
+  const staged = stagedWorksiteBuild(row.deed_uid);
+  const saved = staged?.building?.name === selected.name && staged.level === selected.level ? staged.construction : null;
+  const form = buildingForm?.target === selected.name && buildingForm.level === selected.level ? buildingForm : saved;
+  const canBox = selected.level === nextLevel && selected.box_cost;
+  if (canBox && !boardPlanningActive()) refreshBuildingBoxCount();
+  const useBox = Boolean(canBox && form?.bib);
+  const useCrystals = Boolean(!useBox && form?.time_crystals);
+  const stagedForemen = row.building ? [] : stagedEntriesForRow(row.deed_uid)
+    .filter(move => move.group_id === 'worker' && move.action !== 'unstake' && !move.txId && move._asset?.foreman_cap > 0)
+    .map(move => move._asset);
+  const strongest = row.building ? null : strongestBuildingForeman(row, [...stagedForemen, ...(row.workers || [])]);
+  const isStagedForeman = stagedForemen.some(worker => worker.asset_ref === strongest?.asset_ref);
+  const fit = strongest ? foremanFit(selected, strongest, { levels: row.building_targets }) : null;
+  const supported = fit?.supportedLevel;
+  const upgradeStats = `<dl class="ws-manage-stats ws-upgrade-stats">
+    <div><dt>Worker slots</dt><dd>${num(selected.slots_total, 0)}</dd></div>
+    <div><dt>Queue slots</dt><dd>${num(selected.queue_slots, 0)}</dd></div>
+    <div><dt>Base PP limit</dt><dd>${num(selected.level_cap, 0)}</dd></div>
+  </dl>`;
+  return `<section class="hm-card l199-building-selector" data-worksite-section="details"><h3 class="hm-sec-h">${row.building ? 'Upgrade to level' : `Build ${esc(selected.name)} · level`} ${selected.level}</h3>`
+    + upgradeStats + specializationHtml(selected, specialties, form?.specialization)
+    + `<div class="ws-fields"><label class="hm-check"><input type="checkbox" data-building-tc${useBox ? ' disabled' : ''}${useCrystals ? ' checked' : ''}>Finish instantly · ${crystalCost == null ? 'Time Crystals' : `${num(crystalCost, 0)} Time Crystals`}</label>`
+    + (canBox ? `<label class="hm-check"><input type="checkbox" data-building-box${useBox ? ' checked' : ''}>Use Building in a Box ×${selected.box_cost} ${buildingBoxCountHtml(currentBuildingBoxCount())}</label>` : '') + '</div>'
+    + (showProduction ? buildingFactsHtml(selected, { compact: true }) : '')
+    + (fit ? `<div class="ws-building-foreman"><strong>${isStagedForeman ? 'Staged Foreman' : 'Foreman'} · ${esc(strongest.name)}</strong><p>${esc(fit.summary)}${supported ? ` · Full capacity through level ${supported}` : ' · Below the level 1 cap'}</p></div>`
+      : (useBox || row.building) ? '' : '<p class="l199-note">Stage an owned Land card to see how much of this building it can power.</p>')
+    + `<div data-building-materials${useBox ? ' hidden' : ''}>${buildingConstructionHtml(selected, row.terrain, { compact: true })}</div>`
+    + `<p class="l199-note" data-building-box-note${useBox ? '' : ' hidden'}>Build instantly with boxes. The plot’s DEC stake still applies.</p>`
+    + '<div data-building-dec-funding></div>'
     + (selected.level !== nextLevel ? `<p class="l199-note">Build each level in order. Complete level ${selected.level - 1} before upgrading to level ${selected.level}.</p>` : '')
-    + (row.building ? `<label class="hm-check"><input type="radio" name="building-action" data-building-mode="construct"${BUILDING_MODE === 'construct' ? ' checked' : ''}>${buildingTargetLabel(row, selected)}</label>` : '')
     + (plannedBuilding(row) ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-l199-clear>Remove the ${esc(plannedBuilding(row).name)} plan</button>` : '') + '</section>';
 }
 
 function buildingActionsHtml(row) {
   const selected = selectedBuilding(row);
   const button = (hook, label, primary = false, disabled = false) => `<button type="button" class="ceres-btn ceres-btn--${primary ? 'primary' : 'secondary'}" data-control-density="comfortable" ${hook}${disabled ? ' disabled' : ''}>${label}</button>`;
-  if (BUILDING_MODE === 'place') return button('data-order-sign', 'Sign work order', true,
-    row.building.can_specialize && !row.building.specializations?.length);
-  if (BUILDING_MODE === 'claim') return button('data-claim-orders', 'Review claim') + button('data-order-sign', 'Sign claim', true, true);
+  const signOrder = () => `<span class="wallet-sign-pair">${walletControlsHtml()}
+    <button type="button" class="hm-btn ceres-btn ceres-btn--primary" data-order-sign data-control-density="comfortable" data-control-case="commit" disabled>${walletSignLabelHtml()}</button></span>`;
+  if (BUILDING_MODE === 'place') return `<span class="ws-order-draft-actions">
+    ${button('data-order-save-draft', 'Stage order')}${button(`data-order-view-changes${orderDraftId ? '' : ' hidden'}`, 'View Changes')}
+    ${button('data-order-plan-materials', 'Preview material plan')}
+    ${readOrderPlans().last[row.deed_uid] ? button('data-order-repeat', 'Repeat last order') : ''}
+  </span>${signOrder()}`;
+  if (BUILDING_MODE === 'claim') return button('data-claim-orders', 'Review claim') + signOrder();
   if (!selected) return '';
   const label = buildingTargetLabel(row, selected);
-  return button('data-building-preview', label, false, selected.level !== (row.building ? Number(row.building.level) + 1 : 1))
-    + button('data-building-sign', `Sign: ${label}`, true, true);
+  const active = stagedWorksiteBuild(row.deed_uid);
+  const canStage = !active?.txId && !active?.confirmed && selected.level === (row.building ? Number(row.building.level) + 1 : 1)
+    && (!selected.can_specialize || specializationChoices(selected, row.building).length > 0);
+  return button('data-building-stage', `Stage ${label}`, true, !canStage)
+    + button('data-order-plan-building', 'Preview material plan', false, selected.level !== (row.building ? Number(row.building.level) + 1 : 1))
+    + (active?.kind === 'building' ? '' : button('data-building-preview', label, false, !canStage)
+      + button(`data-building-sign${row.building && !BUILDING_ACTION_REVIEW ? ' hidden' : ''}`, `Sign: ${label}`, true, !BUILDING_ACTION_REVIEW));
 }
 
 function initWorksiteControls(overlay, row) {
   overlay.querySelectorAll('select').forEach(el => {
-    if (el.matches('[data-order-symbol]')) {
-      initCustomSelect(el, { decorateOption: value => ({ icon: workOrderIconHtml(value) }) });
+    const ariaLabel = el.getAttribute('aria-label');
+    if (el.matches('[data-order-symbol], [data-building-specialization]')) {
+      initCustomSelect(el, { ariaLabel, decorateOption: value => ({ icon: workOrderIconHtml(value) }) });
     } else if (el.matches('[data-order-source], [data-order-dest]')) {
-      const decorate = value => ({ icon: regionBadge((BOARD?.plots || []).find(p => String(p.region) === value) || row) });
-      initCustomSelect(el, { decorateOption: decorate, decorateTrigger: value => ({ ...decorate(value), label: '' }) });
-    } else initCustomSelect(el);
+      const regions = orderRegions(row);
+      initCustomSelect(el, {
+        ariaLabel,
+        decorateOption: value => ({ icon: regionBadge(regions.get(value) || row) }),
+        decorateTrigger: (value, label) => {
+          const slug = territorySlug(regions.get(value)?.territory);
+          return { label, className: slug ? `csel-option-territory region-filled territory-${slug}` : '' };
+        },
+      });
+    } else initCustomSelect(el, { ariaLabel });
+    if (el.closest('.ws-select-field')) el.hidden = true;
   });
   updateOrderCosts(overlay, row);
   overlay.querySelectorAll('.csel-trigger').forEach(el => { el.dataset.controlDensity = 'comfortable'; });
@@ -211,13 +777,30 @@ function planningStructureHtml(row) {
   if (!boardPlanningActive()) return '';
   const structure = boardPlanningPlan()?.structures?.[String(row.deed_uid)];
   const buildingChoice = planningBuildingPreview(row) || (structure?.kind === 'building' ? structure : null);
-  const buildingOptions = (row.building_targets || []).map(target => `<option value="${esc(target.name)}|${target.level}"${buildingChoice && (buildingChoice.name || buildingChoice.target) === target.name && buildingChoice.level === target.level ? ' selected' : ''}>${esc(target.name)} · level ${target.level}</option>`).join('');
+  const buildingOptions = availableBuildingTargets(row).map(target => `<option value="${esc(target.name)}|${target.level}"${buildingChoice && (buildingChoice.name || buildingChoice.target) === target.name && buildingChoice.level === target.level ? ' selected' : ''}>${esc(target.name)} · level ${target.level}</option>`).join('');
   return `<section class="hm-card" role="status">Planned only; nothing is signed${structure ? ` · ${esc(structure.name || structure.target)}${structure.level ? ` level ${structure.level}` : ''}` : ''}.`
     + `${buildingOptions ? `<label>Building and level<select data-plan-building-select><option value="">Choose a building</option>${buildingOptions}</select></label>` : ''}`
     + `${structure ? '<button type="button" class="ceres-btn ceres-btn--secondary" data-plan-structure-remove>Remove planned structure</button>' : ''}</section>`;
 }
 function worksiteBodyForMode(row) {
-  if (document.getElementById('worksite-modal-overlay')?.dataset.screen === 'orders') return buildingOrdersHtml(row);
+  const { screen, structureView, replacement } = document.getElementById('worksite-modal-overlay')?.dataset || {};
+  if (screen === 'orders') return buildingOrdersHtml(row);
+  if (!boardPlanningActive() && pendingWorksiteConstruction(row)) return worksiteConversionHtml(row) + (row.worksite_completion ? worksiteModalBodyHtml(row) : '');
+  if (structureView === 'switch' && row.building) {
+    return replacementCatalogHtml(row, replacement) + (WORKSITE_MODAL_SELECTED
+      ? `<section class="hm-card"><h3 class="hm-sec-h">Review worksite replacement</h3><p>The building’s plot-staked DEC returns when the worksite is complete. Remove workers from slots 6 and up before finishing.</p>${worksiteTcLineHtml(row)}</section>${worksiteSigningCardHtml(row)}` : '');
+  }
+  const worksite = !row.building && (row.swap_targets || []).some(target => target.is_current);
+  if (!boardPlanningActive() && !row.building && !row.worksite_completion) {
+    if (worksite && structureView === 'overview') return `<div class="ws-manage-layout ws-manage-worksite"><section class="hm-card ws-manage-current">${currentStructureHtml(row)}</section></div>`;
+    if (structureView === 'build' && selectedBuilding(row)) {
+      const target = selectedBuilding(row);
+      return `<div class="ws-manage-layout"><section class="hm-card ws-manage-current"><header class="ws-manage-heading">
+        <img class="ws-manage-art" src="${buildingArtPath(target.name, target.level)}" alt="">
+        <div><h3>${esc(target.name)}</h3><span class="ws-manage-level">Level ${target.level}</span></div>
+        </header>${buildingMakesHtml(target)}${buildingFactsHtml(target, { compact: true })}</section>${buildingSelectorHtml(row, { showProduction: false })}</div>`;
+    }
+  }
   return planningStructureHtml(row) + worksiteModalBodyHtml(boardPlanningActive()
     ? { ...row, swap_eligibility: null, worksite_completion: null } : row);
 }
@@ -240,12 +823,21 @@ function ensureWorksiteModalOverlay() {
   // guard suites' handles.
   overlay.innerHTML = `<link rel="stylesheet" href="/static/worksite.css"><div class="harvest-panel changes-panel worksite-panel worksite-modal-panel" role="dialog" aria-modal="true" aria-labelledby="worksite-modal-title">`
     + `<header class="hm-headr"><div><h2 id="worksite-modal-title">Change worksite</h2><p class="worksite-modal-sub"></p></div><button type="button" class="harvest-x ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-mode="icon" data-worksite-action="close" aria-label="Close">${X_ICON}</button></header>`
-    + '<div class="hm-body"><div class="worksite-modal-body"></div></div>'
-    + '<footer class="hm-foot"><span class="hm-note" data-worksite-note data-building-preview-note role="status"></span><span class="hm-btns"><span class="worksite-modal-sign" data-worksite-sign></span></span></footer></div>';
+    + '<div class="hm-body"><div data-order-signing hidden></div><div class="worksite-modal-body"></div></div>'
+    + '<footer class="hm-foot"><div class="ws-footer-status"><span class="hm-note" data-worksite-note data-building-preview-note role="status"></span><span class="hm-note" data-order-plan-entry-note role="status"></span></div><span class="hm-btns"><span data-structure-navigation></span><span class="worksite-modal-sign" data-worksite-sign></span></span></footer></div>';
   overlay.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') { event.preventDefault(); closeWorksiteModal(); return; }
+    const tab = event.target.closest('[data-work-order-view]');
+    if (tab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const [place, queue] = overlay.querySelectorAll('[data-work-order-view]');
+      const next = event.key === 'Home' ? place : event.key === 'End' ? queue : tab === place ? queue : place;
+      next.click();
+      next.focus();
+      return;
+    }
     if (event.key !== 'Tab') return;
-    const focusable = [...overlay.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), summary')].filter(el => el.getClientRects().length);
+    const focusable = [...overlay.querySelectorAll('button:not([disabled]):not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), summary, a[href]')].filter(el => el.getClientRects().length);
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -257,8 +849,55 @@ function ensureWorksiteModalOverlay() {
   // node trips the "at most one dialog node" guard. Click delegation is wired here, once.
   overlay.addEventListener('click', handleSlotEditorClick);
   overlay.addEventListener('click', (event) => {
+    const box = event.target.closest('[data-order-box]')?.dataset.orderBox;
+    if (box === 'close') { closeWorksiteModal(); return; }
     const row = worksiteModalRow(overlay);
-    if (!row) return;
+    if (!row) { if (box) closeWorksiteModal(); return; }   // the plot left the board meanwhile
+    if (box === 'back') {
+      setOrderSigningProgress(overlay, null);
+      delete overlay.querySelector('[data-order-funding]').dataset.quote;
+      updateOrderCosts(overlay, row);
+      checkDraftQueue(overlay, row);
+      overlay.querySelector('[data-order-qty]')?.focus();
+      return;
+    }
+    const removeOverflow = event.target.closest('[data-stage-worksite-overflow]');
+    if (removeOverflow && !boardPlanningActive()) {
+      const specs = overflowRemovals(row);
+      if (!specs.length) return;
+      removeOverflow.disabled = true;
+      stagePricedRemovals(row, specs, 'Worker removals staged in Changes.').then(staged => {
+        if (staged && worksiteModalStillOpenFor(overlay, row.deed_uid)) {
+          closeWorksiteModal();
+          S.CERES_CHECKOUT_OPEN = true;
+          renderCheckoutSurface();
+        }
+      }).catch(error => stageToast(String(error), true)).finally(() => { removeOverflow.disabled = false; });
+      return;
+    }
+    const replacement = event.target.closest('[data-structure-pick]');
+    if (replacement) {
+      updateReplacementSelection(overlay, row, replacement.dataset.structurePick);
+      return;
+    }
+    const structureView = event.target.closest('button[data-structure-view]')?.dataset.structureView;
+    if (structureView) {
+      overlay.dataset.structureView = structureView;
+      delete overlay.dataset.replacement;
+      if (row.building) {
+        WORKSITE_MODAL_SELECTED = null;
+        WORKSITE_PREVIEW_TOKEN += 1;
+        S.WORKSITE_MODAL_PREVIEW = null;
+      }
+      if (row.building) {
+        const title = structureView === 'switch' ? 'Switch structure' : 'Manage building';
+        overlay.querySelector('#worksite-modal-title').innerHTML = `${title} ${worksitePlotBadgeHtml(row)}`;
+      }
+      renderWorksiteModalBody(row);
+      overlay.querySelector('.hm-body').scrollTop = 0;
+      (overlay.querySelector('.ws-catalog-toolbar .csel-trigger, .worksite-tile-option, .ws-catalog-card [data-l199-building]') || overlay.querySelector('[data-structure-view]'))?.focus();
+      return;
+    }
     if (boardPlanningActive() && event.target.closest('[data-plan-structure-remove]')) {
       clearPlanningBuildingPreview(row);
       WORKSITE_MODAL_SELECTED = null;
@@ -270,7 +909,7 @@ function ensureWorksiteModalOverlay() {
       let structure = null;
       if (building) {
         const specialization = overlay.querySelector('[data-building-specialization]')?.value?.trim() || null;
-        if (building.can_specialize && !specializationChoices(building).some(choice => choice.symbol === specialization)) {
+        if (building.can_specialize && !specializationChoices(building, row.building).some(choice => choice.symbol === specialization)) {
           overlay.querySelector('[data-worksite-note]').textContent = 'Choose a specialization first.';
           return;
         }
@@ -286,6 +925,8 @@ function ensureWorksiteModalOverlay() {
     if (boardPlanningActive() && event.target.closest('[data-building-preview], [data-building-sign], [data-order-sign], [data-claim-orders], [data-l199-clear]')) return;
     const pick = event.target.closest('[data-l199-building]');
     if (pick) {
+      if (!boardPlanningActive() && !row.building) overlay.dataset.structureView = 'build';
+      if (buildingForm?.target !== pick.dataset.l199Building || buildingForm?.level !== Number(pick.dataset.l199TileLevel || 1)) buildingForm = null;
       WORKSITE_MODAL_SELECTED = null;
       BUILDING_REVIEW_TOKEN += 1;
       BUILDING_MODE = 'construct';
@@ -295,20 +936,47 @@ function ensureWorksiteModalOverlay() {
       renderWorksiteModalBody(row);
       return;
     }
-    if (event.target.closest('[data-building-preview]')) {
+    if (event.target.closest('[data-building-preview], [data-building-stage], [data-order-plan-building]')) {
       const target = selectedBuilding(row);
       if (!target || target.level !== (row.building ? Number(row.building.level) + 1 : 1)) return;
       const shorthand = target.shorthand || String(target.name).toLowerCase().replaceAll(' ', '_');
-      const body = { bldg_type: shorthand, target_level: target.level, time_crystals: overlay.querySelector('[data-building-tc]')?.checked ? 1 : 0 };
+      const bib = overlay.querySelector('[data-building-box]')?.checked ? target.box_cost : undefined;
+      const body = { bldg_type: shorthand, target_level: target.level, bib, time_crystals: !bib && overlay.querySelector('[data-building-tc]')?.checked ? 1 : 0 };
       const specialization = overlay.querySelector('[data-building-specialization]')?.value?.trim();
       if (target.can_specialize) {
-        if (!specializationChoices(target).some(choice => choice.symbol === specialization)) {
+        if (!specializationChoices(target, row.building).some(choice => choice.symbol === specialization)) {
           overlay.querySelector('[data-building-preview-note]').textContent = 'Choose a specialization before reviewing construction.';
           return;
         }
         body.specialization = specialization;
       }
+      if (event.target.closest('[data-order-plan-building]')) {
+        openMaterialsPlan({ deedUid: row.deed_uid, kind: 'build', body, label: `${target.name} · level ${target.level}` })
+          .catch(error => stageToast(error.message, true));
+        return;
+      }
+      if (event.target.closest('[data-building-stage]')) {
+        const existing = row.building?.specializations;
+        const specializations = [...(Array.isArray(existing) ? existing : []), ...(specialization ? [specialization] : [])];
+        const output_symbols = buildingOutputSymbols({ ...target, specializations });
+        const building = { name: target.name, shorthand, level: target.level, slots_total: target.slots_total,
+          level_cap: target.level_cap, output_symbols };
+        if (!stageWorksiteBuild(row.deed_uid, { kind: 'building', target: shorthand,
+          targetLabel: buildingLevelLabel(target.name, target.level), level: target.level, building, construction: body })) {
+          stageToast('This building is awaiting confirmation.', true);
+          return;
+        }
+        stageToast(`Staged ${buildingLevelLabel(target.name, target.level)}. Review the signing order in Changes.`);
+        closeWorksiteModal();
+        updateMountedRow(row.deed_uid);
+        return;
+      }
+      overlay.querySelector(bib ? '[data-building-box-note]' : '[data-building-materials]')?.scrollIntoView({ block: 'nearest' });
       prepareBuildingPreview(row, body, 'construct');
+      return;
+    }
+    if (event.target.closest('[data-rent-settings]')) {
+      stepScreenStyles().then(() => { closeWorksiteModal(); window.dispatchEvent(new CustomEvent('ceres:rent-settings', { detail: row })); });
       return;
     }
     const orderView = event.target.closest('[data-work-order-view]');
@@ -320,20 +988,128 @@ function ensureWorksiteModalOverlay() {
         BUILDING_REVIEW_TOKEN += 1;
         overlay.querySelector('[data-work-order-form]').hidden = next !== 'place';
         overlay.querySelector('[data-work-order-queue]').hidden = next !== 'claim';
-        overlay.querySelectorAll('[data-work-order-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.workOrderView === next)));
+        overlay.querySelectorAll('[data-work-order-view]').forEach(button => {
+          const active = button.dataset.workOrderView === next;
+          button.setAttribute('aria-selected', String(active));
+          button.tabIndex = active ? 0 : -1;
+        });
         renderWorksiteFooter(overlay, row);
+        if (next === 'place') {
+          delete overlay.querySelector('[data-order-funding]').dataset.quote;
+          updateOrderCosts(overlay, row);
+        } else {
+          clearTimeout(orderFundingTimer);
+          orderFundingRequest?.abort();
+        }
       }
-      if (next === 'claim') showWorkOrderQueue(overlay, row);
+      if (next === 'claim') showWorkOrderQueue(overlay, row, { force: true });
+      return;
+    }
+    if (event.target.closest('[data-order-repeat]')) {
+      const previous = readOrderPlans().last[row.deed_uid];
+      try {
+        if (previous) {
+          orderDraftId = null;
+          delete overlay.querySelector('[data-order-funding]').dataset.queueFull;
+          fillWorkOrderForm(overlay, row, previous);
+        }
+      } catch (error) { stageToast(error.message, true); }
+      return;
+    }
+    if (event.target.closest('[data-order-view-changes]')) {
+      closeWorksiteModal();
+      S.CERES_CHECKOUT_OPEN = true;
+      renderCheckoutSurface();
+      return;
+    }
+    const saveDraft = event.target.closest('[data-order-save-draft]');
+    if (saveDraft || event.target.closest('[data-order-plan-materials]')) {
+      const result = updateOrderCosts(overlay, row);
+      const note = overlay.querySelector('[data-order-plan-entry-note]');
+      if (!result) {
+        const recipe = overlay.querySelector('[data-order-symbol]');
+        const quantity = overlay.querySelector('[data-order-qty]');
+        const yieldPanel = overlay.querySelector('[data-order-yield]');
+        if (!recipe?.value) {
+          if (note) note.textContent = recipe?.disabled
+            ? 'This building has no eligible recipes. Check its available outputs and specializations.'
+            : 'Choose the resource you want this building to produce.';
+          if (recipe?.disabled) note?.scrollIntoView({ block: 'nearest' });
+          else recipe?.focus();
+        } else if (yieldPanel?.querySelector('strong')) {
+          if (note) note.textContent = 'Ceres can’t read the costs for this recipe. Choose another recipe to preview a plan.';
+          recipe.focus();
+        } else {
+          if (note) note.textContent = 'Enter a quantity that fits within 100,000 units before fees to preview the plan.';
+          quantity?.focus();
+        }
+        return;
+      }
+      if (note) note.textContent = '';
+      const body = orderRequestBody(overlay, result);
+      const blueprint = BLUEPRINT_SYMBOL.test(body.symbol);
+      const minNet = blueprint && overlay.querySelector('[data-order-target-net]').checked
+        ? overlay.querySelector('[data-order-qty]').valueAsNumber : null;
+      const entry = { deedUid: row.deed_uid, kind: 'order', body, label: `${num(body.qty, blueprint ? 3 : 0)} ${buildingItemLabel(body.symbol)}`,
+        ...(minNet === null ? {} : { minNet }) };
+      try {
+        if (saveDraft) {
+          const saved = saveOrderPlan('drafts', entry);
+          orderDraftId = saved.id;
+          overlay.querySelector('[data-order-view-changes]').hidden = false;
+          if (note) note.textContent = 'Order staged in Changes.';
+        } else {
+          openMaterialsPlan({ ...entry, expectedNet: result.net, label: `${num(result.net, blueprint ? 3 : 2)} ${buildingItemLabel(body.symbol)} on claim` })
+            .catch(error => { if (note?.isConnected) note.textContent = error.message; });
+        }
+      } catch (error) {
+        if (note) note.textContent = error.message;
+      }
+      return;
+    }
+    if (event.target.closest('[data-order-funding-retry]')) {
+      const output = overlay.querySelector('[data-order-funding]');
+      if (output) delete output.dataset.quote;
+      updateOrderCosts(overlay, row);
+      if (orderDraftId) checkDraftQueue(overlay, row);
       return;
     }
     if (BUILDING_MODE === 'place' && event.target.closest('[data-order-sign]')) {
       const button = event.target.closest('[data-order-sign]');
-      if (button.disabled || !updateOrderCosts(overlay, row)) return;
-      button.disabled = true;
-      const body = { symbol: overlay.querySelector('[data-order-symbol]')?.value?.trim(), qty: Number(overlay.querySelector('[data-order-qty]')?.value), time_crystals: Number(overlay.querySelector('[data-order-tc]')?.value || 0), source_region_uid: overlay.querySelector('[data-order-source]')?.value?.trim() || undefined, dest_region_uid: overlay.querySelector('[data-order-dest]')?.value?.trim() || undefined };
-      prepareBuildingPreview(row, body, 'place').then(review => {
-        if (review && review === BUILDING_ACTION_REVIEW) return confirmBuildingOperation(row);
-      }).finally(() => { button.disabled = false; });
+      if (button.disabled) return;
+      const quantity = overlay.querySelector('[data-order-qty]');
+      if (quantity && !BLUEPRINT_SYMBOL.test(quantity.dataset.recipe || '')) rememberWorkOrderQuantity(quantity.valueAsNumber);
+      const result = updateOrderCosts(overlay, row);
+      if (!result) return;
+      overlay.dataset.orderSigning = 'true';
+      const body = orderRequestBody(overlay, result);
+      orderSigning.rows = orderSigningRows(overlay, row, result, body);
+      setOrderSigningProgress(overlay, 0, 'Checking your stock and the queue…', 'Nothing is sent yet.');
+      updateOrderSigning(overlay);
+      const openId = worksiteOpenId;
+      checkDraftQueue(overlay, row).then(async queue => {
+        if (overlay.hidden || openId !== worksiteOpenId || BUILDING_MODE !== 'place') return;
+        const current = updateOrderCosts(overlay, row);
+        if (!current || JSON.stringify(orderRequestBody(overlay, current)) !== JSON.stringify(body)) {
+          setOrderSigningProgress(overlay, 0, 'The order changed', 'Nothing was sent. Check the order and sign again.', 'warn');
+          return;
+        }
+        if (!queue || overlay.querySelector('[data-order-funding]').dataset.queueFull === 'true') {
+          setOrderSigningProgress(overlay, 0, queue ? 'The queue is full' : 'The queue could not be read', 'Nothing was sent.', 'bad');
+          return;
+        }
+        const finish = BLUEPRINT_SYMBOL.test(body.symbol) ? estimatedWorkOrderFinish(row, body, queue) : null;
+        // The official UI allows about fifteen minutes of variance beyond its estimated finish.
+        if (finish != null) body.max_end_date = new Date(finish + 15 * 60 * 1000).toISOString();
+        const review = await prepareBuildingPreview(row, body, 'place');
+        if (review && review === BUILDING_ACTION_REVIEW) await confirmBuildingOperation(row);
+      }).finally(() => {
+        if (openId !== worksiteOpenId) return;
+        delete overlay.dataset.orderSigning;
+        // The check stopped without a word because the order or the player changed under it.
+        if (orderSigning.checking) setOrderSigningProgress(overlay, 0, 'The order changed', 'Nothing was sent. Check the order and sign again.', 'warn');
+        updateOrderSigning(overlay);
+      });
       return;
     }
     if (event.target.closest('[data-claim-orders]')) { prepareBuildingPreview(row, { bldg_mode: 'building' }, 'claim'); return; }
@@ -352,11 +1128,48 @@ function ensureWorksiteModalOverlay() {
       }
       return;
     }
-    if (event.target.matches('[data-building-mode], [data-building-tc], [data-building-specialization], [data-order-symbol], [data-order-qty], [data-order-tc], [data-order-source], [data-order-dest]')) {
+    if (event.target.matches('[data-structure-replacement]')) {
+      updateReplacementSelection(overlay, worksiteModalRow(overlay), event.target.value, true);
+      return;
+    }
+    if (event.target.matches('[data-building-box]')) {
+      const useBox = event.target.checked;
+      const crystals = overlay.querySelector('[data-building-tc]');
+      if (useBox) crystals.checked = false;
+      crystals.disabled = useBox;
+      overlay.querySelector('[data-building-materials]').hidden = useBox;
+      overlay.querySelector('[data-building-box-note]').hidden = !useBox;
+      overlay.querySelector('[data-building-preview-note]').textContent = '';
+    }
+    if (event.target.matches('[data-building-box], [data-building-tc], [data-building-specialization]')) {
+      const row = worksiteModalRow(overlay);
+      const target = row && selectedBuilding(row);
+      if (target) buildingForm = {
+        target: target.name, level: target.level,
+        bib: overlay.querySelector('[data-building-box]')?.checked ? target.box_cost : undefined,
+        time_crystals: overlay.querySelector('[data-building-tc]')?.checked ? 1 : 0,
+        specialization: overlay.querySelector('[data-building-specialization]')?.value || '',
+      };
+    }
+    if (event.target.matches('[data-order-symbol]')) {
+      const quantity = overlay.querySelector('[data-order-qty]');
+      if (BLUEPRINT_SYMBOL.test(event.target.value)) {
+        quantity.value = '1';
+        overlay.querySelector('[data-order-target-net]').checked = true;
+      } else if (BLUEPRINT_SYMBOL.test(quantity.dataset.recipe || '')) {
+        quantity.value = String(lastWorkOrderQuantity());
+      }
+    }
+    if (event.target.matches('[data-building-mode], [data-building-tc], [data-building-box], [data-building-specialization], [data-order-symbol], [data-order-qty], [data-order-target-net], [data-order-use-tc], [data-order-tc], [data-order-source], [data-order-dest]')) {
       BUILDING_ACTION_REVIEW = null;
       BUILDING_REVIEW_TOKEN += 1;
+      const funding = overlay.querySelector('[data-building-dec-funding]');
+      if (funding) funding.replaceChildren();
       updateOrderCosts(overlay, worksiteModalRow(overlay));
-      if (BUILDING_MODE !== 'place') overlay.querySelectorAll('[data-building-sign], [data-order-sign]').forEach(el => { el.disabled = true; });
+      if (BUILDING_MODE !== 'place') overlay.querySelectorAll('[data-building-sign], [data-order-sign]').forEach(el => {
+        el.disabled = true;
+        if (el.matches('[data-building-sign]') && worksiteModalRow(overlay)?.building) el.hidden = true;
+      });
     }
     if (event.target.matches('[data-building-mode]')) {
       BUILDING_MODE = event.target.dataset.buildingMode;
@@ -373,6 +1186,9 @@ function ensureWorksiteModalOverlay() {
   });
   overlay.addEventListener('input', event => {
     if (!event.target.matches('[data-order-qty], [data-order-tc]')) return;
+    if (event.target.matches('[data-order-qty]') && !BLUEPRINT_SYMBOL.test(event.target.dataset.recipe || '')) {
+      rememberWorkOrderQuantity(event.target.valueAsNumber);
+    }
     BUILDING_ACTION_REVIEW = null;
     BUILDING_REVIEW_TOKEN += 1;
     updateOrderCosts(overlay, worksiteModalRow(overlay));
@@ -503,12 +1319,10 @@ function worksiteRateHtml(tile) {
   return `<div class="worksite-tile-rate">${hero} <span class="worksite-tile-rate-unit">${esc(unit)}</span></div>${sub ? `<div class="worksite-tile-rate-sub">${esc(sub)}</div>` : ''}`;
 }
 
-// Official worksite BUILDING art for one tile. The modal uses the verified public
-// CDN's original 2829x1080 canvas because the locally normalised asset set is
-// deployment-only and gitignored; the canvas keeps the game's left registration.
-function worksiteTileArtHtml(target, terrain, overlay = '') {
+function worksiteTileArtHtml(target, terrain, overlay = '', fit = false) {
   const path = worksiteTileArtPath(target, terrain);
   if (!path) return `<div class="worksite-tile-art is-missing">${overlay}</div>`;
+  if (fit) return `<div class="worksite-tile-art ws-building-art"><img src="${esc(path)}" alt="">${overlay}</div>`;
   return `<div class="worksite-tile-art${path.includes('/land/land199/') ? ' ws-art-square' : ''}"><img class="ws-option-art" src="${esc(path)}" alt="">${overlay}</div>`;
 }
 
@@ -569,7 +1383,7 @@ const WORKSITE_FLAVOUR = {
   grain: { lines: () => [`Rate 1 ${resIcon('grain')}Grain/hour per 50 PP`, 'Every worker eats Grain — run out and harvesting stalls.', terrainList(['Plains', 'River', 'Bog', 'Lake'])] },
   wood: { lines: () => [`Rate 1 ${resIcon('wood')}Wood/hour per 200 PP`, terrainList(['Swamp', 'Forest', 'Tundra', 'Jungle'])] },
   stone: { lines: () => [`Rate 1 ${resIcon('stone')}Stone/hour per 500 PP`, terrainList(['Desert', 'Canyon', 'Hills'])] },
-  iron: { lines: () => [`Rate 1 ${resIcon('iron')}Iron/hour per 2,000 PP`, terrainList(['Mountain', 'Badlands', 'Caldera'])] },
+  iron: { lines: () => [`Rate 1 ${resIcon('ore')}Ore/hour per 2,000 PP`, terrainList(['Mountain', 'Badlands', 'Caldera'])] },
   research: { lines: () => [`The only worksite that finds Totem Fragments`, 'Any terrain · eats all four base resources'] },
   sps: { lines: () => [`A share of the monthly ${resIcon('sps')}SPS pool, split by network mining PP — not a fixed rate`, 'Any terrain'] },
   aura: { lines: () => [`${resIcon('aura')}Aura for Artisan crafting`, 'Any terrain'] },
@@ -665,9 +1479,9 @@ function worksiteTileHtml(tile, terrain, row = null) {
     ? { title: 'Production if built here', body: spsRateTipBody(spsRateNow()), peer: 'worksite_rate' }
     : { title: 'Production if built here', body: 'Projected for this plot · land bonus included when it applies.', peer: 'worksite_rate' };
   const tileTip = worksiteTileTooltipText(tile);
-  const inner = `${tile.is_current ? '<div class="worksite-tile-badge">Current</div>' : '<div class="worksite-tile-check" aria-hidden="true">✓</div>'}
+  const inner = `${tile.is_current ? '<div class="worksite-tile-badge">On this plot</div>' : '<div class="worksite-tile-check" aria-hidden="true">✓</div>'}
     <div class="worksite-tile-kind">Worksite</div><div class="worksite-tile-name">${esc(tile.worksite_name)}</div>
-    ${worksiteTileArtHtml(tile.target, terrain, worksiteLandBonusHtml(tile))}
+    ${worksiteTileArtHtml(tile.target, terrain, worksiteLandBonusHtml(tile), true)}
     ${worksiteProducesHtml(tile)}
     <div class="worksite-tile-rate-block"${tipAttrs(rateTip)}>${worksiteRateHtml(tile)}</div>
     <div class="worksite-tile-data">${rows.join('')}</div>${worksiteAuraNoticeHtml(tile)}`;
@@ -684,7 +1498,7 @@ function worksiteTileHtml(tile, terrain, row = null) {
   // closest()-based delegation still resolves the RATE block's own, more
   // specific tooltip first for anyone hovering that inner area.
   if (tile.is_current) {
-    return `<div class="${classes.join(' ')}" data-worksite-target="${esc(tile.target)}" aria-disabled="true"${tipAttrs(tileTip)}>${inner}</div>`;
+    return `<div class="${classes.join(' ')}" data-worksite-target="${esc(tile.target)}" data-worksite-section="current" aria-disabled="true"${tipAttrs(tileTip)}>${inner}</div>`;
   }
   classes.push('worksite-tile-option');
   return optionTileHtml({ attributes: `data-worksite-action="select-tile" data-worksite-target="${esc(tile.target)}" aria-pressed="false"${tipAttrs(tileTip)}`, inner });
@@ -717,13 +1531,20 @@ function worksiteModalBodyHtml(row) {
     const notice = catalogNotice('worksite_completion_ready', { worksite: completion.to_label, grain_cost: completion.grain_cost });
     return `<div class="hm-card"><section class="worksite-completion"><div class="worksite-completion-art">${worksiteTileArtHtml(completion.to, row.terrain)}</div><p class="worksite-completion-lead">${decorateResourceMentions(esc(noticeMessage(notice)))}</p></section></div>${worksiteSigningCardHtml(row)}`;
   }
+  if (row.building) return manageBuildingHtml(row);
   const eligibility = row.swap_eligibility;
   const stageOnly = worksiteStageOnly(row);
-  if (eligibility && eligibility.eligible === false && !isFirstClear(row) && !stageOnly) {
-    // H1 -- the refusal renders IN PLACE OF the tile row, never a dead greyed-out control.
-    return `<div class="hm-card worksite-modal-refusal">${renderNotices([eligibility.notice], 'op-state-notice')}</div>${buildingSelectorHtml(row)}`;
-  }
-  const tiles = (row.swap_targets || []).filter(tile => !tile.is_current).map((tile) => worksiteTileHtml(tile, row.terrain, row)).join('');
+  const refused = eligibility && eligibility.eligible === false && !isFirstClear(row) && !stageOnly;
+  const tiles = refused ? '' : (row.swap_targets || []).filter(tile => !tile.is_current)
+    .map(tile => worksiteTileHtml(tile, row.terrain, row)).join('');
+  const showCatalog = !boardPlanningActive();
+  const buildings = showCatalog ? availableBuildingTargets(row) : [];
+  const options = `<section class="hm-card ws-tiles" data-worksite-section="options"><h3 class="hm-sec-h">Worksites and buildings</h3>`
+    + worksiteGroupsHtml(tiles, showCatalog ? '' : buildingTilesHtml(row), currentStructureHtml(row))
+    + (buildings.length ? `<section class="ws-catalog-worksites"><h3 class="hm-sec-h">Buildings</h3><div class="ws-catalog-grid">${buildings.map(target =>
+      catalogBuildingCard(target, row, { compare: false })).join('')}</div></section>` : '')
+    + (refused ? `<div class="worksite-modal-refusal">${renderNotices([eligibility.notice], 'op-state-notice')}</div>` : '') + '</section>';
+  if (refused) return options + buildingSelectorHtml(row);
   const tail = stageOnly ? '' : isFirstClear(row)
     ? firstClearNoteHtml(row) + (row.worksite_tc_cost != null ? worksiteTcLineHtml(row) : '')
     : worksiteTcLineHtml(row);
@@ -732,9 +1553,7 @@ function worksiteModalBodyHtml(row) {
     : worksiteSigningCardHtml(row);
   // while staging is possible the red "no power ... then try again" refusal is not shown -- the staging card
   // (worksiteStageNoticeHtml) explains the Power Core way instead.
-  return currentStructureHtml(row)
-    + `<section class="hm-card ws-tiles" data-worksite-section="options"><h3 class="hm-sec-h">Worksites and buildings</h3>${worksiteGroupsHtml(tiles, buildingTilesHtml(row))}</section>`
-    + (selectedBuilding(row) ? buildingSelectorHtml(row) : `<section class="hm-card" data-worksite-section="details"><h3 class="hm-sec-h">${esc((row.swap_targets || []).find(t => t.target === WORKSITE_MODAL_SELECTED)?.worksite_name || 'Worksite details')}</h3>${tail}${signingHtml}</section>`);
+  return options + (selectedBuilding(row) ? buildingSelectorHtml(row) : `<section class="hm-card" data-worksite-section="details"><h3 class="hm-sec-h">${esc((row.swap_targets || []).find(t => t.target === WORKSITE_MODAL_SELECTED)?.worksite_name || 'Worksite details')}</h3>${tail}${signingHtml}</section>`);
 }
 
 // The "build instantly" opt-in, under the tiles. Disabled ONLY when the balance is known and
@@ -742,6 +1561,9 @@ function worksiteModalBodyHtml(row) {
 function worksiteTcLineHtml(row) {
   const cost = worksiteTcCost(row);
   const balance = BOARD?.tc_balance;
+  if (row.building && (row.workers || []).some(worker => Number(worker.slot) > WORKSITE_SLOT_LIMIT)) {
+    return '<p>Remove workers from slots 6 and up before an instant build.</p>';
+  }
   const short = cost == null || !!(balance && balance.value !== null && balance.value !== undefined && balance.value < cost);
   return `<label class="hm-check worksite-modal-tc${short ? ' is-off' : ''}"${tipAttrs({ title: 'Build instantly', body: 'Skips construction time using Time Crystals, spent only if you sign.', peer: 'worksite_controls' })}><input type="checkbox" aria-label="Build instantly with Time Crystals"${WORKSITE_MODAL_TC ? ' checked' : ''}${short ? ' disabled' : ''}><span class="worksite-modal-tc-text">${esc(worksiteTcLineText(balance, cost))}</span></label>`;
 }
@@ -950,13 +1772,52 @@ export function stageThisWorksiteBuild(row, target) {
 
 function renderWorksiteFooter(overlay, row = worksiteModalRow(overlay)) {
   if (!overlay || !row) return;
+  const navigation = overlay.querySelector('[data-structure-navigation]');
+  const viewName = overlay.dataset.structureView;
+  const schedule = overlay.querySelector('[data-order-schedule]');
+  if (schedule) schedule.hidden = BUILDING_MODE !== 'place';
+  navigation.innerHTML = overlay.dataset.screen === 'orders' || boardPlanningActive() || row.worksite_completion ? ''
+    : row.building && viewName === 'overview' ? structureSwitchButton('Switch structure', 'switch')
+    : !row.building && viewName === 'build' ? structureSwitchButton('Back to structures', 'switch')
+    : !row.building && viewName === 'switch' && (row.swap_targets || []).some(target => target.is_current)
+      ? structureSwitchButton('Back to worksite', 'overview') : '';
   if (overlay.dataset.screen === 'orders') {
+    const draftNote = overlay.querySelector('[data-order-plan-entry-note]');
+    if (BUILDING_MODE !== 'place' && draftNote) draftNote.textContent = '';
     const note = overlay.querySelector('[data-worksite-note]');
     const summary = overlay.querySelector('[data-order-summary]');
     if (summary) summary.hidden = BUILDING_MODE === 'claim';
-    if (note) note.textContent = BUILDING_MODE === 'claim' ? 'Claiming collects completed orders across your buildings.' : 'Check the total cost. Your wallet will ask for Active approval.';
+    const wholeQueue = BUILDING_MODE === 'claim' && overlay.dataset.queueScope === 'plot';
+    if (note && !(BUILDING_MODE === 'place' && overlay.dataset.orderSigning === 'true')) note.textContent = wholeQueue ? 'Showing all orders on this plot. Claim your own completed orders from Harvest.'
+      : BUILDING_MODE === 'claim' ? 'Claiming collects completed orders across your buildings.' : 'Check the total cost. Your wallet will ask for Active approval.';
     const sign = overlay.querySelector('[data-worksite-sign]');
-    if (sign) sign.innerHTML = buildingActionsHtml(row);
+    if (sign) sign.innerHTML = wholeQueue ? '' : buildingActionsHtml(row);
+    updateOrderSigning(overlay);
+    return;
+  }
+  const view = overlay.dataset.structureView;
+  if (!boardPlanningActive() && pendingWorksiteConstruction(row)) {
+    const review = S.WORKSITE_MODAL_PREVIEW;
+    const stagedOverflow = stagedEntriesForRow(row.deed_uid).some(entry => entry.group_id === 'worker' && entry.slot_index >= WORKSITE_SLOT_LIMIT);
+    const hasOverflow = overflowRemovals(row).length > 0 || stagedOverflow;
+    overlay.querySelector('[data-worksite-note]').textContent = row.worksite_completion
+      ? hasOverflow ? 'Sign the worker removals in Changes first.' : worksiteFooterNote(row, review) : '';
+    overlay.querySelector('[data-worksite-sign]').innerHTML = row.worksite_completion && !hasOverflow ? worksiteSignButtonHtml(row, review) : '';
+    return;
+  }
+  const hasWorksite = !row.building && (row.swap_targets || []).some(target => target.is_current);
+  const switchable = !row.worksite_completion && !boardPlanningActive() && (row.building || hasWorksite);
+  if (switchable && (view === 'overview' && hasWorksite || view === 'switch' && row.building)) {
+    const replacement = view === 'switch' ? overlay.dataset.replacement : '';
+    const review = S.WORKSITE_MODAL_PREVIEW;
+    overlay.querySelector('[data-worksite-note]').textContent = WORKSITE_MODAL_SELECTED
+      ? review?.error || (review?.loading ? 'Preparing the replacement…' : '')
+      : replacement ? 'Use Repurpose on the plot in Splinterlands.' : '';
+    overlay.querySelector('[data-worksite-sign]').innerHTML = view === 'switch'
+      ? structureSwitchButton('Back to building', 'overview') + (WORKSITE_MODAL_SELECTED
+        ? `<span class="wallet-sign-pair">${walletControlsHtml()}${operationSignButtonHtml({ deed_uid: row.deed_uid }, review, { surface: 'worksite' })}</span>`
+        : replacementActionHtml(row, replacement))
+      : structureSwitchButton('Switch structure', 'switch');
     return;
   }
   if (boardPlanningActive()) {
@@ -969,7 +1830,7 @@ function renderWorksiteFooter(overlay, row = worksiteModalRow(overlay)) {
   const review = S.WORKSITE_MODAL_PREVIEW;
   const note = overlay.querySelector('[data-worksite-note]');
   if (note) {
-    note.innerHTML = selectedBuilding(row) ? 'Review the costs before signing with your wallet.' : decorateResourceMentions(esc(worksiteFooterNote(row, review)));  // icon after the resource name
+    note.innerHTML = selectedBuilding(row) ? 'Review costs before signing.' : row.building ? '' : decorateResourceMentions(esc(worksiteFooterNote(row, review)));  // icon after the resource name
     note.className = `hm-note${review?.error ? ' is-danger' : ''}`;
   }
   const sign = overlay.querySelector('[data-worksite-sign]');
@@ -1038,28 +1899,48 @@ export async function openWorksiteFeedModal(deedUid) {
   if (row) return openWorksiteModal(row);
 }
 
-export async function openBuildingOrdersModal(row) {
+export async function openBuildingOrdersModal(row, { queue = false, orderId, wholePlot = false, onClose = null } = {}) {
   if (!row?.building || row.is_construction || boardPlanningActive()) return;
   await openWorksiteModal(row, { screen: 'orders' });
-  if (!row.building.can_specialize || Array.isArray(row.building.specializations)) return;
-  const overlay = document.getElementById('worksite-modal-overlay');
-  if (overlay?.hidden || overlay?.dataset.deedUid !== row.deed_uid || overlay.dataset.screen !== 'orders') return;
-  const token = BUILDING_REVIEW_TOKEN;
-  const current = () => token === BUILDING_REVIEW_TOKEN && !overlay.hidden && worksiteModalRow(overlay) === row;
+  const ordersOverlay = document.getElementById('worksite-modal-overlay');
+  if (ordersOverlay?.hidden || ordersOverlay?.dataset.deedUid !== row.deed_uid) return;
+  if (queue) {
+    returnFromPlanQueue = onClose;
+    if (wholePlot) ordersOverlay.dataset.queueScope = 'plot';
+    if (orderId != null) ordersOverlay.dataset.focusOrder = String(orderId);
+    ordersOverlay.querySelector('[data-work-order-view="claim"]')?.click();
+    return;
+  }
+  checkDraftQueue(ordersOverlay, row);
+  refreshWorkOrderQueue(row.deed_uid).then(orders => {
+    if (ordersOverlay?.hidden || ordersOverlay?.dataset.deedUid !== row.deed_uid) return;
+    const count = ordersOverlay.querySelector('[data-ready-order-count]');
+    const ready = orders.filter(order => order.status === 1).length;
+    if (count) count.textContent = ready ? ` · ${ready} ready` : '';
+  }).catch(() => {});
+}
+
+async function refreshSavedSpecialties(row, overlay, openId) {
+  const building = row.building;
+  if (!building?.can_specialize || Array.isArray(building.specializations) || boardPlanningActive()) return;
+  const current = () => openId === worksiteOpenId && !overlay.hidden
+    && worksiteModalRow(overlay)?.building === building;
   const note = overlay.querySelector('[data-building-preview-note]');
-  note.textContent = 'Loading saved specialties…';
+  if (overlay.dataset.screen === 'orders' && note) note.textContent = 'Checking saved specializations…';
   try {
     const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(row.deed_uid)}/expand`), { method: 'POST' });
-    if (!response.ok) throw new Error('Could not load building specialties.');
-    const refreshed = await response.json();
+    if (!response.ok) throw new Error('Could not load building specializations.');
+    const { building: refreshed } = await response.json();
     if (!current()) return;
-    if (refreshed.building?.name !== row.building.name || refreshed.building.level !== row.building.level
-        || !Array.isArray(refreshed.building.specializations)) throw new Error('Saved specialties are unavailable.');
-    row.building.specializations = refreshed.building.specializations;
+    if (refreshed?.name !== building.name || refreshed.level !== building.level
+        || !Array.isArray(refreshed.specializations)) throw new Error('Saved specializations are unavailable.');
+    building.specializations = refreshed.specializations;
+    if (note?.textContent === 'Checking saved specializations…') note.textContent = '';
     renderWorksiteModalBody(row);
-    renderWorksiteFooter(overlay, row);
   } catch {
-    if (current()) note.textContent = 'Could not load saved specialties. Reopen Work orders to retry.';
+    if (!current()) return;
+    const status = overlay.querySelector('[data-specialties-status]') || note;
+    if (status) status.textContent = 'Could not load saved specializations. Reopen this screen to retry.';
   }
 }
 
@@ -1076,12 +1957,25 @@ export async function openWorksiteModal(row, { screen = 'structure' } = {}) {
       return;
     }
   }
-  if (screen !== 'orders' && (!Array.isArray(row.swap_targets) || row.swap_targets.length === 0) && !row.worksite_completion && !row.building_targets?.length) return;
+  if (screen !== 'orders' && !row.building && !pendingWorksiteConstruction(row)
+      && !row.swap_targets?.length && !row.worksite_completion && !row.building_targets?.length) return;
   ensureWorksiteModalOverlay();
   const overlay = document.getElementById('worksite-modal-overlay');
+  orderDraftId = null;
+  returnFromPlanQueue = null;
   overlay.dataset.screen = screen;
+  if (screen === 'orders') stepScreenStyles();   // the signing box
+  delete overlay.dataset.queueScope;
+  delete overlay.dataset.focusOrder;
+  overlay.dataset.structureView = 'overview';
+  delete overlay.dataset.replacement;
+  const openId = ++worksiteOpenId;
   WORKSITE_MODAL_RETURN_FOCUS = document.activeElement;
   overlay.dataset.deedUid = row.deed_uid;
+  delete overlay.dataset.orderSigning;
+  overlay.querySelector('[data-order-plan-entry-note]').textContent = '';
+  setOrderSigningProgress(overlay, null);
+  buildingForm = null;
   // Nothing is inherited from a previous modal session; the kept staged choice is account plan state.
   S.WORKSITE_MODAL_PREVIEW = null;
   S.WORKSITE_MODAL_LAST_VERIFY = null;
@@ -1101,27 +1995,138 @@ export async function openWorksiteModal(row, { screen = 'structure' } = {}) {
   const state = worksiteModalState(row);
   const panel = overlay.querySelector('.worksite-modal-panel');
   if (panel) panel.dataset.worksiteState = state;
-  overlay.querySelector('#worksite-modal-title').innerHTML = `${esc(screen === 'orders' ? 'Work orders' : row.building ? 'Manage building' : isFirstClear(row) ? 'Choose worksite' : WORKSITE_MODAL_TITLE[state])} ${worksitePlotBadgeHtml(row)}`;
-  overlay.querySelector('.worksite-modal-sub').textContent = worksiteSubtitleText(row);
+  const title = screen === 'orders' ? 'Work orders' : pendingWorksiteConstruction(row) && state !== 'completion'
+    ? 'Manage worksite construction' : state === 'completion' ? WORKSITE_MODAL_TITLE[state]
+      : row.building ? 'Manage building' : isFirstClear(row) ? 'Choose worksite' : WORKSITE_MODAL_TITLE[state];
+  overlay.querySelector('#worksite-modal-title').innerHTML = `${esc(title)} ${worksitePlotBadgeHtml(row)}`;
+  overlay.querySelector('.worksite-modal-sub').textContent = screen !== 'orders' && row.building ? (row.terrain || '') : worksiteSubtitleText(row);
   overlay.querySelector('.worksite-modal-body').innerHTML = worksiteBodyForMode(row);
   initWorksiteControls(overlay, row);
   applyPlanningModalMode(overlay);
   retryBackgroundLayers(overlay);
   // the SPS tile fills in its SPS/hr once the pool rate arrives; never blocks the open.
   const spsTile = (row.swap_targets || []).find((tile) => tile.rate?.kind === 'pool_share');
-  if (spsTile && !boardPlanningActive()) {
+  if (screen !== 'orders' && !row.building && spsTile && !boardPlanningActive()) {
     const shown = spsTileHourly(spsTile);
-    loadSpsRate().then(() => { if (spsTileHourly(spsTile) !== shown) renderWorksiteModalBody(row); });
+    loadSpsRate().then(() => { if (openId === worksiteOpenId && spsTileHourly(spsTile) !== shown) renderWorksiteModalBody(row); });
   }
   selectWorksiteTile(overlay, WORKSITE_MODAL_SELECTED);
   overlay.hidden = false;
   // One step: a ready worksite's Grain payment is prepared at once; the footer button pays and signs.
   if (state === 'completion' && !boardPlanningActive()) requestWorksiteCompletionPreview(row);
-  const focusTarget = state === 'choose' ? overlay.querySelector('.worksite-tile-option') : overlay.querySelector('.harvest-x');
+  // A built plot opens on its current building with no tiles yet, so focus falls back to Close.
+  const focusTarget = (state === 'choose' && overlay.querySelector('.worksite-tile-option')) || overlay.querySelector('.harvest-x');
   focusTarget?.focus();
+  await refreshSavedSpecialties(row, overlay, openId);
+}
+
+// "Set minimum net amount" is always preselected: an earlier order shows what it brings, and its size stays the same.
+function fillWorkOrderForm(overlay, row, body, savedMinimum = null) {
+  const blueprint = BLUEPRINT_SYMBOL.test(body.symbol);
+  const minNet = savedMinimum ?? minimumNetFor(Number(body.qty), { blueprint,
+    transported: !blueprint && String(body.dest_region_uid || row.region) !== String(row.region) });
+  for (const [field, value] of Object.entries({ symbol: body.symbol, qty: minNet ?? body.qty, tc: body.time_crystals || 0,
+    source: body.source_region_uid || row.region, dest: BLUEPRINT_SYMBOL.test(body.symbol) ? row.region : body.dest_region_uid || row.region })) {
+    const input = overlay.querySelector(`[data-order-${field}]`);
+    if (!input) continue;
+    if (input.options && value && ![...input.options].some(option => option.value === value)) {
+      throw new Error('This order uses a recipe or region that is no longer available.');
+    }
+    input.value = value ?? '';
+    if (input.options) syncCustomSelect(input);
+  }
+  overlay.querySelector('[data-order-target-net]').checked = minNet !== null;
+  overlay.querySelector('[data-order-use-tc]').checked = Number(body.time_crystals) > 0;
+  updateOrderCosts(overlay, row);
+}
+
+async function checkDraftQueue(overlay, row) {
+  const funding = overlay.querySelector('[data-order-funding]');
+  const note = overlay.querySelector('[data-worksite-note]');
+  if (!funding) return;
+  funding.dataset.queueFull = 'true';
+  funding.dataset.queueChecking = 'true';
+  updateOrderSigning(overlay);
+  try {
+    const queue = await refreshWorkOrderQueue(row.deed_uid, { force: true, wholePlot: true });
+    if (overlay.hidden || overlay.dataset.deedUid !== row.deed_uid || !funding.isConnected) return;
+    const limit = row.building.queue_slots;
+    if (!Number.isInteger(limit)) throw new Error('Queue limit unavailable.');
+    const used = usedQueueSlots(queue);
+    funding.dataset.queueFull = String(used >= limit);
+    funding.dataset.queueChecking = 'false';
+    updateOrderCosts(overlay, row);
+    updateOrderSigning(overlay);
+    return queue;
+  } catch (error) {
+    if (funding.isConnected && note) note.textContent = error.message || 'Could not check the queue.';
+    if (funding.isConnected) {
+      funding.dataset.queueChecking = 'failed';
+      updateOrderSigning(overlay);
+    }
+  }
+}
+
+export async function reviewBuildingGoal(goal) {
+  const account = BOARD?.player;
+  const row = BOARD?.plots.find(plot => plot.deed_uid === goal.deedUid);
+  if (!row) throw new Error('This building goal’s plot is unavailable.');
+  if (!row.building_targets?.length) {
+    const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(goal.deedUid)}`), { cache: 'no-store' });
+    if (!response.ok) throw new Error('Couldn’t load the building details. Try reviewing the goal again.');
+    const { building_targets } = await response.json();
+    if (BOARD?.player !== account || !BOARD.plots.includes(row)) throw new Error('The Board changed. Reopen this plan to continue.');
+    row.building_targets = building_targets;
+  }
+  const target = row?.building_targets?.find(item => item.level === goal.body.target_level
+    && (item.shorthand || String(item.name).toLowerCase().replaceAll(' ', '_')) === goal.body.bldg_type);
+  if (!target || row.is_construction || target.level !== (row.building ? Number(row.building.level) + 1 : 1)) {
+    throw new Error('This upgrade is no longer available. Open Manage Building to choose the current level.');
+  }
+  S.CERES_CHECKOUT_OPEN = false;
+  renderCheckoutSurface();
+  await openWorksiteModal(row);
+  WORKSITE_MODAL_SELECTED = null;
+  previewBuildingPick(row, target.name, target.level);
+  buildingForm = { ...goal.body, target: target.name, level: target.level };
+  const overlay = document.getElementById('worksite-modal-overlay');
+  renderWorksiteModalBody(row);
+  renderWorksiteFooter(overlay, row);
+  overlay.querySelector('[data-building-preview]')?.focus();
+}
+
+export async function openRepeatWorkOrder(row, body) {
+  if (boardPlanningActive()) throw new Error('Exit Board Planning to repeat a live work order.');
+  const account = BOARD?.player;
+  const expectedOpenId = worksiteOpenId + 1;
+  await openWorksiteModal(row, { screen: 'orders' });
+  const overlay = document.getElementById('worksite-modal-overlay');
+  if (BOARD?.player !== account || worksiteOpenId !== expectedOpenId || !overlay || overlay.hidden
+      || overlay.dataset.deedUid !== row.deed_uid || overlay.dataset.screen !== 'orders'
+      || BUILDING_MODE !== 'place' || !overlay.querySelector('[data-order-symbol]')) return;
+  fillWorkOrderForm(overlay, row, body);
+  await checkDraftQueue(overlay, row);
+}
+
+export async function reviewDraftWorkOrder(draft) {
+  if (draft.submission) throw new Error('Resume this order from Changes to check its pending transaction.');
+  const row = BOARD?.plots.find(plot => plot.deed_uid === draft.deedUid);
+  if (!row?.building || row.is_construction) {
+    throw new Error('This work order’s building is unavailable.');
+  }
+  S.CERES_CHECKOUT_OPEN = false;
+  renderCheckoutSurface();
+  await openWorksiteModal(row, { screen: 'orders' });
+  const overlay = document.getElementById('worksite-modal-overlay');
+  fillWorkOrderForm(overlay, row, draft.body, draft.minNet ?? null);
+  orderDraftId = draft.id;
+  await checkDraftQueue(overlay, row);
 }
 
 export function closeWorksiteModal() {
+  clearTimeout(orderFundingTimer);
+  orderFundingRequest?.abort();
+  worksiteOpenId += 1;
   const overlay = document.getElementById('worksite-modal-overlay');
   const row = overlay ? worksiteModalRow(overlay) : null;
   if (row) clearPlanningBuildingPreview(row);
@@ -1135,6 +2140,9 @@ export function closeWorksiteModal() {
   S.WORKSITE_MODAL_PREVIEW = null;
   if (WORKSITE_MODAL_RETURN_FOCUS && typeof WORKSITE_MODAL_RETURN_FOCUS.focus === 'function') WORKSITE_MODAL_RETURN_FOCUS.focus();
   WORKSITE_MODAL_RETURN_FOCUS = null;
+  const returnToPlan = returnFromPlanQueue;
+  returnFromPlanQueue = null;
+  returnToPlan?.();
 }
 
 export function worksiteModalIsOpen() {
@@ -1154,10 +2162,24 @@ export function renderWorksiteModalBody(row) {
   }
   const scroller = overlay.querySelector('.hm-body');
   const scrollTop = scroller?.scrollTop || 0;
+  const orderFields = overlay.dataset.screen === 'orders'
+    ? ['symbol', 'qty', 'target-net', 'use-tc', 'tc', 'source', 'dest'].map(field => {
+      const selector = `[data-order-${field}]`;
+      const input = overlay.querySelector(selector);
+      return [selector, input?.value, input?.checked];
+    }) : [];
   overlay.querySelector('.worksite-modal-body').innerHTML = worksiteBodyForMode(row);
+  for (const [selector, value, checked] of orderFields) {
+    const input = overlay.querySelector(selector);
+    if (!input || value === undefined) continue;
+    if (input.type === 'checkbox') input.checked = checked;
+    else if (!input.options || [...input.options].some(option => option.value === value)) input.value = value;
+  }
   initWorksiteControls(overlay, row);
   applyPlanningModalMode(overlay);
   retryBackgroundLayers(overlay);
+  if (orderDraftId && overlay.dataset.screen === 'orders' && BUILDING_MODE === 'place') checkDraftQueue(overlay, row);
+  if (overlay.dataset.screen === 'orders' && BUILDING_MODE === 'claim') showWorkOrderQueue(overlay, row);
   if (scroller) scroller.scrollTop = scrollTop;
   selectWorksiteTile(overlay, WORKSITE_MODAL_SELECTED);
 }
@@ -1200,6 +2222,91 @@ async function fetchWorksitePreview(deedUid, body) {
   return payload;
 }
 
+async function fetchBuildingPreview(row, body, action, signal) {
+  const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(row.deed_uid)}/building-preview`), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, action }), signal,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail : `HTTP ${response.status}`);
+  return payload;
+}
+
+export async function checkBuildingTransaction(account, operations, txId, signal) {
+  const response = await fetch(`/api/op-verify?player=${encodeURIComponent(account)}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tx_id: txId, operations }), signal,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.detail || 'Transaction result unavailable');
+  if (result.state === 'domain-confirmed') return { state: 'confirmed', result };
+  if (['game-refused', 'domain-mismatch'].includes(result.state)) return { state: 'refused', result };
+  return { state: 'pending', result };
+}
+
+export async function previewStagedWorkOrder(draft, { inspectFunding = false } = {}) {
+  const row = BOARD?.plots.find(plot => plot.deed_uid === draft.deedUid);
+  const limit = row?.building?.queue_slots;
+  if (!Number.isSafeInteger(limit)) throw new Error('Building queue capacity is unavailable.');
+  const queue = await refreshWorkOrderQueue(draft.deedUid, { force: true, wholePlot: true });
+  const queueFull = usedQueueSlots(queue) >= limit;
+  if (queueFull && !inspectFunding) throw new Error('The building queue is full.');
+  if (inspectFunding) return { ...await fetchBuildingPreview(row, draft.body, 'place'), queueFull };
+  return fetchBuildingPreview(row, draft.body, 'place');
+}
+
+export async function signOrdersFromChanges(account, drafts, { report, isCurrent, checkOnly = false, onOrder }) {
+  let confirmed = 0;
+  for (const { id } of drafts) {
+    if (!isCurrent()) return confirmed;
+    const draft = readOrderPlans(account).drafts.find(entry => entry.id === id);
+    if (!draft || (checkOnly && !draft.submission)) continue;
+    onOrder?.(id);
+    const row = BOARD?.plots.find(plot => plot.deed_uid === draft.deedUid);
+    const name = [draft.label, row?.plot ? `Plot ${formatPlotLabel(row.plot)}` : '', stagedWorkOrderRoute(draft.body, row)].filter(Boolean).join(' · ');
+    let submission = draft.submission;
+    if (!submission) {
+      if (!keychainReady()) throw new Error('Connect a wallet before signing orders.');
+      report(`Checking ${name}…`);
+      const preview = await previewStagedWorkOrder(draft);
+      if (!isCurrent()) return confirmed;
+      const operations = preview.chunks?.[0]?.operations;
+      if (!preview.order_ready || preview.account !== account || preview.key_tier !== 'Active' || operations?.length !== 1) {
+        throw new Error(`${name}: the game preview could not confirm the funding and order details.`);
+      }
+      const { actionId } = await registerReview(account, operations, { reviewKey: `staged-work-order:${id}` });
+      if (!isCurrent()) return confirmed;
+      if (!actionId) throw new Error(`${name}: could not register the signing review.`);
+      submission = { operations };
+      updateStagedOrderSubmission(account, id, submission);
+      try {
+        report(`${walletAsk(name).title}…`);
+        const { txId } = await requestBroadcastThroughGate(account, operations, () => {}, 'Active', {
+          actionId, reviewedWorkOrderApp: preview.work_order_app,
+        });
+        submission = { operations, txId };
+        updateStagedOrderSubmission(account, id, submission);
+      } catch (error) {
+        if (error?.broadcasted === false || error?.neverSent) updateStagedOrderSubmission(account, id, null);
+        throw error;
+      }
+    }
+    report(`Checking confirmation for ${name}…`);
+    const { operations, txId } = submission;
+    const result = await confirmAction({ account, operations, txId,
+      check: (id, { signal } = {}) => checkBuildingTransaction(account, operations, id, signal),
+      onUpdate: answer => { if (answer.state === 'pending' && answer.message) report(`${name} · ${answer.message}`); } });
+    if (result.state !== 'confirmed') {
+      if (['refused', 'never-sent'].includes(result.state)) updateStagedOrderSubmission(account, draft.id, null);
+      const reason = result.result?.op_outcomes?.find(op => op.outcome === 'refused')?.error;
+      throw new Error(`${name}: ${reason || result.error || 'The order was not confirmed.'}`);
+    }
+    rememberWorkOrder(account, draft.deedUid, draft.body, id);
+    invalidateWorkOrderQueues();
+    balancesChanged({ player: account, assets: ['DEC', 'GRAIN', 'WOOD', 'STONE', 'IRON'], id: `building:${result.txId || txId}` });
+    confirmed += 1;
+  }
+  return confirmed;
+}
+
 async function prepareBuildingPreview(row, body, action) {
   const token = ++BUILDING_REVIEW_TOKEN;
   BUILDING_ACTION_REVIEW = null;
@@ -1209,37 +2316,154 @@ async function prepareBuildingPreview(row, body, action) {
   if (note) note.innerHTML = '<span class="spinner" aria-hidden="true"></span> Reviewing costs…';
   if (sign) sign.disabled = true;
   try {
-    const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(row.deed_uid)}/building-preview`), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, action }),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.detail || `HTTP ${response.status}`);
+    const payload = await fetchBuildingPreview(row, body, action);
     if (token !== BUILDING_REVIEW_TOKEN || overlay.hidden || overlay.dataset.deedUid !== row.deed_uid) return;
+    if (action === 'construct' && !showBuildingFunding(overlay, payload)) {
+      BUILDING_ACTION_REVIEW = null;
+      if (note) note.textContent = 'Review the construction costs and warnings before signing.';
+      return;
+    }
+    if (action === 'place' && !showOrderFunding(overlay, payload)) {
+      setOrderSigningProgress(overlay, 0, orderFundingProblem(overlay), 'Nothing was sent.', 'bad');
+      return;
+    }
     const chunk = payload.chunks?.[0];
     if (!chunk?.operations?.length) throw new Error('The server returned no operation to review.');
-    const review = await registerReview(payload.account, chunk.operations, { reviewKey: `building:${row.deed_uid}:${action}` });
+    const reviewKey = action === 'place' && orderDraftId ? `staged-work-order:${orderDraftId}` : `building:${row.deed_uid}:${action}`;
+    const review = await registerReview(payload.account, chunk.operations, { reviewKey });
     if (token !== BUILDING_REVIEW_TOKEN) return;
     if (action === 'place' && !review.actionId) throw new Error('Could not register the work order for signing. Please try again.');
-    BUILDING_ACTION_REVIEW = { row, body: { ...body, action }, payload, actionId: review.actionId };
+    BUILDING_ACTION_REVIEW = { row, body: { ...body, action }, payload, actionId: review.actionId, draftId: orderDraftId };
     if (note) {
-      const costs = (payload.construction_cost || []).map((item) => `${item.qty} ${buildingItemLabel(item.symbol)}`).join(', ');
+      const costs = payload.box_cost ? `${payload.box_cost} Building in a Box` : '';
       const tc = action === 'construct' && Number(payload.construction_time_crystals) > 0 ? ` · ${payload.construction_time_crystals} Time Crystals` : '';
-      note.textContent = `${action === 'construct' ? `Level ${payload.target_level} construction` : action === 'claim' ? 'Claim completed work orders' : 'Work order'} reviewed${payload.biome ? ` · ${payload.biome}: ${costs}` : ''}${tc}. Ready for your wallet.`;
+      note.textContent = `${action === 'construct' ? `Level ${payload.target_level} construction` : action === 'claim' ? 'Claim completed work orders' : 'Work order'} reviewed${costs ? ` · ${costs}` : ''}${tc}. Ready for your wallet.`;
     }
     if (action === 'place') return BUILDING_ACTION_REVIEW;
-    if (sign) sign.disabled = false;
+    if (sign) {
+      sign.disabled = false;
+      sign.hidden = false;
+    }
   } catch (error) {
     if (token !== BUILDING_REVIEW_TOKEN) return;
     BUILDING_ACTION_REVIEW = null;
-    if (note) note.textContent = String(error);
+    if (action === 'place') setOrderSigningProgress(overlay, 0, 'The order could not be checked', `Nothing was sent. ${error.message}`, 'bad');
+    else if (note) note.textContent = String(error);
   }
 }
 
-function economicOperations(operations) {
+function showBuildingFunding(overlay, quote) {
+  const funding = quote.dec_funding;
+  const output = overlay?.querySelector('[data-building-dec-funding]');
+  if (output) {
+    output.innerHTML = buildingDecFundingHtml(funding)
+      + buildingMaterialFundingHtml(quote.material_funding, quote.construction_blockers);
+    if (!quote.construction_ready) output.scrollIntoView({ block: 'nearest' });
+  }
+  return quote.construction_ready === true;
+}
+
+export function economicOperations(operations) {
   return JSON.stringify(operations.map(([kind, body]) => {
     const parsed = JSON.parse(body.json); delete parsed.n;
     return [kind, { ...body, json: parsed }];
   }));
+}
+
+export async function readStagedBuildingQuote(deedUid, build, { retryForeman = false } = {}) {
+  const url = playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}/building-preview`);
+  const body = JSON.stringify(build.construction);
+  const signal = AbortSignal.timeout(20_000);
+  let quote = await fetchStagedBuildingQuote(url, body, signal);
+  // The construction and staking reads can briefly disagree after a confirmed stake.
+  for (const delay of [750, 1500]) {
+    if (!retryForeman || !quote.requires_foreman) break;
+    await new Promise(resolve => setTimeout(resolve, delay));
+    quote = await fetchStagedBuildingQuote(url, body, signal);
+  }
+  return quote;
+}
+
+async function fetchStagedBuildingQuote(url, body, signal) {
+  const response = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal,
+  });
+  const quote = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(quote.detail || 'Building preview unavailable.');
+  return quote;
+}
+
+export async function signStagedBuilding(row, build, save, runId, showProgress = () => {}, { quote, retryForeman } = {}) {
+  if (!build.pendingOperations) {
+    quote ??= await readStagedBuildingQuote(row.deed_uid, build, { retryForeman });
+    build.fundingQuote = quote;
+    build.fundingChecked = true;
+    build.fundingError = null;
+    if (!quote.construction_ready) {
+      throw new Error(buildingDecShortfallMessage(quote.dec_funding) || quote.construction_blockers?.[0] || 'Resolve the construction costs shown here before signing.');
+    }
+    const operations = quote.chunks?.[0]?.operations;
+    if (quote.key_tier !== 'Posting' || quote.account !== (CURRENT_PLAYER || BOARD?.player) || !operations?.length) {
+      throw new Error('The building preview did not match this wallet.');
+    }
+    const review = await registerReview(quote.account, operations, { reviewKey: `staged-building:${row.deed_uid}:${build.stagedAt}` });
+    const envelope = (await prepareSigningBatch(quote.account, [operations], 'Posting', { runId, runKind: 'plan' }))?.[0] ?? null;
+    build.pendingOperations = operations;
+    build.pendingAccount = quote.account;
+    save();
+    try {
+      showProgress(`${walletAsk('the construction').title}…`, Date.now());
+      const request = await requestSignatureThroughGate(quote.account, operations, () => {}, 'Posting', envelope, { actionId: review.actionId });
+      build.txId = request.txId;
+      save();
+      await request.submitted;
+    } catch (error) {
+      if (error?.broadcasted === false || error?.neverSent) {
+        delete build.txId;
+        delete build.pendingOperations;
+        delete build.pendingAccount;
+        save();
+        throw error;
+      }
+      if (error?.txId) { build.txId = error.txId; save(); }
+    }
+  }
+  if (build.pendingAccount !== (CURRENT_PLAYER || BOARD?.player)) throw new Error('The staged building belongs to a different wallet.');
+  const check = async (txId, { signal } = {}) => {
+    const response = await fetch(playerQueryAppend('/api/op-verify'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tx_id: txId, operations: build.pendingOperations }), signal });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.detail || 'Building result unavailable.');
+    if (result.state === 'domain-confirmed') return { state: 'confirmed', result };
+    if (result.state === 'game-refused' || result.state === 'domain-mismatch') return { state: 'refused', result };
+    return { state: 'pending', result };
+  };
+  showProgress(build.txId ? 'Construction signature submitted. Checking with the game…' : 'Checking the wallet and the game for the construction signature…');
+  const result = await confirmAction({ account: build.pendingAccount, operations: build.pendingOperations, txId: build.txId, check,
+    onUpdate: update => {
+      if (update.state === 'pending' && update.message) showProgress(update.message);
+    } });
+  if (result.state === 'confirmed') {
+    build.confirmed = true;
+    save();
+    if (build.construction.bib) {
+      balancesChanged({ player: build.pendingAccount, assets: ['BIB', 'DEC'], id: `building:${result.txId || build.txId}` });
+    }
+    setConfirmationBannerState('Construction confirmed', 'The game accepted the building change.', 'success', {
+      state: 'is-confirmed', phase: 'confirmed', family: 'building',
+      inChanges: true, account: build.pendingAccount,
+      txId: result.txId || build.txId, deedUids: [row.deed_uid], where: `Plot ${formatPlotLabel(row.plot)}`,
+      what: build.targetLabel || build.target || 'Construction',
+    });
+    await refreshConfirmedPlot(row.deed_uid);
+  } else if (['refused', 'never-sent'].includes(result.state)) {
+    delete build.txId;
+    delete build.pendingOperations;
+    delete build.pendingAccount;
+    save();
+    throw new Error(result.result?.op_outcomes?.find(op => op.outcome === 'refused')?.error || result.error || 'The building transaction did not apply.');
+  }
+  return result.state;
 }
 
 async function confirmBuildingOperation(row) {
@@ -1247,53 +2471,115 @@ async function confirmBuildingOperation(row) {
   const overlay = document.getElementById('worksite-modal-overlay');
   const note = overlay?.querySelector('[data-building-preview-note]');
   if (!review || review.row.deed_uid !== row.deed_uid) { if (note) note.textContent = 'Review the operation again before signing.'; return; }
+  const placingOrder = review.body.action === 'place';
   try {
-    const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(row.deed_uid)}/building-preview`), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(review.body),
-    });
-    const fresh = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(fresh.detail || `HTTP ${response.status}`);
+    const fresh = await fetchBuildingPreview(row, review.body, review.body.action);
     if (review !== BUILDING_ACTION_REVIEW || overlay.hidden || overlay.dataset.deedUid !== row.deed_uid) return;
+    if (review.body.action === 'construct' && !showBuildingFunding(overlay, fresh)) {
+      BUILDING_ACTION_REVIEW = null;
+      const sign = overlay.querySelector('[data-building-sign]');
+      if (sign) sign.disabled = true;
+      if (note) note.textContent = 'Review the construction costs and warnings before signing.';
+      return;
+    }
+    if (placingOrder && !showOrderFunding(overlay, fresh)) {
+      BUILDING_ACTION_REVIEW = null;
+      setOrderSigningProgress(overlay, 0, orderFundingProblem(overlay), 'Nothing was sent.', 'bad');
+      return;
+    }
     const authority = review.body.action === 'place' ? 'Active' : 'Posting';
     if (fresh.key_tier !== authority || review.payload.key_tier !== authority || fresh.account !== review.payload.account
         || economicOperations(review.payload.chunks[0].operations) !== economicOperations(fresh.chunks[0].operations)) {
       BUILDING_ACTION_REVIEW = null;
-      if (note) note.textContent = 'The operation changed. Review the new terms before signing.';
+      if (placingOrder) setOrderSigningProgress(overlay, 0, 'The order terms changed', 'Nothing was sent. Check the order and sign again.', 'warn');
+      else if (note) note.textContent = 'The operation changed. Review the new terms before signing.';
       return;
     }
     const chunk = fresh.chunks[0];
     const title = review.body.action === 'construct' ? 'Building construction' : review.body.action === 'claim' ? 'Work orders claimed' : 'Work order placed';
-    if (note) note.textContent = 'Waiting for wallet approval…';
-    const banner = (title, phase, tone, txId = null, detail = '') => setConfirmationBannerState(title, detail, tone, {
-      txId, phase, state: phase === 'accepted' ? 'is-sent' : phase === 'confirmed' ? 'is-confirmed' : phase === 'refused' ? 'is-failed' : 'is-pending',
-      family: 'building', deedUids: [row.deed_uid], items: [],
-      where: `Plot ${formatPlotLabel(row.plot)}`, what: title, action: null,
-    });
-    return requestBroadcastThroughGate(fresh.account, chunk.operations, () => {}, authority, { actionId: review.actionId }).then(async ({ txId }) => {
-      if (overlay && !overlay.hidden && overlay.dataset.deedUid === row.deed_uid) closeWorksiteModal();
-      banner('Awaiting confirmation', 'accepted', 'info', txId, 'Waiting for the game transaction result.');
-      const check = async (id, { signal } = {}) => {
-        const resultResponse = await fetch(playerQueryAppend('/api/op-verify'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tx_id: id, operations: chunk.operations }), ...(signal ? { signal } : {}) });
-        const result = await resultResponse.json().catch(() => ({}));
-        if (!resultResponse.ok) throw new Error(result.detail || 'Transaction result unavailable');
-        if (result.state === 'domain-confirmed') return { state: 'confirmed', result };
-        if (result.state === 'game-refused' || result.state === 'domain-mismatch') return { state: 'refused', result };
-        return { state: 'pending', result };
-      };
-      const result = await confirmAction({ account: fresh.account, operations: chunk.operations, txId, check });
+    if (placingOrder) setOrderSigningProgress(overlay, 1, walletAsk('the order').title, walletAsk('the order', 'Active').text, 'wait', { asked: Date.now() });
+    else if (note) note.innerHTML = `${esc(walletAsk('', authority).title)}. ${walletClockHtml(Date.now())}`;
+    const sameForm = () => overlay && !overlay.hidden && overlay.dataset.deedUid === row.deed_uid
+      && review === BUILDING_ACTION_REVIEW;
+    // The result also reaches a player who closed the window meanwhile.
+    const orderResult = (step, title, text, tone, options) => {
+      if (sameForm()) setOrderSigningProgress(overlay, step, title, text, tone, options);
+      else stageToast(`${title}. ${text}`, tone !== 'good');
+    };
+    let submitted = false, placed = false;
+    const report = (title, phase, tone, txId = null, detail = '') => {
+      setConfirmationBannerState(title, detail, tone, {
+        txId, phase, state: phase === 'accepted' ? 'is-sent' : phase === 'confirmed' ? 'is-confirmed' : phase === 'refused' ? 'is-failed' : 'is-pending',
+        family: 'building', deedUids: [row.deed_uid], items: [],
+        where: `Plot ${formatPlotLabel(row.plot)}`, what: title, action: null,
+      });
+    };
+    const signingReview = { actionId: review.actionId };
+    if (placingOrder) signingReview.reviewedWorkOrderApp = review.payload.work_order_app;
+    return requestBroadcastThroughGate(fresh.account, chunk.operations, () => {}, authority, signingReview)
+      .catch(error => {
+        if (placingOrder && (error?.ambiguousBroadcast || error?.inclusionUnobserved)) {
+          return { txId: error.txId || null };
+        }
+        throw error;
+      }).then(async ({ txId }) => {
+      submitted = true;
+      const waiting = { txId };
+      if (placingOrder) {
+        if (sameForm()) setOrderSigningProgress(overlay, 2, txId ? 'Order sent. Waiting for the game…' : 'Checking whether the order was sent…',
+          txId ? 'You can close this window. Ceres tells you the result.' : ORDER_CHECK_FIRST, 'wait', waiting);
+      } else {
+        if (sameForm()) closeWorksiteModal();
+        report('Awaiting confirmation', 'accepted', 'info', txId, 'Waiting for the game transaction result.');
+      }
+      const check = (id, { signal } = {}) => checkBuildingTransaction(fresh.account, chunk.operations, id, signal);
+      const result = await confirmAction({ account: fresh.account, operations: chunk.operations, txId, check,
+        ...(placingOrder ? { onUpdate: update => {
+          if (update.state === 'pending' && update.message && sameForm()) {
+            setOrderSigningProgress(overlay, 2, txId ? 'Order sent. Waiting for the game…' : 'Checking whether the order was sent…',
+              `${update.message.replace(/[.…]?$/, '.')} ${ORDER_CHECK_FIRST}`, 'wait', waiting);
+          }
+        } } : {}) });
       if (result.state === 'confirmed') {
         if (review.body.action === 'construct') clearBuildingPick(row);
-        else refreshWorkOrderQueue(row.deed_uid, { force: true }).catch(() => {});
-        await refreshConfirmedPlot(row.deed_uid);
-        banner('Transaction confirmed', 'confirmed', 'success', result.txId || txId, `${title} was accepted by the game.`);
-        balancesChanged({ player: CURRENT_PLAYER || BOARD?.player, assets: ['DEC', 'GRAIN', 'WOOD', 'STONE', 'IRON'], id: `building:${txId}` });
+        else {
+          invalidateWorkOrderQueues();
+          refreshWorkOrderQueue(row.deed_uid, { force: true }).catch(() => {});
+        }
+        if (placingOrder) {
+          placed = true;
+          orderResult(3, 'Work order placed', 'You find it in Harvest, Work Orders.', 'good', { txId: result.txId || txId });
+          try {
+            const { action, ...order } = review.body;
+            rememberWorkOrder(fresh.account, row.deed_uid, order, review.draftId);
+          } catch (error) { stageToast(error.message, true); }
+          await refreshConfirmedPlot(row.deed_uid).catch(() => {});   // the order is placed, whatever this read says
+        } else {
+          await refreshConfirmedPlot(row.deed_uid);
+          report('Transaction confirmed', 'confirmed', 'success', result.txId || txId, `${title} was accepted by the game.`);
+        }
+        balancesChanged({ player: CURRENT_PLAYER || BOARD?.player, assets: ['DEC', 'GRAIN', 'WOOD', 'STONE', 'IRON', ...(review.body.bib ? ['BIB'] : [])], id: `building:${txId}` });
       } else if (result.state === 'refused') {
         const reason = result.result?.op_outcomes?.find(op => op.outcome === 'refused')?.error;
-        banner('Game refused', 'refused', 'danger', result.txId || txId, reason || 'The game did not accept this operation.');
+        if (placingOrder) orderResult(2, 'The game refused the order', reason || 'It gave no reason.', 'bad', { txId: result.txId || txId });
+        else report('Game refused', 'refused', 'danger', result.txId || txId, reason || 'The game did not give a reason.');
+      } else if (placingOrder) {
+        if (result.state === 'never-sent') orderResult(1, 'The order was not sent',
+          result.walletError ? `The wallet reported: ${result.walletError.replace(/[.\s]+$/, '')}.` : 'Nothing was ordered.', 'bad');
+        else orderResult(2, 'The order is not confirmed yet', ORDER_CHECK_FIRST, 'warn', { txId: result.txId || txId, stuck: true });
       }
-    }).catch((error) => { if (note) note.textContent = `Broadcast did not start: ${String(error)}`; });
-  } catch (error) { if (note) note.textContent = `Fresh preview unavailable: ${String(error)}`; }
+    }).catch((error) => {
+      if (placed) return;
+      if (placingOrder && submitted) orderResult(2, 'The order is not confirmed yet', ORDER_CHECK_FIRST, 'warn', { stuck: true });
+      else if (placingOrder) orderResult(1, 'The order was not sent', error.message || 'Nothing was ordered.', 'bad');
+      else if (!placingOrder && note) note.textContent = error.message || 'The wallet request could not be completed.';
+    });
+  } catch (error) {
+    // A late failure of an earlier check never writes over the order that is being signed now.
+    if (placingOrder && !overlay?.hidden && overlay?.dataset.deedUid === row.deed_uid && review === BUILDING_ACTION_REVIEW) {
+      setOrderSigningProgress(overlay, 0, 'The order could not be checked', `Nothing was sent. ${error.message}`, 'bad');
+    } else if (!placingOrder && note) note.textContent = `Fresh preview unavailable: ${String(error)}`;
+  }
 }
 
 const WORKSITE_COMPLETION_BODY = Object.freeze({ action: 'complete' });
@@ -1423,11 +2709,15 @@ export async function refreshConfirmedPlot(deedUid) {
   const generation = BOARD_GENERATION;
   const player = CURRENT_PLAYER;
   const currentRow = BOARD?.plots?.find((p) => p.deed_uid === deedUid);
+  // A confirmed change can move cards on or off the idle list even when this read fails or its row was replaced
+  // meanwhile. Marked again below: a draw during this read may have used the mark on the older list.
+  S.IDLE_CARDS_STALE = true;
   try {
     const resp = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}`), { cache: 'no-store' });
     if (!resp.ok) return;
     const updated = await resp.json();
     const idx = BOARD?.plots?.findIndex((p) => p.deed_uid === deedUid) ?? -1;
+    if (generation === BOARD_GENERATION && player === CURRENT_PLAYER) S.IDLE_CARDS_STALE = true;
     // The response is fire-and-forget; abandon it if a newer board load or row
     // replacement has made this request's view obsolete.
     if (generation !== BOARD_GENERATION || player !== CURRENT_PLAYER || idx === -1 || BOARD.plots[idx] !== currentRow) return;
@@ -1440,6 +2730,7 @@ export async function refreshConfirmedPlot(deedUid) {
     const cidx = CURRENT_ROWS.findIndex((p) => p.deed_uid === deedUid);
     if (cidx !== -1) CURRENT_ROWS[cidx] = updated;
     updateMountedRow(deedUid);
+    renderCheckoutSurface();
     // Item 9 (worker-table rebuild): the row itself is now current, but the
     // portfolio-wide totals strip (Base PP/Harvest PP/DEC needed) is not derived
     // from any single row -- it needs its own refresh, never left stale.
@@ -1479,7 +2770,7 @@ export async function confirmWorksiteBroadcast(row, broadcastBtn) {
       : preview.payload.kind === 'worksite_cancel' ? { action: 'cancel' }
         : { target: preview.payload.target, time_crystals: preview.payload.time_crystals || 0 };
     const freshPayload = await fetchWorksitePreview(deedUid, body);
-    if (!worksiteModalStillOpenFor(overlay, deedUid)) return;
+    if (!worksiteModalStillOpenFor(overlay, deedUid) || S.WORKSITE_MODAL_PREVIEW !== preview) return;
     if (worksiteEconomicVector(preview.payload.chunks[0].operations) !== worksiteEconomicVector(freshPayload.chunks[0].operations)) {
       const actionId = preview.actionId || confirmationState(preview.payload.account,
         preview.payload.chunks[0].operations)?.actionId || null;
@@ -1589,11 +2880,11 @@ export async function verifyWorksiteBroadcast(deedUid, chunk, txId) {
 }
 
 export function worksiteChangeButtonHtml(row) {
-  if ((!Array.isArray(row.swap_targets) || row.swap_targets.length === 0) && !row.worksite_completion && !row.building_targets?.length) return '';
+  if (!row.building && (!Array.isArray(row.swap_targets) || row.swap_targets.length === 0) && !row.worksite_completion && !row.building_targets?.length) return '';
   // name the plot's actual worksite ("Change Grain Farm"); a plot with no worksite
   // name keeps the catalogue wording.
   const worksiteName = String(row.worksite_type || '').trim();
-  const label = row.planned_building ? `Preview: ${row.planned_building.name} L${row.planned_building.level}` : worksiteName ? `Change ${worksiteName}` : isFirstClear(row) ? 'Choose structure' : noticeMessage(catalogNotice('worksite_swap_open'));
+  const label = row.building ? 'Manage building' : row.planned_building ? `Preview: ${row.planned_building.name} L${row.planned_building.level}` : worksiteName ? `Change ${worksiteName}` : isFirstClear(row) ? 'Choose structure' : noticeMessage(catalogNotice('worksite_swap_open'));
   // No tipAttrs() here -- the hover tooltip would just restate the button's
   // own visible label. aria-label stays for the non-hover accessibility path.
   return `<button type="button" class="worksite-change-btn ceres-btn ceres-btn--secondary" data-control-density="compact" data-slot-action="open-worksite-modal" data-deed-uid="${esc(row.deed_uid)}" aria-label="${esc(label)}">${esc(label)}</button>`;
@@ -1602,6 +2893,8 @@ export function worksiteChangeButtonHtml(row) {
 window.addEventListener('ceres:wallet-changed', () => {
   const el = document.getElementById('worksite-modal-overlay');
   if (!el || el.hidden) return;
+  // Only the text changes ("HiveAuth has the request"): the wallet box beside it keeps its open code.
+  if (orderSigning.asked) el.querySelector('[data-order-signing] .os-outcome-body > p').textContent = walletAsk('the order', 'Active').text;
   if (el.querySelector('.worksite-modal-panel')?.dataset.worksiteState === 'cancel') {
     const row = worksiteModalRow(el);
     if (row) renderWorksiteCancelBody(row);

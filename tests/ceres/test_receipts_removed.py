@@ -55,9 +55,12 @@ def test_phone_bottom_bar_has_exactly_four_equal_buttons():
     bar = re.search(r'<nav class="mobile-action-bar[^>]*id="mobile-action-bar".*?</nav>', INDEX, flags=re.S).group(0)
     ids = re.findall(r'<button[^>]*\bid="([^"]+)"', bar)
     assert ids == ["mobile-filters-btn", "mobile-changes-btn", "mobile-harvest-btn", "mobile-wallet-btn"]
+    # Work Orders is the fifth button and has no id; its column exists only where Work Orders is on.
+    assert len(re.findall(r"<button\b", bar)) == 5 and bar.count("data-work-orders-shortcut") == 1
     css = " ".join((STATIC / name).read_text(encoding="utf-8") for name in ("ceres.css", "mobile-plot.css"))
     bar_rules = re.findall(r"\.mobile-action-bar \{[^}]*grid-template-columns: repeat\((\d+), minmax\(0, 1fr\)\)", css)
-    assert bar_rules and set(bar_rules) == {"4"}, bar_rules
+    assert bar_rules and set(bar_rules) == {"4", "5"}, bar_rules
+    assert re.search(r'html\[data-land199="true"\]\S* \.mobile-action-bar \{ grid-template-columns: repeat\(5,', css)
 
 
 def test_confirmation_pill_has_no_open_receipt_action_or_receipt_storage():

@@ -106,6 +106,9 @@ def _confirmed_worksite(live_browser: tuple[Browser, str]) -> tuple[Page, object
             continue
         button.click()
         modal.wait_for(state="visible", timeout=5_000)
+        switch = modal.locator("button[data-structure-view='switch']")
+        if switch.count():
+            switch.click()  # a plot with a worksite opens on it; the others are one step further
         options = modal.locator(".worksite-tile-option")
         if options.count() == 0:
             modal.locator("[data-worksite-action='close']").first.click()

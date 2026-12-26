@@ -187,7 +187,7 @@ function abilityRow(card) {
     const icon = cbAbilityIconPath(key);
     return `<span class="slot-ability-item">${icon ? `<img class="ability-icon" src="${ASSET_BASE}/${icon}" alt=""${cbAbilityTip(entry)}>` : `<span class="ability-icon ability-icon-text"${cbAbilityTip(entry)}>${esc(String(key).slice(0, 2))}</span>`}</span>`;
   }).join('');
-  return `<span class="slot-ability-row is-centred cb-abilities" aria-label="Land abilities"><span class="slot-ability-row">${items}</span></span>`;
+  return `<span class="slot-ability-row is-centred cb-abilities" aria-label="Land abilities"><span class="slot-ability-line">${items}</span></span>`;
 }
 function ccLine(card) {
   const cc = card.bcx > 0 ? num(card.bcx) : '—';
@@ -240,7 +240,7 @@ function slotAbilities(entries) {
     const icon = cbAbilityIconPath(entry[0]);
     return `<span class="slot-ability-item">${icon ? `<img class="ability-icon" src="${ASSET_BASE}/${icon}" alt=""${cbAbilityTip(entry)}>` : ''}</span>`;
   }).join('');
-  return `<div class="slot-foot"><div class="slot-ability-row is-centred" aria-label="Land abilities"><span class="slot-ability-row">${items}</span></div></div>`;
+  return `<div class="slot-foot"><div class="slot-ability-row is-centred" aria-label="Land abilities"><span class="slot-ability-line">${items}</span></div></div>`;
 }
 function slotWaitBadge(state, hours) {
   const until = hours ? iso(hours * 3600e3) : null;

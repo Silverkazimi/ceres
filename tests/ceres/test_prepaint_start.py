@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from ceres.app import create_app
@@ -10,24 +10,36 @@ from ceres.config import CeresConfig
 from ceres.security_headers import inline_script_hashes
 
 
-ROOT = Path(__file__).resolve().parents[2]
-
-
-def test_queryless_start_page_is_prepaint_hidden_and_csp_hashed(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("CERES_CSP", "report-only")
-    response = TestClient(create_app(CeresConfig(root=tmp_path, player="someaccount"))).get("/")
+@pytest.mark.parametrize("url", ["/", "/?player=", "/?player=%20%20", "/?player=&player=other"])
+def test_account_entry_does_not_boot_board(url: str, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("CERES_CSP", "enforce")
+    client = TestClient(create_app(CeresConfig(root=tmp_path, player="someaccount")))
+    response = client.get(url)
     assert response.status_code == 200
     html = response.text
-    prepaint_scripts = [body for body in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S) if "new URLSearchParams(location.search).get('player')" in body]
-    assert len(prepaint_scripts) == 1
-    assert "root.classList.toggle('start-page',!String(player||'').trim())" in prepaint_scripts[0]
+    assert 'id="start-page"' in html
+    assert 'action="/" method="get"' in html
+    assert 'name="player"' in html
+    assert "someaccount" not in html
+    assert "region-filter" not in html
+    assert "board-header" not in html
+    assert "board-loading" not in html
+    assert "modulepreload" not in html
+    assert "/static/app.js" not in html
 
-    css = (ROOT / "ceres/static/ceres.css").read_text(encoding="utf-8")
-    assert "html.start-page header.board-header" in css
-    assert "html.start-page #table-head-sticky" in css
-    assert "html.start-page #plot-table-scroll" in css
-
-    policy = response.headers["Content-Security-Policy-Report-Only"]
+    policy = response.headers["Content-Security-Policy"]
     script_src = next(part for part in policy.split(";") if part.strip().startswith("script-src "))
-    allowed = set(script_src.split()[1:])
-    assert set(inline_script_hashes(html)) <= allowed
+    assert set(inline_script_hashes(html)) <= set(script_src.split()[1:])
+
+
+def test_submitted_account_serves_board_with_prepaint_loader(tmp_path: Path) -> None:
+    client = TestClient(create_app(CeresConfig(root=tmp_path)))
+    landing = client.get("/")
+    board = client.get("/?player=Someaccount", headers={"If-None-Match": landing.headers["etag"]})
+    assert board.status_code == 200
+    assert board.headers["etag"] != landing.headers["etag"]
+    assert 'id="start-page"' not in board.text
+    assert 'id="region-filter"' in board.text
+    assert 'id="board-loading"' in board.text
+    assert "/static/app.js?v=" in board.text
+    assert "html.board-booting body > :not(#board-main)" in board.text

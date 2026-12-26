@@ -32,21 +32,21 @@ export function plannerDroppedHtml() {
     const name = canJump
       ? `<button type="button" class="ch-link ceres-btn ceres-btn--secondary" data-control-density="compact" data-planner-open="${esc(item.deed_uid)}" data-nav-group="${esc(item.group_id)}" data-nav-slot="${esc(item.slot_index)}">${esc(item.name || 'A card')}</button>`
       : `<b>${esc(item.name || 'A card')}</b>`;
-    return `<tr><td>${name}</td><td>${changeHtml(item)}</td><td><span class="ch-status is-bad">Dropped: ${esc(dropReasonText(item.reason))}</span></td><td class="ch-act"><button type="button" class="hm-btn is-ghost ch-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-planner-dismiss="${index}">Dismiss</button></td></tr>`;
+    return `<li class="ch-dropped-plan"><div><div class="ch-dropped-summary">${name}${changeHtml(item)}</div><span class="ch-status is-bad">${esc(dropReasonText(item.reason))}</span></div><button type="button" class="hm-btn is-ghost ch-btn ceres-btn ceres-btn--secondary" data-control-density="compact" data-planner-dismiss="${index}">Dismiss</button></li>`;
   }).join('');
   const more = dropped.length > (P.shown.get('dropped') || PAGE) ? `<p><button type="button" class="hm-btn is-ghost ch-btn ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-planner-more="dropped">Show more</button></p>` : '';
-  return `<div class="hm-card"><h3 class="hm-sec-h">Dropped from your plan · ${dropped.length}</h3><table class="hm-table ch-table"><colgroup><col class="ch-col-card"><col class="ch-col-change"><col><col class="ch-col-act"></colgroup><tbody>${rows}</tbody></table>${more}</div>`;
+  return `<div class="hm-card"><h3 class="hm-sec-h">Dropped from your plan · ${dropped.length}</h3><ul class="ch-dropped-plans">${rows}</ul>${more}</div>`;
 }
 function changeHtml(entry) {
   const what = entry.action === 'unstake' ? 'Unstake' : 'Stake';
   const where = String(entry.group_id || '').replace('_', ' ');
   const slot = entry.group_id === 'worker' && Number.isInteger(Number(entry.slot_index)) ? ` slot ${Number(entry.slot_index) + 1}` : '';
-  return `${what} · plot ${plotBadge(entry.deed_uid)} · ${esc(where)}${esc(slot)}`;
+  return `${plotBadge(entry.deed_uid)}<small>${what} · ${esc(where)}${esc(slot)}</small>`;
 }
 
 export function boardReadHtml() {
-  const w = BOARD?.generated_at ? humanizeInstant(BOARD.generated_at) : null;
-  return w?.absolute ? `<p class="hm-hint">Based on the board read ${esc(w.absolute)}.</p>` : '';
+  const w = humanizeInstant(BOARD?.generated_at, { compactDate: true });
+  return w?.absolute ? `<p class="hm-hint">Based on the board read <time datetime="${esc(BOARD.generated_at)}">${esc(w.absolute)}</time>.</p>` : '';
 }
 
 export function initPlanner() {

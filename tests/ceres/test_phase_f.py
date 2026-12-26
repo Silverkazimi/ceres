@@ -66,8 +66,8 @@ assert(guidance.includes('data-wallet-select="hiveauth"'), 'guidance must offer 
         entry=STATIC / "checkout.js",
     )
     assert "const mobileKeychainMissing = mobileBoardTier() && !keychainReady;" in CHECKOUT_JS
-    note_line = next(line for line in CHECKOUT_JS.splitlines() if line.lstrip().startswith("const note ="))
-    assert ": mobileKeychainMissing ? 'Wallet not connected.'" in note_line  # after the upgrade-plan-only branch
+    note = CHECKOUT_JS[CHECKOUT_JS.index("const note = onlyUpgradePlans"):]
+    assert ": mobileKeychainMissing ? 'Wallet not connected.'" in note[:note.index("prepareDisabled")]  # after the upgrade-plan-only branch
     assert "navigator.clipboard.writeText(window.location.href)" in PICKER_JS
 
 

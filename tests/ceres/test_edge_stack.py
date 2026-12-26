@@ -59,21 +59,6 @@ def _center_theme_picker_body() -> str:
     return fn_match.group(0)
 
 
-def test_edge_tabs_centres_on_controls_row_again():
-    body = _center_theme_picker_body()
-    # (maintainer: "the wallet and flag slider are still not sticky in their
-    # respective rows") moved the actual positioning OUT of centerThemePicker() into
-    # its own updateEdgeTabsPosition() (app.js, same split updateBadgeFlagPosition()
-    # already has) -- see test_edge_tabs.py's
-    # test_ir6980_edge_tabs_tracks_the_sticky_controls_row_with_no_extra_frame_lag for
-    # the full formula/coordinate-space guard. centerThemePicker() itself just calls it.
-    assert "updateEdgeTabsPosition();" in body
-    assert "pickerLayout.bottom + 8" not in body
-    # edge-stack-top and the standalone #badge-flag handle are both retired again.
-    assert "--edge-stack-top" not in body
-    assert "getElementById('badge-flag')" not in body
-
-
 def test_edge_tabs_right_gutter_still_measured_off_the_bar_itself():
     """
     SUPERSEDES the  gutter mechanism for the Iris dock/#edge-tabs/#scroll-top
@@ -92,19 +77,6 @@ def test_edge_tabs_right_gutter_still_measured_off_the_bar_itself():
     assert "right: viewportRect.right" in body
     assert "const viewportRight = viewport.right;" in body
     assert "const edge = Math.max(0, viewportRight - pickerLayout.right);" in body
-
-
-def test_edge_tab_geometry_css_guards():
-    css = CERES_CSS.read_text(encoding="utf-8")
-    assert ".edge-tabs {" in css
-    tabs_rule = css.split(".edge-tabs {", 1)[1].split("}", 1)[0]
-    # `position: fixed` again -- `.controls-row` is now the sticky element
-    # (ceres.css, that rule's own comment); #edge-tabs tracks its live rect instead
-    # of holding a one-time document-coordinate top. See test_edge_tabs.py.
-    assert "position: fixed;" in tabs_rule
-    assert "position: absolute;" not in tabs_rule
-    assert "gap: 0.4rem;" in tabs_rule
-    assert "gap: 8px;" not in tabs_rule
 
 
 def test_badge_flag_is_fully_retired():
@@ -330,7 +302,6 @@ def test_badge_overlay_row_matches_the_iris_open_tray_shape_in_every_theme():
 def test_no_border_left_or_inset_stripe_on_any_of_the_handles():
     css = CERES_CSS.read_text(encoding="utf-8")
     for selector, pattern in (
-        (".edge-picker", r"(?:^|\n)\.edge-picker \{(.*?)\n\}\n"),
         (".edge-toggle", r"(?:^|\n)\.edge-toggle \{(.*?)\n\}\n"),
         (".badge-bar (resting)", r"(?:^|\n)\.badge-bar \{\n  border: 0;(.*?)\n\}\n"),
         (".badge-bar-head", r"(?:^|\n)\.badge-bar-head \{(.*?)\n\}\n"),

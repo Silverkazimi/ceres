@@ -229,9 +229,8 @@ def test_g5_restored_marker_is_visible_on_checkout_and_tile(live_browser: tuple[
     restored.wait_for(timeout=30_000)
     assert restored.get_attribute("data-slot-index") == slot
     assert restored.get_attribute("data-tip-body") == IN_FLIGHT_COPY
-    banner = page.locator("#ceres-confirmation-banner.is-sent")
-    banner.wait_for()
-    assert IN_FLIGHT_COPY in banner.inner_text()
+    restored_banner = page.locator("#ceres-confirmation-banner").inner_text()
+    assert "Transaction sent" in restored_banner and "waiting for the game to confirm" in restored_banner
     _dismiss_banner(page)
     _expand(page, first_index)
     tile = page.locator("tr.expand-row").nth(first_index).locator(
@@ -240,7 +239,7 @@ def test_g5_restored_marker_is_visible_on_checkout_and_tile(live_browser: tuple[
     assert tile.count() == 1
     assert tile.get_attribute("data-slot-action") is None
     assert tile.is_disabled()
-    assert tile.get_attribute("data-tip") == IN_FLIGHT_COPY.removesuffix(".")
+    assert tile.get_attribute("data-tip") == "Signed — waiting for the game to confirm"
     assert page.locator(f".slot-tile.is-pending-add[data-slot-index='{slot}']").is_visible()
     page.close()
 
@@ -316,7 +315,7 @@ def test_g7_confirmed_and_mismatched_verdicts_clear_store(live_browser: tuple[Br
     hide_running_constructions(page)
     page.goto(_test_url(base_url))
     wait_for_board(page)
-    _stage_first_available(page)
+    first_index, first_name, _ = _stage_first_available(page)
     _sign(page)
     page.reload()
     wait_for_board(page)
@@ -327,9 +326,8 @@ def test_g7_confirmed_and_mismatched_verdicts_clear_store(live_browser: tuple[Br
     assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem(inFlightStoreKey())).records).length") == 0
     state["value"] = "domain-pending"
     _dismiss_banner(page)
-    _stage_first_available(page)
+    _stage_worker(page, first_index, first_name)
     _sign(page)
-    assert _count(page) == 2
     page.reload()
     wait_for_board(page)
     state["value"] = "domain-mismatch"

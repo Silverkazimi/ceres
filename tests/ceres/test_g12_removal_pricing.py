@@ -54,10 +54,10 @@ def _expanded_editor(live_browser: tuple[Browser, str]) -> Page:
         timeout=30_000,
     )
     page.evaluate(
-        """() => {
-            const rows = [...document.querySelectorAll('#plot-tbody > tr.plot-row')];
-            (rows.find(r => r.textContent.includes('/5')) || rows[0]).click();
-        }"""
+        """(uid) => {
+            document.querySelector(`#plot-tbody > tr.plot-row[data-deed-uid="${uid}"]`).click();
+        }""",
+        recording.ORDINARY.uid,  # below the PP cap, so removing a worker really lowers its Base PP
     )
     # The `.editor-facts` line is retired: the staged-change badges render on the worker
     # group's controls line (editor.js, "badges now render inside the worker group's controls
@@ -183,7 +183,7 @@ def test_g12_staged_replace_with_smaller_card_shrinks_total(
     tile = expand.locator(f".slot-tile[data-group-id='worker'][data-slot-index='{int(largest['slot']) - 1}']")
     with page.expect_response("**/api/plots/*/candidates*"):
         tile.click()
-    expand.locator(".candidate-row").first.wait_for(timeout=30_000)
+    expand.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
     settle(page)
     bases = expand.locator(".candidate-row .candidate-base strong").evaluate_all(
         "els => els.map((el) => Number(el.textContent.replace(/[^0-9.]/g, '')))"

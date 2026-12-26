@@ -567,8 +567,8 @@ details > summary:focus-visible { outline: 2px solid var(--accent); outline-offs
 /* D-2: the glass variant. Every
  header button is glass (the context below) and `.ceres-btn--glass` names the same recipe for anything else. A translucent
  --bg2 tint with a faint light sheen over the page artwork, a light inset top edge and a heading-tinted edge; no
- backdrop-filter (M-4, Q-11). The header is sticky chrome, so only `transform` moves (M-4). The Changes ready alert and the
- signed-in account border keep their own state paint. */
+ backdrop-filter (M-4, Q-11). The header is sticky chrome, so only `transform` moves (M-4). The signed-in account
+ border keeps its own state paint. */
 :is(.ceres-btn--glass, header.board-header .ceres-btn):not(.is-ready-alert) {
   background: linear-gradient(160deg, color-mix(in srgb, var(--hi) 9%, transparent), color-mix(in srgb, var(--hi) 2%, transparent)), color-mix(in srgb, var(--bg2) 80%, transparent);
   color: var(--heading);
@@ -581,13 +581,13 @@ details > summary:focus-visible { outline: 2px solid var(--accent); outline-offs
 :is(.ceres-btn--glass, header.board-header .ceres-btn):not(.is-ready-alert):not(:disabled):not([aria-disabled="true"]):hover {
   border-color: var(--accent);
   background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent) 6%, transparent)), color-mix(in srgb, var(--bg2) 80%, transparent);
-  transform: translateY(-1px);
+  transform: translateY(calc(-1 * var(--ceres-glass-press-travel, 1px)));
 }
 :is(.ceres-btn--glass, header.board-header .ceres-btn):not(.is-ready-alert):not(:disabled):not([aria-disabled="true"]):active {
   border-color: var(--accent);
   background: linear-gradient(color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent) 20%, transparent)), color-mix(in srgb, var(--bg2) 84%, transparent);
   box-shadow: inset 0 1px color-mix(in srgb, var(--hi) 10%, transparent);
-  transform: translateY(1px);
+  transform: translateY(var(--ceres-glass-press-travel, 1px));
 }
 /* Pressed (My cards / Market) and the switcher's current page: the theme accent ( D-3, not gold). */
 :is(.ceres-btn--glass, header.board-header .ceres-btn):is([aria-pressed="true"], [aria-current="page"]):not(.is-ready-alert),
@@ -617,7 +617,6 @@ details > summary:focus-visible { outline: 2px solid var(--accent); outline-offs
 [data-theme="alchemical"] :is(.ceres-btn--glass, header.board-header .ceres-btn) .hdr-ic .a { fill: var(--hi); }
 :root:not([data-theme]) :is(.ceres-btn--glass, header.board-header .ceres-btn) .hdr-ic .a.h,
 [data-theme="alchemical"] :is(.ceres-btn--glass, header.board-header .ceres-btn) .hdr-ic .a.h { fill: none; stroke: var(--hi); }
-:is(.ceres-btn--glass, header.board-header .ceres-btn):not(.is-ready-alert) .checkout-count { color: var(--heading); }
 
 /* the Plots | Cards switcher -- two joined glass halves, the page's own half pressed in the accent; the
  last header control on both pages (index.html, cards.html). */
@@ -628,23 +627,3 @@ details > summary:focus-visible { outline: 2px solid var(--accent); outline-offs
 /* ("replace with them the current text"): the header Changes button is its icon and count; the word lives in the
  tooltip and the accessible name (checkout.js), as the Cart (). */
 header.board-header #checkout-btn #checkout-label { display: none; }
-/* The Changes ready alert keeps its green state paint in the header; its icon and text take the heading colour like the glass
- buttons beside it, so the icon reads on the light themes' green tint too. */
-header.board-header .ceres-btn.is-ready-alert { color: var(--heading); }
-/* (C-8): the whole Changes button carries its state, not only the count -- green while a change can be signed now,
- orange while every change still waits. Beats the header glass paint above; the ready pulse (.is-ready-alert) stays. */
-:is(.ceres-btn--glass, header.board-header .ceres-btn, .ceres-btn).is-changes-ready { --changes-tone: var(--ready-alert, var(--ok)); }
-:is(.ceres-btn--glass, header.board-header .ceres-btn, .ceres-btn).is-changes-waiting { --changes-tone: var(--warn); }
-:is(.ceres-btn--glass, header.board-header .ceres-btn, .ceres-btn):is(.is-changes-ready, .is-changes-waiting) {
-  border-color: var(--changes-tone);
-  background: linear-gradient(160deg, color-mix(in srgb, var(--changes-tone) 34%, transparent), color-mix(in srgb, var(--changes-tone) 22%, transparent)), color-mix(in srgb, var(--bg2) 84%, transparent);
-  box-shadow: inset 0 0 0 1px var(--changes-tone);
-  color: var(--heading);
-}
-:is(.ceres-btn--glass, header.board-header .ceres-btn, .ceres-btn):is(.is-changes-ready, .is-changes-waiting) :is(.checkout-count, #mobile-changes-count) { background: var(--changes-tone); color: var(--bg); }
-/* a filled count is a round pill like the phone
- count (ceres.css #mobile-changes-count), not a fill hugging the digits. */
-.ceres-btn:is(.is-changes-ready, .is-changes-waiting, .is-ready-alert) .checkout-count:not([hidden]) {
-  display: inline-grid; place-items: center; min-inline-size: 1.35rem; block-size: 1.35rem; padding-inline: 0.3rem;
-  border-radius: 999px; line-height: 1;
-}

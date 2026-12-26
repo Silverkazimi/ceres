@@ -21,6 +21,7 @@ from .card_art_cache import CardArtStore, register_card_art_route
 from .logging_setup import access_log_middleware
 from .security_headers import csp_header, inline_handler_hashes, security_headers_middleware
 from .client_limits import pause_middleware  # C3: operator pause
+from . import account_home  # forward the account to its home server
 from .asset_sources import EXECUTOR as _ASSET_EXECUTOR, fetch_asset
 from .request_limits import BodyLimitMiddleware, HostGuardMiddleware, allowed_hosts, recursion_handler
 from . import fixture_upstream
@@ -39,6 +40,8 @@ from .routes_candidates import router as candidates_router
 from .routes_combine import router as combine_router
 from .routes_combine_chain import router as combine_chain_router
 from .routes_op_preview import router as op_preview_router
+from .routes_rent_settings import router as rent_settings_router
+from .routes_work_orders import router as work_orders_router
 from .routes_harvest import router as harvest_router
 from .routes_stage_plans import router as stage_plans_router  # phase 2
 from .routes_board_plans import router as board_plans_router  # IN-0267 phase 1: planned values on the capture
@@ -105,8 +108,107 @@ class _NoCacheStaticFiles(StaticFiles):
     async def get_response(self, path: str, scope) -> Response:  # type: ignore[override]
         response = await super().get_response(path, scope)
         if response.status_code == 200:
-            response.headers["Cache-Control"] = "no-cache"
+            response = _minified_response(path, scope, response, self.directory)
+            # Speed review #3: a URL whose `?v=` is the served version and whose `&h=` is the hash of the very bytes
+            # sent here names one exact file, so it never needs revalidating. Review F2: the version alone was not
+            # enough -- during a deploy's rsync (or a rollback) a page can carry the new version while a file on disk
+            # is still the old one, and that mix would have stayed cached for a year. Every other URL keeps
+            # `no-cache`, as the auto-reload design requires.
+            if self.directory is not None and _versioned_query(scope, Path(self.directory) / path):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                response.headers["Cache-Control"] = "no-cache"
         return response
+
+
+def _minified_response(path: str, scope, response: Response, directory) -> Response:
+    """Speed review #7: Ceres's own .js/.css without comments (same lines, same tokens), gzip pre-compressed once
+    per file version. vendor/ and every other file type are served exactly as on disk."""
+    from . import static_min
+
+    if directory is None or not path.endswith((".js", ".css")) or path.replace("\\", "/").startswith("vendor/"):
+        return response
+    file_path = Path(getattr(response, "path", "") or (Path(directory) / path))
+    entry = static_min.served_bytes(file_path)
+    if entry is None:
+        return response
+    headers = {"ETag": entry.etag, "Vary": "Accept-Encoding",
+               "Content-Type": response.headers.get("content-type", "application/octet-stream")}
+    request_headers = {key.decode("latin-1").lower(): value.decode("latin-1") for key, value in scope.get("headers", [])}
+    if request_headers.get("if-none-match") == entry.etag:
+        return Response(status_code=304, headers={"ETag": entry.etag, "Vary": "Accept-Encoding"})
+    if "gzip" in request_headers.get("accept-encoding", ""):
+        return Response(entry.gzip_body, headers={**headers, "Content-Encoding": "gzip"})
+    return Response(entry.body, headers=headers)
+
+
+def _versioned_query(scope, file_path: Path) -> bool:
+    from urllib.parse import unquote
+
+    from . import static_min
+    from .routes_board import served_version
+
+    raw = scope.get("query_string", b"").decode("latin-1")
+    params = {}
+    for part in raw.split("&"):
+        name, _, value = part.partition("=")
+        params.setdefault(name, unquote(value))
+    if params.get("v") != served_version() or not params.get("h"):
+        return False
+    return params["h"] == static_min.content_hash(file_path)
+
+
+def _stamp_static_hashes(html: str) -> str:
+    """Speed review #3 (review F2): append `&h=<content hash>` to every `/static/<file>?v=<served version>` in the
+    page -- the import map, the module preloads, the stylesheets and the entry script alike, so the map's targets and
+    the preload URLs stay identical. A file that cannot be read keeps its plain `?v=` URL (served `no-cache`)."""
+    import re
+
+    from . import static_min
+    from .routes_board import served_version
+
+    version = served_version()
+    root = STATIC_DIR.resolve()
+    pattern = re.compile(r"(/static/([A-Za-z0-9._/-]+)\?v=)" + re.escape(version) + r"(?![A-Za-z0-9.+&_-])")
+
+    def add_hash(match):
+        candidate = (STATIC_DIR / match.group(2)).resolve()
+        if root not in candidate.parents or not candidate.is_file():
+            return match.group(0)
+        digest = static_min.content_hash(candidate)
+        return match.group(0) if digest is None else f"{match.group(0)}&h={digest}"
+
+    return pattern.sub(add_hash, html)
+
+
+_IMPORT_MAP_CACHE: dict[tuple, str] = {}
+
+
+def import_map_tag(version: str) -> str:
+    """Speed review #3: `<script type="importmap">` mapping every `/static/*.js` module to its `?v=<version>` URL.
+
+    A relative `import './x.js'` resolves to the bare `/static/x.js`; the map turns that into the versioned URL, so
+    the whole module graph is cached `immutable` per version without editing any import line. Built from the
+    directory listing, so a new module is covered without a list to maintain."""
+    import json
+
+    names = tuple(sorted(path.name for path in STATIC_DIR.glob("*.js")))
+    key = (version, names)
+    tag = _IMPORT_MAP_CACHE.get(key)
+    if tag is None:
+        imports = {f"/static/{name}": f"/static/{name}?v={version}" for name in names}
+        tag = '<script type="importmap">' + json.dumps({"imports": imports}, separators=(",", ":")) + "</script>"
+        _IMPORT_MAP_CACHE.clear()
+        _IMPORT_MAP_CACHE[key] = tag
+    return tag
+
+
+def _stamp_import_map(html: str) -> str:
+    if "{{CERES_IMPORTMAP}}" not in html:
+        return html
+    from .routes_board import served_version
+
+    return _stamp_static_hashes(html.replace("{{CERES_IMPORTMAP}}", import_map_tag(served_version())))
 
 
 class _SuppressDevWatchLog(logging.Filter):
@@ -119,6 +221,20 @@ class _SuppressDevWatchLog(logging.Filter):
 
 
 logging.getLogger("uvicorn.access").addFilter(_SuppressDevWatchLog())
+
+
+async def _forget_recent_reads_on_write(request, call_next):
+    """Speed review #14: any write request may change balances, so the short display-read cache
+    (praetoria.singleflight.recent) is dropped before and after it runs."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return await call_next(request)
+    from praetoria.singleflight import forget_recent
+
+    forget_recent()
+    try:
+        return await call_next(request)
+    finally:
+        forget_recent()
 
 
 def create_app(config: CeresConfig | None = None) -> FastAPI:
@@ -177,6 +293,10 @@ def create_app(config: CeresConfig | None = None) -> FastAPI:
     # (2026-09-07): `compresslevel` was the default 9. On a 6,303-plot board (18.8 MB
     # of JSON) level 9 is seconds of CPU on the request thread for a few percent fewer bytes
     # over loopback; level 5 keeps the ~20x reduction the row above describes.
+    # (maintainer ruling 20 Dec 2026): with CERES_ACCOUNT_HOME set, the login and account documents are answered by that home (the production server).
+    # Added first, so it is the innermost layer: the host guard, body limit, access log, security headers and pause switch all wrap it.
+    app.state.account_home = account_home.home()
+    app.middleware("http")(account_home.middleware)
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
     _hosts = allowed_hosts(config.host)  # S10 / L1-04: DNS-rebinding guard for the loopback deployment
     if _hosts is not None:
@@ -186,6 +306,7 @@ def create_app(config: CeresConfig | None = None) -> FastAPI:
     app.middleware("http")(access_log_middleware)  # ceres.access / ceres.action lines
     app.middleware("http")(security_headers_middleware)  # nosniff, Referrer-Policy, X-Frame-Options
     app.middleware("http")(pause_middleware)  # C3: CERES_PAUSED=1 or <root>/PAUSED -> /api/* answers 503
+    app.middleware("http")(_forget_recent_reads_on_write)  # speed review #14: a write drops the short read cache
     # fixture upstream -- refused off loopback or on a production-configured process; when on, every
     # upstream answer comes from recorded files and any proxied request is answered 503.
     fixture_dir = fixture_upstream.check_startup(config.host, config.fixture_upstream)
@@ -207,6 +328,8 @@ def create_app(config: CeresConfig | None = None) -> FastAPI:
     app.include_router(combine_router)
     app.include_router(combine_chain_router)
     app.include_router(op_preview_router)
+    app.include_router(rent_settings_router)
+    app.include_router(work_orders_router)  # the general New order screen (read only)
     app.include_router(harvest_router)
     app.include_router(stage_plans_router)  # phase 2: live check of kept stage plans
     app.include_router(board_plans_router)  # IN-0267 phase 1: planned values for a virtual board plan
@@ -244,7 +367,9 @@ def create_app(config: CeresConfig | None = None) -> FastAPI:
         # showing whatever __version__ was live at THAT moment, even after a later
         # bump, until it reloads. See docs/ceres.md "Version hygiene" for the
         # PATCH/MINOR/MAJOR policy this file's __version__ follows.
-        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        players = request.query_params.getlist("player")
+        template = "index.html" if players and players[0].strip() else "start.html"
+        html = (STATIC_DIR / template).read_text(encoding="utf-8")
         from .land199 import active as land199_active
         html = html.replace("{{CERES_LAND199}}", "true" if land199_active() else "false")
         # show and cache-bust on the RELEASED version, the same one
@@ -256,7 +381,7 @@ def create_app(config: CeresConfig | None = None) -> FastAPI:
         # the SERVED version -- "<released>+local.<hash>" plus a visible marker when shipped files differ.
         from .routes_board import stamp_version_tokens
 
-        html = stamp_version_tokens(html)
+        html = _stamp_import_map(stamp_version_tokens(html))
         # (root cause of the maintainer's report, measured: a stale
         # CACHED copy of this very document -- built with an OLD ceres.css
         # reference -- reproduces his 1536px/125% picture exactly; his real
@@ -289,7 +414,10 @@ def create_app(config: CeresConfig | None = None) -> FastAPI:
         # the read-only card browser -- same version stamp, cache and CSP handling as the board page.
         from .routes_board import stamp_version_tokens  # served version and local marker, as on the board
 
-        html = stamp_version_tokens((STATIC_DIR / "cards.html").read_text(encoding="utf-8"))
+        from .land199 import active as land199_active  # the wallet on this page lists the same resources as on the board
+
+        html = _stamp_import_map(stamp_version_tokens((STATIC_DIR / "cards.html").read_text(encoding="utf-8")))
+        html = html.replace("{{CERES_LAND199}}", "true" if land199_active() else "false")
         etag = f'"{hashlib.sha256(html.encode("utf-8")).hexdigest()[:32]}"'
         headers = {"Cache-Control": "no-cache, must-revalidate", "ETag": etag, **csp_header(html, handler_hashes)}
         if request.headers.get("if-none-match") == etag:

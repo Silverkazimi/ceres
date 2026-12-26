@@ -52,18 +52,16 @@ def test_wallet_chooser_keeps_its_direction_while_closing():
 
 def test_shortfall_confirmation_uses_the_destructive_style():
     # Owner: the risky "Continue despite worker shortfall" must not look like a normal primary action.
-    source = (STATIC / "regional-dec.js").read_text()
-    call = source.split("button('confirm-shortfall'", 1)[1].split(")", 1)[0]
-    assert "false, D.busy || review.previewing, ' data-control-case=\"destructive\"'" in call
+    source = (STATIC / "wallet-window.js").read_text()
+    call = source.split("btn('confirm-shortfall'", 1)[1].split(")", 1)[0]
+    assert "data-control-case=\"destructive\"" in call and "primary" not in call
 
 
-def test_wallet_window_has_the_iris_glow_on_an_opacity_layer():
-    # drawn once on the drawer's layer, only faded by opacity.
-    css = (STATIC / "ceres.css").read_text()
-    assert "html:not(.ceres-lw-le-1279) .dec-drawer { overflow-clip-margin: 20px; }" in css
-    rule = css.split("html:not(.ceres-lw-le-1279) .dec-drawer::after {", 1)[1].split("}", 1)[0]
-    assert "box-shadow: 0 0 18px -3px var(--primary)" in rule and "opacity: 0" in rule
-    assert 'html:not(.ceres-lw-le-1279) .dec-drawer[data-wallet-motion="open"]::after { opacity: 1;' in css
+def test_wallet_window_has_the_iris_glow():
+    # on the window's own panel, never animated.
+    css = (STATIC / "wallet.css").read_text()
+    rule = css.split("html:not(.ceres-lw-le-1279) .dec-drawer.wallet-window .dec-drawer-panel {", 1)[1].split("}", 1)[0]
+    assert "box-shadow: 0 0 18px -3px var(--primary)" in rule and "transition: none" in rule
 
 
 def test_ability_losses_are_priced_over_the_whole_current_roster():
@@ -175,7 +173,7 @@ def test_phone_board_is_art_cards_with_the_building_centred():
 def test_phone_wallet_scroll_lock_slider_swaps_and_header_art():
     # Owner: wallet scrolling "scrolls the board behind it"; "Activate LPs for mobile"; "use the wallet slider inside the
     # wallet"; "Remove the wallet button from the filter page"; landing artwork for the phone header, smaller file.
-    css = (STATIC / "mobile-plot.css").read_text()
+    css = (STATIC / "mobile-plot.css").read_text() + (STATIC / "mobile-plot-phone.css").read_text()  # speed review #1 split
     assert ":has(#regional-dec-drawer[open]) body { overflow: hidden; overscroll-behavior: none; }" in css
     assert "#regional-dec-drawer .wallet-tabs--icons { display: flex; flex-wrap: nowrap;" in css
     assert "html.ceres-lw-le-1919.ceres-lw-le-1279 #regional-dec-button { display: none; }" in css
@@ -206,7 +204,7 @@ def test_phone_harvest_is_part_of_the_page_with_pinned_actions():
 
 def test_phone_routing_is_compact():
     # one route per line, two-column form, footer on one row, no side pointers.
-    css = (STATIC / "mobile-plot.css").read_text()
+    css = (STATIC / "mobile-plot.css").read_text() + (STATIC / "mobile-plot-phone.css").read_text()  # speed review #1 split
     assert "#harvest-modal-overlay .r3-route-index { grid-template-columns: minmax(0, 1fr);" in css
     assert "#harvest-modal-overlay .r3-edit, html.ceres-lw-le-1919.ceres-lw-le-1279 #harvest-modal-overlay .r3-edit--lp { grid-template-columns: repeat(2, minmax(0, 1fr));" in css
     assert '#harvest-modal-overlay .hm-foot:has(> [data-hm="routing-back"]) { display: flex; flex-wrap: nowrap;' in css
@@ -217,7 +215,9 @@ def test_phone_plot_sheet_scrolls_with_the_page_and_back_keeps_the_board_positio
     # the same page-flow fix as Harvest, and Back returns to the same board place.
     css = (STATIC / "mobile-plot.css").read_text()
     assert ".mobile-plot-sheet:not([hidden]) { position: relative; inset: auto; z-index: auto; display: block;" in css
-    assert ".mobile-plot-sheet .slot-grid > .asset-slot { margin-block-start: -1.55rem; }" in css
+    # The workers are one sideways strip now, so no slot is pulled up to close a gap between rows.
+    assert '.slot-group[data-group-id="worker"] > .slot-grid > :is(.slot-tile-cell, .asset-slot, .eos-permanent-frame) {' in css
+    assert ".asset-slot { margin-block-start:" not in css
     rows = (STATIC / "rows.js").read_text()
     assert "if (wasHidden) MOBILE_PLOT_SCROLL_Y = window.scrollY || 0;" in rows
     app = (STATIC / "app.js").read_text()

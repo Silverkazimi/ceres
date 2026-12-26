@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Page
+from playwright.sync_api import Browser, Page, expect
 
 from .conftest import settle, spawn_live_ceres, wait_for_board
 from . import board_basic_recording as recording
@@ -142,20 +142,21 @@ def test_paired_bloodline_card_shows_labelled_badge_and_full_tooltip(live_browse
     page.close()
 
 
-def test_land_ability_opens_on_click_and_identifies_plot_wide_scope(live_browser: tuple[Browser, str]) -> None:
+def test_land_ability_opens_on_hover_and_identifies_plot_wide_scope(live_browser: tuple[Browser, str]) -> None:
     page = _page(live_browser)
     expand = _expand_deed(page, PAIRED_DEED)
-    icon = expand.locator("[data-ability-tip][data-tip='Toil and Kin']").first
+    # Toil and Kin is the labelled badge on the tile; its tooltip names what the pair adds to the plot.
+    paired = expand.locator(".slot-kin-badge.is-paired").first
+    assert (paired.get_attribute("data-tip") or "").startswith("Toil and Kin · ")
+    assert "to this plot" in (paired.get_attribute("data-tip-body") or "")
+    # Every other plot-wide ability keeps its icon, whose tooltip says so.
+    icon = expand.locator("[data-ability-tip][data-tip-body*='plot-wide']").first
     assert icon.count() == 1
-    body = icon.get_attribute("data-tip-body") or ""
-    assert "Affects every worker on this plot." in body
     icon.hover()
-    assert page.locator("#ceres-tooltip").is_hidden()
-    icon.click()
     page.locator("#ceres-tooltip").wait_for(state="visible", timeout=5_000)
-    assert "Affects every worker on this plot." in page.locator("#ceres-tooltip").inner_text()
+    assert "plot-wide" in page.locator("#ceres-tooltip").inner_text()
     SCREEN_DIR.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(SCREEN_DIR / "item-27-ability-click-plot-wide.png"), full_page=True)
+    page.screenshot(path=str(SCREEN_DIR / "item-27-ability-hover-plot-wide.png"), full_page=True)
     page.close()
 
 
@@ -170,7 +171,7 @@ def test_solo_bloodline_card_shows_solo_badge_naming_the_missing_bloodline(live_
     badge = solo_tile.locator(".slot-tags .slot-kin-badge")  # the top-left tag row ( pill)
     assert badge.count() == 1
     assert badge.get_attribute("aria-label") == "Toil & Kin: Solo"  # the full wording is the accessible name
-    assert badge.inner_text().strip() == "Solo"  # ... the tile shows the icon + "Solo"
+    expect(badge).to_have_text("Solo", use_inner_text=True)  # ... the tile shows the icon + "Solo" (once its fade-in starts)
     assert "is-solo" in (badge.get_attribute("class") or "")
     tip = badge.get_attribute("data-tip") or ""
     body = (badge.get_attribute("data-tip-body") or "").lower()

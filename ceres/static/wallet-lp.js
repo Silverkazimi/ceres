@@ -1,6 +1,6 @@
 // the wallet's pool swap card (option B, the always-visible pair card) on the Grain, Wood, Stone
 // and Iron tabs. It replaces the two LP cards the maintainer called "unusable and 100% noise".
-// Both ways: the ⇅ flip swaps You pay / You receive, resource -> DEC
+// Both ways: the arrow button (it points from pay to receive) swaps You pay / You receive, resource -> DEC
 // (sell, spent from a region) and DEC -> resource (buy, received into a region). G2 was proven on
 // 2026-09-28 by a game transaction <tx id>; a direction the server does not list
 // (`wallet.swap.directions`) stays hidden.
@@ -46,10 +46,44 @@ const btn = (action, text, kind = 'secondary', density = 'compact', disabled = f
   `<button type="button" class="ceres-btn ceres-btn--${kind}" data-control-density="${density}" data-dec="lp:${action}"${extra}${disabled ? ' disabled' : ''}>${text}</button>`;
 
 // the Transfer tab's own page memory (recipient, regions, amount, quote, review); never stored.
-const blankTransfer = () => ({ to: '', recipient: null, looking: false, toRegion: null, fromRegion: null, amount: '', quote: null, quoted: '', review: null, reviewing: false, note: '', noteTone: '', timer: null, generation: 0, inFlight: false, queued: false });
-const blankPool = () => ({ mode: null, amount: '', dec: '', decTyped: false, pct: '', region: null, locked: null, loading: false });
+const blankTransfer = () => ({ self: false, to: '', recipient: null, looking: false, toRegion: null, fromRegion: null, amount: '', quote: null, quoted: '', review: null, reviewing: false, note: '', noteTone: '', timer: null, generation: 0, inFlight: false, queued: false });
+// Add to a pool from one resource (maintainer 2026-12-26): sell about half for DEC, then add the rest with that DEC. Two approvals. Between them
+// the second half is kept in this browser (region, resource left, DEC received), so closing or reloading never loses the place.
+const PLAN_KEY = (player, symbol) => `ceres:wallet-lp-plan:v1:${String(player).toLowerCase()}:${symbol}`;
+function readPlan(player, symbol) {
+  try { const plan = JSON.parse(localStorage.getItem(PLAN_KEY(player, symbol)) || 'null'); return Number(plan?.rest) > 0 && Number(plan?.dec) > 0 ? plan : null; }
+  catch (_) { return null; }
+}
+// The stored plan is the truth for every tab of this browser. A sale whose second step was added or stopped is remembered by its transaction
+// so a tab that confirms the same sale later never brings the step back.
+const PLAN_DONE_KEY = (player, symbol) => `ceres:wallet-lp-plan-done:v1:${String(player).toLowerCase()}:${symbol}`;
+const donePlansHere = new Set();   // this page's own memory, for a browser that refuses to store the list
+function donePlans(player, symbol) {
+  try { const list = JSON.parse(localStorage.getItem(PLAN_DONE_KEY(player, symbol)) || '[]'); return Array.isArray(list) ? list : []; }
+  catch (_) { return []; }
+}
+function openPlan(player, symbol) {
+  const plan = readPlan(player, symbol);
+  return plan && !donePlansHere.has(plan.tx_id) && !donePlans(player, symbol).includes(plan.tx_id) ? plan : null;
+}
+function startPlan(player, symbol, st, plan) {
+  const finished = donePlansHere.has(plan.tx_id) || donePlans(player, symbol).includes(plan.tx_id);
+  if (!finished && !openPlan(player, symbol)) {
+    try { localStorage.setItem(PLAN_KEY(player, symbol), JSON.stringify(plan)); }
+    catch (_) { Object.assign(st, { lpNoteTone: 'warn', lpNote: `Half was sold for ${fixed(plan.dec)} DEC. This browser could not save the second step. Add it yourself with "Use my DEC".` }); }
+  }
+  st.plan = openPlan(player, symbol);
+}
+function endPlan(player, symbol, st, txId) {
+  donePlansHere.add(txId);
+  try { if (readPlan(player, symbol)?.tx_id === txId) localStorage.removeItem(PLAN_KEY(player, symbol)); } catch (_) { /* remembered above */ }   // first: removing needs no space
+  try { localStorage.setItem(PLAN_DONE_KEY(player, symbol), JSON.stringify([...donePlans(player, symbol).filter(id => id !== txId), txId].slice(-10))); } catch (_) { /* remembered above */ }
+  st.plan = openPlan(player, symbol);
+}
+export const lpPlan = (symbol, player) => openPlan(player, symbol);
+const blankPool = () => ({ half: false, split: null, splitFor: '', splitFailed: false, splitTimer: null, mode: null, amount: '', dec: '', decTyped: false, pct: '', region: null, locked: null, loading: false });
 function blank() {
-  return { pool: blankPool(), tab: 'swap', xfer: blankTransfer(), direction: null, amount: '', target: '', mode: 'pay', region: null, quote: null, quoted: '', stage: 'edit', receipt: null, generation: 0, timer: null, inFlight: false, queued: false };
+  return { plan: null, pool: blankPool(), tab: 'swap', xfer: blankTransfer(), direction: null, amount: '', target: '', mode: 'pay', region: null, quote: null, quoted: '', stage: 'edit', receipt: null, generation: 0, timer: null, inFlight: false, queued: false };
 }
 // S10 / L2-02: an unresolved swap (signed or possibly signed) is kept in THIS browser's storage, so a reload or a second tab restores
 // its receipt instead of offering a fresh swap button. Local only; no keys, no signatures; dropped when the swap is settled or provably failed.
@@ -137,7 +171,7 @@ function restoreIntent(player, symbol, st) {
 }
 export function swapState(player, symbol) {
   const id = `${player}:${symbol}`;
-  if (!states.has(id)) { const fresh = blank(); restoreIntent(player, symbol, fresh); states.set(id, fresh); }
+  if (!states.has(id)) { const fresh = blank(); fresh.plan = openPlan(player, symbol); restoreIntent(player, symbol, fresh); states.set(id, fresh); }
   return states.get(id);
 }
 // Tabs and drawer close stay locked from the wallet approval until the game has answered (or the page ends).
@@ -171,10 +205,10 @@ function walletContext(symbol, wallet, player) {
   const allowed = { sell: wallet.swap.directions?.includes('swap_sell'), buy: wallet.swap.directions?.includes('swap_buy') };
   const dec = Number(wallet.account.DEC);
   const held = Number(wallet.account[symbol]);
-  const possible = { sell: allowed.sell && held > 0, buy: allowed.buy };
+  const possible = { sell: allowed.sell && wallet.account[symbol] != null, buy: allowed.buy };
   if (!possible.sell && !possible.buy) return null;
   const st = swapState(player, symbol);
-  if (!possible[st.direction]) st.direction = possible.sell ? 'sell' : 'buy';
+  if (!possible[st.direction]) st.direction = possible.sell && (held > 0 || !possible.buy) ? 'sell' : 'buy';
   const buy = st.direction === 'buy';
   st.region = '';
   return {
@@ -189,12 +223,14 @@ function context(symbol, wallet, player) {
   if (isWalletToken(symbol, wallet)) return walletContext(symbol, wallet, player);
   if (!wallet.regions) return null;
   const allowed = { sell: wallet.swap.directions?.includes('swap_sell'), buy: wallet.swap.directions?.includes('swap_buy') };
-  const possible = { sell: allowed.sell && regionsFor(symbol, wallet, 'sell').length > 0, buy: allowed.buy && regionsFor(symbol, wallet, 'buy').length > 0 };
+  // Every resource swaps both ways (maintainer, 26 Dec 2026), also one the player holds none of: the sell side then says so.
+  const all = regionsFor(symbol, wallet, 'buy'), holding = regionsFor(symbol, wallet, 'sell');
+  const possible = { sell: allowed.sell && all.length > 0, buy: allowed.buy && all.length > 0 };
   if (!possible.sell && !possible.buy) return null;
   const st = swapState(player, symbol);
-  if (!possible[st.direction]) st.direction = possible.sell ? 'sell' : 'buy';
+  if (!possible[st.direction]) st.direction = possible.sell && (holding.length > 0 || !possible.buy) ? 'sell' : 'buy';
   const buy = st.direction === 'buy';
-  const regions = regionsFor(symbol, wallet, st.direction);
+  const regions = !buy && holding.length ? holding : all;
   if (!regions.some(r => r.region_uid === st.region)) st.region = regions[0].region_uid;
   const region = regions.find(r => r.region_uid === st.region);
   const dec = Number(wallet.account.DEC);
@@ -222,8 +258,9 @@ function editHtml(symbol, c, player) {
   const { st, regions, region, available, dec, held, buy, pay, receive } = c;
   const q = st.quote && st.quote.kind === c.kind ? st.quote : null;
   const fresh = q && st.quoted === st.amount && parseAmount(st.amount) !== null;
+  const none = !(available > 0);
   const flip = c.canFlip
-    ? btn('flip', '⇅', 'secondary', 'compact', false, ` data-lp-flip aria-label="Reverse swap direction: ${esc(label(receive))} to ${esc(label(pay))}"`)
+    ? btn('flip', '↓', 'secondary', 'compact', false, ` data-lp-flip aria-label="Reverse swap direction: ${esc(label(receive))} to ${esc(label(pay))}"`)
     : '<span class="wallet-swap-arrow" aria-hidden="true">↓</span>';
   const choices = regions.length > 1
     ? `<select data-lp-region aria-label="Change region">${regions.map(r => `<option value="${esc(r.region_uid)}"${r.region_uid === region.region_uid ? ' selected' : ''}>${esc(regionLabel(r.region_uid))} · ${esc(fixed(r.balances[symbol]))}</option>`).join('')}</select>` : '';
@@ -233,19 +270,19 @@ function editHtml(symbol, c, player) {
   const after = q ? `${line('Wallet DEC after', fixed(Math.max(0, decAfter)))}${line(afterLabel(c, symbol, region?.region_uid), fixed(heldAfter))}` : '';
   const poolOpen = isPoolKind(st.receipt?.kind);  // a pool add/withdraw is in progress below; the swap waits for it
   const busy = st.stage === 'signing' && !poolOpen;
-  const action = busy ? `<span class="wallet-sign-label">Waiting for ${walletMethodHtml(player)}…</span>` : fresh ? `Swap ${fixed(q.input)} ${esc(label(pay))} → ${fixed(q.output)} ${esc(label(receive))}` : 'Enter an amount';
+  const action = busy ? `<span class="wallet-sign-label">Waiting for ${walletMethodHtml(player)}…</span>` : fresh && st.shortLabel ? walletSignLabelHtml('Swap with', player) : fresh ? `Swap ${fixed(q.input)} ${esc(label(pay))} → ${fixed(q.output)} ${esc(label(receive))}` : none ? `You have no ${esc(label(pay))}` : 'Enter an amount';
   // one button, no Review/Edit. The wallet
   // chooser appears beside it only while no wallet is ready to sign (OM:6100: chooser left of the sign button).
   const ready = walletReady(player);
   const swapBtn = btn('swap', action, 'primary', ready ? 'compact' : 'touch', !fresh || busy || poolOpen || !ready || !c.swap.signing_enabled, ' data-lp-primary');
   const actionRow = (ready ? swapBtn : `<span class="wallet-sign-pair wallet-swap-sign">${walletControlsHtml(player)}${swapBtn}</span>`) + (busy ? walletWaitHtml(player) : '');
   return `<div class="wallet-swap-head"><span class="wallet-swap-title"><span>${art(pay)}${esc(label(pay))}</span>→<span>${art(receive)}${esc(label(receive))}</span></span></div>
-    <div class="wallet-swap-box"><div class="wallet-swap-line"><span>You pay</span><span class="wallet-swap-pcts">${[25, 50, 75, 100].map(pct => btn(`pct:${pct}`, `${pct}%`, 'secondary', 'compact', st.stage !== 'edit')).join('')}</span></div>
-      <div class="wallet-swap-asset"><span class="wallet-swap-name">${art(pay)}<strong>${esc(label(pay))}</strong></span><input type="text" class="ceres-wide-input wallet-swap-amount" data-control-density="compact" data-lp-amount="${esc(symbol)}" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0" aria-label="You pay, ${esc(label(pay))}" value="${esc(st.amount)}"></div>
+    <div class="wallet-swap-box"><div class="wallet-swap-line"><span>You pay</span><span class="wallet-swap-pcts">${[25, 50, 75, 100].map(pct => btn(`pct:${pct}`, `${pct}%`, 'secondary', 'compact', none || st.stage !== 'edit')).join('')}</span></div>
+      <div class="wallet-swap-asset"><span class="wallet-swap-name">${art(pay)}<strong>${esc(label(pay))}</strong></span><input type="text" class="ceres-wide-input wallet-swap-amount" data-control-density="compact" data-lp-amount="${esc(symbol)}" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0" aria-label="You pay, ${esc(label(pay))}" value="${esc(st.amount)}"${none ? ' disabled' : ''}></div>
       <div class="wallet-swap-sub"><span>of ${fixed(available)}${buy || c.walletToken ? ' in your wallet' : ''}</span>${buy || !where ? '' : `<span class="wallet-swap-where">${where}</span>`}</div></div>
     ${flip}
-    <div class="wallet-swap-box wallet-swap-receive"><div class="wallet-swap-line"><span>You receive</span><span aria-hidden="true"></span></div><div class="wallet-swap-asset"><span class="wallet-swap-name">${art(receive)}<strong>${esc(label(receive))}</strong></span><input type="text" class="ceres-wide-input wallet-swap-amount wallet-swap-out${fresh || st.mode === 'receive' ? '' : ' is-stale'}" data-control-density="compact" data-lp-receive="${esc(symbol)}" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0" aria-label="You receive, ${esc(label(receive))}" value="${esc(st.mode === 'receive' ? st.target : q && fresh ? plain(q.output) : '')}"></div>
-      <div class="wallet-swap-sub"><span>${unitLine(c, (fresh && q.rates) || c.rates)}</span>${buy && where ? `<span class="wallet-swap-where">${where}</span>` : ''}</div></div>
+    <div class="wallet-swap-box wallet-swap-receive"><div class="wallet-swap-line"><span>You receive</span><span aria-hidden="true"></span></div><div class="wallet-swap-asset"><span class="wallet-swap-name">${art(receive)}<strong>${esc(label(receive))}</strong></span><input type="text" class="ceres-wide-input wallet-swap-amount wallet-swap-out${fresh || st.mode === 'receive' ? '' : ' is-stale'}" data-control-density="compact" data-lp-receive="${esc(symbol)}" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0" aria-label="You receive, ${esc(label(receive))}" value="${esc(st.mode === 'receive' ? st.target : q && fresh ? plain(q.output) : '')}"${none ? ' disabled' : ''}></div>
+      <div class="wallet-swap-sub"><span>${unitLine(c, (fresh && q.rates) || c.rates)}</span>${st.shortLabel && fresh ? `<span>At least ${fixed(q.minimum)}</span>` : ''}${buy && where ? `<span class="wallet-swap-where">${where}</span>` : ''}</div></div>
     ${detailsHtml(c, q, fresh, after)}
     ${c.twoStep ? `<p class="wallet-swap-note" data-lp-two-step>Selling ${esc(label(pay))} takes two wallet approvals: this swap (Posting key), then sending the ${esc(label(pay))} to the pool with your <b>Active</b> key (a Hive transfer).</p>` : ''}
     ${actionRow}`;
@@ -360,7 +397,7 @@ export function swapHtml(symbol, wallet, player) {
 // The shared dropdown for "Change region": the trigger reads "Change region", the list names region + balance.
 export function enhanceSwap(root) {
   root?.querySelectorAll?.('select[data-lp-region], select[data-lp-pool-region], select[data-lp-transfer-from], select[data-lp-transfer-region]').forEach(select => initCustomSelect(select, {
-    ariaLabel: 'Change region', decorateTrigger: () => ({ label: select.hasAttribute('data-lp-transfer-region') ? 'Change their region' : 'Change region' }),
+    ariaLabel: 'Change region', decorateTrigger: () => ({ label: select.hasAttribute('data-lp-transfer-region') && !select.hasAttribute('data-own') ? 'Change their region' : 'Change region' }),
     decorateOption: value => ({ icon: plaque(value) }),
   }));
 }
@@ -378,7 +415,7 @@ async function post(path, player, body, { signal = null } = {}) {
 
 // Re-render only this card, keeping the caret where the user is typing.
 function patch(drawer, symbol, wallet, player) {
-  const card = drawer?.querySelector(`.wallet-swap[data-lp-symbol="${symbol}"]`);
+  const card = drawer?.querySelector(`.wallet-swap:not(.wallet-pool)[data-lp-symbol="${symbol}"]`);
   if (!card) return;
   const typed = ['data-lp-amount', 'data-lp-receive', 'data-lp-transfer-to', 'data-lp-transfer-amount'];  // the Transfer fields too
   const input = [...card.querySelectorAll(typed.map(attr => `[${attr}]`).join(', '))].find(el => el === document.activeElement);
@@ -453,11 +490,11 @@ export function swapReceive(ctx, input) {
   scheduleQuote(ctx, symbol);
   patch(ctx.drawer(), symbol, ctx.wallet(), ctx.player);
 }
-export function swapRegion(ctx, select) {
-  const symbol = select.closest('[data-lp-symbol]')?.dataset.lpSymbol;
+export function swapRegion(ctx, select) { swapRegionTo(ctx, select.closest('[data-lp-symbol]')?.dataset.lpSymbol, select.value); }
+function swapRegionTo(ctx, symbol, uid) {
   const c = symbol && context(symbol, ctx.wallet(), ctx.player);
   if (!c || c.st.stage !== 'edit') return;
-  c.st.region = select.value;
+  c.st.region = uid;
   const next = context(symbol, ctx.wallet(), ctx.player);
   if (parseAmount(c.st.amount) !== null && Number(parseAmount(c.st.amount)) > next.available) c.st.amount = capAmount(c.st.amount, next.available);
   scheduleQuote(ctx, symbol);
@@ -554,7 +591,17 @@ async function verify(ctx, symbol, st) {
       await fund(ctx, st);
       return;
     }
+    if (result.status === 'confirmed' && intent.plan && intent.kind === 'swap_sell') {  // first half done: the card goes on to the deposit
+      balancesChanged({ player: ctx.player, assets: [intent.pay, 'DEC'], regions: [intent.region].filter(Boolean), id: `wallet-game:${intent.tx_id}` });
+      const paid = Number(result.game_result?.dec_amount);
+      st.lpNote = '';
+      startPlan(ctx.player, symbol, st, { region: intent.region || '', sold: intent.input, rest: intent.plan.rest, dec: paid > 0 ? paid : intent.output, tx_id: intent.tx_id });
+      Object.assign(st, { stage: 'edit', receipt: null, quote: null, quoted: '', pool: { ...blankPool(), mode: 'add', half: !!st.plan } });
+      syncStoredIntent(ctx.player, symbol, st);
+      await ctx.reload(); return;
+    }
     if (result.status === 'confirmed' && isPoolKind(intent.kind)) {
+      if (intent.plan) endPlan(ctx.player, symbol, st, intent.plan);
       balancesChanged({ player: ctx.player, assets: [intent.symbol, 'DEC'].filter(Boolean), regions: [intent.region].filter(Boolean), id: `wallet-game:${intent.tx_id}` });
       const effects = result.game_result || {};
       const got = key => { const value = Number(effects[key]); return Number.isFinite(value) && value > 0 ? value : null; };
@@ -814,7 +861,7 @@ export async function swapAction(ctx, name, target) {
     await ctx.reload(); return;
   }
   if (name === 'done' && (st.stage === 'refused' || (st.stage === 'done' && st.receipt?.kind === 'transfer'))) {  // back to the Transfer tab
-    Object.assign(st, { stage: 'edit', receipt: null, refusal: '', tab: 'transfer', xfer: { ...blankTransfer(), to: st.xfer.to, recipient: st.xfer.recipient, toRegion: st.xfer.toRegion, fromRegion: st.xfer.fromRegion } });
+    Object.assign(st, { stage: 'edit', receipt: null, refusal: '', tab: 'transfer', xfer: { ...blankTransfer(), self: st.xfer.self, to: st.xfer.to, recipient: st.xfer.recipient, toRegion: st.xfer.toRegion, fromRegion: st.xfer.fromRegion } });
     syncStoredIntent(ctx.player, symbol, st);
     await ctx.reload(); return;
   }
@@ -845,7 +892,7 @@ export async function swapAction(ctx, name, target) {
     scheduleQuote(ctx, symbol); clearTimeout(st.timer); runQuote(ctx, symbol);
     patch(ctx.drawer(), symbol, ctx.wallet(), ctx.player); return;
   }
-  if (name === 'flip' && st.stage === 'edit' && c.canFlip) {  // ⇅: You pay and You receive trade places
+  if (name === 'flip' && st.stage === 'edit' && c.canFlip) {  // the arrow button: You pay and You receive trade places
     clearTimeout(st.timer);
     Object.assign(st, { direction: c.buy ? 'sell' : 'buy', amount: '', target: '', mode: 'pay', quote: null, quoted: '', generation: st.generation + 1 });
     ctx.render(); return;
@@ -880,6 +927,8 @@ async function signIntent(ctx, symbol, st, base, body, fromFresh, onRefused, pre
   const taken = await withIntentLock(ctx.player, symbol, () => {
     const open = readStored(ctx.player, symbol);
     if (intentIsOpen(open)) { restoreIntent(ctx.player, symbol, st); return 'taken'; }
+    const stored = openPlan(ctx.player, symbol);   // two-step pool add: another tab may have finished, stopped or started it
+    if (base.plan && (base.kind === 'add' ? stored?.tx_id !== base.plan : stored)) { st.plan = stored; return 'plan-changed'; }
     st.token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
     st.stage = 'signing'; st.busy = true; st.lpNote = ''; st.lpNoteTone = ''; st.historyUnreadable = false;     st.receipt = { ...base, reserved: true, unknownOutcome: true };
     if (!syncStoredIntent(ctx.player, symbol, st)) return 'unwritable';
@@ -887,6 +936,11 @@ async function signIntent(ctx, symbol, st, base, body, fromFresh, onRefused, pre
     return 'ok';
   });
   if (taken === 'taken') { st.busy = false; ctx.render(); return; }
+  if (taken === 'plan-changed') {
+    Object.assign(st, { busy: false, pool: { ...blankPool(), mode: 'add' }, lpNoteTone: 'warn',
+      lpNote: st.plan ? 'You already sold half in another tab. This is the second step.' : 'This second step was already finished or stopped in another tab. Nothing was signed.' });
+    await ctx.reload(); ctx.render(); return;
+  }
   if (taken === 'unwritable') {
     Object.assign(st, { stage: 'edit', receipt: null, busy: false, token: null, storageBlocked: true });
     ctx.render(); return;
@@ -909,6 +963,7 @@ async function signIntent(ctx, symbol, st, base, body, fromFresh, onRefused, pre
   if (!syncStoredIntent(ctx.player, symbol, st)) {  // S10 round 2 / L2-02, / A-02: the intent is on disk BEFORE the wallet is asked, or no prompt
     Object.assign(st, { stage: 'edit', receipt: null, busy: false, token: null, storageBlocked: true }); ctx.setSigning(false); syncStoredIntent(ctx.player, symbol, st); ctx.render(); return;
   }
+  ctx.render();
   try {
     const result = await requestBroadcastThroughGate(ctx.player, fresh.operations, response => {
       const tx = response?.result?.id || response?.result?.tx_id || response?.tx_id;
@@ -920,6 +975,8 @@ async function signIntent(ctx, symbol, st, base, body, fromFresh, onRefused, pre
   } catch (failure) {
     if (typeof failure?.txId === 'string' && /^[a-f0-9]{40}$/i.test(failure.txId)) st.receipt.tx_id = failure.txId;
     if (failure?.broadcasted === false) {  // wallet declined / provably nothing sent: the button is ready again
+      const said = failure.declined || /cancel|denied|reject/i.test(String(failure));   // the Keychain extension only says "cancelled"
+      Object.assign(st, { lpNote: said ? 'You declined it in your wallet. Nothing was sent.' : 'Your wallet did not send it. Nothing was spent.', lpNoteTone: 'warn' });
       st.receipt = null; st.stage = 'edit'; st.busy = false; ctx.setSigning(false); syncStoredIntent(ctx.player, symbol, st); ctx.render(); return;
     }
     // S3 / L2-01: no transaction id AND not provably unsent (timeout, late or empty wallet answer) is an UNKNOWN outcome. The
@@ -951,6 +1008,7 @@ function poolContext(symbol, wallet, player) {
   // Add spends from a region holding the resource (or the account wallet); Withdraw can land the resource in any region.
   const regions = walletToken || !wallet.regions ? [] : regionsFor(symbol, wallet, p.mode === 'add' ? 'sell' : 'buy');
   if (regions.length && !regions.some(r => r.region_uid === p.region)) p.region = regions[0].region_uid;
+  if (st.plan) { p.mode = 'add'; p.region = st.plan.region; }
   if (walletToken) p.region = '';
   const region = regions.find(r => r.region_uid === p.region) || null;
   const held = walletToken ? Number(wallet.account[symbol] || 0) : Number(region?.balances?.[symbol] || 0);
@@ -983,20 +1041,69 @@ function poolSignButton(c, player, text, ready) {
   const button = btn('pool-sign', busy ? `<span class="wallet-sign-label">Waiting for ${walletMethodHtml(player)}…</span>` : text, 'primary', walletOk ? 'compact' : 'touch', !ready || busy || !walletOk || !c.signing, ' data-lp-primary');
   return (walletOk ? button : `<span class="wallet-sign-pair wallet-swap-sign">${walletControlsHtml(player)}${button}</span>`) + (busy ? walletWaitHtml(player) : '');
 }
+// What the second approval adds: the resource kept back, or less when the DEC received pairs with less. Never a smaller part because a balance
+// is still the old one: `missing` names what the wallet does not show yet, and nothing can be signed until it does.
+function planDeposit(c) {
+  const plan = c.st.plan;
+  if (!plan || !c.reserve) return null;
+  const amount = Math.floor(Math.min(Number(plan.rest), resourceFor(c.reserve, Number(plan.dec))) * 1000) / 1000;
+  const dec = amount > 0 ? decFor(c.reserve, amount) : 0;
+  if (!(dec > 0)) return null;
+  return { amount, dec, missing: !(c.dec >= dec) ? 'DEC' : !(c.held >= amount) ? 'resource' : '' };
+}
+const STEPS = '<ol class="wallet-pool-steps"><li data-done><b>✓</b><span>Sold half</span></li><li aria-current="step"><b>2</b><span>Add both to the pool</span></li></ol>';
+const pairHtml = (symbol, amount, dec) => `<div class="wallet-swap-asset"><span class="wallet-swap-name">${art(symbol)}<strong>${esc(label(symbol))}</strong></span><b class="wallet-pool-figure">${amount == null ? '—' : fixed(amount)}</b></div>
+      <div class="wallet-swap-asset"><span class="wallet-swap-name">${art('DEC')}<strong>DEC</strong></span><b class="wallet-pool-figure">${dec == null ? '—' : fixed(dec)}</b></div>`;
+function poolPlanHtml(symbol, c, player) {
+  const plan = c.st.plan, next = planDeposit(c);
+  return `${STEPS}
+    <div class="wallet-swap-box wallet-pool-total"><div class="wallet-swap-line"><span>You sold ${fixed(plan.sold)} ${esc(label(symbol))} for ${fixed(plan.dec)} DEC</span></div></div>
+    <div class="wallet-swap-box wallet-pool-total"><div class="wallet-swap-line"><span>Now add</span>${c.walletToken || !plan.region ? '' : `<span class="wallet-swap-where">${plaque(plan.region)}</span>`}</div>${pairHtml(symbol, next?.amount, next?.dec)}</div>
+    ${!next || next.missing ? `<p class="wallet-swap-note is-warn" role="status">${next?.missing === 'DEC' ? `Your wallet shows ${fixed(c.dec)} DEC. DEC from a sale can take a moment to appear. If you already used it, choose "Keep the DEC".` : `There is not enough ${esc(label(symbol))} in this region for the second step.`}</p>` : ''}
+    <div class="wallet-pool-stop">${next?.missing === 'DEC' ? btn('pool-balance', 'Read balance again', 'secondary', 'compact', c.st.stage === 'signing') : ''}${btn('pool-stop', 'Keep the DEC, do not add', 'secondary', 'compact', c.st.stage === 'signing')}</div>
+    ${poolSignButton(c, player, next && !next.missing ? walletSignLabelHtml('2 of 2: Add with', player) : next?.missing === 'DEC' ? 'Waiting for your DEC' : 'Not enough left', !!next && !next.missing)}`;
+}
+function poolHalfHtml(symbol, c, player) {
+  const amount = parseAmount(c.p.amount), q = amount && c.p.splitFor === amount ? c.p.split : null;
+  return `<div class="wallet-swap-box wallet-pool-total"><div class="wallet-swap-line"><span>You use in total</span><span class="wallet-swap-pcts">${POOL_PCTS.map(pct => btn(`pool-pct:${pct}`, `${pct}%`)).join('')}</span></div>
+      <div class="wallet-swap-asset"><span class="wallet-swap-name">${art(symbol)}<strong>${esc(label(symbol))}</strong></span><input type="text" class="ceres-wide-input wallet-swap-amount" data-control-density="compact" data-lp-pool-amount="${esc(symbol)}" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0" aria-label="You use in total, ${esc(label(symbol))}" value="${esc(c.p.amount)}"></div>
+      <div class="wallet-swap-sub"><span>of ${fixed(c.held)}${c.walletToken ? ' in your wallet' : ''}</span>${poolRegionPicker(c, symbol)}</div>
+      <dl class="wallet-pool-split"><div><dt>1. You sell</dt><dd>${q ? `${fixed(q.sell)} ${esc(label(symbol))} for about ${fixed(q.dec)} DEC` : '—'}</dd></div><div><dt>2. You add</dt><dd>${q ? `${fixed(q.rest)} ${esc(label(symbol))} + about ${fixed(q.rest_dec)} DEC` : '—'}</dd></div></dl></div>
+    ${c.p.splitFailed ? '<p class="wallet-swap-note is-warn" role="status">No price for this amount right now. Try another amount.</p>' : ''}
+    ${poolSignButton(c, player, q ? walletSignLabelHtml('1 of 2: Sell with', player) : amount && !c.p.splitFailed ? 'Reading the price…' : 'Enter an amount', !!q && Number(amount) <= c.held)}`;
+}
+function splitSoon(ctx, symbol, p) {
+  clearTimeout(p.splitTimer);
+  Object.assign(p, { split: null, splitFor: '', splitFailed: false });
+  const amount = parseAmount(p.amount);
+  if (!p.half || amount === null) return;
+  p.splitTimer = setTimeout(async () => {
+    let split = null;
+    try { split = await post('split', ctx.player, { resource_symbol: symbol, amount }); } catch (_) { /* shown as "No price" */ }
+    const st = swapState(ctx.player, symbol);
+    if (st.pool !== p || !p.half || parseAmount(p.amount) !== amount) return;   // typed on, or left this form
+    Object.assign(p, { split, splitFor: amount, splitFailed: !split });
+    if (st.stage === 'edit') poolPatch(ctx.drawer(), symbol, ctx.wallet(), ctx.player);
+  }, QUOTE_IDLE_MS);
+}
 function poolAddHtml(symbol, c, player) {
+  if (c.st.plan) return poolPlanHtml(symbol, c, player);
+  // SPS settles outside the game and needs a second key, so it keeps swap and add apart.
+  const way = c.external ? '' : `<div class="wallet-pool-way" role="group" aria-label="Where the DEC comes from">${btn('pool-way:dec', 'Use my DEC', 'secondary', 'compact', c.st.stage === 'signing', ` aria-pressed="${!c.p.half}"`)}${btn('pool-way:half', 'Sell half for DEC', 'secondary', 'compact', c.st.stage === 'signing', ` aria-pressed="${c.p.half}"`)}</div>`;
+  if (c.p.half && way) return way + poolHalfHtml(symbol, c, player);
   const amount = parseAmount(c.p.amount);
   const dec = amount && c.reserve ? decFor(c.reserve, amount) : null;
   const decShown = c.p.decTyped ? c.p.dec : dec ? plain(dec) : '';
   const decMax = c.reserve ? decFor(c.reserve, c.addMax) : 0;
   const ready = !!amount && dec > 0 && Number(amount) <= c.addMax && dec <= c.dec;
-  return `<div class="wallet-swap-box"><div class="wallet-swap-line"><span>You add</span><span class="wallet-swap-pcts">${POOL_PCTS.map(pct => btn(`pool-pct:${pct}`, `${pct}%`)).join('')}</span></div>
+  return `${way}<div class="wallet-swap-box"><div class="wallet-swap-line"><span>You add</span><span class="wallet-swap-pcts">${POOL_PCTS.map(pct => btn(`pool-pct:${pct}`, `${pct}%`)).join('')}</span></div>
       <div class="wallet-swap-asset"><span class="wallet-swap-name">${art(symbol)}<strong>${esc(label(symbol))}</strong></span><input type="text" class="ceres-wide-input wallet-swap-amount" data-control-density="compact" data-lp-pool-amount="${esc(symbol)}" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0" aria-label="You add, ${esc(label(symbol))}" value="${esc(c.p.amount)}"></div>
       <div class="wallet-swap-sub"><span>up to ${fixed(c.addMax)}${c.walletToken ? ' from your wallet' : ''}</span>${poolRegionPicker(c, symbol)}</div></div>
     <div class="wallet-swap-box"><div class="wallet-swap-line"><span>With DEC</span><span aria-hidden="true"></span></div>
       <div class="wallet-swap-asset"><span class="wallet-swap-name">${art('DEC')}<strong>DEC</strong></span><input type="text" class="ceres-wide-input wallet-swap-amount${c.p.decTyped ? '' : ' is-stale'}" data-control-density="compact" data-lp-pool-dec="${esc(symbol)}" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0" aria-label="With DEC" value="${esc(decShown)}"></div>
       <div class="wallet-swap-sub"><span>up to ${fixed(decMax)} of ${fixed(c.dec)} in your wallet · at the pool's ratio</span></div></div>
     ${c.external ? `<p class="wallet-swap-note">Adding ${esc(label(symbol))} takes two wallet approvals: this deposit (Posting key), then sending the ${esc(label(symbol))} to the pool with your <b>Active</b> key.</p>` : ''}
-    ${poolSignButton(c, player, ready ? `Add ${fixed(amount)} ${esc(label(symbol))} + ${fixed(dec)} DEC` : 'Enter an amount', ready)}`;
+    ${poolSignButton(c, player, ready && c.st.shortLabel ? walletSignLabelHtml('Add with', player) : ready ? `Add ${fixed(amount)} ${esc(label(symbol))} + ${fixed(dec)} DEC` : 'Enter an amount', ready)}`;
 }
 function poolRemoveHtml(symbol, c, player) {
   const pct = parsePct(c.p.pct);
@@ -1011,7 +1118,7 @@ function poolRemoveHtml(symbol, c, player) {
       <div class="wallet-swap-asset"><span class="wallet-swap-name">${art('DEC')}<strong>DEC</strong></span><b class="wallet-pool-figure">${est ? fixed(est.dec) : '—'}</b></div>
       <div class="wallet-swap-sub"><span>${c.walletToken ? `${esc(label(symbol))} and DEC to your wallet` : `DEC to your wallet, ${esc(label(symbol))} to`}</span>${poolRegionPicker(c, symbol)}</div></div>
     ${fee}
-    ${poolSignButton(c, player, est ? `Withdraw ${esc(pct)}% → ${fixed(est.resource)} ${esc(label(symbol))} + ${fixed(est.dec)} DEC` : 'Enter a percentage', !!est)}`;
+    ${poolSignButton(c, player, est && c.st.shortLabel ? walletSignLabelHtml('Withdraw with', player) : est ? `Withdraw ${esc(pct)}% → ${fixed(est.resource)} ${esc(label(symbol))} + ${fixed(est.dec)} DEC` : 'Enter a percentage', !!est)}`;
 }
 export function positionHtml(symbol, wallet, player) {
   if (!player) return '';
@@ -1028,9 +1135,9 @@ export function positionHtml(symbol, wallet, player) {
   const mode = c.p.mode;
   const tabs = `<div class="wallet-pool-actions">${btn('pool-add', 'Add', mode === 'add' ? 'primary' : 'secondary', 'compact', c.st.stage === 'signing', ` aria-pressed="${mode === 'add'}"`)}${btn('pool-remove', 'Withdraw', mode === 'remove' ? 'primary' : 'secondary', 'compact', c.st.stage === 'signing' || !(c.shares > 0), ` aria-pressed="${mode === 'remove'}"`)}</div>`;
   const form = mode === 'add' ? poolAddHtml(symbol, c, player) : mode === 'remove' && c.shares > 0 ? poolRemoveHtml(symbol, c, player) : '';
-  return `<section class="wallet-card wallet-swap wallet-pool" data-lp-symbol="${esc(symbol)}" data-lp-pool="${mode || ''}"${poolKind ? ' data-lp-active' : ''}>
+  return `<section class="wallet-card wallet-swap wallet-pool" data-lp-symbol="${esc(symbol)}" data-lp-pool="${mode || ''}"${c.p.half ? ' data-lp-half' : ''}${poolKind ? ' data-lp-active' : ''}>
     <div class="wallet-swap-head"><span class="wallet-swap-title"><span>${art(symbol)}${esc(label(symbol))}</span>·<span>${art('DEC')}DEC</span> pool</span></div>
-    ${figures}${tabs}${form}</section>`;
+    ${c.st.plan ? '' : figures + tabs}${form}</section>`;
 }
 
 function poolReceiptHtml(symbol, st, player) {
@@ -1096,19 +1203,20 @@ export function poolInput(ctx, input) {
     const resource = parseAmount(capped) !== null && c.reserve ? resourceFor(c.reserve, capped) : 0;
     Object.assign(c.p, { dec: capped, decTyped: true, amount: resource > 0 ? plain(resource) : '' });
   } else {
-    const capped = capAmount(input.value, c.addMax);
+    const capped = capAmount(input.value, c.p.half ? c.held : c.addMax);
     if (capped !== input.value) input.value = capped;
     Object.assign(c.p, { amount: capped, dec: '', decTyped: false });
+    if (c.p.half) splitSoon(ctx, symbol, c.p);
   }
   poolPatch(ctx.drawer(), symbol, ctx.wallet(), ctx.player);
 }
-export function poolRegion(ctx, select) {
-  const symbol = select.closest('[data-lp-symbol]')?.dataset.lpSymbol;
+export function poolRegion(ctx, select) { poolRegionTo(ctx, select.closest('[data-lp-symbol]')?.dataset.lpSymbol, select.value); }
+function poolRegionTo(ctx, symbol, uid) {
   const c = symbol && poolContext(symbol, ctx.wallet(), ctx.player);
   if (!c || c.st.stage !== 'edit') return;
-  c.p.region = select.value;
+  c.p.region = uid;
   const next = poolContext(symbol, ctx.wallet(), ctx.player);
-  if (c.p.mode === 'add' && parseAmount(c.p.amount) !== null && Number(c.p.amount) > next.addMax) c.p.amount = capAmount(c.p.amount, next.addMax);
+  if (c.p.mode === 'add' && parseAmount(c.p.amount) !== null && Number(c.p.amount) > (c.p.half ? next.held : next.addMax)) { c.p.amount = capAmount(c.p.amount, c.p.half ? next.held : next.addMax); splitSoon(ctx, symbol, c.p); }
   ctx.render('pool');
 }
 async function loadLocked(ctx, symbol, p) {
@@ -1124,6 +1232,12 @@ async function poolAction(ctx, name, symbol, st) {
   const c = poolContext(symbol, ctx.wallet(), ctx.player);
   if (!c) return;
   const p = st.pool;
+  if (name === 'balance' && st.plan) { await ctx.reload(); ctx.render(); return; }
+  if (name === 'stop' && st.plan) { endPlan(ctx.player, symbol, st, st.plan.tx_id); st.pool = { ...blankPool(), mode: 'add' }; ctx.render('pool-top'); return; }
+  if (/^way:(dec|half)$/.test(name) && p.mode === 'add' && !st.plan) {
+    clearTimeout(p.splitTimer);
+    st.pool = { ...blankPool(), mode: 'add', half: name === 'way:half', region: p.region }; ctx.render('pool'); return;
+  }
   if (name === 'add' || name === 'remove') {
     // opening (or closing) Add / Withdraw shows the top of the pool box, never somewhere in the middle of the wallet
     if (p.mode === name) { st.pool = blankPool(); ctx.render('pool-top'); return; }  // pressing the open one closes it
@@ -1134,21 +1248,33 @@ async function poolAction(ctx, name, symbol, st) {
   }
   const pct = /^pct:(25|50|75|100)$/.exec(name);
   if (pct) {
-    if (p.mode === 'add') Object.assign(p, { amount: capAmount(String(Math.floor(c.addMax * Number(pct[1]) / 100 * 1000) / 1000), c.addMax), dec: '', decTyped: false });
+    const most = p.half ? c.held : c.addMax;
+    if (p.mode === 'add') { Object.assign(p, { amount: capAmount(String(Math.floor(most * Number(pct[1]) / 100 * 1000) / 1000), most), dec: '', decTyped: false }); splitSoon(ctx, symbol, p); }
     else if (p.mode === 'remove') p.pct = pct[1];
     ctx.render('pool'); return;
   }
   if (name !== 'sign' || !c.signing || !walletReady(ctx.player)) return;
   const region = c.walletToken ? '' : c.region?.region_uid;
   if (region == null) return;
+  if (p.mode === 'add' && p.half && !st.plan) {   // 1 of 2: an ordinary swap that remembers what the second step adds
+    const q = p.split;
+    if (!q || p.splitFor !== parseAmount(p.amount) || Number(p.amount) > c.held) return;
+    await signIntent(ctx, symbol, st, { kind: 'swap_sell', pay: symbol, receive: 'DEC', region: region || null, plan: { rest: q.rest } },
+      { ...previewBody(symbol, 'sell', region, q.sell), sign: true, seen_output: q.dec },
+      fresh => ({ input: Number(fresh.quote?.input ?? q.sell), output: Number(fresh.quote?.output ?? q.dec) }),
+      () => splitSoon(ctx, symbol, p));
+    return;
+  }
   if (p.mode === 'add') {
-    const amount = parseAmount(p.amount);
+    const next = st.plan ? planDeposit(c) : null;
+    if (st.plan && (!next || next.missing)) return;
+    const amount = next ? plain(next.amount) : parseAmount(p.amount);
     const dec = amount && decFor(c.reserve, amount);
     if (!amount || !(dec > 0)) return;
-    await signIntent(ctx, symbol, st, { kind: 'add', symbol, region: region || null },
+    await signIntent(ctx, symbol, st, { kind: 'add', symbol, region: region || null, ...(next ? { plan: st.plan.tx_id } : {}) },
       { kind: 'add', resource_symbol: symbol, region_uid: region, resource_amount: amount, sign: true, seen_dec: String(dec) },
       fresh => ({ resource: Number(fresh.deposit?.resource_amount ?? amount), dec: Number(fresh.deposit?.dec_amount ?? dec) }),
-      () => {});
+      () => { if (next) { Object.assign(st, { lpNote: 'The game could not confirm these amounts just now. Nothing was signed. Try again in a moment.', lpNoteTone: 'warn' }); ctx.reload(); } });
     return;
   }
   if (p.mode === 'remove') {
@@ -1169,7 +1295,7 @@ async function poolAction(ctx, name, symbol, st) {
 // account (Hive, Splinterlands, their land regions: 3 calls), a settled amount one pools read, Review 3 fresh reads. Review then
 // Sign; signing, the stored intent and the confirmation are the swap's own (signIntent, verify), so an unknown outcome never
 // offers a second signature ( S3) and the clock applies.
-export const TRANSFER_SYMBOLS = resourceSymbolsWhere('transferable'); // registry: GRAIN WOOD STONE IRON
+export const TRANSFER_SYMBOLS = resourceSymbolsWhere('transferable'); // every land resource with a DEC pool
 const ACCOUNT_NAME = /^[a-z][a-z0-9.-]{2,15}$/;
 const cleanName = text => String(text ?? '').trim().replace(/^@/, '').toLowerCase();
 function transferContext(symbol, wallet, player) {
@@ -1180,7 +1306,12 @@ function transferContext(symbol, wallet, player) {
   const x = st.xfer || (st.xfer = blankTransfer());
   if (!regions.some(r => r.region_uid === x.fromRegion)) x.fromRegion = regions[0].region_uid;
   const region = regions.find(r => r.region_uid === x.fromRegion);
-  return { st, x, regions, region, held: Number(region.balances[symbol]), signing: !!wallet.swap.signing_enabled };
+  const own = wallet.regions.filter(r => r.region_uid !== x.fromRegion).sort(byHolding(symbol));   // where "Myself" can send it
+  if (x.self && !x.review) {
+    x.to = player; x.recipient = { status: 'ok', account: cleanName(player), self: true, regions: own };
+    if (!own.some(r => r.region_uid === x.toRegion)) x.toRegion = own[0]?.region_uid || null;
+  }
+  return { st, x, regions, region, own, held: Number(region.balances[symbol]), signing: !!wallet.swap.signing_enabled };
 }
 function tabsHtml(st, open) {
   const locked = st.stage !== 'edit' || !!st.receipt;
@@ -1192,18 +1323,20 @@ function recipientHtml(x) {
   if (x.looking) return '<p class="dec-status wallet-transfer-status" role="status"><span class="spinner" aria-hidden="true"></span>Checking the account…</p>';
   if (!r) return '';
   if (r.status === 'error') return '<p class="wallet-swap-note is-warn" role="status">The account could not be checked right now. Press Find again.</p>';
-  if (r.status === 'invalid') return '<p class="wallet-swap-note is-danger" role="alert">That account name cannot receive a transfer (not a valid Hive name, or your own account).</p>';
+  if (r.status === 'invalid') return '<p class="wallet-swap-note is-danger" role="alert">That account name cannot receive a transfer (not a valid Hive name). For your own regions choose Myself.</p>';
   if (r.status === 'no_hive_account') return `<p class="wallet-swap-note is-danger" role="alert">There is no Hive account named @${esc(r.account)}.</p>`;
   if (r.status === 'no_splinterlands_account') return `<p class="wallet-swap-note is-danger" role="alert">@${esc(r.account)} has no Splinterlands account.</p>`;
   const rows = r.regions || [];
   const chosen = rows.find(row => row.region_uid === x.toRegion) || rows[0];
-  const choices = rows.length > 1 ? `<select data-lp-transfer-region aria-label="Change their region">${rows.map(row => `<option value="${esc(row.region_uid)}"${row.region_uid === chosen.region_uid ? ' selected' : ''}>${esc(regionName(row))}${row.plots_owned ? ` · ${esc(String(row.plots_owned))} plots` : ''}</option>`).join('')}</select>` : '';
+  if (!chosen) return '<p class="wallet-swap-note is-warn" role="status">You have no other region to send it to.</p>';
+  const choices = rows.length > 1 ? `<select data-lp-transfer-region${r.self ? ' data-own' : ''} aria-label="Change ${r.self ? 'the' : 'their'} region">${rows.map(row => `<option value="${esc(row.region_uid)}"${row.region_uid === chosen.region_uid ? ' selected' : ''}>${esc(regionName(row))}</option>`).join('')}</select>` : '';
   // a recipient with no land picks from every region, and the card says so.
   const noLand = r.no_land ? '<p class="wallet-swap-note is-warn" role="status" data-lp-transfer-no-land>They own no land in this region.</p>' : '';
-  return `<div class="wallet-swap-sub wallet-transfer-found"><span class="is-ok">✓ @${esc(r.account)} receives in</span><span class="wallet-swap-where">${plaque(chosen.region_uid)}${choices}</span></div>${noLand}`;
+  return `<div class="wallet-swap-sub wallet-transfer-found"><span${r.self ? '>Into your' : ` class="is-ok">✓ @${esc(r.account)} receives in`}</span><span class="wallet-swap-where">${plaque(chosen.region_uid)}${choices}</span></div>${noLand}`;
 }
-function legsHtml(q, symbol) {
+function legsHtml(q, symbol, brief = false) {
   const [one, two] = q.legs || [];
+  if (brief) return `${one && two ? line('Both fees', `${esc(q.fee_percent)}%`) : ''}${line('At least', fixed(q.minimum))}`;   // the review lists each fee
   return `${one ? line(`Fee ${esc(label(one.pay))} → DEC · ${esc(one.fee_percent)}%`, `${fixed(one.fee)} ${esc(label(one.fee_symbol))}`) : ''}${two ? line(`Fee DEC → ${esc(label(two.receive))} · ${esc(two.fee_percent)}%`, `${fixed(two.fee)} ${esc(label(two.fee_symbol))}`) : ''}${line('Total fee', `${esc(q.fee_percent)}%`)}${line(`At least · slippage ${esc(q.slippage)}%`, `${fixed(q.minimum)} ${esc(label(symbol))}`)}`;
 }
 function transferHtml(symbol, c, player) {
@@ -1214,17 +1347,18 @@ function transferHtml(symbol, c, player) {
   const q = x.quote && x.quoted === x.amount && parseAmount(x.amount) !== null ? x.quote : null;
   const from = regions.length > 1 ? `<select data-lp-transfer-from aria-label="Change region">${regions.map(r => `<option value="${esc(r.region_uid)}"${r.region_uid === region.region_uid ? ' selected' : ''}>${esc(regionLabel(r.region_uid))} · ${esc(fixed(r.balances[symbol]))}</option>`).join('')}</select>` : '';
   const ready = found && !!x.toRegion && !!q && !x.reviewing;
-  const action = x.reviewing ? 'Reading fresh figures…' : !found ? 'Find the player first' : q ? `Review transfer of ${fixed(q.input)} ${esc(label(symbol))}` : 'Enter an amount';
-  return `<div class="wallet-swap-head"><span class="wallet-swap-title"><span>${art(symbol)}${esc(label(symbol))}</span>→<span>another player</span></span></div>
-    <div class="wallet-swap-box wallet-transfer-flow"><div class="wallet-transfer-section"><div class="wallet-swap-line"><span>To player</span><span aria-hidden="true"></span></div>
-      <div class="wallet-swap-asset wallet-transfer-to"><input type="text" class="ceres-wide-input" data-control-density="compact" data-lp-transfer-to="${esc(symbol)}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Hive account" aria-label="Recipient Hive account" value="${esc(x.to)}">${btn('transfer-find', 'Find', 'secondary', 'compact', !ACCOUNT_NAME.test(name) || x.looking)}</div>
+  const what = x.self ? 'move' : 'transfer';
+  const action = x.reviewing ? 'Reading fresh figures…' : x.self && !x.toRegion ? 'No other region' : !found ? 'Find the player first' : q && c.st.shortLabel ? `Review ${what}` : q ? `Review ${what} of ${fixed(q.input)} ${esc(label(symbol))}` : 'Enter an amount';
+  return `<div class="wallet-swap-head"><span class="wallet-swap-title"><span>${art(symbol)}${esc(label(symbol))}</span>→<span>${x.self ? 'my other region' : 'another player'}</span></span></div>
+    <div class="wallet-swap-box wallet-transfer-flow"><div class="wallet-transfer-section"><div class="wallet-swap-line"><span>To</span><span class="wallet-transfer-who" role="group" aria-label="Who receives it">${btn('transfer-who:player', 'Another player', 'secondary', 'compact', false, ` aria-pressed="${!x.self}"`)}${btn('transfer-who:self', 'Myself', 'secondary', 'compact', !c.own.length, ` aria-pressed="${!!x.self}"`)}</span></div>
+      ${x.self ? '' : `<div class="wallet-swap-asset wallet-transfer-to"><input type="text" class="ceres-wide-input" data-control-density="compact" data-lp-transfer-to="${esc(symbol)}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Hive account" aria-label="Recipient Hive account" value="${esc(x.to)}">${btn('transfer-find', 'Find', 'secondary', 'compact', !ACCOUNT_NAME.test(name) || x.looking)}</div>`}
       ${recipientHtml(x)}</div>
     <div class="wallet-transfer-section"><div class="wallet-swap-line"><span>You send</span><span class="wallet-swap-pcts">${[25, 50, 75, 100].map(pct => btn(`transfer-pct:${pct}`, `${pct}%`)).join('')}</span></div>
       <div class="wallet-swap-asset"><span class="wallet-swap-name">${art(symbol)}<strong>${esc(label(symbol))}</strong></span><input type="text" class="ceres-wide-input wallet-swap-amount" data-control-density="compact" data-lp-transfer-amount="${esc(symbol)}" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0" aria-label="You send, ${esc(label(symbol))}" value="${esc(x.amount)}"></div>
       <div class="wallet-swap-sub"><span>of ${fixed(held)}</span><span class="wallet-swap-where">${plaque(region.region_uid)}${from}</span></div></div>
-    <div class="wallet-transfer-section wallet-swap-receive"><div class="wallet-swap-line"><span>They receive about</span><span aria-hidden="true"></span></div>
+    <div class="wallet-transfer-section wallet-swap-receive"><div class="wallet-swap-line"><span>${x.self ? 'Arrives, about' : 'They receive about'}</span><span aria-hidden="true"></span></div>
       <div class="wallet-swap-asset"><span class="wallet-swap-name">${art(symbol)}<strong>${esc(label(symbol))}</strong></span><b class="wallet-pool-figure${q ? '' : ' is-stale'}" data-lp-transfer-out>${q ? fixed(q.output) : '—'}</b></div>
-      ${q ? `<div class="wallet-swap-grid">${legsHtml(q, symbol)}</div>` : ''}</div>
+      ${q ? `<div class="wallet-swap-grid">${legsHtml(q, symbol, c.st.shortLabel)}</div>` : ''}</div>
     </div>
     ${x.note ? `<p class="wallet-swap-note${x.noteTone === 'warn' ? ' is-warn' : ''}" role="status">${esc(x.note)}</p>` : ''}
     ${btn('transfer-review', action, 'primary', 'compact', !ready, ' data-lp-primary')}`;
@@ -1234,18 +1368,18 @@ function transferReviewHtml(symbol, c, player) {
   const v = x.review, q = v.quote;
   const busy = st.stage === 'signing';
   const ready = walletReady(player);
-  const sign = btn('transfer-sign', busy ? `<span class="wallet-sign-label">Waiting for ${walletMethodHtml(player)}…</span>` : walletSignLabelHtml('Sign transfer with', player), 'primary', ready ? 'compact' : 'touch', busy || !ready || !c.signing || x.reviewing, ' data-lp-primary');
+  const sign = btn('transfer-sign', busy ? `<span class="wallet-sign-label">Waiting for ${walletMethodHtml(player)}…</span>` : walletSignLabelHtml(x.self ? 'Sign move with' : 'Sign transfer with', player), 'primary', ready ? 'compact' : 'touch', busy || !ready || !c.signing || x.reviewing, ' data-lp-primary');
   const signRow = ready ? sign : `<span class="wallet-sign-pair wallet-swap-sign">${walletControlsHtml(player)}${sign}</span>`;
-  return `<div class="wallet-swap-head"><span class="wallet-swap-title"><span>${art(symbol)}Review transfer</span></span></div>
+  return `<div class="wallet-swap-head"><span class="wallet-swap-title"><span>${art(symbol)}${x.self ? 'Review move' : 'Review transfer'}</span></span></div>
     <div class="wallet-swap-box wallet-transfer-review" data-lp-transfer-review>
       <div class="wallet-swap-line"><span>You send</span><b>${fixed(q.input)} ${esc(label(symbol))}</b></div>
       <div class="wallet-swap-sub"><span>from</span><span class="wallet-swap-where">${plaque(v.payload.from_region_uid)}</span></div>
-      <div class="wallet-swap-line"><span>To</span><b>@${esc(v.to_player)}</b></div>
-      <div class="wallet-swap-sub"><span>into their</span><span class="wallet-swap-where">${plaque(v.payload.to_region_uid)}</span></div>
+      <div class="wallet-swap-line"><span>To</span><b>${x.self ? 'Myself' : `@${esc(v.to_player)}`}</b></div>
+      <div class="wallet-swap-sub"><span>into ${x.self ? 'your' : 'their'}</span><span class="wallet-swap-where">${plaque(v.payload.to_region_uid)}</span></div>
       ${x.recipient?.no_land ? '<p class="wallet-swap-note is-warn" role="status">They own no land in this region.</p>' : ''}
-      <div class="wallet-swap-line"><span>They receive about</span><b class="wallet-pool-figure">${fixed(q.output)} ${esc(label(symbol))}</b></div>
+      <div class="wallet-swap-line"><span>${x.self ? 'Arrives, about' : 'They receive about'}</span><b class="wallet-pool-figure">${fixed(q.output)} ${esc(label(symbol))}</b></div>
       <div class="wallet-swap-grid">${legsHtml(q, symbol)}${line(`${esc(regionLabel(v.payload.from_region_uid))} ${esc(label(symbol))} after`, fixed(v.projected?.region_after ?? 0))}</div></div>
-    <p class="wallet-swap-note is-warn" role="status">A transfer to another player cannot be undone. Check the account name before you sign.</p>
+    <p class="wallet-swap-note is-warn" role="status">${x.self ? 'The pool takes its fee twice, once on each side. Moving it back costs the same again.' : 'A transfer to another player cannot be undone. Check the account name before you sign.'}</p>
     ${x.note ? `<p class="wallet-swap-note${x.noteTone === 'warn' ? ' is-warn' : ''}" role="status">${esc(x.note)}</p>` : ''}
     ${!c.signing ? '<p class="wallet-swap-note" role="status">Signing is disabled on this server.</p>' : ''}
     <div class="wallet-transfer-actions">${signRow}${btn('transfer-edit', 'Edit', 'secondary', 'compact', busy)}</div>${busy ? walletWaitHtml(player) : ''}`;
@@ -1285,12 +1419,17 @@ export function transferSelect(ctx, select) {
   const symbol = select.closest('[data-lp-symbol]')?.dataset.lpSymbol;
   const c = symbol && transferContext(symbol, ctx.wallet(), ctx.player);
   if (!c || c.st.stage !== 'edit' || c.x.review) return;
-  if (select.hasAttribute('data-lp-transfer-region')) c.x.toRegion = select.value;
-  else {
-    c.x.fromRegion = select.value;
-    const next = transferContext(symbol, ctx.wallet(), ctx.player);
-    if (parseAmount(c.x.amount) !== null && Number(c.x.amount) > next.held) { c.x.amount = capAmount(c.x.amount, next.held); scheduleTransferQuote(ctx, symbol, c.x); }
-  }
+  if (!select.hasAttribute('data-lp-transfer-region')) { transferFrom(ctx, symbol, select.value); return; }
+  c.x.toRegion = select.value;
+  ctx.render();
+}
+function transferFrom(ctx, symbol, uid) {
+  const c = transferContext(symbol, ctx.wallet(), ctx.player);
+  if (!c || c.st.stage !== 'edit' || c.x.review) return;
+  if (c.x.self && c.x.toRegion === uid) c.x.toRegion = c.x.fromRegion;   // the two regions trade places
+  c.x.fromRegion = uid;
+  const next = transferContext(symbol, ctx.wallet(), ctx.player);
+  if (parseAmount(c.x.amount) !== null && Number(c.x.amount) > next.held) { c.x.amount = capAmount(c.x.amount, next.held); scheduleTransferQuote(ctx, symbol, c.x); }
   ctx.render();
 }
 function scheduleTransferQuote(ctx, symbol, x) {
@@ -1334,6 +1473,12 @@ async function transferAction(ctx, name, symbol, st) {
   const c = transferContext(symbol, ctx.wallet(), ctx.player);
   if (!c || st.stage !== 'edit' || st.receipt) return;
   const x = c.x;
+  const ownName = name === 'find' && cleanName(x.to) === cleanName(ctx.player);   // the own name typed: the same as Myself
+  if ((ownName || /^who:(player|self)$/.test(name)) && !x.review && !x.reviewing) {
+    const self = ownName || name === 'who:self';
+    if (self !== !!x.self) Object.assign(x, { self, to: '', recipient: null, toRegion: null, looking: false });
+    ctx.render(); return;
+  }
   if (name === 'find') {  // the maintainer's press: one check of the account and its land regions
     const account = cleanName(x.to);
     if (!ACCOUNT_NAME.test(account) || x.looking) return;
@@ -1368,11 +1513,56 @@ async function transferAction(ctx, name, symbol, st) {
     '/api/wallet/transfer/preview');
 }
 
+// What the wallet window (wallet-window.js) reads and sets: it shows one of swap, send and pool at a time, with the regions outside the form.
+export function lpActivity(symbol, player) {
+  const st = states.get(`${player}:${symbol}`);
+  return st?.receipt && st.stage !== 'edit' ? st : null;
+}
+export function lpViewOf(symbol, player) {
+  const receipt = lpActivity(symbol, player)?.receipt, kind = receipt?.kind;
+  if (!kind) return null;
+  return isPoolKind(kind) || receipt.plan ? 'pool' : kind === 'transfer' ? 'send' : 'swap';
+}
+export function lpSelectView(symbol, player, view) {
+  const st = swapState(player, symbol);
+  if (st.stage !== 'edit' || st.receipt) return;
+  st.tab = view === 'send' ? 'transfer' : 'swap';
+  st.shortLabel = true;
+  if (view === 'pool' && !st.pool.mode) st.pool = { ...blankPool(), mode: 'add' };
+}
+export function lpNoteHtml(symbol, player, view = '') {
+  const st = states.get(`${player}:${symbol}`);
+  if (st?.storageBlocked && view === 'pool') return '<p class="wallet-swap-note is-warn" role="status">This browser would not save the request, so your wallet was not opened. Allow site storage and try again.</p>';
+  return st?.lpNote ? `<p class="wallet-swap-note${st.lpNoteTone === 'danger' ? ' is-danger' : st.lpNoteTone === 'warn' ? ' is-warn' : ''}" role="status">${esc(st.lpNote)}</p>` : '';
+}
+export function lpRegions(symbol, wallet, player, view) {
+  if (view === 'swap') { const c = context(symbol, wallet, player); return c?.region ? { rows: c.regions, chosen: c.region.region_uid, way: c.buy ? 'into' : 'from' } : null; }
+  if (view === 'send') { const c = transferContext(symbol, wallet, player); return c ? { rows: c.regions, chosen: c.region.region_uid, way: 'from' } : null; }
+  if (view === 'pool') { const c = poolContext(symbol, wallet, player); return c?.region ? { rows: c.st.plan ? [c.region] : c.regions, chosen: c.region.region_uid, way: c.p.mode === 'remove' ? 'into' : 'from' } : null; }
+  return null;
+}
+export function lpPickRegion(ctx, symbol, view, uid) {
+  if (!lpRegions(symbol, ctx.wallet(), ctx.player, view)?.rows.some(row => row.region_uid === uid)) return;
+  if (view === 'swap') swapRegionTo(ctx, symbol, uid);
+  else if (view === 'send') transferFrom(ctx, symbol, uid);
+  else poolRegionTo(ctx, symbol, uid);
+}
+
 let intentListener = null;
 export function onIntentChange(fn) { intentListener = fn; }   // S10 / A-03: the wallet drawer re-renders when another tab changes a swap
 // A second tab of the same browser: progress and resolution of an unsettled swap reach this page's card too (no second swap, no stale receipt).
 try {
   globalThis.addEventListener?.('storage', (event) => {
+    const planned = /^ceres:wallet-lp-plan:v1:([^:]+):(.+)$/.exec(String(event?.key || ''));
+    if (planned) {   // the second step of a pool add appeared, was finished or was stopped in another tab
+      for (const [id, st] of states) {
+        if (id.toLowerCase() !== `${planned[1]}:${planned[2]}`.toLowerCase()) continue;
+        st.plan = openPlan(planned[1], planned[2]);
+        if (st.stage === 'edit' && !st.busy) st.pool = { ...blankPool(), mode: st.pool.mode };
+      }
+      try { queueMicrotask(() => intentListener?.(planned[1], planned[2])); } catch (_) { /* no listener */ }
+      return;
+    }
     const match = /^ceres:wallet-lp-intent:v1:([^:]+):(.+)$/.exec(String(event?.key || ''));
     if (!match) return;
     for (const [id, st] of states) {

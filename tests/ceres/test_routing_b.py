@@ -5,6 +5,7 @@ import json
 
 from ceres import harvest_routing as routing, routing_plan
 
+from tests.ceres.routing_atlas_seed import routing_session_seed
 from tests.ceres.vm_context import run_in_module_context
 
 
@@ -161,9 +162,12 @@ const __seed1 = { rules: [{
   id: 'saved-3', kind: 'sell', source_region: 'land-PNW-041', symbol: 'WOOD',
   destination_symbol: 'DEC', quantity_mode: 'amount', quantity: '3',
 }] };
-const setup = createRoutingSetup({ initialRules: __seed1.rules, player: 'fixtureowner', scope: { kind: 'all' },
+__atlasRouting(__seed1.rules);   // the setup reads its routes from the production server only
+const setup = createRoutingSetup({ player: 'fixtureowner', scope: { kind: 'all' },
   regions: [{ region_uid: 'land-PNW-041', region_number: 41 }],
   enabledKinds: ['sale_dec'], signingEnabled: true });
+(async () => {
+await setup.load();
 const html = setup.html();
 if (!html.includes('WOOD') || !html.includes('data-r3-field="source_region"')
     || !html.includes('data-r3-field="symbol"')) throw Error('saved route missing');
@@ -191,7 +195,8 @@ if (!html.includes('<small>Harvest first; approvals follow confirmed receipts.</
 setup.change('quantity', 0, '1,000.001');
 if (!setup.html().includes('value="1,000.001"'))
   throw Error('formatted edit lost the third decimal place');
-""", entry=STATIC / "routing-setup.js")
+})().catch(error => { console.error(error && error.stack || error); process.exit(1); });
+""", entry=STATIC / "routing-setup.js", extra_context_js=routing_session_seed("fixtureowner"))
     css = (STATIC / "ceres.css").read_text()
     assert ".r3-edit .csel-value img { inline-size:20px; block-size:20px;" in css
     assert ".r3-edit .csel-value .ch-plot-badge" in css

@@ -19,7 +19,8 @@
 // a minute and shows the same banner when a newer version is deployed. The page's own version tag is the
 // baseline, so a deploy that lands before the first poll is not missed.
 (function () {
-  var lastVersion = null;
+  var loadedVersion = pageVersion();
+  var banner = document.getElementById('reload-banner');
   var errors = 0;
   var delay = 1500;
   function pageVersion() {
@@ -33,7 +34,7 @@
     return String(version || '').split('+')[0];
   }
   function poll() {
-    fetch('/api/dev/watch').then(function (resp) {
+    fetch('/api/dev/watch', { cache: 'no-store' }).then(function (resp) {
       if (resp.status === 404) return null; // no dev endpoint on this server -- stop
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       errors = 0;
@@ -42,22 +43,17 @@
       if (body === null) return; // 404 -- stop polling
       // server runs with CERES_DEV_WATCH=0 (the production server). : keep polling, once a minute, for the version only.
       delay = body.enabled === false ? 60000 : 1500;
-      if (lastVersion === null) lastVersion = pageVersion();
       var served = baseVersion(body.version);
-      if (lastVersion !== null && served !== lastVersion) {
-        var banner = document.getElementById('reload-banner');
-        // Names the new version explicitly (the owner, 2026-08-21, board-polish batch
-        // 11: "v0.2.1 available -- click to reload" reads far better than a generic
-        // "New version deployed", and makes the before/after explicit against the
-        // stale version printed in the page header). `body.version` here is this
-        // poll's fresh fetch -- the correct source for "what's newly available", in
-        // contrast to the header's version, which deliberately does NOT re-fetch
-        // (see index()'s server-side substitution in ceres/app.py).
-        banner.textContent = 'v' + served + ' available — click to load it';
-        banner.hidden = false;
-        banner.onclick = function () { location.reload(); };
+      if (served) {
+        loadedVersion = loadedVersion || pageVersion();
+        if (loadedVersion) {
+          banner.hidden = served === loadedVersion;
+          if (!banner.hidden) {
+            var message = 'v' + served + ' available — click to load it';
+            if (banner.textContent !== message) banner.textContent = message;
+          }
+        }
       }
-      lastVersion = served;
       setTimeout(poll, delay);
     }).catch(function () {
       // never give up -- a restart can take longer than 30 s, and a page that stopped polling never showed
@@ -66,5 +62,7 @@
       setTimeout(poll, errors < 20 ? delay : 15000);
     });
   }
+  if (!banner) return;
+  banner.onclick = function () { location.reload(); };
   poll();
 }());

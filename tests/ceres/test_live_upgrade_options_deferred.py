@@ -194,9 +194,12 @@ def test_collapsing_plot_aborts_upgrade_options(report, details_by_id, tmp_path)
             await _open_ready(fixture)
             await _tap(fixture.band().locator('.slot-tile[data-slot-action="replace"]').first)
             await _wait_for(lambda: state["active"] == 1)
-            await fixture.page.locator('tr.plot-row[data-deed-uid="eos-0008"] > td:nth-child(6)').click()
-            fixture.release("upgrade")
+            # the open picker hides the plot's row, so the row gets the collapse without a pointer
+            await fixture.page.locator('tr.plot-row[data-deed-uid="eos-0008"] > td:nth-child(6)').dispatch_event("click")
+            # the answer is still held here, so only the collapse can have ended the request
             await _wait_for(lambda: state["aborted"] == 1)
+            fixture.release("upgrade")
+            await _wait_for(lambda: state["active"] == 0)
             assert state["completed"] == 0
 
     asyncio.run(run())
@@ -286,7 +289,8 @@ def test_red_missing_abort_is_rejected(report, details_by_id, tmp_path):
             await _open_ready(fixture)
             await _tap(fixture.band().locator('.slot-tile[data-slot-action="replace"]').first)
             await _wait_for(lambda: state["active"] == 1)
-            await fixture.page.locator('tr.plot-row[data-deed-uid="eos-0008"] > td:nth-child(6)').click()
+            # the open picker hides the plot's row, so the row gets the collapse without a pointer
+            await fixture.page.locator('tr.plot-row[data-deed-uid="eos-0008"] > td:nth-child(6)').dispatch_event("click")
             fixture.release("upgrade")
             with pytest.raises(AssertionError):
                 await _wait_for(lambda: state["aborted"] == 1)

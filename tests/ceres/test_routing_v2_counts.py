@@ -96,9 +96,14 @@ def _preview(client, monkeypatch, fixture, *, return_response=False):
         else:
             rule["destination_symbol"] = "SPS" if kind == "sps_out" else "DEC"
         rules.append(rule)
+    # a v2 preview prices the account's STORED setup; here the stored setup is these routes, read for the signed-in maintainer.
+    from ceres import routes_auth, routing_store
+    monkeypatch.setattr(routes_auth, "session_account", lambda request: "fixtureowner")
+    monkeypatch.setattr(routing_store, "stored_setup", lambda root, account, etag, rule_ids: (
+        [rule for rule in rules if rule["id"] in rule_ids], "0", {"revision": 1, "generation": "g"}))
     response = client.post("/api/harvest/routing/preview?player=fixtureowner", json={
         "scope": {"kind": "regions", "region_uids": model["regions"]}, "phase": "after", "manifest_version": 2,
-        "rules": rules, "slippage": "2.5", "reserves": [], "harvest_attempt_ids": ["offline-receipt"],
+        "setup": {"etag": '"g:1"', "rule_ids": [rule["id"] for rule in rules]}, "slippage": "2.5", "reserves": [], "harvest_attempt_ids": ["offline-receipt"],
     })
     if return_response:
         return response

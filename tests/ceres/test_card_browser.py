@@ -447,7 +447,7 @@ def _graph(entry: Path) -> set[str]:
 
 def test_tooltip_engine_runs_on_cards_without_the_board_graph():
     # tooltip.js reads esc from escape.js (no imports); format.js re-exports the same function for the board.
-    assert _graph(STATIC / "tooltip.js") == {"tooltip.js", "escape.js", "state.js"}
+    assert _graph(STATIC / "tooltip.js") == {"tooltip.js", "escape.js", "state.js", "button-icons.js"}
     page = _graph(CARD_BROWSER)
     assert "tooltip.js" in page and "card-browser-tips.js" in page
     for board_module in ("board.js", "badges.js", "icons.js", "format.js", "editor.js", "app.js"):

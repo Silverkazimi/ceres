@@ -55,7 +55,9 @@ function element() {
 const elements = new Map();
 document.getElementById = (id) => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); };
 const loadingText = element();
-document.querySelector = (selector) => selector === '#board-loading .board-loading-text' ? loadingText : null;
+const loadingHost = document.getElementById('board-loading');
+loadingHost.querySelector = (selector) => selector === '.board-loading-text' ? loadingText : null;
+document.querySelector = () => null;
 document.querySelectorAll = () => [];
 window.scrollTo = () => {};
 """
@@ -119,8 +121,8 @@ const before = seen.filter((entry) => entry.at < CAPTURE_STATUS_STALL_NOTICE_MS)
 const after = seen.filter((entry) => entry.at >= CAPTURE_STATUS_STALL_NOTICE_MS);
 assert(before.length > 5 && after.length > 5, 'timeline too short: ' + JSON.stringify(seen.map((e) => e.at)));
 for (const entry of before) assert(!entry.text.includes(NOTICE), 'notice shown too early at ' + entry.at + ' ms: ' + entry.text);
-for (const entry of before) assert(entry.text === 'Reading your plots… · 129 plots · about 5 s', 'normal text changed: ' + entry.text);
-for (const entry of after) assert(entry.text === 'Reading your plots… · 129 plots · ' + NOTICE, 'stall text at ' + entry.at + ' ms: ' + entry.text);
+for (const entry of before) assert(entry.text === 'Reading your plots…', 'normal text changed: ' + entry.text);
+for (const entry of after) assert(entry.text === NOTICE, 'stall text at ' + entry.at + ' ms: ' + entry.text);
 // It appears with the first status at or past the threshold: at most one long poll (2 s) late.
 assert(after[0].at - CAPTURE_STATUS_STALL_NOTICE_MS <= 2000, 'notice came late: ' + after[0].at);
 assert(!/[0-9a-f]{8,}|deed_uid/i.test(after[0].text), 'no UIDs in the loader text');
@@ -140,7 +142,7 @@ const resumed = seen.filter((entry) => entry.at >= 100000 && entry.at < 190000);
 const again = seen.filter((entry) => entry.at >= 192000);
 assert(stalled.length && stalled.every((entry) => entry.text.includes(NOTICE)), 'no notice during the first stall');
 assert(resumed.length && resumed.every((entry) => !entry.text.includes(NOTICE)), 'notice stayed after progress: ' + JSON.stringify(resumed.slice(0, 2)));
-assert(resumed[0].text === 'Reading your balances… · 129 plots · about 5 s', 'resumed text: ' + resumed[0].text);
+assert(resumed[0].text === 'Checking resource balances…', 'resumed text: ' + resumed[0].text);
 assert(again.length && again.every((entry) => entry.text.includes(NOTICE)), 'no notice on the second stall');
 """)
 
@@ -153,7 +155,7 @@ const stopAfterMs = 400000;
 const statusAt = (elapsed) => ({ state: 'running', phase: 'plots', fetched_deeds: Math.floor(elapsed / 30000), total_deeds: 400, board_ready: false });
 """ + LOAD_BOARD + r"""
 for (const entry of seen) assert(!entry.text.includes(NOTICE), 'notice on a moving read at ' + entry.at + ': ' + entry.text);
-assert(seen.at(-1).text.startsWith('Reading your plots… 13 of 400'), 'count text: ' + seen.at(-1).text);
+assert(seen.at(-1).text.startsWith('Reading plots · 13 of 400'), 'count text: ' + seen.at(-1).text);
 """)
 
 

@@ -2,6 +2,45 @@ import { esc, terrainAffinityProfile } from './format.js';
 import { splinterIconHtml, tooltipIconPath } from './icons.js';
 import { tipAttrs, tipIcon } from './tooltip.js';
 
+const SPLINTER_GROUP_OF_STATE = { favoured: 'bonus', unchanged: 'neutral', unknown: 'neutral', penalised: 'penalised' };
+const DEFAULT_SPLINTER_GROUPS = ['bonus', 'neutral'];
+
+export function plotSplinterGroups(row) {
+  const groups = { bonus: [], neutral: [], penalised: [] };
+  terrainAffinityProfile(row).peers.forEach(peer => groups[SPLINTER_GROUP_OF_STATE[peer.state] || 'neutral'].push(peer.splinter.toLowerCase()));
+  return groups;
+}
+
+function rememberedSplinterGroups(value) {
+  return Array.isArray(value) ? value.filter(group => DEFAULT_SPLINTER_GROUPS.includes(group) || group === 'penalised') : DEFAULT_SPLINTER_GROUPS;
+}
+
+export function seedTerrainSplinterSelection(filters, row) {
+  const byGroup = plotSplinterGroups(row);
+  const chosen = rememberedSplinterGroups(filters.splinter_groups).flatMap(group => byGroup[group]);
+  if (!chosen.length) chosen.push(...byGroup.neutral);
+  if (filters.neutral_splinter !== false) chosen.push('neutral');
+  filters.splinter = chosen.join(',');
+  filters.include_terrain_penalised = chosen.some(splinter => byGroup.penalised.includes(splinter));
+}
+
+export function applyTerrainSplinterSelection(filters, row, next) {
+  const byGroup = plotSplinterGroups(row);
+  filters.splinter = next.join(',');
+  filters.neutral_splinter = next.includes('neutral');
+  filters.include_terrain_penalised = next.some(splinter => byGroup.penalised.includes(splinter));
+  // A partial group applies to this plot. Only whole groups carry over to another terrain.
+  const whole = next.length > 0 && Object.values(byGroup).every(list => {
+    const on = list.filter(splinter => next.includes(splinter)).length;
+    return on === 0 || on === list.length;
+  });
+  if (whole) {
+    const previous = rememberedSplinterGroups(filters.splinter_groups);
+    filters.splinter_groups = Object.keys(byGroup).filter(group => (byGroup[group].length
+      ? byGroup[group].every(splinter => next.includes(splinter)) : previous.includes(group)));
+  }
+}
+
 // item 5: "terrain bonus must be clearly using numbers ... Forrest terrain bonus
 // should be Forrest terain bonus +10%". The number sits in the line itself -- this is a
 // brief tooltip, and a brief tooltip never shows the key, which is why it read words-only.
@@ -18,7 +57,8 @@ function affinityBadge(peer, name, interactive = false, selectedSplinter = '', s
   if (interactive) {
     // the picker filter may hold several splinters, comma-separated.
     const selected = String(selectedSplinter).toLowerCase().split(',').includes(String(peer.splinter).toLowerCase());
-    return `<button type="button" class="terrain-affinity-badge${selected ? ' is-selected' : ''}" data-picker-action="splinter" data-splinter="${esc(peer.splinter)}" data-affinity-state="${peer.state}"${knownValue} aria-pressed="${selected}"${tipAttrs({ ...name, ariaPrefix: `Filter ${peer.splinter} cards`, icon: tooltipIconPath('splinter', peer.splinter), foot: selected ? 'Click again to remove this splinter from the filter.' : 'Click to add this splinter to the filter.', peer: 'picker_filters' })}>${splinterIconHtml(peer.splinter, false, { decorativeImage: true })}</button>`;
+    const action = surface === 'fill' ? 'data-fp="splinter"' : 'data-picker-action="splinter"';
+    return `<button type="button" class="terrain-affinity-badge${selected ? ' is-selected' : ''}" ${action} data-splinter="${esc(peer.splinter)}" data-affinity-state="${peer.state}"${knownValue} aria-pressed="${selected}"${tipAttrs({ ...name, ariaPrefix: `Filter ${peer.splinter} cards`, icon: tooltipIconPath('splinter', peer.splinter), foot: selected ? 'Click again to remove this splinter from the filter.' : 'Click to add this splinter to the filter.', peer: 'picker_filters' })}>${splinterIconHtml(peer.splinter, false, { decorativeImage: true })}${surface === 'fill' && selected ? '<span class="fp-splinter-check" aria-hidden="true">✓</span>' : ''}</button>`;
   }
   // the plot's own row ('editor-row') is a plain icon, not a tab stop
   // every other non-interactive surface (the mobile sheet's 'editor', the overlay) keeps
@@ -35,15 +75,18 @@ export function terrainAffinityHtml(row, surface, selectedSplinter = '') {
   // ('editor-row') keeps the exact same horizontal-scroll shell and badge markup
   // the worker picker's filter bar ('picker') uses -- same classes, same sizing
   // but is never a clickable filter control, so only 'picker' is interactive.
-  const interactive = surface === 'picker';
-  const peers = [
+  const interactive = surface === 'picker' || surface === 'fill';
+  const ordered = [
     ...profile.peers.filter((peer) => peer.state === 'favoured'),
-    ...(interactive ? [{ splinter: profile.neutral.splinter, value: 0, state: 'unchanged', display: profile.neutral.display }] : []),
     ...stateOrder.slice(1).flatMap((state) => profile.peers.filter((peer) => peer.state === state)),
-  ]
+  ];
+  const neutral = { splinter: profile.neutral.splinter, value: 0, state: 'unchanged', display: profile.neutral.display };
+  if (surface === 'picker') ordered.splice(ordered.filter(peer => peer.state === 'favoured').length, 0, neutral);
+  if (surface === 'fill') ordered.push(neutral);
+  const peers = ordered
     .map((peer) => affinityBadge(peer, affinityName(peer, profile.terrain), interactive, selectedSplinter, surface)).join('');
   const run = `<span class="terrain-affinity" data-terrain-affinity="${surface}" data-affinity-surface="${surface}" role="group" aria-label="${esc(label)}">${peers}</span>`;
-  if (surface !== 'picker' && surface !== 'editor-row') return run;
+  if (!interactive && surface !== 'editor-row') return run;
   return `<span class="terrain-affinity-scroll"><span class="terrain-affinity-viewport">${run}</span><span class="terrain-affinity-edge is-start" aria-hidden="true" hidden></span><span class="terrain-affinity-edge is-end" aria-hidden="true" hidden></span></span>`;
 }
 

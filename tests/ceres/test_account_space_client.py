@@ -1,5 +1,6 @@
-""" (browser side): the optional login and saved space -- the wallet signs one text, the session lives in page memory only, the merge never loses a route,
-and a route the player removed stays removed on every device."""
+""" (browser side): the optional login and saved space -- the wallet signs one text, the session lives in page memory only.
+ (, ): the routing setup is no longer merged between this browser and the production server -- the production server is its only home. The merge, sync and
+"Saved across devices" tests were retired with that code; tests/ceres/test_routing_client.py covers the stored-routing screen now."""
 from pathlib import Path
 
 from tests.ceres.vm_context import run_in_module_context
@@ -35,24 +36,10 @@ window.hive_keychain = { requestSignBuffer: (account, message, role, cb) => cb({
 """
 
 
-def test_merge_keeps_every_route_of_both_sides_honours_removals_and_keeps_unknown_fields():
-    run_in_module_context(r"""
-const merged = mergeRouting(
-  { rules: [{ id: 'a' }, { id: 'c', x: 1 }, 'odd'], deleted: [{ id: 'old' }], protected_wallet_dec: '5', mine: 1 },
-  { rules: [{ id: 'a' }, { id: 'b' }, { id: 'old' }, { id: 'gone' }], deleted: [{ id: 'gone' }], protected_wallet_dec: '9', theirs: 2 });
-const ids = merged.rules.map(r => r.id).filter(Boolean).sort().join(',');
-if (ids !== 'a,b,c') throw Error('routes: ' + ids);
-if (!merged.rules.includes('odd')) throw Error('an entry without an id was dropped');
-if (merged.protected_wallet_dec !== '9' || merged.mine !== 1 || merged.theirs !== 2) throw Error('fields: ' + JSON.stringify(merged));
-if (merged.deleted.map(t => t.id).sort().join(',') !== 'gone,old') throw Error('tombstones');
-if (mergeRouting(null, null).rules.length !== 0) throw Error('empty merge');
-""", entry=STATIC / "account-space.js")
-
-
 def test_sign_in_signs_one_text_keeps_the_session_in_memory_only_and_a_401_ends_it():
     run_in_module_context("(async () => {\n" + STUBS + r"""
 if (hasSession('alice')) throw Error('a session before sign-in');
-const result = await player0018('alice');
+const result = await player0021('alice');
 if (!result.ok || !hasSession('alice')) throw Error('sign-in failed: ' + JSON.stringify(result));
 const verify = calls.find(c => c.path === '/api/auth/verify');
 if (verify.body.signatures.length !== 1 || !/^[0-9a-f]{64}$/.test(JSON.stringify(calls.find(c => c.path === '/api/auth/challenge').body.binding).slice(1, -1))) throw Error('wrong proof request');
@@ -62,62 +49,17 @@ if (doc.exists !== false) throw Error('expected an empty space');
 await signOut('alice');
 if (hasSession('alice')) throw Error('still signed in');
 window.hive_keychain.requestSignBuffer = (a, m, r, cb) => cb({ success: false });
-const declined = await player0018('alice');
+const declined = await player0021('alice');
 if (declined.ok || declined.reason !== 'declined' || hasSession('alice')) throw Error('a declined wallet must not sign in');
 })().catch(error => { console.error(error && error.stack || error); process.exit(1); });""", entry=STATIC / "account-space.js")
 
 
-def test_a_stale_save_never_overwrites_and_sync_retries_with_the_current_version():
-    run_in_module_context("(async () => {\n" + STUBS + r"""
-await player0018('alice');
-server.doc = { revision: 1, payload: { rules: [{ id: 'remote' }] } }; server.etag = '"g:1"'; server.revision = 1;
-let local = { rules: [{ id: 'local' }] };
-const result = await syncRouting('alice', { read: () => local, write: root => { local = root; } });
-if (!result.ok) throw Error('sync failed ' + JSON.stringify(result));
-const ids = server.doc.payload.rules.map(r => r.id).sort().join(',');
-if (ids !== 'local,remote' || local.rules.length !== 2) throw Error('not merged both ways: ' + ids);
-const stale = await saveDocument('alice', 'routing', { rules: [] }, '"g:0"');
-if (!stale.conflict) throw Error('a stale save was accepted');
-if (server.doc.payload.rules.length !== 2) throw Error('the saved copy was overwritten');
-})().catch(error => { console.error(error && error.stack || error); process.exit(1); });""", entry=STATIC / "account-space.js")
-
-
-def test_routing_setup_adopts_the_merged_routes_after_the_account_menu_signs_in_and_a_removed_route_stays_removed():
+def test_the_footer_always_has_the_wallet_chooser():
     run_in_module_context("(async () => {\n" + STUBS + r"""
 navigator.locks = { request: async (_n, fn) => fn() };
-const KEY = 'ceres:harvest-routing:v1:alice';
-const rule = id => ({ id, kind: 'liquidity', dec_source: 'wallet', source_region: 'PR-LOP-60', symbol: id === 'b' ? 'GRAIN' : 'WOOD', quantity_mode: 'percent', quantity: '100' });
-localStorage.setItem(KEY, JSON.stringify({ rules: [rule('a')] }));
-server.doc = { revision: 1, payload: { rules: [rule('b')], deleted: [] } }; server.etag = '"g:1"'; server.revision = 1;
-const listeners = {};
-window.addEventListener = (type, fn) => { (listeners[type] ||= []).push(fn); };
-window.removeEventListener = (type, fn) => { listeners[type] = (listeners[type] || []).filter(item => item !== fn); };
-window.dispatchEvent = (event) => { for (const fn of listeners[event.type] || []) fn(event); return true; };
-const setup = createRoutingSetup({ player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-LOP-60' }], receipts: [], enabledKinds: ['lp_wallet'],
-  signingEnabled: true, onRender: () => {}, isCurrent: () => true });
-if (setup.html().includes('data-r3="space-player0018"')) throw Error('the sign-in control belongs to the account menu now');
-const result = await connect('alice');                     // what the account menu does
-if (!result.ok) throw Error('connect failed ' + JSON.stringify(result));
-await new Promise(resolve => setTimeout(resolve, 30));
-const shown = setup.html();
-if (!shown.includes('<strong>2 routes</strong>') || !shown.includes('Saved across devices')) throw Error('not adopted: ' + shown.slice(0, 200));
-if (JSON.parse(localStorage.getItem(KEY)).rules.length !== 2) throw Error('the saved route did not reach this device');
-setup.action('remove', { dataset: { r3Index: '0' } });
-await new Promise(resolve => setTimeout(resolve, 1200));
-const saved = server.doc.payload;
-if (saved.rules.length !== 1 || !saved.deleted.length) throw Error('the removal did not reach the saved copy: ' + JSON.stringify(saved));
-if (!JSON.parse(localStorage.getItem(KEY)).deleted.length) throw Error('no tombstone on this device');
-})().catch(error => { console.error(error && error.stack || error); process.exit(1); });""", entry=STATIC / "routing-setup.js")
-
-
-def test_connect_never_overwrites_an_unreadable_local_setup_and_the_footer_always_has_the_wallet_chooser():
-    run_in_module_context("(async () => {\n" + STUBS + r"""
-navigator.locks = { request: async (_n, fn) => fn() };
-localStorage.setItem('ceres:harvest-routing:v1:alice', '{not json');
 server.doc = { revision: 1, payload: { rules: [{ id: 'remote' }] } }; server.etag = '"g:1"'; server.revision = 1;
 const result = await connect('alice');
 if (!result.ok) throw Error('connect failed');
-if (localStorage.getItem('ceres:harvest-routing:v1:alice') !== '{not json') throw Error('an unreadable local record was overwritten');
 for (const receipts of [[], ['attempt-1']]) {
   const setup = createRoutingSetup({ player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-LOP-60' }], receipts, enabledKinds: ['lp_wallet'],
     signingEnabled: true, onRender: () => {}, isCurrent: () => true });
@@ -132,12 +74,12 @@ for (const receipts of [[], ['attempt-1']]) {
 def test_the_account_menu_has_one_sign_in_action_and_keeps_delete_controls_folded():
     run_in_module_context("(async () => {\n" + STUBS + r"""
 const html = accountMenuHtml('alice');
-if (!html.includes('data-account="player0018"') || html.includes('wallet-controls') || html.includes('data-account="signout"')) throw Error('the account menu must have one direct sign-in action');
+if (!html.includes('data-account="player0021"') || html.includes('wallet-controls') || html.includes('data-account="signout"')) throw Error('the account menu must have one direct sign-in action');
 if (!html.includes('ceres-btn--primary') || !html.includes('>Sign in</button>')) throw Error('the sign-in action is missing');
 if (!html.includes('no transaction, no cost.')) throw Error('the reassurance line is missing');
-await player0018('alice');
+await player0021('alice');
 const after = accountMenuHtml('alice');
-if (!after.includes('Signed in as alice') || !after.includes('data-account="signout"') || after.includes('data-account="player0018"')) throw Error('signed-in state: ' + after.slice(0, 300));
+if (!after.includes('Signed in as alice') || !after.includes('data-account="signout"') || after.includes('data-account="player0021"')) throw Error('signed-in state: ' + after.slice(0, 300));
 if (!after.includes('ceres-btn--secondary') || after.includes('wallet-controls') || !after.includes('Saved data options')) throw Error('signed-in controls');
 if (!accountMenuHtml('').includes('Enter a player name first')) throw Error('empty account');
 })().catch(error => { console.error(error && error.stack || error); process.exit(1); });""", entry=STATIC / "account-menu.js")
@@ -156,75 +98,17 @@ def test_the_header_button_is_primary_wears_the_wallet_logo_and_the_menu_uses_th
     assert "walletLogoHtml(selectedWallet(" in js
 
 
-def test_the_routing_setup_always_says_where_the_routes_are_saved_and_when_they_are_not():
+def test_the_route_remove_button_wears_the_red_destructive_theme():
     run_in_module_context("(async () => {\n" + STUBS + r"""
 navigator.locks = { request: async (_n, fn) => fn() };
-const KEY = 'ceres:harvest-routing:v1:alice';
-const make = () => createRoutingSetup({ player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-LOP-60' }], receipts: [], enabledKinds: ['lp_wallet'],
-  signingEnabled: true, onRender: () => {}, isCurrent: () => true });
-const status = html => (/<span class="r3-save-state ([^"]*)"[^>]*>([^<]*)<\/span>/.exec(html) || []).slice(1);
-// 1. the default: saved on this device
-let setup = make(); let [tone, text] = status(setup.html());
-if (text !== 'Saved on this device' || !tone.includes('is-warn')) throw Error('default status (orange): ' + text + ' / ' + tone);
-// 2. a browser that refuses storage is said so at once
-const realSet = localStorage.setItem.bind(localStorage), realRemove = localStorage.removeItem.bind(localStorage);
-localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
-setup = make(); [tone, text] = status(setup.html());
-if (!text.startsWith('Not saved on this device: this browser blocks storage.') || !tone.includes('is-bad') || !text.includes('lost when you close the page')) throw Error('blocked status: ' + text);
-localStorage.setItem = realSet;
-// 3. a save that fails after a change is said too
-setup = make();
-localStorage.setItem = (k, v) => { if (k === KEY) throw new Error('QuotaExceededError'); return realSet(k, v); };
-setup.setting('protected_wallet_dec', '3');
-[tone, text] = status(setup.html());
-if (!tone.includes('is-bad')) throw Error('a failed save was not shown: ' + text);
-localStorage.setItem = realSet;
-// 4. an unreadable saved record is never overwritten and is said
-localStorage.setItem(KEY, '{not json');
-setup = make(); setup.setting('protected_wallet_dec', '4'); [tone, text] = status(setup.html());
-if (!text.includes('could not be read') || localStorage.getItem(KEY) !== '{not json') throw Error('unreadable status: ' + text);
-localStorage.removeItem(KEY);
-// 5. signed in: saved across devices; the server unreachable: said
-setup = make();
-const result = await connect('alice');
-if (!result.ok) throw Error('connect failed');
-[tone, text] = status(setup.html());
-if (text !== 'Saved across devices' || !tone.includes('is-ok')) throw Error('signed-in status: ' + text);
-})().catch(error => { console.error(error && error.stack || error); process.exit(1); });""", entry=STATIC / "routing-setup.js")
-
-
-def test_the_route_remove_button_wears_the_red_destructive_theme():
-    run_in_module_context(r"""
-navigator.locks = { request: async (_n, fn) => fn() };
-localStorage.setItem('ceres:harvest-routing:v1:alice', JSON.stringify({ rules: [{ id: 'a', kind: 'liquidity', dec_source: 'wallet', source_region: 'PR-LOP-60', symbol: 'WOOD', quantity_mode: 'percent', quantity: '100' }] }));
-const setup = createRoutingSetup({ player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-LOP-60', active: true }], receipts: [], enabledKinds: ['lp_wallet'], signingEnabled: true, onRender: () => {}, isCurrent: () => true });
+server.doc = { revision: 1, generation: 'g', payload: { rules: [{ id: 'a', kind: 'liquidity', dec_source: 'wallet', source_region: 'ZZ-TEST-1', symbol: 'WOOD', quantity_mode: 'percent', quantity: '100' }], deleted: [] } };
+server.etag = '"g:1"'; server.revision = 1;
+await player0021('alice');
+const setup = createRoutingSetup({ player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'ZZ-TEST-1', active: true }], receipts: [], enabledKinds: ['lp_wallet'], signingEnabled: true, onRender: () => {}, isCurrent: () => true });
+await setup.load();
 const html = setup.html();
 if (!/data-control-case="destructive" data-r3="remove"/.test(html)) throw Error('the Remove button is not in the destructive theme');
-""", entry=STATIC / "routing-setup.js")
-
-
-def test_adding_a_route_and_removing_it_again_lands_back_on_saved_across_devices_even_after_the_session_ended():
-    run_in_module_context("(async () => {\n" + STUBS + r"""
-navigator.locks = { request: async (_n, fn) => fn() };
-const KEY = 'ceres:harvest-routing:v1:alice';
-const status = html => (/<span class="r3-save-state ([^"]*)"[^>]*>([^<]*)<\/span>/.exec(html) || []).slice(1);
-const rule = id => ({ id, kind: 'liquidity', dec_source: 'wallet', source_region: 'PR-LOP-60', symbol: 'WOOD', quantity_mode: 'percent', quantity: '100' });
-localStorage.setItem(KEY, JSON.stringify({ rules: [rule('a')] }));
-const setup = createRoutingSetup({ player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-LOP-60', active: true }], receipts: [], enabledKinds: ['lp_wallet'], signingEnabled: true, onRender: () => {}, isCurrent: () => true });
-if (!status(setup.html())[0].includes('is-warn')) throw Error('before any sync it is orange');
-await connect('alice');
-await signOut('alice');                                                     // the session ended (restart, idle limit): nothing can sync now
-let [tone, text] = status(setup.html());
-if (text !== 'Saved across devices' || !tone.includes('is-ok')) throw Error('this device equals the saved copy: ' + text);
-setup.action('add', {});
-[tone, text] = status(setup.html());
-if (!tone.includes('is-warn') || text !== 'Saved on this device') throw Error('a change that is not in the saved copy is orange: ' + text);
-setup.action('remove', { dataset: { r3Index: '1' } });
-[tone, text] = status(setup.html());
-if (text !== 'Saved across devices' || !tone.includes('is-ok')) throw Error('removing the added route again is back to saved across devices: ' + text);
-setup.action('remove', { dataset: { r3Index: '0' } });
-[tone, text] = status(setup.html());
-if (text !== 'Saved on this device') throw Error('removing a SAVED route is a real difference: ' + text);
+setup.detach();
 })().catch(error => { console.error(error && error.stack || error); process.exit(1); });""", entry=STATIC / "routing-setup.js")
 
 
@@ -305,7 +189,7 @@ if (Object.keys(mergeStaged(null, null).plans).length) throw Error('empty merge'
 
 def test_staged_sync_saves_both_ways_and_only_writes_the_device_when_it_gained_something():
     run_in_module_context("(async () => {\n" + STUBS.replace("/api/me/routing", "/api/me/staged") + r"""
-await player0018('alice');
+await player0021('alice');
 let local = { plans: { 'a|w|0': { created_at: '2026-10-01T00:00:00Z' } }, worksites: {}, removed: {} };
 let writes = 0;
 const first = await syncStaged('alice', { read: () => local, write: m => { writes += 1; local = m; } });
@@ -321,7 +205,7 @@ if (!server.doc.payload.plans['a|w|0'] || !server.doc.payload.plans['z|w|1']) th
 
 def test_delete_saved_signs_the_servers_own_wording_and_ends_this_pages_session():
     run_in_module_context("(async () => {\n" + STUBS + r"""
-await player0018('alice');
+await player0021('alice');
 let signed = null;
 const base = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {

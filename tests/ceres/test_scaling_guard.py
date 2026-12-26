@@ -170,8 +170,8 @@ _COLUMNS_JS = """() => {
   const heads = [...document.querySelectorAll('#table-head-sticky thead th, thead#table-head-sticky th')];
   const cells = [...row.children];
   const widths = cells.map(td => td.getBoundingClientRect().width);
-  // review fix: the Wood/hr, Stone/hr, Iron/hr columns hide below 1760px
-  // (`html.ceres-lw-le-1759 .col-w-wood/-stone/-iron { display: none }`, raised from
+  // review fix: the Wood/hr, Stone/hr, Iron/hr columns hide below 1900px
+  // (`html.ceres-lw-le-1899 .col-w-wood/-stone/-iron { display: none }`, raised from
   // 1680 by 's inline sort chevron) -- a hidden
   // column is not a fairness defect and must not enter any ratio, so it is excluded
   // entirely below rather than measured (its width is legitimately 0; other columns

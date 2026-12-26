@@ -4,12 +4,109 @@
 // Choosing a building creates a local plan; construction is reviewed and signed in the worksite window.
 import { esc, num } from './format.js';
 import { ASSET_BASE } from './state.js';
-import { tokenLabel, tokenIcon } from './harvest-state.js';
+import { tokenLabel, tokenIcon, workOrderIconHtml } from './harvest-state.js';
 import { buildingArtPath } from './art.js';
+import { resourceFieldMap } from './resources.js';
 
 const picks = new Map();
 const previews = new Map();
 const planningPreviews = new Map();
+
+export function foremanSupportedLevel(building, capacity, levels) {
+  if (!building || !Number.isFinite(capacity)) return null;
+  const targets = (levels || []).filter(target => target.name === building.name && Number.isFinite(target.level_cap));
+  if (!targets.length) return null;
+  return Math.max(0, ...targets.filter(target => target.level_cap <= capacity).map(target => target.level));
+}
+
+export function buildingForemanCapacity(row, worker) {
+  if (!worker?.asset_ref || worker.is_owned === false) return 0;
+  return worker.foreman_cap
+    ?? (worker.asset_ref === row.building?.foreman_asset_ref ? row.building.foreman_cap : 0);
+}
+
+export function compareBuildingForemen(row, a, b) {
+  const capacityA = buildingForemanCapacity(row, a);
+  const capacityB = buildingForemanCapacity(row, b);
+  return capacityB - capacityA || (capacityA > 0 ? (b.level ?? 0) - (a.level ?? 0) : 0);
+}
+
+export function strongestBuildingForeman(row, workers) {
+  const eligible = (workers || []).filter(worker => buildingForemanCapacity(row, worker) > 0);
+  const strongest = eligible.sort((a, b) => compareBuildingForemen(row, a, b))[0];
+  return strongest ? { ...strongest, foreman_cap: buildingForemanCapacity(row, strongest) } : null;
+}
+
+export function foremanFit(building, worker, { seated = false, levels = null } = {}) {
+  if (!building || !worker) return null;
+  const capacity = seated ? building.foreman_cap : worker.foreman_cap;
+  if (!seated && capacity === undefined) return null;
+  const maxCopies = worker.bcx_max > 0 ? ` / ${amount(worker.bcx_max)}` : '';
+  const copies = worker.bcx == null ? 'CC unavailable' : `${amount(worker.bcx)}${maxCopies} CC`;
+  const identity = `Card level ${worker.level ?? '—'} · ${copies}`;
+  if (!Number.isFinite(capacity) || !Number.isFinite(building.level_cap)) {
+    return { badge: 'Foreman', headline: '—', summary: `${identity} · Capacity unavailable`, detail: `${identity}. Building level ${building.level}. Foreman capacity unavailable.` };
+  }
+  const gap = Math.max(0, building.level_cap - capacity);
+  const supportedLevel = foremanSupportedLevel(building, capacity, levels);
+  const supported = supportedLevel === null ? '' : supportedLevel ? ` Full capacity through level ${supportedLevel}.` : ' Below the level 1 cap.';
+  const status = gap ? `${num(gap)} Base PP short` : 'Full capacity';
+  const productionLoss = seated && Number.isFinite(building.foreman_limited_base_pp)
+    ? ` Current workers lose ${num(building.foreman_limited_base_pp)} Base PP to the Foreman cap.` : '';
+  return {
+    supportedLevel,
+    badge: supportedLevel === null ? (gap ? 'Foreman · Limited' : 'Foreman · Full') : `Foreman · ${supportedLevel ? 'L' + supportedLevel : '<L1'}`,
+    headline: gap ? 'Limited' : 'Full',
+    summary: `${identity} · Building level ${building.level}: ${status}`,
+    detail: `${identity}. Foreman cap ${num(capacity)} Base PP. Building level ${building.level} supports ${num(building.level_cap)} Base PP. ${status}.${supported}${productionLoss}`,
+  };
+}
+
+function decAmount(value) {
+  return num(value, Number.isInteger(value) ? 0 : 3);
+}
+
+export function buildingDecShortfallMessage(funding) {
+  return funding?.shortfall > 0 ? `Need ${decAmount(funding.shortfall)} more DEC in your wallet before signing.` : '';
+}
+
+export function buildingDecFundingHtml(funding, { includeConstructionCharge = true } = {}) {
+  if (!funding) return '';
+  const shortfall = buildingDecShortfallMessage(funding);
+  const figures = [['Required stake', funding.minimum], ['Already staked', funding.staked],
+    ['To stake', funding.top_up], ['Wallet balance', funding.available]];
+  if (includeConstructionCharge && funding.construction_dec) figures.push(['Construction charge', funding.construction_dec]);
+  return `<section class="ws-building-funding${funding.ready ? '' : ' is-short'}"${funding.ready ? '' : ' role="alert"'}>`
+    + '<h4>DEC plot stake</h4>'
+    + `<dl>${figures.map(([label, value]) => `<div><dt>${label}</dt><dd>${decAmount(value)} DEC</dd></div>`).join('')}</dl>`
+    + (shortfall ? `<strong>${shortfall}</strong>` : funding.top_up === 0 && !funding.construction_dec ? '<small>No additional DEC required.</small>' : '') + '</section>';
+}
+export function buildingCostEntries(target, terrain) {
+  const biomes = target?.construction?.cost_per_biome || [];
+  return (biomes.find(entry => entry.biome.toLowerCase() === String(terrain || '').toLowerCase())
+    || biomes.find(entry => entry.biome === 'Default'))?.construction_cost || [];
+}
+
+export function buildingMaterialFundingHtml(items, blockers = [], { compact = false } = {}) {
+  if (!items?.length && !blockers.length) return '';
+  const risks = blockers.map(message => `<li>${esc(message)}</li>`).join('');
+  return `<div class="ws-building-material-funding"><ul class="ws-building-costs">${(items || []).map(item => {
+    const symbol = item.symbol;
+    const label = symbol === 'BIB' ? 'Building in a Box' : symbol === 'TC' ? 'Time Crystals' : buildingItemLabel(symbol);
+    const art = workOrderIconHtml(symbol);
+    const short = item.shortfall > 0;
+    const available = compact && item.shortfall === 0;
+    const state = short || (!compact && item.shortfall === null) ? 'is-short' : available ? 'is-available' : '';
+    const hideShortfall = compact && short && (symbol === 'BLUEPRINT' || BLUEPRINT_SYMBOL.test(symbol));
+    const showSource = item.source && (!compact || item.source !== 'region');
+    const warning = item.shortfall === null ? 'Balance unavailable'
+      : short ? `Need ${amount(item.shortfall)} more` : '';
+    const availability = warning ? ` <strong${hideShortfall ? ' class="sr-only"' : ''}>${esc(warning)}</strong>`
+      : available ? ' <span class="sr-only">Available</span>' : '';
+    return `<li${state ? ` class="${state}"` : ''}>${art}<span><b>${amount(item.required)} ${esc(label)}</b>${showSource ? ` <small>${item.source === 'region' ? 'Region' : 'Wallet'}</small>` : ''}${availability}</span></li>`;
+  }).join('')}${risks ? `</ul><ul class="ws-building-blockers" role="alert">${risks}` : ''}</ul></div>`;
+}
+
 export function buildingPick(row) {
   const pick = picks.get(row?.deed_uid);
   if (pick && row.planned_building !== pick) applyPlan(row, pick); // a refreshed row keeps the plan
@@ -121,19 +218,36 @@ export function durationText(hours) {
 // Item symbols from the shipped building config; keep wire values out of the window.
 const BUILDING_ITEM_NAMES = {
   TC: 'Time Crystal', PASH: 'Phoenix Ash', FLUX: 'Capacity Flux', FT: 'Fortune Ticket',
-  AM: 'Auction Mark', WAGONKIT: 'Wagon Kit', MIDNIGHTPOT: 'Midnight Potion',
+  AM: 'Auction Mark', CINDER: 'Cinder', WAGONKIT: 'Wagon Kit', MIDNIGHTPOT: 'Midnight Potion',
   LUSTROUS: 'Lustrous Potion', POLYMORPH: 'Polymorph Potion',
   UNBIND_CA_C: 'Unbinding Scroll (C)', UNBIND_CA_R: 'Unbinding Scroll (R)',
   UNBIND_CA_E: 'Unbinding Scroll (E)', UNBIND_CA_L: 'Unbinding Scroll (L)',
-  'PERMIT.AL': 'Aura Lab Permit',
+  'PERMIT.AL': 'Aura Lab III', // the game shows it as the level 3 Aura Lab blueprint
 };
+export const BLUEPRINT_SYMBOL = /^(DISPENSARY|ASSEMBLY|AURA|MILL|SAWMILL|FOUNDRY|FURNACE|TOWER)\.L([1-5])$/;
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
+// A blueprint is named after its building and level, for example "Mill II"; its icon shows that it is a blueprint.
 export function buildingItemLabel(symbol) {
   if (BUILDING_ITEM_NAMES[symbol]) return BUILDING_ITEM_NAMES[symbol];
-  const blueprint = /^(DISPENSARY|ASSEMBLY|AURA|MILL|SAWMILL|FOUNDRY|FURNACE|TOWER)\.L([1-5])$/.exec(symbol);
-  if (blueprint) return `${{ DISPENSARY: 'Arcane Dispensary', ASSEMBLY: 'Artifice Assembly', AURA: 'Aura Lab', MILL: 'Mill', SAWMILL: 'Sawmill', FOUNDRY: 'Foundry', FURNACE: 'Blast Furnace', TOWER: 'Runology Tower' }[blueprint[1]]} level ${blueprint[2]} blueprint`;
+  const blueprint = BLUEPRINT_SYMBOL.exec(symbol);
+  if (blueprint) return `${{ DISPENSARY: 'Arcane Dispensary', ASSEMBLY: 'Artifice Assembly', AURA: 'Aura Lab', MILL: 'Mill', SAWMILL: 'Sawmill', FOUNDRY: 'Foundry', FURNACE: 'Blast Furnace', TOWER: 'Runology Tower' }[blueprint[1]]} ${ROMAN[blueprint[2]]}`;
   return tokenLabel(symbol);
 }
-const BLUEPRINT_SYMBOL = /^(DISPENSARY|ASSEMBLY|AURA|MILL|SAWMILL|FOUNDRY|FURNACE|TOWER)\.L([1-5])$/;
+export function buildingOrderOptionLabel(symbol, name) {
+  return BLUEPRINT_SYMBOL.test(symbol) ? buildingItemLabel(symbol) : name;
+}
+export function buildingOutputSymbols(building) {
+  const available = Object.keys(building?.order_recipes || {});
+  if (building?.can_specialize) {
+    const chosen = Array.isArray(building.specializations) ? building.specializations : [];
+    return [...new Set(chosen)].filter(symbol => !available.length || available.includes(symbol));
+  }
+  if (available.length) return available;
+  return [...new Set((building?.orders || [])
+    .filter(recipe => recipe.level == null || recipe.level <= building.level)
+    .map(buildingRecipeSymbol).filter(Boolean))];
+}
+
 export function buildingMakesHtml(target) {
   if (!target) return '';
   if (target.can_specialize) return '<div class="worksite-tile-makes">Makes: refined resources it specializes in — choose 1 at level 1, one more each level (5 at level 5)</div>';
@@ -148,20 +262,27 @@ export function worksiteProducesHtml(tile) {
   const path = symbol && tokenIcon(symbol);
   return path ? `<div class="worksite-tile-makes">Produces: <img class="l199-ing-icon" src="${esc(path)}" alt="">${esc(tokenLabel(symbol))}</div>` : '';
 }
-export function worksiteGroupsHtml(worksites, buildings) {
-  const group = (title, description, tiles) => tiles ? `<div class="ws-option-group"><h4>${title}</h4><p>${description}</p><div class="worksite-tile-grid">${tiles}</div></div>` : '';
-  return group('Worksites', 'Harvest one resource every hour into the region.', worksites)
-    + group('Buildings', 'Make refined resources or items from work orders you place.', buildings);
+export function worksiteGroupsHtml(worksites, buildings, current = '') {
+  const group = (title, description, tiles) => tiles ? `<div class="ws-option-group"><div class="sr-only"><h4>${title}</h4><p>${description}</p></div>${tiles}</div>` : '';
+  return `<div class="worksite-tile-grid">${current}`
+    + group('Worksites', 'Harvest one resource every hour into the region.', worksites)
+    + group('Buildings', 'Make refined resources or items from work orders you place.', buildings)
+    + '</div>';
 }
-export function specializationHtml(target, choices) {
+export function specializationHtml(target, choices, selected = '') {
   if (!target) return '';
   if (!target.can_specialize) return '';
-  return `<section class="ws-specialization"><h4>Specialization</h4><p id="ws-specialization-explanation">A ${esc(target.name)} can only fill work orders for the refined resources it specializes in. Choose one now. Each upgrade adds one more specialty, up to 5 at level 5. A specialty is permanent: it cannot be changed later.</p>`
-    + `<label>Add specialty<select data-building-specialization aria-label="Add specialty" aria-describedby="ws-specialization-explanation"><option value="">Choose a resource</option>${choices.map(recipe => `<option value="${esc(recipe.symbol)}">${esc(recipe.name)}</option>`).join('')}</select></label>`
-    + `<div class="ws-specialization-summary" data-specialization-summary>${specializationSummaryHtml(target, '')}</div></section>`;
+  return `<section class="ws-specialization"><h4>Add a production resource</h4><p id="ws-specialization-explanation">Choose one additional output. This choice is permanent.</p>`
+    + `<div class="ws-select-field"><select data-building-specialization aria-label="Choose a production resource" aria-describedby="ws-specialization-explanation"${choices.length ? '' : ' disabled'}><option value="">${choices.length ? 'Choose a resource' : 'No resources available'}</option>${choices.map(recipe => `<option value="${esc(recipe.symbol)}"${recipe.symbol === selected ? ' selected' : ''}>${esc(recipe.name)}</option>`).join('')}</select></div>`
+    + `<div class="ws-specialization-summary" data-specialization-summary>${specializationSummaryHtml(target, selected)}</div></section>`;
 }
+const RECIPE_SYMBOL_BY_NAME = new Map([
+  ...Object.entries(resourceFieldMap('label')).map(([symbol, name]) => [name, symbol.toUpperCase()]),
+  ...Object.entries(BUILDING_ITEM_NAMES).map(([symbol, name]) => [name, symbol]),
+]);
+
 export function buildingRecipeSymbol(recipe) {
-  return recipe.symbol || Object.keys(BUILDING_ITEM_NAMES).find(symbol => BUILDING_ITEM_NAMES[symbol] === recipe.name);
+  return recipe.symbol || recipe.output_symbol || RECIPE_SYMBOL_BY_NAME.get(recipe.name);
 }
 
 function constructionHtml(target, clean = false) {
@@ -179,20 +300,24 @@ function constructionHtml(target, clean = false) {
   return parts.join('');
 }
 
-export function buildingConstructionHtml(target, terrain) {
+export function buildingConstructionHtml(target, terrain, { compact = false } = {}) {
   const build = target.construction || {};
-  const biomes = build.cost_per_biome || [];
-  const biome = biomes.find(b => b.biome.toLowerCase() === String(terrain || '').toLowerCase()) || biomes.find(b => b.biome === 'Default');
-  const blueprint = biome?.construction_cost.find(item => BLUEPRINT_SYMBOL.test(item.symbol));
-  const costs = biome ? biome.construction_cost.filter(item => !BLUEPRINT_SYMBOL.test(item.symbol)).map(item => {
+  const entries = buildingCostEntries(target, terrain);
+  const blueprint = entries.find(item => BLUEPRINT_SYMBOL.test(item.symbol));
+  const costs = entries.length ? entries.filter(item => !BLUEPRINT_SYMBOL.test(item.symbol)).map(item => {
     const label = buildingItemLabel(item.symbol);
     const path = tokenIcon(item.symbol);
     return part(item.qty, label, path ? `<img class="l199-ing-icon" src="${esc(path)}" alt="">` : '');
   }).join('') : constructionHtml(target, true);
-  return `<section class="ws-construction"><h4>Level ${target.level} construction · ${esc(terrain || 'this biome')}</h4>`
-    + `<p>${num(build.construction_pp_required ?? build['Production Points (PP)'], 0)} PP of construction work. Each level is paid separately.</p>`
-    + (blueprint ? `<div class="ws-blueprint"><b>Blueprint needed</b><div>${esc(amount(blueprint.qty))} × ${esc(buildingItemLabel(blueprint.symbol))}</div><p>Every level needs its own blueprint for this building, on top of the materials below.</p></div>` : '')
-    + `<div class="ws-materials-label">Materials (must be in this plot's region)</div><div class="l199-inputs">${costs}</div></section>`;
+  if (compact) {
+    const pp = build.construction_pp_required ?? build['Production Points (PP)'];
+    return `<section class="ws-construction is-summary"><h4>Construction materials</h4>
+      <div class="l199-inputs">${pp == null ? '' : part(pp, 'Construction PP')}${blueprint ? part(blueprint.qty, buildingItemLabel(blueprint.symbol), workOrderIconHtml(blueprint.symbol)) : ''}${costs}</div></section>`;
+  }
+  return `<section class="ws-construction"><h4>Construction cost to reach level ${target.level} · ${esc(terrain || 'this biome')}</h4>`
+    + `<p>${num(build.construction_pp_required ?? build['Production Points (PP)'], 0)} construction PP required for this level.</p>`
+    + (blueprint ? `<div class="ws-blueprint"><b>Blueprint</b><div class="l199-inputs">${part(blueprint.qty, buildingItemLabel(blueprint.symbol), workOrderIconHtml(blueprint.symbol))}</div></div>` : '')
+    + `<div class="ws-materials-label">Required materials from this plot’s region</div><div class="l199-inputs">${costs}</div></section>`;
 }
 
 export function buildingRecipeInputsHtml(target, recipe) {
@@ -201,19 +326,27 @@ export function buildingRecipeInputsHtml(target, recipe) {
 }
 export function specializationSummaryHtml(target, symbol) {
   const recipe = (target.orders || []).find(item => buildingRecipeSymbol(item) === symbol);
-  if (!recipe) return 'Choose a resource to see what one unit needs.';
+  if (!recipe) return '';
   const perHour = recipe.units_per_hour == null ? '—' : num(recipe.units_per_hour, recipe.units_per_hour < 10 ? 2 : 0);
-  return `<b>${esc(recipe.name)}</b>: <span class="l199-inputs">${buildingRecipeInputsHtml(target, recipe)}</span> · ${num(recipe.effort_pp, 0)} effort PP · ${esc(perHour)} units/hour`;
+  return `<details class="ws-specialization-recipe"><summary><b>${esc(recipe.name)}</b> recipe</summary>
+    <div class="l199-inputs">${buildingRecipeInputsHtml(target, recipe)}</div>
+    <span>${num(recipe.effort_pp, 0)} effort PP · ${esc(perHour)} units/hour</span></details>`;
 }
 
-export function buildingFactsHtml(target, { compact = false } = {}) {
+export function buildingFactsHtml(target, { compact = false, liveBuilding = target } = {}) {
   if (!target) return '';
   const pp = target.pp_per_hour;
-  const art = compact ? null : buildingArtPath(target.name);
-  const orders = (target.orders || []).map(recipe => {
+  const art = compact ? null : buildingArtPath(target.name, target.level);
+  const available = new Set(compact ? [] : buildingOutputSymbols(liveBuilding));
+  const recipes = (target.orders || []).map(recipe => {
+    const symbol = buildingRecipeSymbol(recipe);
+    return { recipe, symbol, availableHere: available.has(symbol) };
+  }).sort((a, b) => Number(b.availableHere) - Number(a.availableHere));
+  const orders = recipes.map(({ recipe, symbol, availableHere }) => {
     const inputs = buildingRecipeInputsHtml(target, recipe);
     const perHour = recipe.units_per_hour == null ? '—' : num(recipe.units_per_hour, recipe.units_per_hour < 10 ? 2 : 0);
-    return `<tr><th scope="row">${esc(recipe.name)}${recipe.level > 1 ? ` <small>L${recipe.level}</small>` : ''}</th><td>${num(recipe.pp, 0)} → <b>${num(recipe.effort_pp, 0)}</b> PP</td><td>${esc(durationText(recipe.hours))}</td><td><b>${esc(perHour)}</b></td><td><div class="l199-inputs">${inputs}</div></td></tr>`;
+    const icon = workOrderIconHtml(symbol || '', 'l199-output-icon');
+    return `<tr${availableHere ? ' class="is-available-output"' : ''}><th scope="row"><span class="l199-output-name">${icon}<span>${esc(recipe.name)}${recipe.level > 1 ? ` <small>L${recipe.level}</small>` : ''}${availableHere ? '<small class="l199-output-available">Available here</small>' : ''}</span></span></th><td>${num(recipe.pp, 0)} → <b>${num(recipe.effort_pp, 0)}</b> PP</td><td>${esc(durationText(recipe.hours))}</td><td><b>${esc(perHour)}</b></td><td><div class="l199-inputs">${inputs}</div></td></tr>`;
   }).join('');
   const discountPct = num(target.discount * 100, 0);
   const foodPerEffort = target.food_per_effort_pp;
@@ -223,7 +356,7 @@ export function buildingFactsHtml(target, { compact = false } = {}) {
     <span><b>${num(pp, 0)}</b> PP/hour</span><span><b>${target.slots_used ?? '—'}/${target.slots_total ?? '—'}</b> worker slots</span>
     <span><b>${target.queue_slots ?? '—'}</b> queue slots</span><span><b>${esc(target.foreman || 'None')}</b> foreman</span>
     <span><b>${num(target.cap, 0)}</b> Base PP cap</span><span><b>−${discountPct}%</b> work-order PP</span>
-    <span><b>${num(target.food_per_hour, 2)}</b> ${esc(target.food_label || 'Food')}/hour</span><span><b>${num(target.dec_stake, 0)}</b> DEC plot stake</span></div>`
+    <span><b>${num(target.food_per_hour, 2)}</b> ${esc(target.food_label || 'Food')}/hour</span></div>`
     + `<details class="ws-building-calculation"><summary>Production and work-order costs</summary><p>${ppLine}.</p><div class="l199-building-table-scroll"><table><thead><tr><th>Work order (1 unit)</th><th>Table → effort</th><th>Time</th><th>Units/hour</th><th>Paid upfront per unit</th></tr></thead><tbody>${orders}</tbody></table></div></details>`;
   return `<section class="l199-building-facts" aria-label="${esc(target.name)} level ${target.level} calculation">`
     + `<header class="l199-building-head">${art ? `<img class="l199-building-art" src="${art}" alt="">` : ''}<div><h3>${esc(target.name)} · level ${target.level} <small>${esc(target.affinity)} affinity</small></h3>`
@@ -237,14 +370,13 @@ export function buildingFactsHtml(target, { compact = false } = {}) {
     + `<span><b>${target.food_per_hour == null ? '—' : num(target.food_per_hour, 2)}</b> ${symbolIcon(target.food_symbol)}${esc(target.food_label)}/hour</span>`
     + `<span><b>${num(target.dec_stake, 0)}</b> DEC plot stake</span>`
     + `</div></div></header>`
+    + `<div class="l199-building-table-scroll"><table><thead><tr><th>Work order (1 unit)</th><th>Table → effort</th><th>Time</th><th>Units/hour</th><th>Paid upfront per unit</th></tr></thead><tbody>${orders}</tbody></table></div>`
     + `<ul class="l199-building-math">`
     + `<li>Base PP cap = min(level ${target.level} cap ${num(target.level_cap, 0)}, foreman cap ${num(target.foreman_cap, 0)}) = ${num(target.cap, 0)}.${target.foreman ? '' : ' No owned foreman: 0 PP.'}</li>`
     + `<li>Production: ${ppLine}. Plot rarity gives no boost to a building; Runi cannot work here.</li>`
     + `<li>Food: ${target.food_per_pp} ${esc(target.food_label)} per table PP${target.discount ? `; the −${discountPct}% discount cuts effort, not food, so ${num(foodPerEffort, 5)} per PP of effort` : ''}${target.food_discount ? ` (Rationing ${num(target.food_discount * 100, 0)}%)` : ''} → ${target.food_per_hour == null ? '—' : num(target.food_per_hour, 2)} ${esc(target.food_label)}/hour while orders run. Paid upfront with each order.</li>`
     + `<li>DEC: 50,000 staked into this plot${target.dec_discount ? ` less ${num(target.dec_discount * 100, 0)}% Dark Discount` : ''} = ${num(target.dec_stake, 0)} DEC (same at every level, returned when the building goes).</li>`
     + `</ul>`
-    + `<div class="l199-building-table-scroll"><table><thead><tr><th>Work order (1 unit)</th><th>Table → effort</th><th>Time</th><th>Units/hour</th><th>Paid upfront per unit</th></tr></thead><tbody>${orders}</tbody></table></div>`
-    + `<p class="l199-building-build"><b>Upgrade to level ${target.level}</b> (this level only; each level is paid separately): ${num(target.construction?.['Production Points (PP)'], 0)} Base PP of construction work${constructionHtml(target)}. A Building-in-a-Box skips these costs (levels 1–2).</p>`
     + `</section>`;
 }
 

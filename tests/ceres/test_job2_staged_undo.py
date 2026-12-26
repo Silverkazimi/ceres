@@ -97,12 +97,12 @@ def test_staged_add_undo_uses_checkout_path_and_live_opposite_direction_stages(
     # "remove" on a LIVE, unstaged occupant on the SAME deed is priced and staged.
     live_occupant = worker.locator(".slot-tile:not(.is-empty):not(.is-staged)").first
     live_occupant.wait_for(timeout=30_000)
-    live_name = live_occupant.inner_text()
+    live_name = live_occupant.locator(".slot-name").inner_text().strip()
     live_occupant.hover()
     live_occupant.locator(".slot-remove").click()
     pending_removal = worker.locator(".slot-tile.is-pending-removal")
     pending_removal.wait_for(timeout=30_000)
-    assert live_name.splitlines()[0] in pending_removal.inner_text()
+    assert live_name and pending_removal.locator(".slot-name").inner_text().strip() == live_name
     assert removal_impact_requests, "the opposite-direction removal must be priced before staging"
 
     # (a) Undo the staged ADD through its own tile -- the checkout-undo path

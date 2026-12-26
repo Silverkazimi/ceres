@@ -14,7 +14,7 @@ Two delay techniques are used, chosen per request kind:
   never lets the request reach the server (confirmed via server access logs -- the
   request is simply never dispatched). So those cases use a REAL slower fetch instead
   of an artificial delay -- `player0001` (470 deeds, mostly uncached -- a real network
-  hop per plot) rather than `player0022`, whose much larger snapshot is shared with other
+  hop per plot) rather than `player0025`, whose much larger snapshot is shared with other
   concurrent processes in this environment and was observed corrupted mid-write more
   than once during this batch's own test development -- see
   `test_profile_spinner_...` and `test_plot_open_spinner_...` below.
@@ -112,16 +112,9 @@ def test_board_spinner_shows_during_slow_load_and_hides_after(live_browser: tupl
     spinner.wait_for(state="visible", timeout=5_000)
     assert spinner.get_attribute("role") == "status"
     assert spinner.get_attribute("aria-live") == "polite"
-    # PRE-EXISTING STALE ASSERTION, found by verification of R-145 and fixed here rather
-    # than left: board.js has only ever written "Reading your plots…" into
-    # .board-loading-text (board.js:69, :178), so this line could never have passed.
-    # It matters because THIS is the one live-browser test that exercises the 200ms
-    # entrance gate and the hidden/visible lifecycle against a real server -- the
-    # contract R-145 deliberately did not touch. A guard that cannot pass is not
-    # coverage of it.
-    assert "Reading your plots" in spinner.inner_text(), spinner.inner_text()
-    # R-145: the art is decorative and aria-hidden, so the status text is still the
-    # only thing announced. Red mutation: drop aria-hidden from .harvest-stage.
+    assert spinner.locator(".board-loading-text").inner_text() == "Loading your board data…"
+    assert page.locator("header.board-header").is_hidden()
+    assert page.locator(".controls-row").is_hidden()
     assert page.locator("#board-loading .harvest-stage[aria-hidden='true']").count() == 1
     SCREEN_DIR.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(SCREEN_DIR / "board_load_pending.png"))
@@ -132,53 +125,56 @@ def test_board_spinner_shows_during_slow_load_and_hides_after(live_browser: tupl
     page.close()
 
 
-def test_board_spinner_does_not_flash_on_a_fast_load(live_browser: tuple[Browser, str]) -> None:
-    """No held request here -- the local fixture snapshot loads well under
-    SPINNER_SHOW_DELAY_MS (200ms), so the spinner must never become visible at all."""
+def test_board_loader_is_visible_before_the_app_module_runs(live_browser: tuple[Browser, str]) -> None:
     browser, base_url = live_browser
-    page = browser.new_page(viewport={"width": 1920, "height": 1080})
-    page.goto(f"{base_url}/?player=sample01")  # no ?player= opens the start page
-    page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=15_000)
-    assert page.locator("#board-loading").is_hidden()
+    page = browser.new_page(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
+    route = _capture_pending_request(
+        page, "**/static/app.js*",
+        lambda: page.goto(f"{base_url}/?player=sample01", wait_until="commit"),
+    )
+
+    spinner = page.locator("#board-loading")
+    spinner.wait_for(state="visible", timeout=5_000)
+    assert spinner.locator(".board-loading-text").inner_text() == "Connecting to Ceres…"
+    assert page.locator("header.board-header").is_hidden()
+    assert page.locator(".controls-row").is_hidden()
+    box = spinner.bounding_box()
+    assert box is not None
+    assert (box["x"], box["y"], box["width"], box["height"]) == (0, 0, 390, 844)
+
+    route.continue_()
+    spinner.wait_for(state="hidden", timeout=15_000)
+    page.locator("header.board-header").wait_for(state="visible")
     page.close()
 
 
-def _record_go_button_busy(page: Page) -> None:
-    """Record every aria-busy/aria-label change of the player Go button (the switch is quick
-    on the fixture server, so the busy state is observed, not polled)."""
+def _record_player_input_busy(page: Page) -> None:
+    """Observe the input's busy state because fixture switches can settle quickly."""
     page.evaluate(
         """() => {
           window.__goBusy = [];
-          const button = document.getElementById('player-go-btn');
-          new MutationObserver(() => window.__goBusy.push({busy: button.getAttribute('aria-busy'), label: button.getAttribute('aria-label')}))
-            .observe(button, {attributes: true, attributeFilter: ['aria-busy', 'aria-label']});
+          const input = document.getElementById('player-input');
+          new MutationObserver(() => window.__goBusy.push(input.getAttribute('aria-busy')))
+            .observe(input, {attributes: true, attributeFilter: ['aria-busy']});
         }"""
     )
 
 
-def test_profile_spinner_shows_next_to_go_button_during_switch(live_browser: tuple[Browser, str]) -> None:
-    """The profile switch shows its loading state ON the Go button the user just pressed.
-    The separate `#player-loading` spinner element is gone from the markup; board.js
-    `setPlayerLoading()` marks the button itself busy (`aria-busy="true"`, accessible name
-    "Switch player. Loading profile.") for the whole switch and clears it when the load
-    ends. (The recorded fixture has one account, so the switch goes to a player with no
-    snapshot -- the busy state covers that load just the same.)"""
+def test_player_input_reports_busy_during_switch(live_browser: tuple[Browser, str]) -> None:
+    """Enter switches player and the input reports the busy state through completion."""
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1920, "height": 1080})
     page.goto(f"{base_url}/?player=sample01")
     page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=15_000)
-    button = page.locator("#player-go-btn")
-    assert button.get_attribute("aria-busy") in (None, "false")
+    field = page.locator("#player-input")
+    assert field.get_attribute("aria-busy") in (None, "false")
 
-    _record_go_button_busy(page)
-    page.fill("#player-input", "zzznonexistent99")
-    page.click("#player-go-btn")
-    page.wait_for_function("window.__goBusy.some((s) => s.busy === 'true')", timeout=5_000)
-    page.wait_for_function("document.getElementById('player-go-btn').getAttribute('aria-busy') === 'false'", timeout=30_000)
-    states = page.evaluate("window.__goBusy")
-    busy = [state for state in states if state["busy"] == "true"]
-    assert busy and all(state["label"] == "Switch player. Loading profile." for state in busy), states
-    assert button.get_attribute("aria-label") == "Switch player"
+    _record_player_input_busy(page)
+    field.fill("zzznonexistent99")
+    field.press("Enter")
+    page.wait_for_function("window.__goBusy.includes('true')", timeout=5_000)
+    page.wait_for_function("document.getElementById('player-input').getAttribute('aria-busy') === 'false'", timeout=30_000)
+    assert field.get_attribute("aria-label") == "Player name"
     page.close()
 
 
@@ -186,7 +182,7 @@ def _switch_to_unknown_player(page: Page, base_url: str) -> None:
     page.goto(f"{base_url}/?player=sample01")
     page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=15_000)
     page.fill("#player-input", "zzznonexistent99")
-    page.click("#player-go-btn")
+    page.press("#player-input", "Enter")
 
 
 def test_no_snapshot_player_shows_readable_message_not_silence(live_browser: tuple[Browser, str]) -> None:
@@ -280,6 +276,7 @@ def test_table_hidden_during_load_reveals_at_final_width(live_browser: tuple[Bro
 
     route.continue_()
     page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=15_000)
+    page.locator("#board-loading").wait_for(state="hidden")
     assert page.eval_on_selector("#table-head-sticky", "el => getComputedStyle(el).visibility") == "visible"
 
     width_immediate = page.eval_on_selector("#table-head-sticky", "el => el.getBoundingClientRect().width")
@@ -293,15 +290,17 @@ def test_table_hidden_during_load_reveals_at_final_width(live_browser: tuple[Bro
 
 def _header_visibility_during_switch(page: Page, base_url: str) -> str:
     """Load the board, then switch player while the new capture is held: `loadBoard()`
-    hides the table again before it reads. Returns the header's computed visibility
+    hides the table again before it reads. Returns whether the board hid its header
     during that second load (the first navigation cannot tell, because index.html ships
     the header with `board-content-hidden` already set)."""
     page.goto(f"{base_url}/?player=sample01")
     page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=15_000)
     assert page.eval_on_selector("#table-head-sticky", "el => getComputedStyle(el).visibility") == "visible"
     page.fill("#player-input", "zzznonexistent99")
-    held = _capture_pending_request(page, "**/api/capture/refresh*", lambda: page.click("#player-go-btn"))
-    visibility = page.eval_on_selector("#table-head-sticky", "el => getComputedStyle(el).visibility")
+    held = _capture_pending_request(page, "**/api/capture/refresh*", lambda: page.press("#player-input", "Enter"))
+    # The loading screen now hides everything behind it as well, so the computed style cannot tell
+    # whether the board hid its own header; the board's own switch can.
+    visibility = page.eval_on_selector("#table-head-sticky", "el => el.classList.contains('board-content-hidden') ? 'hidden' : 'visible'")
     held.fulfill(response=held.fetch())
     return visibility
 
@@ -335,16 +334,16 @@ def test_header_hide_guard_actually_guards(live_browser: tuple[Browser, str]) ->
     page.close()
 
 
-player0022_DEEDS = 6_303
+player0025_DEEDS = 6_303
 
 
-def _player0022_scale_board(route: Route) -> None:
-    """Repeat the shared offline board with unique deed IDs to player0022 scale."""
+def _player0025_scale_board(route: Route) -> None:
+    """Repeat the shared offline board with unique deed IDs to player0025 scale."""
     response = route.fetch()
     board = response.json()
     plots = board.get("plots") or []
     assert plots, "the fixture board has no plots"
-    repeats = -(-player0022_DEEDS // len(plots))
+    repeats = -(-player0025_DEEDS // len(plots))
     board["plots"] = [
         {**row, "deed_uid": f"{row['deed_uid']}-r{repeat}" if repeat else row["deed_uid"]}
         for repeat in range(repeats) for row in plots
@@ -352,27 +351,27 @@ def _player0022_scale_board(route: Route) -> None:
     route.fulfill(response=response, body=json.dumps(board), content_type="application/json")
 
 
-def test_player0022_real_slow_load_screenshot(live_browser: tuple[Browser, str]) -> None:
+def test_player0025_real_slow_load_screenshot(live_browser: tuple[Browser, str]) -> None:
     """Capture the spinner if visible and the revealed 6,303-deed synthetic board."""
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1920, "height": 1080})
     page.route(
         lambda url: urlsplit(url).path == "/api/board" and "plots=" not in urlsplit(url).query,
-        _player0022_scale_board,
+        _player0025_scale_board,
     )
     page.goto(f"{base_url}/?player=sample01")
     spinner = page.locator("#board-loading")
     try:
         spinner.wait_for(state="visible", timeout=3_000)
         SCREEN_DIR.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(SCREEN_DIR / "player0022_real_load_pending.png"))
+        page.screenshot(path=str(SCREEN_DIR / "player0025_real_load_pending.png"))
     except Exception:
         pass  # a fast machine can reveal the board before the spinner delay
     page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=45_000)
     listed = int(page.locator("#table-head-sticky .count-total").inner_text())
-    assert listed >= player0022_DEEDS, listed
+    assert listed >= player0025_DEEDS, listed
     SCREEN_DIR.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(SCREEN_DIR / "player0022_real_load_revealed.png"))
+    page.screenshot(path=str(SCREEN_DIR / "player0025_real_load_revealed.png"))
     page.close()
 
 

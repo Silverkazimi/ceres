@@ -134,6 +134,13 @@ def test_preview_blocks_unfundable_tiny_lp_rule_without_losing_later_sale(tmp_pa
     monkeypatch.setattr(routing_routes, "_receipts", lambda *args: {
         ("PR-BRL-41", "GRAIN"): D("100")})
     client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0006")))
+    # a preview prices the account's STORED setup; here the stored setup is these routes, read for the signed-in maintainer.
+    from ceres import routes_auth, routing_store
+    rules = body.pop("rules")
+    monkeypatch.setattr(routes_auth, "session_account", lambda request: "player0006")
+    monkeypatch.setattr(routing_store, "stored_setup", lambda root, account, etag, rule_ids: (
+        [item for item in rules if item["id"] in rule_ids], "0", {"revision": 1, "generation": "g"}))
+    body["setup"] = {"etag": '"g:1"', "rule_ids": [item["id"] for item in rules]}
 
     response = client.post("/api/harvest/routing/preview?player=player0006", json=body)
 
@@ -403,7 +410,17 @@ def test_preview_returns_structured_blocked_liquidity_card(monkeypatch):
         "pools": pools(), "ledger": wallet_book})
     monkeypatch.setattr(routing_routes, "_receipts", lambda *args: {
         ("PR-BRL-41", "GRAIN"): D("100"), (routing.INVENTORY, "DEC"): D("50")})
-    coroutine = routing_routes.preview(None, player="player0006")
+    # the preview prices the STORED setup; here the stored setup is this rule, read for the signed-in maintainer.
+    from types import SimpleNamespace
+    from ceres import routes_auth, routing_store
+    rules = body.pop("rules")
+    body["setup"] = {"etag": '"g:1"', "rule_ids": [item["id"] for item in rules]}
+    monkeypatch.setattr(routes_auth, "session_account", lambda request: "player0006")
+    monkeypatch.setattr(routing_routes, "_config", lambda request: CeresConfig(root=Path("/nonexistent-test-root"), player="player0006"))
+    monkeypatch.setattr(routing_store, "stored_setup", lambda root, account, etag, rule_ids: (
+        [item for item in rules if item["id"] in rule_ids], "0", {"revision": 1, "generation": "g"}))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(account_home=None)))
+    coroutine = routing_routes.preview(request, player="player0006")
     with pytest.raises(StopIteration) as completed:
         coroutine.send(None)
     result = completed.value.value
@@ -1495,6 +1512,9 @@ const api = async (_player, path, body) => {
     return { authority: 'Posting', member_nonces: onlyIncluded.map(member => member.nonce),
       operations: [['custom_json', { id: 'sm_land_operation', json: JSON.stringify({ n: onlyIncluded.map(member => member.nonce) }) }]] };
   }
+  // the untick is also stored in the server run for other tabs; this exclude answers late, after the claim, as a slow server can
+  if (path === 'exclude') { await new Promise(resolve => setTimeout(resolve, 50)); return { ...record, excluded_route_ids: body.excluded ? [body.route_id] : [] }; }
+  if (path === 'handoff') return record;   // one-time hand-off mark, kept by the server
   if (path === 'head') return {};
   if (path === 'attach') { record.bundles['bundle-1'] = { state: 'confirmed', tx_id: 'tx' }; return record; }
   throw Error('unexpected endpoint ' + path);

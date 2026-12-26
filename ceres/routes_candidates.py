@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from . import capture as capture_mod
 from .board import load_details_by_id
 from .candidates import planned_card, plot_removal_delta, rank_candidates, stage_impact
+from .land199_buildings import project_staged_building
 from .metrics import ability_codes, land_ability_row
 from .security import player_for_request
 
@@ -130,6 +131,7 @@ def get_candidates(
     planned_cards: Annotated[str | None, Query(max_length=100_000)] = None,
     staged_worksite: Annotated[str | None, Query(max_length=32)] = None,
     staged_worksite_type: Annotated[str | None, Query(max_length=32)] = None,
+    staged_building: Annotated[str | None, Query(max_length=40)] = None,
 ):
     config = request.app.state.ceres_config
     player = player_for_request(request, player)
@@ -146,6 +148,13 @@ def get_candidates(
     if not any(str(row.get("deed_uid")) == str(deed_uid) for row in report.get("plots", [])):
         raise HTTPException(status_code=404, detail=f"unknown deed_uid: {deed_uid}")
     report = with_live_slots(config, player, deed_uid, report)  # Boostable PP never priced without slots
+    if isinstance(staged_building, str):
+        if staged_worksite is not None or staged_worksite_type is not None:
+            raise HTTPException(status_code=400, detail="Choose a staged building or a staged worksite.")
+        try:
+            report = project_staged_building(report, deed_uid, staged_building)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     for name, value in (("staged_worksite", staged_worksite), ("staged_worksite_type", staged_worksite_type)):
         if value is not None and (not isinstance(value, str) or len(value) > 32):
             raise HTTPException(status_code=400, detail=f"{name} must be a string of at most 32 characters")

@@ -1,13 +1,13 @@
 import { balancesChanged } from './balances-bus.js';
 import { recordChainUnstake } from './stage-plans.js';
 import { COMMIT_ICON } from './button-icons.js';
-import { walletSignLabelHtml, walletReady } from './wallet.js';
+import { walletGateLabelHtml, walletSignLabelHtml, walletReady } from './wallet.js';
 import { BOARD, CURRENT_PLAYER, adoptLatestCapture, NOTICE_CATALOG, catalogNotice, noticeMessage, playerQueryAppend, renderNotices } from './board.js';
 import { recoverPendingBroadcastRequests, requestBroadcastThroughGate, requestSignatureThroughGate, prepareSigningBatch } from './broadcast-gate.js';
 import { waitForQueuedSubmission, resumeSignedQueue } from './transaction-queue.js';
 import { CONFIRM_FAST_MS, confirmationState, registerReview, waitThrough } from './shared-confirmer.js';
 import { normalizeEstimate } from './candidates.js';
-import { checkoutSignableEntries, renderCheckoutSurface } from './checkout.js';
+import { checkoutSignableEntries, renderCheckoutSurface, stageSetAside } from './checkout.js';
 import { esc, formatPlotLabel, humanizeInstant } from './format.js';
 import { refreshChangeBadges, updateMountedRow } from './rows.js';
 import { CERES_PORTFOLIO_KEY, CERES_STAGE, CERES_STAGED_WORKSITES, cloneStageAsset, restoreStagedMove, stageMovePayload, stageToast, stagedEntriesForRow } from './staging.js';
@@ -19,6 +19,11 @@ export const CERES_PREVIEWS = new Map();
 const CERES_AUTO_RESOLVING = new Set();
 export const FINISH_TRANSACTION_FIRST = 'Finish the current transaction first';
 let CERES_CONFIRMATION_BANNER = null;
+let changesTransactionStatus = null;
+let confirmationPillKey = null;
+let confirmationPillDeadline = 0;
+let confirmationPillTimer = null;
+const PILL_FADE_MS = 180;
 // a batch of several transactions keeps one line per transaction in the pill; null for a single one.
 let CERES_BATCH = null;
 export let CERES_BROADCAST_ACTIVE = 0;
@@ -377,7 +382,7 @@ export function operationSignButtonHtml(target, review, { surface = 'inline', ic
   const ready = review && !review.loading && review.payload && (review.payload.chunks || []).length > 0;
   const inFlight = review?.broadcastPending || (review?.stagedSnapshot || []).some((entry) => entry.txId && (entry.broadcast_at || entry.queued_at));
   const busy = CERES_BROADCAST_ACTIVE > 0 || review?.broadcasting || review?.broadcastPending;
-  return `<button type="button" class="${primaryClass}" data-control-density="comfortable" data-control-case="commit" ${confirmAction} ${targetAttr}${!ready || inFlight || busy || !keychainReady ? ' disabled' : ''}>${iconHtml ? `${iconHtml} ` : ''}${label}</button>`;
+  return `<button type="button" class="${primaryClass}" data-control-density="comfortable" data-control-case="commit" ${confirmAction} ${targetAttr}${!ready || inFlight || busy || !keychainReady ? ' disabled' : ''}>${iconHtml ? `${iconHtml} ` : ''}${inFlight || busy ? label : walletGateLabelHtml(label, review ? review.loading : target?.scope === 'portfolio')}</button>`;
 }
 
 function compactOperationReview(target, review, opts = {}) {
@@ -620,14 +625,15 @@ export async function requestOperationPreview(target, actionIds = null) {
   // happens to share a deed_uid -- see verifyBroadcast()'s own comment.
   const stagedEntries = portfolio
     ? checkoutSignableEntries(true)
-    : stagedEntriesForRow(row.deed_uid).filter((entry) => !entry._plan_invalid_reason); // set-aside moves are not sent
+    : stagedEntriesForRow(row.deed_uid).filter((entry) => CERES_STAGED_WORKSITES.get(row.deed_uid)?.kind === 'building'
+      ? !entry.txId && !stageSetAside(entry) : !entry._plan_invalid_reason && stageSetAside(entry) !== 'needed'); // set-aside moves are not sent
   state.stagedSnapshot = stagedEntries;
   state.requestedSnapshot = stagedEntries;
   try {
     const endpoint = portfolio ? '/api/op-preview' : `/api/plots/${encodeURIComponent(row.deed_uid)}/op-preview`;
     const moves = stagedEntries.map(stageMovePayload);
     const stagedWorksites = [...CERES_STAGED_WORKSITES.entries()]
-      .filter(([deedUid]) => portfolio || deedUid === row.deed_uid)
+      .filter(([deedUid, build]) => build.kind !== 'building' && (portfolio || deedUid === row.deed_uid))
       .map(([deedUid, build]) => ({ deed_uid: deedUid, target: build.target, time_crystals: build.timeCrystals || 0 }));
     state.stagedWorksitesSnapshot = stagedWorksites;
     state.requestedStageSignature = JSON.stringify({ moves, stagedWorksites });
@@ -822,7 +828,7 @@ function clearConfirmedChunkEntries(review, chunk) {
       noticeMessage(catalogNotice('verification_confirmed_stage_unmatched')),
       '',
       'caution',
-      { state: 'is-confirmed-stale', phase: 'confirmed-partial', aria: 'polite', txId },
+      { state: 'is-confirmed-stale', phase: 'confirmed-partial', aria: 'polite', txId, inChanges: review?.confirmationInChanges },
     );
     return [];
   }
@@ -858,7 +864,7 @@ function clearConfirmedChunkEntries(review, chunk) {
     updateMountedRow(deedUid);
   });
   if (toRemove.some((entry) => entry.chain_id)) window.dispatchEvent(new CustomEvent('ceres:chain-unstake-confirmed', { detail: { ids: [...new Set(toRemove.map((entry) => entry.chain_id).filter(Boolean))] } }));
-  if (toRemove.length) setConfirmationBanner(toRemove, txId);
+  if (toRemove.length) setConfirmationBanner(toRemove, txId, review?.confirmationInChanges);
   renderCheckoutSurface();
   return toRemove;
 }
@@ -877,17 +883,12 @@ function bindConfirmationBanner(el) {
   el.addEventListener('click', (event) => {
     const action = event.target.closest('[data-confirmation-action]');
     if (!action) return;
-    if (action.dataset.confirmationAction === 'dismiss') dismissConfirmationPill('dismiss');
+    if (action.dataset.confirmationAction === 'dismiss') dismissConfirmationPill();
     if (action.dataset.confirmationAction === 'retry-verification' || action.dataset.confirmationAction === 'refresh') CERES_CONFIRMATION_BANNER?.retry?.();
     // Receipts removed; see library/ceres-receipts-removal.md
   });
   el.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && el.contains(document.activeElement)) dismissConfirmationPill('escape');
-  });
-  el.addEventListener('animationend', (event) => {
-    if (event.animationName === 'ceres-pill-countdown' && CERES_CONFIRMATION_BANNER?.state === 'is-confirmed') {
-      dismissConfirmationPill('timer');
-    }
+    if (event.key === 'Escape' && el.contains(document.activeElement)) dismissConfirmationPill();
   });
 }
 
@@ -910,15 +911,24 @@ function ensureConfirmationBanner() {
   el.setAttribute('aria-live', role === 'alert' ? 'assertive' : 'polite');
   document.body.appendChild(el);
   bindConfirmationBanner(el);
-  document.addEventListener('visibilitychange', () => {
-    el.classList.toggle('is-paused', document.hidden);
-  });
-  window.matchMedia?.('(prefers-reduced-motion: reduce)')?.addEventListener?.('change', () => renderConfirmationBanner());
   return el;
 }
 
-function reducedMotionPreferred() {
-  return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+function fadeConfirmationPill() {
+  if (Date.now() >= confirmationPillDeadline) { dismissConfirmationPill(); return; }
+  document.getElementById('ceres-confirmation-banner')?.classList.add('is-dissolving');
+  confirmationPillTimer = setTimeout(dismissConfirmationPill, PILL_FADE_MS);
+}
+
+function confirmationPillRemaining(key, duration) {
+  // A re-render or another report of the same phase must not renew this notice.
+  if (key !== confirmationPillKey) {
+    clearTimeout(confirmationPillTimer);
+    confirmationPillKey = key;
+    confirmationPillDeadline = Date.now() + duration;
+    confirmationPillTimer = setTimeout(fadeConfirmationPill, duration - PILL_FADE_MS);
+  }
+  return Math.max(0, confirmationPillDeadline - Date.now());
 }
 
 function confirmationPhase(title, state) {
@@ -1003,6 +1013,90 @@ function shortReceiptLine(value, limit) {
   return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
 }
 
+export function changesTransactionReceipt() {
+  const account = CURRENT_PLAYER || BOARD?.player;
+  return changesTransactionStatus?.account === account ? changesTransactionStatus : null;
+}
+
+export function changesTransactionStatusHtml() {
+  const banner = changesTransactionReceipt();
+  const summary = banner?.batchSummary;
+  const headline = summary?.title || banner?.title || '';
+  const title = summary ? headline : banner?.phase?.startsWith('confirmed') || banner?.state === 'is-confirmed'
+    ? `${headline} (previous transaction)` : headline;
+  const text = summary?.detail || banner?.detail || '';
+  const detail = text.trim() !== headline.trim() ? text : '';
+  const retry = banner?.action?.label && banner.retry
+    ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-ch-transaction-retry>${esc(banner.action.label)}</button>` : '';
+  return `<div class="ch-transaction-status${banner ? ` tone-${esc(summary?.tone || banner.tone)}` : ''}" data-checkout-transaction-status role="status" aria-live="polite">
+    <div><strong title="${esc(title)}">${esc(title)}</strong><small title="${esc(detail)}">${esc(detail)}</small></div>${retry}
+  </div>`;
+}
+
+export function retryChangesTransactionStatus() {
+  changesTransactionReceipt()?.retry?.();
+}
+
+// with several transactions, the line whose transaction the banner is about takes the banner's state; the others keep
+// what they last showed.
+function confirmationBatchOutcome(banner) {
+  const batch = CERES_BATCH && (!banner.txId || CERES_BATCH.lines.some(line => (line.chunk.txId || line.txId) === banner.txId))
+    ? CERES_BATCH : null;
+  if (!batch) return { batch: null, batchDone: true, batchIncomplete: false, batchStopped: false, title: banner.title, detail: null };
+  batch.lines.forEach((line) => {
+    if (line.chunk.txId && line.chunk.txId === banner.txId) {
+      line.state = banner.state;
+      line.text = banner.title;
+      line.detail = banner.detail;
+      line.txId = banner.txId;
+      if (banner.opResults?.length) line.opResults = banner.opResults;
+    }
+  });
+  const phase = banner.phase || confirmationPhase(banner.title, banner.state);
+  const confirmed = `${batch.lines.filter((line) => line.state === 'is-confirmed').length} of ${batch.lines.length} confirmed`;
+  const batchDone = batch.lines.every((line) => line.state === 'is-confirmed');
+  const batchIncomplete = !batchDone;
+  const batchStopped = batchIncomplete && batch.lines.some((line) => ['is-failed', 'is-aborted'].includes(line.state));
+  // a game refusal of one transaction does not stop the next one (it is already signed), so the text says
+  // which transaction of the batch the game refused, whichever transaction it is currently showing.
+  const refusedLines = batchStopped ? batch.lines.filter((line) => line.state === 'is-failed' && line.text === 'The game refused this operation') : [];
+  const refusedLabel = refusedLines.length
+    ? `Transaction ${refusedLines.map((line) => line.index + 1).join(' and ')} of ${batch.lines.length}` : '';
+  const detail = refusedLines.some((line) => line.chunk.txId && line.chunk.txId === banner.txId) ? `${refusedLabel}: ${banner.detail}`
+    : refusedLines.length ? `${refusedLabel} was refused by the game. ${confirmed}`
+      : phase === 'refused' ? banner.detail
+        : batchIncomplete ? confirmed : null;
+  return { batch, batchDone, batchIncomplete, batchStopped, title: batchStopped ? 'Batch partially completed' : batchIncomplete ? 'Batch in progress' : banner.title, detail };
+}
+
+// The Changes footer has one line for a whole signing run, so it must not show one transaction's success while another was
+// refused, never sent or is still open: it names each of those and says why. A finished run, or one that sent nothing
+// needs no summary: the message itself is the whole result.
+function updateChangesBatchSummary(banner) {
+  // A run owns the messages about its own transactions and, while it is signing, a wallet stop that has no transaction.
+  // Any other message keeps the summary it already had, so an earlier run never labels a later one.
+  const owned = CERES_BATCH && (banner.txId
+    ? CERES_BATCH.lines.some((line) => (line.chunk.txId || line.txId) === banner.txId)
+    : banner.state === 'is-failed' && CERES_BROADCAST_ACTIVE > 0);
+  if (!owned) return;
+  const { lines } = confirmationBatchOutcome(banner).batch;
+  const confirmed = lines.filter((line) => ['is-confirmed', 'is-confirmed-stale'].includes(line.state)).length;
+  const stopped = lines.filter((line) => ['is-failed', 'is-aborted'].includes(line.state));
+  const sent = lines.some((line) => line.chunk.txId || line.txId);
+  if (confirmed === lines.length || !sent) { banner.batchSummary = null; return; }
+  const named = stopped.length ? stopped : lines.filter((line) => banner.txId && (line.chunk.txId || line.txId) === banner.txId && !line.state.startsWith('is-confirmed'));
+  const sentence = (text) => String(text || '').trim().replace(/[.\s]+$/, '');
+  const reasons = named.map((line) => {
+    const why = sentence(line.detail);
+    return `Transaction ${line.index + 1} of ${lines.length}: ${sentence(line.text)}${why && why !== sentence(line.text) ? ` (${why})` : ''}.`;
+  });
+  banner.batchSummary = {
+    title: stopped.length ? 'Batch partially completed' : 'Batch in progress',
+    detail: [...reasons, `${confirmed} of ${lines.length} confirmed`].join(' '),
+    tone: stopped.length ? 'danger' : 'info',
+  };
+}
+
 function renderConfirmationBanner() {
   const el = ensureConfirmationBanner();
   if (!CERES_CONFIRMATION_BANNER) {
@@ -1011,24 +1105,30 @@ function renderConfirmationBanner() {
     return;
   }
   const banner = CERES_CONFIRMATION_BANNER;
+  if (banner.inChanges || S.CERES_CHECKOUT_OPEN) {
+    banner.inChanges = true;
+    banner.account ||= CURRENT_PLAYER || BOARD?.player;
+    changesTransactionStatus = banner;
+    updateChangesBatchSummary(banner);
+    el.hidden = true;
+    el.replaceChildren();
+    const current = document.querySelector('[data-checkout-transaction-status]');
+    if (current) {
+      const template = document.createElement('template');
+      template.innerHTML = changesTransactionStatusHtml();
+      const next = template.content.firstElementChild;
+      if (current.className !== next.className) current.className = next.className;
+      if (current.innerHTML !== next.innerHTML) current.innerHTML = next.innerHTML;
+    }
+    return;
+  }
   const phase = banner.phase || confirmationPhase(banner.title, banner.state);
-  // with several transactions, the line whose transaction the banner is about takes the banner's state
-  // the others keep what they last showed. The pill auto-closes only once every line is confirmed.
+  const { batch, batchDone, batchIncomplete, batchStopped, title, detail: batchDetail } = confirmationBatchOutcome(banner);
   let batchHtml = '';
-  let batchDone = true;
-  if (CERES_BATCH) {
-    CERES_BATCH.lines.forEach((line) => {
-      if (line.chunk.txId && line.chunk.txId === banner.txId) {
-        line.state = banner.state;
-        line.text = banner.title;
-        line.txId = banner.txId;
-        if (banner.opResults?.length) line.opResults = banner.opResults;
-      }
-      if (line.state !== 'is-confirmed') batchDone = false;
-    });
-    const batchResults = CERES_BATCH.lines.map((line) => line.opResults?.length
+  if (batch) {
+    const batchResults = batch.lines.map((line) => line.opResults?.length
       ? `<section class="ceres-pill-transaction-results"><strong>Transaction ${line.index + 1} operation results</strong>${operationResultsHtml(line.opResults)}</section>` : '').join('');
-    batchHtml = `<ol class="ceres-pill-batch">${CERES_BATCH.lines.map((line) => `<li class="${esc(line.state)}"><span>Transaction ${line.index + 1} of ${CERES_BATCH.lines.length}</span><span>${esc(line.text)}</span>${line.txId ? `<a href="${esc(HIVE_TX_EXPLORER(line.txId))}" target="_blank" rel="noopener noreferrer">${esc(truncatedTxId(line.txId))}</a>` : ''}</li>`).join('')}</ol>${batchResults}`;
+    batchHtml = `<ol class="ceres-pill-batch">${batch.lines.map((line) => `<li class="${esc(line.state)}"><span>Transaction ${line.index + 1} of ${batch.lines.length}</span><span>${esc(line.text)}</span>${line.txId ? `<a href="${esc(HIVE_TX_EXPLORER(line.txId))}" target="_blank" rel="noopener noreferrer">${esc(truncatedTxId(line.txId))}</a>` : ''}</li>`).join('')}</ol>${batchResults}`;
   }
   const facts = [
     confirmationFactHtml('WHERE', banner.where, 'where'),
@@ -1046,32 +1146,29 @@ function renderConfirmationBanner() {
   // the pill does not jump when "Check again" appears or goes ( stable pill).
   const placeholder = '<button type="button" class="ceres-pill-action ceres-btn ceres-btn--secondary" data-control-density="compact" tabindex="-1" aria-hidden="true" style="visibility:hidden">Re-read</button>';  // same width class as the only remaining action (Re-read the board)
   const action = `${emptyAction}<span class="ceres-pill-action-slot is-main">${actionButton || placeholder}</span>`;
-  const batchIncomplete = CERES_BATCH && !batchDone;
-  const batchStopped = batchIncomplete && CERES_BATCH.lines.some((line) => ['is-failed', 'is-aborted'].includes(line.state));
-  const title = batchStopped ? 'Batch partially completed' : batchIncomplete ? 'Batch in progress' : banner.title;
-  // a game refusal of one transaction does not stop the next one (it is already signed), so the pill says
-  // which transaction of the batch the game refused, whichever transaction it is currently showing.
-  const refusedLines = batchStopped ? CERES_BATCH.lines.filter((line) => line.state === 'is-failed' && line.text === 'The game refused this operation') : [];
-  const refusedLabel = refusedLines.length
-    ? `Transaction ${refusedLines.map((line) => line.index + 1).join(' and ')} of ${CERES_BATCH.lines.length}` : '';
-  const detail = refusedLines.length && refusedLines.some((line) => line.chunk.txId && line.chunk.txId === banner.txId) ? `${refusedLabel}: ${banner.detail}`
-    : refusedLines.length ? `${refusedLabel} was refused by the game. ${CERES_BATCH.lines.filter((line) => line.state === 'is-confirmed').length} of ${CERES_BATCH.lines.length} confirmed`
-    : phase === 'refused' ? banner.detail
-    : batchIncomplete ? `${CERES_BATCH.lines.filter((line) => line.state === 'is-confirmed').length} of ${CERES_BATCH.lines.length} confirmed`
-      : banner.detail?.trim() !== banner.title?.trim() ? banner.detail : '';
+  const complete = banner.state === 'is-confirmed' && batchDone;
+  const duration = complete ? 8000 : 16000;
+  const key = banner.txId ? JSON.stringify([banner.txId, banner.state, phase, Boolean(batchIncomplete), Boolean(batchStopped)]) : banner;
+  const remaining = confirmationPillRemaining(key, duration);
+  if (!remaining) {
+    el.hidden = true;
+    el.innerHTML = '';
+    return;
+  }
+  const detail = batchDetail ?? (phase === 'refused' || banner.detail?.trim() !== banner.title?.trim() ? banner.detail : '');
   const shortTitle = shortReceiptLine(title, 48) || 'Transaction update';
   const shortDetail = shortReceiptLine(detail, 72) || 'Transaction status updated.';
   const spinner = banner.state === 'is-sent' || banner.waiting ? '<span class="spinner" aria-hidden="true"></span>' : '';
-    const progress = banner.state === 'is-confirmed' && batchDone && !reducedMotionPreferred() && banner.txId
-    ? '<div class="ceres-pill-progress" aria-hidden="true"></div>' : '';
+  const progress = complete && banner.txId ? '<div class="ceres-pill-progress" aria-hidden="true"></div>' : '';
   el.hidden = false;
-  const complete = banner.state === 'is-confirmed' && batchDone;
+  el.style.setProperty('--pill-remaining', `${remaining}ms`);
+  el.style.setProperty('--pill-progress-start', String(remaining / duration));
   const mark = spinner || (complete ? '<span class="ceres-pill-success-icon" aria-hidden="true">✓</span>' : '');
-  el.className = `ceres-pill worksite-banner tone-${banner.tone} ${banner.state} phase-${phase}${complete ? ' is-complete' : ''}${document.hidden ? ' is-paused' : ''}`;
+  el.className = `ceres-pill worksite-banner tone-${banner.tone} ${banner.state} phase-${phase}${complete ? ' is-complete' : ''}${remaining <= PILL_FADE_MS ? ' is-dissolving' : ''}`;
   el.innerHTML = `<div class="ceres-pill-title-row"><strong class="ceres-pill-title worksite-banner-title"><span class="ceres-pill-phase-mark">${mark}</span><span>${esc(shortTitle)}</span></strong><button type="button" class="ceres-pill-dismiss worksite-banner-dismiss ceres-btn ceres-btn--secondary" data-control-density="compact" data-confirmation-action="dismiss" aria-label="Dismiss">✕</button></div><div class="ceres-pill-content"><div class="ceres-pill-detail worksite-banner-detail" title="${esc(detail || 'Transaction status updated.')}">${esc(shortDetail)}</div><div class="ceres-pill-facts">${facts}</div>${transaction}<div class="ceres-pill-action-row">${action}</div></div>${progress}`;
 }
 
-function setConfirmationBanner(entries, chunkTxId = null) {
+function setConfirmationBanner(entries, chunkTxId = null, inChanges = false) {
   const runiRemoved = entries.some((entry) => entry.group_id === 'runi' && entry.action === 'unstake');
   CERES_CONFIRMATION_BANNER = {
     title: runiRemoved ? 'Runi unstaked' : 'Transaction confirmed',
@@ -1083,22 +1180,24 @@ function setConfirmationBanner(entries, chunkTxId = null) {
     ...(runiRemoved ? { phase: 'confirmed', waiting: false } : {}),
     aria: 'polite',
     txId: entries.find((entry) => entry?.txId)?.txId || chunkTxId || null,
+    inChanges,
     ...entryFacts(entries),
   };
   renderConfirmationBanner();
 }
 
-function dismissConfirmationPill(reason) {
-  if (!CERES_CONFIRMATION_BANNER) return;
-  CERES_CONFIRMATION_BANNER = null;
-  CERES_BATCH = null;
+function dismissConfirmationPill() {
+  clearTimeout(confirmationPillTimer);
+  confirmationPillTimer = null;
+  confirmationPillDeadline = 0;
+  if (CERES_CONFIRMATION_BANNER) CERES_CONFIRMATION_BANNER.dismissed = true;
   renderConfirmationBanner();
 }
 
 // exported -- the worksite modal reports through the same pill once it has closed on broadcast.
 export function setConfirmationBannerState(title, detail, tone = 'success', options = {}) {
   const priorTxId = CERES_CONFIRMATION_BANNER?.txId || null;
-  const nextTxId = options.txId !== undefined ? options.txId : priorTxId;
+  const nextTxId = options.txId !== undefined ? options.txId : CERES_CONFIRMATION_BANNER?.dismissed ? null : priorTxId;
   const nextState = options.state || (tone === 'danger' ? 'is-failed' : tone === 'success' ? 'is-confirmed' : tone === 'info' ? 'is-sent' : 'is-unresolved');
   const phase = options.phase || confirmationPhase(title, nextState);
   const priorPhase = nextTxId && nextTxId === priorTxId ? CERES_CONFIRMATION_BANNER?.phase : null;
@@ -1126,6 +1225,8 @@ export function setConfirmationBannerState(title, detail, tone = 'success', opti
     phase,
     aria: options.aria || 'polite',
     txId: nextTxId,
+    inChanges: options.inChanges ?? (nextTxId && nextTxId === priorTxId ? CERES_CONFIRMATION_BANNER?.inChanges : false),
+    account: options.account || (nextTxId && nextTxId === priorTxId ? CERES_CONFIRMATION_BANNER?.account : null),
     where: options.where !== undefined ? options.where : CERES_CONFIRMATION_BANNER?.where || null,
     what: options.what !== undefined ? options.what : CERES_CONFIRMATION_BANNER?.what || null,
     when: options.when !== undefined ? options.when : CERES_CONFIRMATION_BANNER?.when || null,
@@ -1219,7 +1320,7 @@ function markBroadcastedChunk(review, chunk, txId, queued = false) {
     queued ? 'Transaction signed — queued' : 'Transaction sent',
     detail,
     'info',
-    { state: queued ? 'is-queued' : 'is-sent', aria: 'polite', txId, ...facts },
+    { state: queued ? 'is-queued' : 'is-sent', aria: 'polite', txId, inChanges: review?.confirmationInChanges, ...facts },
   );
 }
 
@@ -1373,6 +1474,8 @@ export async function verifyBroadcast(chunk, stateEl, txId, review) {
         waiting: options.waiting ?? notice?.code === 'verification_pending',
         aria: notice?.aria || NOTICE_CATALOG[notice?.code]?.aria || 'polite',
         txId,
+        inChanges: review?.confirmationInChanges,
+        account: review?.payload?.account,
         ...facts,
         runId: chunk?.runId || review?.runId || null,
         runKind: chunk?.runKind || review?.runKind || null,
@@ -1595,6 +1698,13 @@ export async function beginSharedOperation({ account, operations, family, contex
   }
 }
 
+// One transaction of the run did not go out. The run is matched by its own chunk: this can be learnt after a newer run began.
+function markBatchLineUnsent(index, chunk, error) {
+  const line = CERES_BATCH?.lines[index];
+  if (line?.chunk !== chunk || chunk.txId) return;
+  Object.assign(line, { state: 'is-aborted', text: error?.attemptStillPending ? 'Not sent again' : 'Not sent', detail: error?.message || String(error) });
+}
+
 function markUnsentChunksAborted(stateEls, firstUnsentIndex, failedIndex) {
   if (CERES_BATCH) {
     CERES_BATCH.lines.slice(firstUnsentIndex).forEach((line) => Object.assign(line, { state: 'is-aborted', text: 'Not sent — signing stopped' }));
@@ -1640,7 +1750,7 @@ async function freshReviewForSigning(target, review) {
   return next;
 }
 
-export async function confirmOperationBroadcast(target, { runId = null, runKind = 'plan' } = {}) {
+export async function confirmOperationBroadcast(target, { runId = null, runKind = 'plan', onProgress = null } = {}) {
   const portfolio = target?.scope === 'portfolio';
   let review = CERES_PREVIEWS.get(previewKey(target));
   if (!review?.payload || !walletReady(review.payload.account)) {
@@ -1660,6 +1770,7 @@ export async function confirmOperationBroadcast(target, { runId = null, runKind 
   review = checked;
   review.runId = runId || review.runId || null;
   review.runKind = runKind || review.runKind || null;
+  review.confirmationInChanges = portfolio || S.CERES_CHECKOUT_OPEN;
   if (review.broadcasting) return;
   review.broadcasting = true;
   review.signingStates = (review.payload.chunks || []).map(() => 'pending');
@@ -1694,14 +1805,15 @@ export async function confirmOperationBroadcast(target, { runId = null, runKind 
       if (CERES_BATCH) { CERES_BATCH.lines[index].text = 'waiting for wallet'; renderConfirmationBanner(); }
       setVerificationNotice(stateEls[index], { code: 'verification_waiting', kind: 'verification', severity: 'info', blocking: 'repeat', reason: 'Waiting for the wallet response.' });
       try {
+        onProgress?.('wallet');
         const broadcast = await requestSignatureThroughGate(review.payload.account, chunk.operations, (response) => {
           if (response?.success) {
             if (broadcastButton) broadcastButton.hidden = true;
             const callbackTxId = response.result?.id || response.result?.tx_id || response.tx_id;
             if (callbackTxId) markBroadcastedChunk(review, chunk, callbackTxId);
-            if (portfolio && index === chunks.length - 1 && S.CERES_CHECKOUT_OPEN) { S.CERES_CHECKOUT_OPEN = false; renderCheckoutSurface(); }
           }
         }, 'Posting', envelopes?.[index], { actionId: review.actionIds?.[index] || null });
+        onProgress?.('confirmation');
         chunk.inclusionBlock = broadcast.blockNum;
         if (broadcast.queued) markBroadcastedChunk(review, chunk, broadcast.txId, true);
         review.signingStates[index] = 'signed';
@@ -1735,8 +1847,9 @@ export async function confirmOperationBroadcast(target, { runId = null, runKind 
                     const notSent = { code: 'verification_not_sent', kind: 'verification', severity: 'caution', blocking: 'sign',
                       reason: pendingError.message, evidence: { reason: pendingError.message } };
                     setVerificationNotice(stateEls[index], notSent);
+                    markBatchLineUnsent(index, chunk, pendingError);
                     setConfirmationBannerState('Not sent', pendingError.message, 'caution',
-                      { state: 'is-failed', aria: 'polite', ...entryFacts(entriesForChunk(review, chunk)), action: null, retry: null });
+                      { state: 'is-failed', aria: 'polite', txId: chunk.txId || null, inChanges: review?.confirmationInChanges, ...entryFacts(entriesForChunk(review, chunk)), action: null, retry: null });
                     if (portfolio) renderCheckoutSurface();
                   }
                   if (pendingError?.retryable && broadcastButton) {
@@ -1762,7 +1875,7 @@ export async function confirmOperationBroadcast(target, { runId = null, runKind 
             inclusionNotice.message,
             'caution',
             {
-              state: 'is-unresolved', aria: 'polite', waiting: true, txId: error.txId || entries.find((entry) => entry?.txId)?.txId || null, ...facts,
+              state: 'is-unresolved', aria: 'polite', waiting: true, txId: error.txId || entries.find((entry) => entry?.txId)?.txId || null, inChanges: review?.confirmationInChanges, ...facts,
               action: null,
             },
           );
@@ -1801,11 +1914,13 @@ export async function confirmOperationBroadcast(target, { runId = null, runKind 
           setVerificationNotice(stateEls[index], failureNotice);
           const entries = entriesForChunk(review, chunk);
           const facts = entryFacts(entries);
+          markBatchLineUnsent(index, chunk, error);
           setConfirmationBannerState(
             'Broadcast did not start',
             String(error),
             'danger',
-            { state: 'is-failed', aria: 'assertive', ...facts, action: null, retry: null },
+            // Its own transaction or none: without this it took over the previous transaction of the run and marked that one failed.
+            { state: 'is-failed', aria: 'assertive', txId: chunk.txId || null, inChanges: review?.confirmationInChanges, ...facts, action: null, retry: null },
           );
         }
         const liveReviewEl = portfolio
@@ -1860,7 +1975,7 @@ export async function confirmOperationBroadcast(target, { runId = null, runKind 
     delete review.signingStates;
     delete review.signingIndex;
     CERES_BROADCAST_ACTIVE -= 1;
-    if (portfolio) renderCheckoutSurface();
+    if (portfolio || S.CERES_CHECKOUT_OPEN) renderCheckoutSurface();
     const undoButton = document.querySelector('#checkout-panel [data-checkout-action="undo-all"]');
     if (undoButton) undoButton.disabled = CERES_BROADCAST_ACTIVE > 0;
   }
