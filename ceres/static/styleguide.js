@@ -20,6 +20,7 @@ import { cmRateTier, cmSkeletonHtml, cmTileHtml, cmTopRate } from './card-market
 import { cmPpPerUsd } from './card-market-model.js';
 import { _cartForTests as CART, cartMenuHtml, cartPanelHtml, cartPriceHtml } from './card-cart.js';
 import { cartItemFrom } from './card-cart-model.js';
+import { signingRunHtml, transactionLinkHtml } from './signing-run.js';
 
 const ASSET_BASE = '/static/assets';
 const DEC_ICON = '/static/assets/land/token-dec.png';
@@ -187,7 +188,7 @@ function abilityRow(card) {
     const icon = cbAbilityIconPath(key);
     return `<span class="slot-ability-item">${icon ? `<img class="ability-icon" src="${ASSET_BASE}/${icon}" alt=""${cbAbilityTip(entry)}>` : `<span class="ability-icon ability-icon-text"${cbAbilityTip(entry)}>${esc(String(key).slice(0, 2))}</span>`}</span>`;
   }).join('');
-  return `<span class="slot-ability-row is-centred cb-abilities" aria-label="Land abilities"><span class="slot-ability-row">${items}</span></span>`;
+  return `<span class="slot-ability-row is-centred cb-abilities" aria-label="Land abilities"><span class="slot-ability-line">${items}</span></span>`;
 }
 function ccLine(card) {
   const cc = card.bcx > 0 ? num(card.bcx) : '—';
@@ -240,7 +241,7 @@ function slotAbilities(entries) {
     const icon = cbAbilityIconPath(entry[0]);
     return `<span class="slot-ability-item">${icon ? `<img class="ability-icon" src="${ASSET_BASE}/${icon}" alt=""${cbAbilityTip(entry)}>` : ''}</span>`;
   }).join('');
-  return `<div class="slot-foot"><div class="slot-ability-row is-centred" aria-label="Land abilities"><span class="slot-ability-row">${items}</span></div></div>`;
+  return `<div class="slot-foot"><div class="slot-ability-row is-centred" aria-label="Land abilities"><span class="slot-ability-line">${items}</span></div></div>`;
 }
 function slotWaitBadge(state, hours) {
   const until = hours ? iso(hours * 3600e3) : null;
@@ -502,6 +503,28 @@ function headerSection() {
     + specimen('Plots | Cards switcher (I-4, D-3): the current page pressed in the accent; always the last header control', row(sw('plots') + sw('cards')), { note: 'Icon only: aria-label and tooltip say Plots / Cards; 44 px halves on phones.' });
 }
 
+// The real builder of the Changes window (signing-run.js), in the states a player sees.
+function signingSection() {
+  const art = name => `<img src="${ASSET_BASE}/resources/${name}_200.webp" alt="">`;
+  const plaque = (text, region) => `<span class="ch-plot-badge territory-${region}">${esc(text)}</span>`;
+  const costs = [['basalt', '1,336', 'Basalt'], ['granite', '668', 'Granite'], ['copper', '96', 'Copper']].map(([icon, amount, name]) => ({ icon: art(icon), amount, name }));
+  const order = (id, state, amount, plot, text = '') => ({ id, state, icon: art('basalt'), amount, name: 'Basalt', place: plaque(plot, 'broken-lands'), label: state === 'wallet' ? 'You sign now' : state === 'confirmed' ? 'You ordered' : 'Work order',
+    costs, text, facts: [['Plot', plaque(plot, 'broken-lands')], ['Inputs from', plaque('Region 65', 'land-of-prosperity')], ['Output to', plaque('Region 41', 'broken-lands')]] });
+  const show = (summary, run, txId = '') => `<div class="harvest-panel changes-panel"><header class="hm-headr"><div><h2>Changes</h2><p>${esc(summary)}</p></div></header><div class="hm-body sr-body"><div>${signingRunHtml(run)}</div></div><footer class="hm-foot sr-foot">${run.busy ? '<span class="hm-note">Placed orders are final. Closing this window stops after this order.</span>' : transactionLinkHtml(txId)}<span class="hm-btns">${run.busy ? '' : `<button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable">${run.tone === 'good' ? 'Done' : 'Close'}</button>`}</span></footer></div>`;
+  const tx = 'a'.repeat(40);
+  const card = (name, what, plot) => ({ icon: art('basalt'), name, what, place: plaque(plot, 'broken-lands') });
+  const move = (id, state, name, parts) => ({ id, state, icon: art('basalt'), name, place: '<small>2 plots</small>', label: 'Changes on your plots', words: { confirmed: 'Confirmed', failed: 'Not applied' }, parts });
+  const cards = ['Karn Mixer', 'Stone Guard', 'Dust Runner', 'Iron Smith', 'Quarry Hand', 'Lamp Keeper', 'Hill Scout', 'Rope Maker'].map((name, index) => card(name, `Stake · Worker slot ${index % 5 + 1}`, index < 5 ? '041-04-021' : '041-05-091'));
+  const exact = '<details class="sr-exact"><summary>Exact data · 2 operations</summary><ol></ol></details>';
+  return specimen('Card changes, a combine and a deed lock in one run', show('Transaction 1 of 3', { busy: true, at: 0, tone: 'wait', step: 1, title: 'Approve in Keychain', text: 'Compare this with what Keychain shows.', clock: '<span class="wallet-wait-clock">0:07</span>', listLabel: 'Transactions',
+      items: [{ ...move('1', 'wallet', '8 changes', cards), exact }, move('2', 'waiting', 'Stone Guard'), move('3', 'waiting', 'Lock deed')] }), { wide: true })
+    + specimen('Three orders, the second waits for the approval', show('Order 2 of 3', { busy: true, at: 1, tone: 'wait', step: 1, title: 'Approve in Keychain', text: 'Compare the order below with what Keychain shows.', clock: '<span class="wallet-wait-clock">0:42</span>',
+      items: [order('1', 'confirmed', '334', '041-05-091'), order('2', 'wallet', '556', '041-04-021'), order('3', 'waiting', '334', '041-05-091')] }), { wide: true })
+    + specimen('One order, placed', show('One work order', { at: 0, tone: 'good', step: 3, title: 'Work order placed', items: [order('1', 'confirmed', '334', '041-05-091')] }, tx), { wide: true })
+    + specimen('Finished, one was not placed: it opens by itself with its reason', show('3 work orders', { at: 1, tone: 'bad', title: '2 of 3 work orders placed', text: 'You declined it in Keychain. Nothing was sent.',
+      items: [order('1', 'confirmed', '334', '041-05-091'), order('2', 'failed', '556', '041-04-021'), order('3', 'confirmed', '334', '041-05-091')] }), { wide: true, note: 'A row opens its order' });
+}
+
 const SECTIONS = [
   { id: 'sg-colour', title: 'Colour tokens', rules: ['C-1', 'C-2', 'C-3', 'C-4', 'C-6', 'C-7'], classes: ['var(--token) only', '.ceres-region-plaque.territory-*', '--terrain-*'], render: colourSection },
   { id: 'sg-type', title: 'Typography', rules: ['T-1', 'T-2', 'T-3', 'T-4', 'T-5'], classes: ['--font-body', '--font-display', '--font-mono', '--step-2'], render: typeSection },
@@ -514,6 +537,7 @@ const SECTIONS = [
   { id: 'sg-menu', title: 'Card menu', rules: ['public', 'public', 'public', 'public', 'public', 'public', 'public', 'public', 'W-1', 'C-4'], classes: ['.cm-dialog-panel', '.cm-menu-head', '.cm-bundle-grid', '.cm-bundle-btn(.is-in-cart)', '.cm-copy-table', '.cm-copy.is-cheap', '[data-state="in-cart"/"own"/"over"]', '.cm-chip.is-ok/.is-warn', '.cm-note'], render: menuSection },
   { id: 'sg-cart', title: 'Cart panel', rules: ['public', 'public', 'public', 'public', 'W-1'], classes: ['.cm-cart-group', '.cm-group-bundle', '.cm-group-total', '.cm-buymax', '.cm-row.cm-cart-item', '.cm-chip', '.cm-note[data-state="sold"]', '.cm-foot-total', '.cm-checkout'], render: cartSection },
   { id: 'sg-checkout', title: 'Checkout dialog states', rules: ['public', 'public', 'public', 'K-6a', 'W-1', 'C-4'], classes: ['.co-panel', '.co-confirm-pay', '.co-outcome-detail', '.co-copy-dec', '.co-row[data-state="ok"/"rise"/"drop"/"sold"/"own"/"out-*"]', '.co-cur-btn', '.co-cur-why', '.co-confirm', '.co-undo', '.co-tx', '.co-group', '.co-status'], render: checkoutSection },
+  { id: 'sg-signing', title: 'Signing several transactions', rules: ['W-5', 'I-6', 'W-1', 'W-2', 'C-4', 'L-6', 'T-3'], classes: ['.sr-run', '.sr-list', '.sr-row', '.sr-state', '.sr-hero', '.sr-costs', '.os-steps'], render: signingSection },
   { id: 'sg-loading', title: 'Loading spinner and skeleton tiles', rules: ['One global spinner (public)', 'M-3', 'L-6', 'public', 'public'], classes: ['.spinner', '.spinner-sm', '.cb-loading', '.cm-skeleton'], render: loadingSection },
   { id: 'sg-tooltips', title: 'Tooltips', rules: ['W-4', 'Normal and extended tooltips'], classes: ['#ceres-tooltip', '.tip-inner', '[data-tip]', '[data-tip-body]', '[data-tip-foot]', '[data-tip-items]'], render: tooltipSection },
   { id: 'sg-banner', title: 'Version banner and local marker', rules: ['public', 'public', 'public'], classes: ['.reload-banner', '.board-version', '.ceres-local-marker', '.ceres-local-marker-short'], render: bannerSection },

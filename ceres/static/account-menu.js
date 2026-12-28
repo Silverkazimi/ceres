@@ -1,59 +1,52 @@
-// one small account panel for optional saved-space sign-in. Transaction signing keeps its own wallet drawer.
-import { esc } from './format.js';
-import { tipAttrs } from './tooltip.js';
-import { accountWalletChoices, accountWalletRequest, cancelAccountWalletRequest, pairAccountWalletAgain, selectAccountWallet, walletAccount, walletKind, walletLogoHtml } from './wallet.js';
-import { connect, deleteSaved, disconnect, hasSession, sessionWallet, spaceAvailable } from './account-space.js';
+// The account badge on the player's avatar and its panel (maintainer, 28 Dec 2026): who is logged in, until when, switch account, log out, saved data. Logging in itself is login-box.js.
+import { esc } from './escape.js';
+import { deleteSaved, disconnect } from './account-space.js';
+import { LOGIN_NOTES, openLogin } from './login-box.js';
+import { mountLoginBar } from './login-bar.js';
+import { drawLoginButton, onCardsPage, pageOfPlayer } from './login-view.js';
+import { switchPlayer } from './board.js';
+import { loginAccount, loginExpires, loginWallet } from './login-state.js';
+import { stageToast } from './staging.js';
+import { accountWalletRequest, setLoginTarget, walletAccount, walletBusy, walletLogoHtml } from './wallet.js';
 
-const state = { open: false, busy: false, note: '', confirm: null, done: '', manage: false, attempt: 0, loginKind: '' };
+const state = { open: false, busy: false, note: '', confirm: null, done: '', manage: false };
 let button = null;
 let panel = null;
 
-const NOTES = {
-  declined: 'Sign-in cancelled. Nothing was changed.',
-  refused: 'The signature does not match this account. Nothing was changed.',
-  busy: 'Too many attempts; try again in a minute.',
-  unavailable: 'Could not sign in right now. Your routes are safe on this device.',
+const act = (name, label, extra = '') => `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-account="${name}"${extra}>${label}</button>`;
+const danger = ' data-control-case="destructive"';
+const ICONS = {
+  home: '<path d="M4 11l8-7 8 7M6 10v10h12V10"/>', switch: '<path d="M4 8h15l-4-4M20 16H5l4 4"/>', out: '<path d="M10 4H5v16h5M9 12h11l-4-4M20 12l-4 4"/>',
+  devices: '<path d="M3 5h13v9H3zM6 18h7M18 9h3v10h-5v-3"/>', data: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v.5"/>', more: '<path d="M6 9l6 6 6-6"/>',
 };
+const icon = name => `<svg class="acct-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`;
+const row = (name, picture, label, extra = '') => `<button type="button" class="acct-row ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-account="${name}"${extra}>${icon(picture)}<span>${label}</span></button>`;
 
-function selectedWallet(account) {
-  const choices = accountWalletChoices();
-  const kind = walletKind(account);
-  return choices[kind] ? kind : choices.keychain ? 'keychain' : 'hiveauth';
-}
-
-export function accountMenuHtml(account = walletAccount()) {
-  if (!account) return '<p class="acct-note">Enter a player name first.</p>';
-  const signedIn = hasSession(account);
-  const choices = accountWalletChoices();
-  const kind = selectedWallet(account);
-  const request = state.busy && state.loginKind === 'hiveauth' ? accountWalletRequest(account) : null;
-  // (, work laptop without the Keychain extension): both
-  // wallets are always shown while signed out; one this browser cannot use is greyed out and says why.
-  const choiceBtn = (name, label, missing) => `<button type="button" class="ceres-btn ceres-btn--choice" data-control-density="comfortable" data-account-wallet="${name}" aria-pressed="${kind === name}"${missing ? ` disabled${tipAttrs({ title: `${label} not available`, body: missing })}` : ''}>${walletLogoHtml(name)}${label}</button>`;
-  const walletChoice = !signedIn && (choices.keychain || choices.hiveauth)
-    ? `<div class="acct-wallet-choice" role="group" aria-label="Wallet for sign in">${choiceBtn('keychain', 'Keychain', choices.keychain ? '' : 'The Hive Keychain browser extension was not found in this browser. Use HiveAuth with the Keychain app on your phone.')}${choiceBtn('hiveauth', 'HiveAuth', choices.hiveauth ? '' : 'HiveAuth needs a secure (https) page.')}</div>` : '';
-  const waiting = !signedIn && state.busy
-    ? `<div class="acct-wait" role="status"><span class="spinner" aria-hidden="true"></span><span>${state.loginKind === 'keychain' ? 'Confirm in the Keychain extension' : request?.link ? 'Scan with the Hive Keychain app and confirm' : request?.action === 'challenge' ? 'Confirm in the Hive Keychain app' : 'Preparing HiveAuth sign-in…'}</span></div>${request?.link ? `<div class="acct-pairing"><div class="wallet-qr" role="img" aria-label="HiveAuth connection QR code">${request.svg}</div><a class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" href="${esc(request.link)}" rel="noreferrer">Open Keychain app</a></div>` : ''}${request?.action === 'challenge' ? '<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-account="pair-again">Pair again with a QR code</button>' : ''}${state.loginKind === 'hiveauth' ? '<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-account="cancel">Stop waiting</button><p class="acct-note">If the Keychain app stays open, close its request there too.</p>' : ''}` : '';   // the Keychain extension popup cannot be withdrawn from the page, so only a HiveAuth wait offers this
-  const manageBtn = spaceAvailable(account) ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-account="manage" aria-expanded="${state.manage || Boolean(state.confirm)}">Saved data options</button>` : '';   // next to Sign in / Sign out, not under it
-  const main = signedIn
-    ? `<p class="acct-note acct-state" role="status">Signed in as ${esc(account)}. Your routing setup and staged changes are saved across devices.</p><div class="acct-actions"><button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-account="signout"${state.busy ? ' disabled' : ''}>${walletLogoHtml(sessionWallet(account) || kind)}Sign out</button>${manageBtn}</div>`
-    : `<p class="acct-note">Save your routing setup and staged changes across devices. One confirmation in your wallet, no transaction, no cost.</p>${walletChoice}<div class="acct-actions"><button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-account="player0018"${state.busy ? ' disabled' : ''}>Sign in</button>${manageBtn}</div>${waiting}`;
-  const deleteControls = state.confirm
-    ? `<p class="acct-note acct-warn" role="alert">${state.confirm === 'space' ? 'This permanently deletes your saved routing setup, staged changes and their older versions from the Ceres server. Copies on your own devices stay.' : 'This deletes the game data Ceres cached for this account. It is fetched again the next time you open the board. Your saved setup stays.'} Your wallet will ask you to sign a short message.</p><div class="acct-row"><button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-case="destructive" data-account="delete-confirm"${state.busy ? ' disabled' : ''}>${state.confirm === 'space' ? 'Delete saved data' : 'Delete cached data'}</button><button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-account="delete-cancel">Cancel</button></div>`
-    : `<div class="acct-delete-actions"><button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-case="destructive" data-account="delete-space">Delete saved data…</button><button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="comfortable" data-control-case="destructive" data-account="delete-cache">Delete cached data…</button></div>`;
-  const manage = state.manage || state.confirm ? `<div class="acct-manage">${deleteControls}</div>` : '';
-  return `${main}${!signedIn && state.note ? `<p class="acct-note acct-warn" role="status">${esc(state.note)}</p>` : ''}${state.done ? `<p class="acct-note acct-state" role="status">${esc(state.done)}</p>` : ''}${manage}<p class="acct-note acct-privacy"><a href="/static/privacy.html" target="_blank" rel="noopener">What Ceres keeps about you</a></p>`;
-}
-
-// design 4: on desktop the account button is hidden (Account is a Menu entry), so the panel hangs from the Menu
-// button and focus goes back there; on the phone, and wherever the account button is shown, nothing changes.
-function anchor() {
-  return (button?.getClientRects?.().length ? button : document.getElementById('hdr-menu-btn')) || button;
+export function accountMenuHtml(account = loginAccount()) {
+  if (!account) return '';
+  const kind = loginWallet(account), ends = loginExpires(account);
+  const until = ends?.expires ? `Until ${new Date(ends.expires).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
+  const off = state.busy ? ' disabled' : '';
+  const confirmText = {
+    space: 'This permanently deletes your saved routing setup, staged changes and their older versions from the Ceres server, and logs you out on every device. Copies on your own devices stay. Your wallet will ask you to sign a short message.',
+    cache: 'This deletes the game data Ceres cached for this account. It is fetched again the next time you open the board. Your saved setup stays. Your wallet will ask you to sign a short message.',
+  }[state.confirm];
+  const request = state.busy && state.confirm && kind === 'hiveauth' ? accountWalletRequest(account) : null;
+  const head = `<div class="acct-head">${walletLogoHtml(kind || 'keychain')}<div><p class="acct-name">${esc(account)}</p><p class="acct-note acct-state" role="status">Logged in${kind ? ` with ${kind === 'keychain' ? 'Keychain' : 'HiveAuth'}` : ''}</p>${until ? `<p class="acct-note acct-until" data-tip="${esc(until)}" data-tip-body="Every visit adds time, up to 90 days in total.">${esc(until)}</p>` : ''}</div></div>`;
+  const notes = `${state.note ? `<p class="acct-note acct-warn" role="alert">${esc(state.note)}</p>` : ''}${state.done ? `<p class="acct-note acct-state" role="status">${esc(state.done)}</p>` : ''}`;
+  if (confirmText) {   // one question at a time: the other rows are away until it is answered
+    return `${head}<p class="acct-note acct-warn" role="alert">${confirmText}</p>${state.busy ? (request?.link ? `<div class="login-qr" role="img" aria-label="HiveAuth QR code">${request.svg}</div>` : `<p class="login-wait" role="status"><span class="spinner" aria-hidden="true"></span><span>Approve in ${kind === 'hiveauth' ? 'the Keychain app' : 'the Keychain window'}</span></p>`) : ''}${notes}<div class="acct-actions">${act('delete-confirm', 'Delete now', danger + off)}${act('delete-cancel', 'Cancel', off)}</div>`;
+  }
+  const board = walletAccount();
+  const more = state.manage
+    ? `${row('signout-all', 'devices', 'Log out on all devices', off)}${row('delete-space', 'data', 'Delete saved data…', danger + off)}${row('delete-cache', 'data', 'Delete cached data…', danger + off)}<a class="acct-row ceres-btn ceres-btn--secondary" data-control-density="comfortable" href="/static/privacy.html" target="_blank" rel="noopener">${icon('info')}<span>Privacy</span></a>` : '';
+  return `${head}${notes}<div class="acct-rows">${board && board !== account ? row('own', 'home', onCardsPage() ? 'Open my cards' : 'Open my board', off) : ''}${row('switch', 'switch', 'Switch account', off)}${row('signout', 'out', 'Log out', off)}</div>
+    <div class="acct-rows acct-more">${row('manage', 'more', 'More options', ` aria-expanded="${state.manage}"${off}`)}${more}</div>`;
 }
 
 function place() {
   if (!panel || !button) return;
-  const box = anchor().getBoundingClientRect();
+  const box = button.getBoundingClientRect();
   panel.style.insetBlockStart = `${Math.round(box.bottom + 6)}px`;
   const left = Math.max(8, Math.round(Math.min(box.left + box.width / 2 - panel.offsetWidth + 28, window.innerWidth - panel.offsetWidth - 8)));
   panel.style.insetInlineStart = `${left}px`;
@@ -62,98 +55,83 @@ function place() {
 
 function render() {
   if (!panel) return;
+  const account = loginAccount();
+  if (!account) state.open = false;
   panel.hidden = !state.open;
-  button?.setAttribute('aria-expanded', String(state.open));
-  if (button) {
-    if (state.open) { if (button.dataset.tip) { button.dataset.tipHeld = button.dataset.tip; button.dataset.tipBodyHeld = button.dataset.tipBody || ''; } button.dataset.tip = ''; button.removeAttribute('data-tip-body'); }
-    else if (button.dataset.tipHeld) { button.dataset.tip = button.dataset.tipHeld; button.dataset.tipBody = button.dataset.tipBodyHeld; delete button.dataset.tipHeld; delete button.dataset.tipBodyHeld; }
-  }
-  button?.classList.toggle('is-signed-in', hasSession(walletAccount()));
-  if (button) {
-    const logo = walletLogoHtml(selectedWallet(walletAccount()));
-    if (button.dataset.logo !== logo) { button.innerHTML = logo; button.dataset.logo = logo; }
-  }
+  if (button) drawLoginButton(button, walletAccount(), state.open);
   if (!state.open) return;
+  const focused = panel.contains?.(document.activeElement) ? document.activeElement.dataset?.account : '';
+  panel.style.minBlockSize = state.confirm ? `${panel.offsetHeight}px` : '';   // never shrinks away under the pointer while it asks: the board's hints would cover the question
   panel.innerHTML = accountMenuHtml();
   place();
+  if (focused) (panel.querySelector(`[data-account="${focused}"]`) || panel.querySelector('[data-account="delete-cancel"], [data-account]'))?.focus({ preventScroll: true });
 }
 
-function close() { if (state.open) { state.open = false; render(); anchor()?.focus?.({ preventScroll: true }); } }
-
-async function player0018() {
-  const account = walletAccount();
-  if (!account || state.busy) return;
-  const kind = selectedWallet(account);
-  if (walletKind(account) !== kind) selectAccountWallet(account, kind);
-  if (!spaceAvailable(account)) { state.note = NOTES.unavailable; render(); return; }
-  const attempt = ++state.attempt;
-  state.busy = true; state.loginKind = kind; state.note = ''; state.done = ''; render();
-  const result = await connect(account, { shouldContinue: () => state.attempt === attempt, wallet: kind });
-  if (state.attempt !== attempt) return;
-  state.busy = false;
-  if (!result.ok) state.note = NOTES[result.reason] || NOTES.unavailable;
-  render();
-}
-
-function cancelSignIn() {
-  ++state.attempt;
-  state.busy = false;
-  state.note = NOTES.declined;
-  cancelAccountWalletRequest(walletAccount());
-  render();
-}
+function close() { if (state.open) { state.open = false; render(); button?.focus?.({ preventScroll: true }); } }
 
 async function deleteNow() {
-  const account = walletAccount();
-  const scope = state.confirm;
+  const account = loginAccount(), scope = state.confirm;
   if (!account || !scope || state.busy) return;
+  if (walletBusy()) { state.note = 'Finish the open wallet request first.'; render(); return; }
   state.busy = true; state.note = ''; state.done = ''; render();
+  setLoginTarget(account, loginWallet(account));
   const result = await deleteSaved(account, scope);
+  setLoginTarget('');
   state.busy = false;
   if (result.ok) {
     state.confirm = null;
-    state.done = scope === 'space'
+    const done = scope === 'space'
       ? `Deleted ${result.documents} saved file${result.documents === 1 ? '' : 's'} from the server.${result.kept_safety_records ? ' A routing transaction with an unknown result is still remembered, so it cannot be signed twice.' : ''}`
       : `Deleted ${result.files} cached file${result.files === 1 ? '' : 's'}.`;
+    if (scope === 'space') stageToast(`${done} You are logged out on every device.`);   // the panel closes with the login
+    else state.done = done;
     window.dispatchEvent(new CustomEvent('ceres:space-changed', { detail: { account } }));
-  } else state.note = NOTES[result.reason] || NOTES.unavailable;
+  } else state.note = result.reason === 'declined' ? 'You refused it in your wallet. Nothing was deleted.' : LOGIN_NOTES[result.reason] || 'This did not work. Nothing was deleted. Try again in a minute.';
   render();
 }
 
-async function signOutNow() {
-  const account = walletAccount();
-  if (!account) return;
-  state.note = '';
-  await disconnect(account);
+async function signOutNow(everywhere) {
+  const account = loginAccount();
+  if (!account || state.busy) return;
+  state.note = ''; state.done = ''; state.busy = true; render();
+  const result = await disconnect(account, { everywhere });
+  state.busy = false;
+  if (result.reason === 'ended') stageToast('This login had already ended, so your other devices are still logged in. Log in again, then choose "Log out on all devices".', true);
+  else if (result.reason === 'switched') stageToast(`This browser is now logged in as ${loginAccount()}. Nobody was logged out.`, true);
+  else if (!result.ok) state.note = 'The server did not answer. You are still logged in. Try again.';
   render();
 }
 
-export function mountAccountMenu() {
+export function mountAccountMenu({ bar = true } = {}) {   // Cards draws its own bar (cards-login.js)
+  if (bar) mountLoginBar();
   button = document.getElementById('account-menu-btn');
   if (!button || panel) return;
   panel = document.createElement('div');
   panel.id = 'account-menu'; panel.className = 'account-menu'; panel.setAttribute('role', 'group'); panel.setAttribute('aria-label', 'Account'); panel.hidden = true;
   document.body.appendChild(panel);
-  button.addEventListener('click', (event) => { event.stopPropagation(); state.open = !state.open; render(); });
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!loginAccount()) { openLogin(); return; }
+    state.open = !state.open; state.note = ''; state.done = '';
+    if (!state.busy) { state.manage = false; state.confirm = null; }
+    render();
+  });
   panel.addEventListener('click', (event) => {
     event.stopPropagation();   // rerendering detaches the clicked node before the document outside-click listener runs.
-    const wallet = event.target.closest('[data-account-wallet]');
-    if (wallet && !state.busy) { selectAccountWallet(walletAccount(), wallet.dataset.accountWallet); state.note = ''; render(); return; }
     const action = event.target.closest('[data-account]');
-    if (!action || action.disabled) return;
-    if (action.dataset.account === 'player0018') player0018();
-    else if (action.dataset.account === 'pair-again') pairAccountWalletAgain(walletAccount());
-    else if (action.dataset.account === 'cancel') cancelSignIn();
-    else if (action.dataset.account === 'signout') signOutNow();
-    else if (action.dataset.account === 'manage') { state.manage = !state.manage; state.confirm = null; render(); }
-    else if (action.dataset.account === 'delete-space' || action.dataset.account === 'delete-cache') { state.confirm = action.dataset.account.slice(7); state.note = ''; state.done = ''; render(); }
-    else if (action.dataset.account === 'delete-cancel') { state.confirm = null; render(); }
-    else if (action.dataset.account === 'delete-confirm') deleteNow();
+    if (!action || action.disabled || event.detail > 1) return;   // the second half of a double click would hit whatever the redraw put there
+    const name = action.dataset.account;
+    if (name === 'own') { state.open = false; render(); if (onCardsPage()) location.href = pageOfPlayer(loginAccount()); else switchPlayer(loginAccount()); }
+    else if (name === 'switch') { state.open = false; render(); openLogin({ mode: 'switch' }); }
+    else if (name === 'signout' || name === 'signout-all') signOutNow(name === 'signout-all');
+    else if (name === 'manage') { state.manage = !state.manage; state.confirm = null; render(); }
+    else if (name === 'delete-space' || name === 'delete-cache') { state.confirm = name.slice(7); state.note = ''; state.done = ''; render(); }
+    else if (name === 'delete-cancel') { state.confirm = null; render(); }
+    else if (name === 'delete-confirm') deleteNow();
   });
   document.addEventListener('click', (event) => { if (state.open && !panel.contains(event.target) && !button.contains(event.target)) close(); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && state.open && !event.defaultPrevented) { event.preventDefault(); close(); } });
-  window.addEventListener('ceres:wallet-changed', render);
-  window.addEventListener('ceres:space-changed', render);
+  for (const type of ['ceres:login-changed', 'ceres:wallet-changed', 'ceres:space-changed', 'ceres:player-changed']) window.addEventListener(type, render);
   window.addEventListener('resize', place);
   render();
 }

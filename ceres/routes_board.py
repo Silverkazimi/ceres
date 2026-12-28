@@ -11,10 +11,12 @@ import gzip
 import hashlib
 import json
 import logging
+import math
 import os
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -77,7 +79,7 @@ _board_cache_lock = threading.Lock()
 _board_cache_bytes: dict[tuple[str, str, bool, str], int] = {}
 _board_cache_total_bytes = 0
 # Byte budget alongside the entry cap above: `BOARD_CACHE_MAXSIZE` bounds ENTRY COUNT
-# not size -- a whale (player0022) lean board alone retains 67.0 MB, so 64 entries is
+# not size -- a whale (player0025) lean board alone retains 67.0 MB, so 64 entries is
 # nominally gigabytes on a shared deployment. 150MB fits roughly two whale-sized boards
 # at once, the realistic worst case for a small public deployment ().
 BOARD_CACHE_MAX_BYTES = 150 * 1024 * 1024
@@ -276,7 +278,7 @@ def _cached_project_board(report, ref, details_by_id, lean, player):
     return dict(board), key, token, details_mtime_ns
 
 
-# (2026-09-20 speed audit, F4): a whale account's board (`player0022`, 6,303
+# (2026-09-20 speed audit, F4): a whale account's board (`player0025`, 6,303
 # plots) paid ~3s of CPU on EVERY `/api/board` read of the SAME snapshot -- build
 # JSON-serialize and gzip -- even though `_cached_project_board` above already
 # cached the built board OBJECT. The cost this cache removes is the serialize+gzip
@@ -961,8 +963,152 @@ def _refuse_while_board_finishing(capture_mod, config, player: str):
     raise HTTPException(status_code=503, detail="the board read did not finish; refresh the board before continuing")
 
 
+@router.get("/api/work-orders")
+def current_work_orders(request: Request, player: str | None = None):
+    return _account_work_orders(request, player, current=True)
+
+
+@router.get("/api/work-orders/ready")
+@router.post("/api/work-orders/claim-preview")
+def ready_work_orders(request: Request, player: str | None = None):
+    return _account_work_orders(request, player)
+
+
+def _active_work_order_positions(orders: list[dict]) -> dict[tuple[int, int], dict]:
+    from praetoria.land_analysis import LandClient
+
+    plot_ids = sorted({order["plot_id"] for order in orders if order.get("status") in (2, 3)
+                       and type(order.get("plot_id")) is int and order["plot_id"] > 0})
+    if not plot_ids:
+        return {}
+    client = LandClient(timeout=2.5, retries=1)
+
+    def positions(plot_id):
+        try:
+            queue = client.building_work_orders(None, plot_id)
+        except Exception:
+            logger.debug("Could not read the full building work order queue")
+            return {}
+        active = sorted(
+            (row for row in queue if row.get("status") in (2, 3) and type(row.get("work_order_id")) is int),
+            key=lambda row: (row["status"], str(row.get("start_date") or ""), row["work_order_id"]),
+        )
+        # Finished orders that wait for a claim (status 1) do not take a slot.
+        occupancy = sum(row.get("status") in (2, 3) for row in queue)
+        running = sum(row.get("status") == 2 for row in active)
+        return {(plot_id, row["work_order_id"]): {
+            "queue_position": index, "queue_count": len(active),
+            "queue_occupied": occupancy, "queue_running": running,
+        } for index, row in enumerate(active, start=1)}
+
+    with ThreadPoolExecutor(max_workers=min(4, len(plot_ids))) as pool:
+        return {key: value for result in pool.map(positions, plot_ids) for key, value in result.items()}
+
+
+def _order_rental(order: dict, account: str) -> dict | None:
+    """Whose building makes the order and what that maintainer gets; None in the player's own building."""
+    owner = order.get("building_owner")
+    if not isinstance(owner, str) or not owner or owner == account:
+        return None
+    fee, total = order.get("rental_fee_quantity"), order.get("total_quantity")
+    known = all(type(value) in (int, float) and math.isfinite(value) for value in (fee, total)) and fee >= 0 and total > 0
+    # The game rounds the fee to two decimals. From ten items on, that still gives the exact tenth of a percent.
+    return {"owner": owner, "fee_quantity": fee if known else None,
+            "fee_percent": round(fee / total * 100, 1) if known and total >= 10 else None}
+
+
+def _rented_plots(orders: list[dict], account: str, positions: dict | None = None) -> dict[int, dict]:
+    """Where the rented buildings stand; the player's own board does not know these plots. With `positions` also whether
+    they can take another order. What cannot be read is left out."""
+    from praetoria.land_analysis import LandClient
+    from praetoria.singleflight import recent
+
+    plot_ids = sorted({order["plot_id"] for order in orders if _order_rental(order, account)
+                       and type(order.get("plot_id")) is int and order["plot_id"] > 0})
+    if not plot_ids:
+        return {}
+    client = LandClient(timeout=2.5, retries=1)
+
+    def place(plot_id):
+        try:
+            return recent(("plot-place", plot_id), lambda: client.plot_place(plot_id), 86400)  # a plot never moves
+        except Exception:
+            logger.debug("Could not read where a rented building stands")
+            return {}
+
+    def room(plot_id):
+        try:
+            building = client.building(plot_id) or {}
+            used = next((row["queue_occupied"] for (plot, _), row in positions.items() if plot == plot_id), None)
+            if used is None:  # only finished orders of this player: nobody read this queue yet
+                used = sum(row.get("status") in (2, 3) for row in client.building_work_orders(None, plot_id))
+            size = building.get("max_queue_size")
+            return {"rentable": building.get("is_rentable") is True, "queue_used": used,
+                    "queue_size": size if type(size) is int and size > 0 else None}
+        except Exception:
+            logger.debug("Could not read whether a rented building takes orders")
+            return {}
+
+    def facts(plot_id):
+        return {**place(plot_id), **(room(plot_id) if positions is not None else {})}
+
+    with ThreadPoolExecutor(max_workers=min(4, len(plot_ids))) as pool:
+        return dict(zip(plot_ids, pool.map(facts, plot_ids)))
+
+
+def _account_work_orders(request: Request, player: str | None, *, current: bool = False):
+    from . import land199
+    from .building_broadcast import build_claim_all_preview
+    from fides_land.ops import valid_work_order_quantity
+    from praetoria.land_analysis import LandClient
+
+    if not land199.active():
+        raise HTTPException(status_code=404, detail="Work orders are unavailable")
+    preview = request.method == "POST"
+    client_limits.limit(request, "preview" if preview else "plot_read")
+    account = player_for_request(request, player)
+    try:
+        orders = LandClient(timeout=8, retries=1).building_work_orders(account)
+    except Exception as exc:
+        logger.warning("Live account work order read failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not read the work order queue") from exc
+    fields = ("work_order_id", "plot_id", "item_symbol", "total_quantity", "player_quantity")
+    if current:
+        fields += ("status", "start_date", "end_date")
+    else:
+        orders = [order for order in orders if order.get("status") == 1]
+    if preview and not orders:
+        raise HTTPException(status_code=409, detail="No work orders are ready to claim.")
+    payload = build_claim_all_preview(account) if preview else {}
+    queue_positions = _active_work_order_positions(orders) if current else {}
+    rented_plots = _rented_plots(orders, account, queue_positions if current else None)
+    order_rows = []
+    for order in orders:
+        row = {key: order.get(key) for key in fields}
+        rental = _order_rental(order, account)
+        if rental:
+            row["rental"] = {**rental, **rented_plots.get(row["plot_id"], {})}
+        if type(row["plot_id"]) is int and type(row["work_order_id"]) is int:
+            row.update(queue_positions.get((row["plot_id"], row["work_order_id"]), {}))
+        if current and order.get("work_order_owner") == account:
+            row["destination_region_uid"] = order.get("destination_region_uid")
+        if current and order.get("work_order_owner") == account and order.get("status") in {1, 2, 3}:
+            qty, symbol = order.get("total_quantity"), order.get("item_symbol")
+            if isinstance(symbol, str) and symbol and valid_work_order_quantity(symbol, qty):
+                row["repeat_order"] = {
+                    "qty": qty,
+                    "symbol": symbol,
+                    "time_crystals": order.get("time_crystals_used"),
+                    "source_region_uid": order.get("source_region_uid"),
+                    "dest_region_uid": order.get("destination_region_uid"),
+                }
+        order_rows.append(row)
+    return JSONResponse({**payload, "orders": order_rows},
+                        headers={"Cache-Control": "no-store"})
+
+
 @router.get("/api/plots/{deed_uid}/work-orders")
-def plot_work_orders(deed_uid: str, request: Request, player: str | None = None):
+def plot_work_orders(deed_uid: str, request: Request, player: str | None = None, whole_plot: bool = False):
     from . import capture as capture_mod, land199
     from .land199_buildings import building_identity
     from praetoria.land_analysis import LandClient
@@ -978,11 +1124,13 @@ def plot_work_orders(deed_uid: str, request: Request, player: str | None = None)
     if not all(building_identity(facts)) or type(plot_id) is not int or plot_id < 1:
         raise HTTPException(status_code=404, detail="No building on this plot")
     try:
-        orders = LandClient(timeout=8, retries=1).building_work_orders(account, plot_id)
+        orders = LandClient(timeout=8, retries=1).building_work_orders(None if whole_plot else account, plot_id)
     except Exception as exc:
         logger.warning("Live work order read failed: %s", exc)
         raise HTTPException(status_code=502, detail="Could not read the live work order queue") from exc
-    fields = ("work_order_id", "item_symbol", "status", "total_quantity", "player_quantity", "start_date", "end_date")
+    fields = ("work_order_id", "item_symbol", "status", "total_quantity", "start_date", "end_date")
+    if not whole_plot:
+        fields += ("player_quantity",)
     return JSONResponse({"orders": [{key: order.get(key) for key in fields} for order in orders]},
                         headers={"Cache-Control": "no-store"})
 
@@ -1155,8 +1303,14 @@ def capture_status(request: Request, player: str | None = None, wait: str | None
     status = capture_mod.freshness(config, player)
     if wait_ms > 0:
         deadline = _time.monotonic() + min(wait_ms, CAPTURE_STATUS_WAIT_MAX_MS) / 1000
-        while _capture_status_busy(status, wait_for) and _time.monotonic() < deadline:
-            _time.sleep(CAPTURE_STATUS_WAIT_POLL_SECONDS)
+        epoch = capture_mod.status_epoch()
+        while _capture_status_busy(status, wait_for):
+            remaining = deadline - _time.monotonic()
+            if remaining <= 0:
+                break
+            # Speed review #5: wake on the next run-state change instead of a fixed 0.20 s sleep; the 0.20 s
+            # cap keeps the old re-check cadence for anything that changes outside `_run_state`.
+            epoch = capture_mod.wait_status_change(epoch, min(CAPTURE_STATUS_WAIT_POLL_SECONDS, remaining))
             status = capture_mod.freshness(config, player)
     return _safe_capture_status(status)
 

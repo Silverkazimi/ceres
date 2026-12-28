@@ -280,7 +280,7 @@ export function closeCombineDialog() {
     : COMBINE_SIGN_STEP || COMBINE_ARRIVAL?.provisional || COMBINE_PREVIEW?.broadcastStalled ? 'unknown' : 'none';
   const wasOpen = !!COMBINE_DIALOG && COMBINE_DIALOG.mode !== 'plan';
   const overlay = document.getElementById('combine-dialog-overlay');
-  if (overlay) { overlay.hidden = true; overlay.classList.remove('is-plan-mode'); }
+  if (overlay) { overlay.hidden = true; overlay.classList.remove('is-plan-mode', 'is-confirmed'); }
   const entryId = COMBINE_ARRIVAL?.operationReceipt?.entryId;
   if (entryId) {
     stopOperationPoll(entryId);
@@ -425,6 +425,8 @@ function renderCombineDialog() {
   const body = document.getElementById('combine-dialog-body');
   const title = document.getElementById('combine-dialog-title');
   if (!body || !title || !COMBINE_DIALOG) return;
+  // The board reload after a confirmed combine must not hide its result (see `.is-confirmed` in ceres.css).
+  document.getElementById('combine-dialog-overlay')?.classList.toggle('is-confirmed', Boolean(COMBINE_ARRIVAL) && COMBINE_ARRIVAL.provisional !== true);
   if (COMBINE_ARRIVAL) { renderCombineArrival(body, title); return; }
   renderCombineDialogEditor(body, title);
 }
@@ -1003,6 +1005,7 @@ export function openCombinePlanDialog(title, html) {
   ensureCombineDialogOverlay();
   COMBINE_DIALOG_RETURN_FOCUS = document.activeElement;
   document.getElementById('combine-dialog-overlay').classList.add('is-plan-mode');
+  document.getElementById('combine-dialog-overlay').classList.remove('is-confirmed');
   COMBINE_DIALOG = { mode: 'plan' };
   COMBINE_ARRIVAL = null;
   COMBINE_PREVIEW = null;

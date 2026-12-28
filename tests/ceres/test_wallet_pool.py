@@ -156,10 +156,11 @@ for (const tab of ['GRAIN', 'VOUCHER', 'SPS']) {
   if (!html.includes('data-lp-pool') || !html.includes('lp:pool-add') || !html.includes('lp:pool-remove')) throw new Error(tab + ': ' + html);
 }
 for (const tab of ['DEC', 'RESEARCH', 'AURA']) if (positionHtml(tab, wallet, 'player0006') !== '') throw new Error('no pool card on ' + tab);
-const grain = positionHtml('GRAIN', wallet, 'player0006');
-if (!grain.includes('20%') || !grain.includes('200.000') || !grain.includes('100.000')) throw new Error('position figures: ' + grain);
+// Owner 2026-12-27: the position stands in the box at the top of the resource.
+const grain = poolShareHtml('GRAIN', wallet).replace(/<svg.*?<\\/svg>|<img[^>]*>/g, '');
+if (!/>200(\\.0+)?</.test(grain) || !/>100(\\.0+)?</.test(grain)) throw new Error('position figures: ' + grain);
 if (!/data-dec="lp:pool-remove"[^>]*disabled/.test(positionHtml('VOUCHER', wallet, 'player0006'))) throw new Error('nothing to withdraw');
-if (!positionHtml('GRAIN', { ...wallet, pool: { ...wallet.pool, positions: null } }, 'player0006').includes('unavailable')) throw new Error('failed read is not zero');
+if (!poolShareHtml('GRAIN', { ...wallet, pool: { ...wallet.pool, positions: null } }).includes('Unavailable')) throw new Error('failed read is not zero');
 // The game's withdrawal maths: 50 % of 20 shares = 10 of 100 -> 100 GRAIN + 50 DEC; all locked -> x 0.9.
 const free = withdrawEstimate(wallet.pool.reserves.GRAIN, 20, 0, '50');
 const locked = withdrawEstimate(wallet.pool.reserves.GRAIN, 20, 20, '50');

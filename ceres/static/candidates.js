@@ -5,13 +5,15 @@ import { abilityRowText, abilityTipModel, bloodlineOutranked, foilBadgeHtml, wor
 import { CB_ABILITY_LABELS, CB_ANY_ABILITY, cbAbilityCodes, cbList } from './card-browser-model.js';
 import { BOARD, catalogNotice, noticeMessage } from './board.js';
 import { boardPlanningActive, boardPlanningPlan } from './board-planning.js';
+import { foremanFit } from './building-preview.js';
 import { tokenIcon, tokenLabel } from './harvest-state.js';
 import { candidateCombineInfo, combineTipModel } from './combine.js';
 import { editorCardImageHtml, editorSlotLabel } from './editor.js';
 import { cardFoilValue, editionDisplayLabel, esc, formatPlotLabel, humanizeInstant, num, terrainValue } from './format.js';
-import { CHEVRON_CLOSE_ICON, FILL_TRAY_ICON, abilityIconHtml, cardSplinters, cardSplinterTipHtml, rarityGemHtml, setIconOnlyHtml, splinterIconHtml, titleIconHtml, titleRarityGem, tooltipIconPath, totemIconHtml } from './icons.js';
+import { CHEVRON_CLOSE_ICON, FILL_TRAY_ICON, abilityIconHtml, cardSplinters, cardSplinterTipHtml, producedResource, rarityGemHtml, setIconOnlyHtml, splinterIconHtml, titleIconHtml, titleRarityGem, tooltipIconPath, totemIconHtml } from './icons.js';
 import { terrainAffinityHtml } from './terrainAffinity.js';
 import { countdownText } from './countdown.js';
+import { stagedStructureInput } from './staged-worksite-view.js';
 import { stageMovePayload, stagedReleasedItemRefs, stagedEntriesForRow, stagedIncomingAssetRefs, stagedWorksiteBuild } from './staging.js';
 import { plotBadgeHtml } from './checkout.js';
 import { ASSET_BASE, S } from './state.js';
@@ -55,8 +57,7 @@ function appendStagedPlan(params, deedUid) {
     ? stagedEntriesForRow(deedUid).filter((entry) => !entry.txId && !entry._synthetic && !entry._asset?.planned)
     : [];
   if (entries.length) params.set('staged_moves', JSON.stringify(entries.map(stageMovePayload)));
-  const worksite = typeof stagedWorksiteBuild === 'function' ? stagedWorksiteBuild(deedUid) : null;
-  if (worksite?.target) params.set('staged_worksite', String(worksite.target));
+  for (const [field, value] of Object.entries(stagedStructureInput(deedUid))) params.set(field, value);
 }
 
 function workerUpgradeCopyCount(row, candidate) {
@@ -490,12 +491,12 @@ function harvestChangeHtml(candidate, picker) {
   const change = candidateHarvestChange(candidate, picker);
   if (!change) return `<span class="candidate-metric candidate-harvest-change"${tipAttrs({ title: 'Harvest change', body: 'Not calculated for this card.', peer: 'candidate_metric' })}><strong>—</strong><small>Harvest /hr</small></span>`;
   const line = ([resource, value]) => {
-    const icon = tokenIcon(resource);
+    const icon = tokenIcon(producedResource(resource));
     const sign = value > 0 ? ' class="is-r117-positive"' : value < 0 ? ' class="is-r117-negative"' : '';
-    return `<strong${sign}>${esc(fmtHarvest(value))}${icon ? `<img class="cand-res-ic" src="${esc(icon)}" alt="${esc(tokenLabel(resource))}">` : ''}</strong>`;
+    return `<strong${sign}>${esc(fmtHarvest(value))}${icon ? `<img class="cand-res-ic" src="${esc(icon)}" alt="${esc(tokenLabel(producedResource(resource)))}">` : ''}</strong>`;
   };
-  const items = change.parts.map((p) => ({ icon: tooltipIconPath('resource', p.resource.toLowerCase()), name: p.where, effect: `${fmtHarvest(p.value)} ${tokenLabel(p.resource).toLowerCase()}/hr`, group: 'Made up of' }));
-  const title = `Harvest change ${change.totals.map(([r, v]) => `${fmtHarvest(v)} ${tokenLabel(r).toLowerCase()}`).join(' · ')} per hour`;
+  const items = change.parts.map((p) => ({ icon: tooltipIconPath('resource', producedResource(p.resource).toLowerCase()), name: p.where, effect: `${fmtHarvest(p.value)} ${tokenLabel(producedResource(p.resource)).toLowerCase()}/hr`, group: 'Made up of' }));
+  const title = `Harvest change ${change.totals.map(([r, v]) => `${fmtHarvest(v)} ${tokenLabel(producedResource(r)).toLowerCase()}`).join(' · ')} per hour`;
   const what = change.parts.length > 1
     ? 'What this plot starts producing, minus what the plot the card leaves stops producing, each in its own resource.'
     : 'What this plot starts producing per hour with this card.';
@@ -540,7 +541,9 @@ function renderCandidateRow(candidate, index, picker, replacing) {
   }
   const delta = candidateDelta(candidate, picker);
   const construction = candidateEvaluation(candidate, 'construction_pp', null);
-  const buildingWorker = picker.groupId === 'worker' && !!picker.row?.building;
+  const building = stagedWorksiteBuild(picker.deedUid)?.building || picker.row?.building;
+  const buildingWorker = picker.groupId === 'worker' && !!building;
+  const fit = buildingWorker && Number(candidate.foreman_cap) > 0 ? foremanFit(building, candidate) : null;
   const impact = buildingWorker
     ? { status: 'unknown', value: null, reason: 'building_foreman_cap_not_scored' }
     : candidateEvaluation(candidate, 'plot_impact', 'net_gain');
@@ -553,7 +556,8 @@ function renderCandidateRow(candidate, index, picker, replacing) {
   const detail = buildingWorker ? '' : renderCandidateBreakdown(candidate);
   const foilChip = foilBadgeHtml(candidate, 'candidate-tag is-foil');
   const iconBox = (html) => (html ? `<span class="candidate-icon-box">${html}</span>` : '');
-  const identity = `<span class="candidate-identity"><span class="candidate-icon-row">${cardSplinters(candidate).map(value => iconBox(splinterIconHtml(value))).join('')}${iconBox(rarityGemHtml(candidate.rarity))}${iconBox(setIconOnlyHtml(candidate.card_set, candidate.edition))}</span>${foilChip}<span>Lv ${esc(candidate.level ?? '—')}</span><span>${esc(editionDisplayLabel(candidate.edition))}</span></span>`;
+  const progress = candidateCardProgress(candidate, picker.groupId === 'worker');
+  const identity = `<span class="candidate-identity"><span class="candidate-icon-row">${cardSplinters(candidate).map(value => iconBox(splinterIconHtml(value))).join('')}${iconBox(rarityGemHtml(candidate.rarity))}${iconBox(setIconOnlyHtml(candidate.card_set, candidate.edition, editionDisplayLabel(candidate.edition)))}</span>${foilChip}<span>${esc(progress)}</span><span>${esc(editionDisplayLabel(candidate.edition))}</span></span>`;
   const status = candidateStatusHtml(candidate);
   const upgradeCount = workerUpgradeCopyCount(picker.row || null, candidate);
   const upgradeChip = upgradeCount > 0 ? `<span class="candidate-upgrade">${upgradeCount} combinable ${upgradeCount === 1 ? 'copy' : 'copies'}</span>` : '';
@@ -565,19 +569,20 @@ function renderCandidateRow(candidate, index, picker, replacing) {
     ? `${terrain < 0 ? 'Reduces' : 'Boosts'} ${candidate.splinter}'s production by ${terrainText} on ${targetTerrain}`
     : `Terrain effect isn't known for ${targetTerrain}`;
   const basePp = candidate.base_pp === null || candidate.base_pp === undefined ? '—' : num(candidate.base_pp);
-  const accessible = `${candidate.name || 'Unknown asset'}. ${status.label}. Base PP ${basePp}. ${constructionText.text}. ${terrainTip}. ${impactText.text}. ${detail}.`;
+  const accessible = `${candidate.name || 'Unknown asset'}. ${progress}. ${status.label}. Base PP ${basePp}. ${constructionText.text}. ${terrainTip}. ${fit?.detail || impactText.text}. ${detail}.`;
   const rowAction = status.selectable ? ' data-picker-action="choose"' : '';
   const rowDisabled = status.selectable ? ' tabindex="0"' : ' aria-disabled="true"';
   const primary = candidate.planned ? plannedStakeButton(candidate, index, picker, replacing) : status.selectable ? `<button type="button" class="candidate-primary ceres-btn ceres-btn--secondary" data-control-density="compact" data-picker-action="choose" data-candidate-index="${index}">${replacing ? 'Replace' : 'Stake here'}</button>` : '';
   const combine = picker.groupId === 'worker' ? candidateCombineActionHtml(candidate, index) : '';
   const actionsHtml = `<span class="candidate-actions">${primary}${upgradeChip}${picker.groupId === 'worker' && picker.filters?.show_upgrade ? upgradeActionHtml(candidate, index) : ''}${combine}</span>`;
   const identityBlock = `<span class="candidate-card-details"><strong class="candidate-name">${esc(candidate.name || 'Unknown asset')}</strong>${identity}<span class="candidate-traits">${candidateAbilitiesHtml(candidate)}${bloodlinePairBadgeHtml(candidate, picker) || bloodlineRelationHtml(candidate, picker, picker.row || null)}</span></span>`;
+  const foremanMetric = fit ? `<span class="candidate-metric candidate-plot-change">${buildingCandidateLine(fit)}</span>` : '';
   // item 11: splinter on terrain, then the effect in one short line.
   const terrainTipModel = terrain !== null
     ? { title: `${cardSplinterTipHtml(candidate)} on ${tipIcon(tooltipIconPath('terrain', targetTerrain))}${targetTerrain}`,
       body: terrain > 0 ? `Terrain bonus ${terrainText} production` : terrain < 0 ? `Terrain penalty ${terrainText} production` : 'No terrain effect', peer: 'candidate_terrain' }
     : { title: 'Terrain effect not reported', body: `No modifier is known for ${targetTerrain}.`, peer: 'candidate_terrain' };
-  const metrics = `<span class="candidate-metrics"><span class="candidate-metric candidate-base"><strong>${basePp}</strong><small>Base PP</small></span><span class="candidate-metric candidate-construction"${tipAttrs({ title: `Boostable ${constructionText.value} PP`, body: "This card's Base PP after this plot's terrain, before harvest boosts.", peer: 'candidate_metric' })}><strong>${constructionText.value}</strong><small>Boostable</small>${constructionText.reason ? `<em>${esc(constructionText.reason)}</em>` : ''}</span><span class="candidate-metric candidate-terrain"${tipAttrs(terrainTipModel)}>${terrainFigure}<small>Terrain</small></span><span class="candidate-metric candidate-plot-change"${plotChangeTipAttrs(candidate, impact, impactText, buildingWorker)}><strong${impactSign}>${impactText.value}</strong><small>${buildingWorker ? 'Building PP change' : 'Total PP change'}</small>${impactText.reason ? `<em>${esc(impactText.reason)}</em>` : ''}</span>${harvestChangeHtml(candidate, picker)}</span>`;
+  const metrics = `<span class="candidate-metrics"><span class="candidate-metric candidate-base"><strong>${basePp}</strong><small>Base PP</small></span><span class="candidate-metric candidate-construction"${tipAttrs({ title: `Boostable ${constructionText.value} PP`, body: "This card's Base PP after this plot's terrain, before harvest boosts.", peer: 'candidate_metric' })}><strong>${constructionText.value}</strong><small>Boostable</small>${constructionText.reason ? `<em>${esc(constructionText.reason)}</em>` : ''}</span><span class="candidate-metric candidate-terrain"${tipAttrs(terrainTipModel)}>${terrainFigure}<small>Terrain</small></span>${buildingWorker ? foremanMetric : `<span class="candidate-metric candidate-plot-change"${plotChangeTipAttrs(candidate, impact, impactText, buildingWorker)}><strong${impactSign}>${impactText.value}</strong><small>${buildingWorker ? 'Building PP change' : 'Total PP change'}</small>${impactText.reason ? `<em>${esc(impactText.reason)}</em>` : ''}</span>`}${harvestChangeHtml(candidate, picker)}</span>`;
   // cards replace the placeholders in place (no fade from 0 -- that was the blink); only the art fades.
   const entering = '';
   return `<div class="candidate-row candidate-card ${candidate.planned ? 'is-planned ' : ''}${classification}${notReady}${entering}"${rowAction} data-candidate-index="${index}" style="--ci:${Math.min(index, 10)}" role="button"${rowDisabled} aria-label="${esc(accessible)}">${candidate.planned ? candidateGridArtHtml(candidate) : candidateCardImageHtml(candidate)}${identityBlock}<span class="candidate-status">${status.html}</span>${metrics}${actionsHtml}</div>`;
@@ -599,10 +604,25 @@ function candidateGridArtHtml(candidate) {
   return art.replace(/<\/span>$/, `${candidateReadinessOverlayHtml(candidate)}${foilBadgeHtml(candidate, 'candidate-grid-art-foil')}</span>`);
 }
 
-function gridIdentityHtml(candidate) {
+const compactCopies = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 2 });
+
+function candidateCardProgress(candidate, worker) {
+  const level = `Lv ${candidate.level ?? '—'}`;
+  if (!worker) return level;
+  const count = candidate.bcx == null ? '—' : compactCopies.format(candidate.bcx);
+  const copies = candidate.bcx != null && candidate.bcx_max > 0 ? `${count}/${compactCopies.format(candidate.bcx_max)}` : count;
+  return `${level} · ${copies} CC`;
+}
+
+function buildingCandidateLine(fit) {
+  const capacity = fit.headline === 'Full' ? ' · Full' : fit.headline === 'Limited' ? ' · Limited' : '';
+  return `<span class="candidate-foreman-fit"${tipAttrs({ title: 'Foreman capacity', body: fit.detail, peer: 'candidate_metric' })}>Foreman${capacity}</span>`;
+}
+
+function gridIdentityHtml(candidate, progress) {
   const iconBox = (html) => (html ? `<span class="candidate-icon-box">${html}</span>` : '');
   const icons = `<span class="candidate-icon-row">${cardSplinters(candidate).map(value => iconBox(splinterIconHtml(value))).join('')}${iconBox(rarityGemHtml(candidate.rarity))}${iconBox(setIconOnlyHtml(candidate.card_set, candidate.edition, editionDisplayLabel(candidate.edition)))}</span>`;
-  return `<span class="candidate-grid-identity"><strong class="candidate-name">${esc(candidate.name || 'Unknown asset')}</strong><span class="candidate-grid-icon-level">${icons}<span>Lv ${esc(candidate.level ?? '—')}</span></span>${candidateAbilitiesHtml(candidate)}</span>`;
+  return `<span class="candidate-grid-identity"><strong class="candidate-name">${esc(candidate.name || 'Unknown asset')}</strong><span class="candidate-grid-icon-level">${icons}<span>${esc(progress)}</span></span>${candidateAbilitiesHtml(candidate)}</span>`;
 }
 
 function candidateGridDetailHtml(candidate, accessible, index, key) {
@@ -635,11 +655,14 @@ function renderCandidateGridCard(candidate, index, picker, replacing) {
   const terrain = terrainValue(candidate.terrain_boost);
   const basePp = candidate.base_pp === null || candidate.base_pp === undefined ? '—' : num(candidate.base_pp);
   const boostState = terrain !== null && terrain > 0 ? ' is-positive' : terrain !== null && terrain < 0 ? ' is-negative' : terrain === null ? ' is-unknown' : '';
-  const label = `${candidate.name || 'Unknown asset'}. ${status.label}. Base PP ${basePp}. ${constructionText.text}.`;
+  const building = picker.groupId === 'worker' && (stagedWorksiteBuild(picker.deedUid)?.building || picker.row?.building);
+  const fit = building && Number(candidate.foreman_cap) > 0 ? foremanFit(building, candidate) : null;
+  const progress = candidateCardProgress(candidate, picker.groupId === 'worker');
+  const label = `${candidate.name || 'Unknown asset'}. ${progress}. ${status.label}. Base PP ${basePp}. ${constructionText.text}.${fit ? ` ${fit.detail}` : ''}`;
   const disabled = status.selectable ? '' : ` disabled${tipAttrs({ title: plannedPlacementReason(candidate, picker) || status.label })}`;
   const metrics = `<span class="candidate-grid-metrics"><span class="candidate-grid-metric candidate-grid-base"><strong>${basePp}</strong><small>Base PP</small></span><span class="candidate-grid-metric candidate-grid-boostable${boostState}"><strong>${constructionText.value}</strong><small>Boostable</small></span></span>`;
   const combine = picker.groupId === 'worker' && candidateCombineInfo(candidate) ? candidateCombineActionHtml(candidate, index) : '';
-  const face = `<span class="candidate-grid-face">${candidateGridArtHtml(candidate)}${gridIdentityHtml(candidate)}${candidate.planned ? plannedCandidateHtml(candidate, picker) : ''}${bloodlinePairBadgeHtml(candidate, picker)}${metrics}</span>`;
+  const face = `<span class="candidate-grid-face">${candidateGridArtHtml(candidate)}${gridIdentityHtml(candidate, progress)}${candidate.planned ? plannedCandidateHtml(candidate, picker) : ''}${bloodlinePairBadgeHtml(candidate, picker)}${metrics}${fit ? buildingCandidateLine(fit) : ''}</span>`;
   const stage = `<button type="button" class="candidate-grid-select candidate-grid-stage" data-picker-action="choose" data-candidate-index="${index}"${disabled} aria-label="${esc(`${label} ${replacing ? 'Replace' : 'Stake'}.`)}">${face}</button>`;
   const arriving = picker.cardsShownAt && performance.now() - picker.cardsShownAt < 1000 ? ' is-grid-arriving' : '';
   return `<article class="candidate-card candidate-grid-card${candidate.planned ? ' is-planned' : ''}${selected ? ' is-selected' : ''}${status.selectable ? '' : ' is-not-ready'}${arriving}" data-candidate-index="${index}" data-candidate-key="${esc(key)}" data-picker-group="${esc(picker.groupId)}" style="--ci:${Math.min(index, 10)}">${stage}${status.onLand ? onLandBadgeHtml(candidate, { compact: true }) : ''}<div class="candidate-grid-tools">${candidate.planned ? plannedStakeButton(candidate, index, picker, replacing) : picker.filters?.show_upgrade ? upgradeActionHtml(candidate, index) : ''}${combine}</div></article>`;
@@ -798,7 +821,7 @@ export function pickerRegionHtml(picker, replacing, row, { startIndex = 0 } = {}
     : picker.error
       ? `<p class="picker-error">${esc(picker.error)}</p>`
       : (startIndex === 0 && !itemRarityGrid && !visible.length && selectedAbilities.length
-        ? `<p class="picker-empty">No loaded candidates have the chosen ability.${picker.total > picker.candidates.length ? ' Load more to check the remaining candidates.' : ''}</p>`
+        ? `<p class="picker-empty" data-picker-no-ability-match>No loaded candidates have the chosen ability.${picker.total > picker.candidates.length ? picker.groupId === 'worker' ? '' : ' Load more to check the remaining candidates.' : ''}</p>`
         : startIndex === 0 && !itemRarityGrid ? pickerEmptyHtml(picker) : '') + candidateRows;
   const total = picker.total === null ? '—' : num(picker.total);
   const shown = picker.candidates.length;
@@ -807,7 +830,8 @@ export function pickerRegionHtml(picker, replacing, row, { startIndex = 0 } = {}
   const hasMore = !itemRarityGrid && picker.total !== null && shown < picker.total;
   const more = picker.loading && shown > 0
     ? '<span class="picker-more picker-loading-more" role="status">Loading…</span>'
-    : hasMore ? '<button type="button" class="picker-chip picker-more ceres-btn ceres-btn--choice" data-control-density="compact" data-picker-action="more"><span class="ceres-btn__check" aria-hidden="true"></span>Load 25 more</button>' : '';
+    : picker.pageError ? `<span role="status">${esc(picker.pageError)}</span><button type="button" class="picker-chip picker-more ceres-btn ceres-btn--secondary" data-control-density="compact" data-picker-action="more">Retry</button>`
+    : hasMore && picker.groupId !== 'worker' ? '<button type="button" class="picker-chip picker-more ceres-btn ceres-btn--choice" data-control-density="compact" data-picker-action="more"><span class="ceres-btn__check" aria-hidden="true"></span>Load 25 more</button>' : '';
   const count = refreshingCards ? '' : itemRarityGrid ? `<span class="picker-count">${picker.groupId === 'title' ? 'Three' : 'Four'} rarity tiers</span>` : selectedAbilities.length
     ? `<span class="picker-count">${visible.length} matching in ${shown} loaded · ${total} candidates</span>`
     : `<span class="picker-count">Showing ${shown} of ${total} matching</span>`;
@@ -863,11 +887,12 @@ export function renderInlineCandidatePicker(row) {
   const occupantPp = replacing ? Number(picker.currentOccupant.current_harvest_pp) : NaN;
   const action = replacing ? `Replace ${picker.currentOccupant.name || 'worker'}${Number.isFinite(occupantPp) ? ` (${num(occupantPp)} PP)` : ''}` : 'Add';
   const filter = picker.filters;
-  const landLabel = row.building ? 'Foreman' : 'Land Cards';
-  const landTip = row.building ? 'Show only land-ability cards eligible for the foreman role.' : 'Only cards with land abilities: the Land set and Visions of Verico.';
+  const building = stagedWorksiteBuild(picker.deedUid)?.building || row.building;
+  const landLabel = building ? 'Foreman' : 'Land Cards';
+  const landTip = building ? 'Show only land-ability cards eligible for the foreman role.' : 'Only cards with land abilities: the Land set and Visions of Verico.';
   const [groupIcon, groupTitle] = PICKER_GROUP_META[picker.groupId] || ['🎴', picker.groupLabel];
   const group = { id: picker.groupId, label: picker.groupLabel };
-  const context = `${action} · ${row.terrain || 'Plot'} · ${row.building?.name || row.worksite_type || 'plot'} · ${editorSlotLabel(group, picker.slotIndex)}`;
+  const context = `${action} · ${row.terrain || 'Plot'} · ${building?.name || row.worksite_type || 'plot'} · ${editorSlotLabel(group, picker.slotIndex)}`;
   const mobileContext = picker.groupId === 'worker' ? `${replacing ? `Replace ${picker.currentOccupant.name || 'worker'}` : 'Add worker'} · Worker slot ${Number(picker.slotIndex) + 1}` : context;
   const region = pickerRegionHtml(picker, replacing, row);
   const editionOptions = pickerEditionOptionsHtml(picker);
@@ -923,5 +948,7 @@ export function renderInlineCandidatePicker(row) {
   const fillNextTip = boardPlanningActive() ? tip('Fill next slot', 'Plan the best eligible card in the next empty slot of this setup.') : tip('Fill next slot', 'Keep this picker open and move to the next empty slot after each card, skipping categories with nothing to add.');
   const keepOpenHtml = isWorker || picker.chain ? `<label class="picker-toggle picker-keep-open fill-action ceres-btn ceres-btn--choice" data-control-density="compact" data-control-case="signal"${fillNextTip}><span class="ceres-btn__check" aria-hidden="true"></span><input type="checkbox" data-picker-filter="keep_open"${filter.keep_open || picker.chain ? ' checked' : ''}>${FILL_TRAY_ICON}<span>Fill next slot</span></label>` : '';
   const candidateListAttrs = picker.viewMode === 'grid' ? ' class="candidate-list is-card-grid" data-picker-view="grid"' : ' class="candidate-list"';
-  return `<div class="candidate-visible-slice"><section class="inline-picker${picker.openedAt && performance.now() - picker.openedAt < 250 ? ' is-opening' : ''}" data-picker="1" data-picker-group="${esc(picker.groupId)}"><header class="picker-bar"><div class="picker-bar-title"><span class="picker-group-icon" aria-hidden="true">${groupIcon}</span><span class="picker-group-title">${esc(groupTitle)}</span><span class="picker-context" data-mobile-context="${esc(mobileContext)}">${esc(context)}</span>${replacing && !picker.mobile && picker.groupId === 'worker' ? upgradeActionHtml(picker.currentOccupant, 'occupant', true) : ''}</div><div class="picker-bar-end">${keepOpenHtml}${sortHtml}<span class="picker-bar-sep" aria-hidden="true"></span><button type="button" class="picker-close chevron-close" data-picker-action="close" aria-label="Close picker" data-tip="Close">${CHEVRON_CLOSE_ICON}</button></div>${filtersHtml}</header>${columns}<div${candidateListAttrs}>${region.rows}</div><footer class="picker-footer">${region.footer}</footer></section></div>`;
+  const headerResults = isWorker ? `<div class="picker-header-results" data-picker-results>${region.footer}</div>` : '';
+  const footerResults = isWorker ? '' : `<footer class="picker-footer" data-picker-results>${region.footer}</footer>`;
+  return `<div class="candidate-visible-slice"><section class="inline-picker${picker.openedAt && performance.now() - picker.openedAt < 250 ? ' is-opening' : ''}" data-picker="1" data-picker-group="${esc(picker.groupId)}"><header class="picker-bar"><div class="picker-bar-title"><span class="picker-group-icon" aria-hidden="true">${groupIcon}</span><span class="picker-group-title">${esc(groupTitle)}</span><span class="picker-context" data-mobile-context="${esc(mobileContext)}">${esc(context)}</span>${replacing && !picker.mobile && isWorker ? upgradeActionHtml(picker.currentOccupant, 'occupant', true) : ''}${headerResults}</div><div class="picker-bar-end">${keepOpenHtml}${sortHtml}<span class="picker-bar-sep" aria-hidden="true"></span><button type="button" class="picker-close chevron-close" data-picker-action="close" aria-label="Close picker" data-tip="Close picker">${CHEVRON_CLOSE_ICON}</button></div>${filtersHtml}</header>${columns}<div${candidateListAttrs}>${region.rows}</div>${footerResults}</section></div>`;
 }

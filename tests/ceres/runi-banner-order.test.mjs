@@ -11,7 +11,8 @@ function cut(name) {
   const end = source.indexOf('\n}\n', start);
   return source.slice(start, end + 3).replace(/^export /, '');
 }
-const code = ['confirmationPhase', 'confirmationPhaseRank', 'confirmationMessage', 'setConfirmationBanner', 'setConfirmationBannerState'].map(cut).join('\n');
+const helper = source.match(/^const removesRuni = .*$/m)[0];
+const code = helper + '\n' + ['confirmationPhase', 'confirmationPhaseRank', 'confirmationMessage', 'setConfirmationBanner', 'setConfirmationBannerState'].map(cut).join('\n');
 const make = new Function('entryFacts', 'renderConfirmationBanner', `let CERES_CONFIRMATION_BANNER = null;\n${code}\nreturn { setConfirmationBanner, setConfirmationBannerState, banner: () => CERES_CONFIRMATION_BANNER };`);
 
 function setup() { return make(() => ({ where: 'Plot 1', what: '1 move applied' }), () => {}); }

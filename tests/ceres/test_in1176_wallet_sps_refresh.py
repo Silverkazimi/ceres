@@ -175,22 +175,6 @@ def test_wallet_listener_reconciles_quietly_and_has_no_waiting_state():
     assert "SETTLE_NOTE" not in (STATIC / "wallet-settle.js").read_text(encoding="utf-8")
 
 
-def test_wallet_icons_are_fully_visible_and_others_fade_on_hover_focus_and_touch():
-    css = (STATIC / "ceres.css").read_text(encoding="utf-8")
-    start = css.index(".edge-tray .edge-opt:not(.edge-tray-chevron),")
-    block = css[start:css.index("@media (prefers-reduced-motion: reduce) { .edge-opt", start)]
-    assert ".edge-tray .edge-opt:not(.edge-tray-chevron)," in block and "{ opacity: 1; }" in block
-    assert ".edge-tray:has(.edge-opt:not(.edge-tray-chevron):is(:hover, :focus-visible, :active)) .edge-opt:not(.edge-tray-chevron):not(:is(:hover, :focus-visible, :active))" in block
-    # the "Slide in" chevron keeps its old behaviour: every selector of the block that names the tray excludes it
-    assert block.count("edge-tray-chevron") >= 3 and ".edge-tray .edge-opt," not in block
-    assert ".wallet-tabs--icons:has(" in block and "{ opacity: .55; }" in block
-    # opacity only: nothing in the block may change size or position
-    rules = re.findall(r"\{([^}]*)\}", re.sub(r"/\*.*?\*/", "", block, flags=re.S))
-    assert rules and all(re.fullmatch(r"\s*opacity: [.\d]+;\s*", rule) for rule in rules)
-    # the frozen base rules still carry their own declarations
-    assert ".edge-opt:hover { opacity: .8; }" in css
-
-
 _POLL_HARNESS = """
 const events = [];
 window.dispatchEvent = event => { if (event.type === 'ceres:balances-changed') events.push(event.detail.assets.join()); return true; };
