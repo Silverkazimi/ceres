@@ -38,7 +38,8 @@ def test_change_badges_have_structured_tooltips_and_leave_row_50_alone():
                     row.click()
                     continue
                 remove.evaluate("element => element.click()")
-                badges = page.locator(".editor-change-badge")
+                # a plot above the PP cap shows no "Total Base" change, so look on until one does
+                badges = expanded.locator(".editor-change-badge").filter(has_text="Total Base")
                 try:
                     badges.first.wait_for(state="attached", timeout=5_000)
                     selected = True
@@ -48,7 +49,7 @@ def test_change_badges_have_structured_tooltips_and_leave_row_50_alone():
             if not selected:
                 pytest.fail("Snapshot rows matched '#plot-tbody > tr.plot-row', but no rendered '.editor-change-badge' was produced")
 
-            badges = page.locator(".editor-change-badge")
+            badges = expanded.locator(".editor-change-badge")
             assert badges.count() > 0
             for index in range(badges.count()):
                 badge = badges.nth(index)
@@ -67,7 +68,7 @@ def test_change_badges_have_structured_tooltips_and_leave_row_50_alone():
                 if foot is not None:
                     assert foot in (PROJECTED_FOOT, UNKNOWN_FOOT) or (items and foot.startswith(PRODUCTION_FOOT_PREFIX)), foot
 
-            base_badge = page.locator(".editor-change-badge").filter(has_text="Total Base").first
+            base_badge = expanded.locator(".editor-change-badge").filter(has_text="Total Base").first
             assert base_badge.get_attribute("data-tip-key") != base_badge.inner_text()
             # Row 50 (the per-card footer cells) now names its own figure as the tooltip
             # headline (editor.js editorBasePpColumn: `key: figure`); it must never carry a

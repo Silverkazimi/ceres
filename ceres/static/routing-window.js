@@ -154,10 +154,7 @@ function operationFlow(operation, record, editable, excluded) {
   // (maintainer): the outcome box is two rows -- a label over a large amount -- the height of the Pool box beside it.
 }
 
-// open question (maintainer: routing footer has no wallet chooser): when no wallet is ready to sign, the chooser sits
-// left of the sign button, as on every other signing surface, so an expired HiveAuth session reconnects right here.
-// the wallet chooser is ALWAYS shown next to the Sign button (it states which wallet is selected and lets the player switch); every signature, the
-// optional sign-in included, uses the wallet selected here.
+// Not logged in: the login button stands in place of the Sign button (wallet.js).
 export function withWalletChooser(player, signButton) {
   return player ? `<span class="wallet-sign-pair">${walletControlsHtml(player, 'routing-window')}${signButton}</span>` : signButton;
 }

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" class="start-page" data-land199="{{CERES_LAND199}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ceres — Land Board</title>
+<link rel="icon" type="image/png" sizes="100x100" href="/static/favicon.png">
+<script>(function(){try{var t=localStorage.getItem('ceres:theme');document.documentElement.setAttribute('data-theme',t||'dark');}catch(_){document.documentElement.setAttribute('data-theme','dark');}}());</script>
+<link rel="stylesheet" href="/static/ceres.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" href="/static/ceres-phone.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" href="/static/buttons.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" href="/static/wallet.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" href="/static/login.css?v={{CERES_VERSION}}">
+</head>
+<body class="start-page">
+<main id="board-main">
+  <section id="start-page" aria-labelledby="start-page-title" data-view-ready>
+    <h1 id="start-page-title" class="start-title">Your Land, at a glance</h1>
+    <p class="start-lead">Log in once with your Splinterlands account.</p>
+    <img class="start-logo" src="/static/assets/logos/ceres-logo-alchemical-1080.webp" width="1080" height="720" alt="Ceres">
+    <form id="start-form" class="login-box" action="/" method="get">
+      <input type="text" class="ceres-wide-input login-name" data-control-density="comfortable" name="player" placeholder="Account name" autocomplete="username" autocapitalize="none" spellcheck="false" aria-label="Account name" required>
+      <p class="login-with">Log in with</p>
+      <div class="login-wallets" role="group" aria-label="Log in with"><button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-login="keychain"><img class="wallet-logo" src="/static/vendor/wallet/keychain.svg" alt="" aria-hidden="true">Keychain</button><button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-login="hiveauth"><img class="wallet-logo" src="/static/vendor/wallet/hiveauth.svg" alt="" aria-hidden="true">HiveAuth</button></div>
+      <p class="login-small">One approval in your wallet. No transaction, no cost. You stay logged in for 30 days after your last visit.</p>
+    </form>
+    <button type="submit" form="start-form" class="ceres-btn ceres-btn--secondary login-view" data-control-density="comfortable">View only, without a login</button>
+  </section>
+</main>
+<script type="module" src="/static/start-login.js?v={{CERES_VERSION}}"></script>
+</body>
+</html>

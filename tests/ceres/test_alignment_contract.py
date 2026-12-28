@@ -119,6 +119,7 @@ def test_non_contiguous_worker_slots_keep_their_addressable_numbers(live_browser
     page.locator(f"tr.plot-row[data-deed-uid='{deed_uid}']").click()
     worker_group = page.locator(".slot-group[data-group-id='worker']")
     worker_group.wait_for(timeout=30_000)
+    page.locator(".editor-band[data-plot-state='ready']").first.wait_for(timeout=30_000)
     # `.slot-tile-cell` wraps only the 4 addressable worker slots -- the worker
     # group's `.slot-grid` also carries the compact runi/totem/title tiles
     # (rendered inline as `.slot-power` satellites, unwrapped), so an unscoped
@@ -126,23 +127,17 @@ def test_non_contiguous_worker_slots_keep_their_addressable_numbers(live_browser
     tiles = worker_group.locator(".slot-tile-cell .slot-tile")
     assert tiles.count() == 4, "capacity override to 4 did not reach the rendered editor"
 
-    empty_1 = tiles.nth(0)
-    assert "is-empty" in (empty_1.get_attribute("class") or "")
-    assert empty_1.locator(".empty-label").inner_text() == "Add Worker 1"
+    # Cards are drawn strongest first and the empty slots after them, so each tile is found
+    # by its slot number instead of its place on screen.
+    empty = worker_group.locator(".slot-tile-cell .slot-tile.is-empty .empty-label")
+    assert empty.all_inner_texts() == ["Add Worker 1", "Add Worker 3"]
 
     # The occupied tile's label reads "Worker slot N" (editor.js singularises the
     # group label "Workers slot" for the tile copy).
-    occupied_2 = tiles.nth(1)
-    assert "is-empty" not in (occupied_2.get_attribute("class") or "")
-    assert "Worker slot 2" in (occupied_2.get_attribute("aria-label") or "")
-
-    empty_3 = tiles.nth(2)
-    assert "is-empty" in (empty_3.get_attribute("class") or "")
-    assert empty_3.locator(".empty-label").inner_text() == "Add Worker 3"
-
-    occupied_4 = tiles.nth(3)
-    assert "is-empty" not in (occupied_4.get_attribute("class") or "")
-    assert "Worker slot 4" in (occupied_4.get_attribute("aria-label") or "")
+    occupied = worker_group.locator(".slot-tile-cell .slot-tile:not(.is-empty)")
+    labels = occupied.evaluate_all("tiles => tiles.map(tile => tile.getAttribute('aria-label') || '')")
+    assert len(labels) == 2
+    assert sorted(slot for slot in range(1, 5) for label in labels if f"Worker slot {slot}" in label) == [2, 4], labels
     page.close()
 
 
@@ -169,7 +164,7 @@ def test_land_ability_copy_is_plot_wide_and_click_targeted():
         if (clickListeners.length !== 1) {
           throw new Error('expected exactly one delegated click listener from initTooltips(), got ' + clickListeners.length);
         }
-        const onClick = clickListeners[0];
+        const tooltipClick = clickListeners[0];
 
         // The plot-wide copy, read off the real function that builds a
         // single Bloodline ability icon's tooltip.
@@ -211,7 +206,7 @@ def test_land_ability_copy_is_plot_wide_and_click_targeted():
           getAttribute(name) { return name === 'data-ability-tip' ? '1' : null; },
         };
         tooltipEl.hidden = false;
-        onClick({ target: abilityEl, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+        tooltipClick({ target: abilityEl, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
         if (tooltipEl.hidden) {
           throw new Error('a click on an ability icon (a tooltip trigger) closed its tooltip');
         }
@@ -219,7 +214,7 @@ def test_land_ability_copy_is_plot_wide_and_click_targeted():
         // A plain element (no trigger) must close it -- proves the handler
         // discriminates between the two.
         const plainEl = { closest() { return null; }, getAttribute() { return null; } };
-        onClick({ target: plainEl, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+        tooltipClick({ target: plainEl, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
         if (!tooltipEl.hidden) {
           throw new Error('a click on a plain element did not close the tooltip');
         }
@@ -282,8 +277,7 @@ def test_theme_toggle_avatar_image_keeps_the_edge_handles_aligned(live_browser: 
  edge-alignment pass when `.theme-toggle` changes size on its own -- e.g. a future
  avatar image finishing layout inside it. Proves the observer actually fires: inject
  a 56x56 img into the live `.theme-toggle`, let the ResizeObserver + its rAF-debounced
- handler settle, and check the three edge handles (`.theme-picker`, `#wallet-picker`,
- `.badge-bar-head`) are still the same width with the same right edge -- not just that
+ handler settle, and check the two edge handles (`.theme-picker`, `.badge-bar-head`) are still the same width with the same right edge -- not just that
  the observer's source exists."""
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1400, "height": 900})
@@ -298,17 +292,17 @@ def test_theme_toggle_avatar_image_keeps_the_edge_handles_aligned(live_browser: 
           document.querySelector('.theme-picker .theme-toggle').appendChild(img);
         }"""
     )
+    # The picker slides in for 1 s after load; the board can be ready before that ends.
+    page.wait_for_function("() => document.querySelector('.theme-picker').getAnimations().every(a => a.playState !== 'running')", timeout=10_000)
     settle(page)
     geometry = page.evaluate(
         """() => {
           const rect = sel => document.querySelector(sel).getBoundingClientRect();
-          return {picker: rect('.theme-picker'), wallet: rect('#wallet-picker'), flag: rect('.badge-bar-head')};
+          return {picker: rect('.theme-picker'), flag: rect('.badge-bar-head')};
         }"""
     )
-    picker, wallet, flag = geometry["picker"], geometry["wallet"], geometry["flag"]
-    assert picker["width"] == pytest.approx(wallet["width"], abs=1)
+    picker, flag = geometry["picker"], geometry["flag"]
     assert picker["width"] == pytest.approx(flag["width"], abs=1)
-    assert picker["right"] == pytest.approx(wallet["right"], abs=1)
     assert picker["right"] == pytest.approx(flag["right"], abs=1)
     page.close()
 
@@ -316,7 +310,7 @@ def test_theme_toggle_avatar_image_keeps_the_edge_handles_aligned(live_browser: 
 def test_iris_close_never_publishes_transition_widths_to_other_edge_handles(
     live_browser: tuple[Browser, str],
 ) -> None:
-    """Closing Iris must not resize the badge bar, wallet, flag, or header reserve."""
+    """Closing Iris must not resize the badge bar, flag, or header reserve."""
     browser, base_url = live_browser
     page = browser.new_page(
         viewport={"width": 1536, "height": 864},
@@ -348,7 +342,6 @@ def test_iris_close_never_publishes_transition_widths_to_other_edge_handles(
           return {
             edgeWidth: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--edge-w')),
             badgeBarWidth: width('#badge-bar'),
-            walletWidth: width('#wallet-picker'),
             flagWidth: width('#badge-flag'),
             headerRightReserve: parseFloat(getComputedStyle(document.querySelector('header.board-header')).paddingRight),
           };
@@ -363,7 +356,6 @@ def test_iris_close_never_publishes_transition_widths_to_other_edge_handles(
             window.__ir7210Frames.push({
               edgeWidth: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--edge-w')),
               badgeBarWidth: width('#badge-bar'),
-              walletWidth: width('#wallet-picker'),
               flagWidth: width('#badge-flag'),
               headerRightReserve: parseFloat(getComputedStyle(document.querySelector('header.board-header')).paddingRight),
             });
@@ -406,76 +398,6 @@ def test_iris_close_never_publishes_transition_widths_to_other_edge_handles(
         assert maximum <= settled_value + 1, (
             f"{metric} exceeded its settled closed value during Iris open/close: " f"settled={settled_value:.2f}px, max={maximum:.2f}px"
         )
-    page.close()
-
-
-def test_wallet_handle_and_panel_share_every_open_close_frame(
-    live_browser: tuple[Browser, str],
-) -> None:
-    """The edge handle and wallet panel must use one measured motion timeline."""
-    browser, base_url = live_browser
-    page = browser.new_page(viewport={"width": 1440, "height": 900})
-    page.goto(f"{base_url}/?player=sample01")
-    page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=30_000)
-    page.wait_for_selector("#wallet-edge-tab", state="visible", timeout=10_000)
-    page.evaluate(
-        """() => {
-          window.__ir7330Frames = [];
-          window.__ir7330Sampling = true;
-          const clamp = value => Math.max(0, Math.min(1, value));
-          const read = () => {
-            const picker = document.querySelector('#wallet-picker');
-            const tray = picker?.querySelector('.edge-tray');
-            const drawer = document.querySelector('#regional-dec-drawer');
-            const panel = drawer?.querySelector('.dec-drawer-panel');
-            const trayWidth = tray?.getBoundingClientRect().width || 0;
-            const trayTarget = tray?.scrollWidth || 1;
-            const transform = panel && getComputedStyle(panel).transform;
-            const offset = !panel || transform === 'none' ? 0 : Number.parseFloat(transform.split(',')[4]) || 0;
-            const panelWidth = panel?.getBoundingClientRect().width || 1;
-            window.__ir7330Frames.push({
-              pickerTarget: picker?.dataset.open || 'false',
-              pickerAria: document.querySelector('#wallet-edge-tab')?.getAttribute('aria-expanded') || 'false',
-              drawerTarget: drawer?.dataset.walletMotion || 'closed',
-              handleProgress: clamp(trayWidth / trayTarget),
-              panelProgress: drawer?.open ? clamp(1 - offset / panelWidth) : 0,
-              drawerOpen: Boolean(drawer?.open),
-            });
-            if (window.__ir7330Sampling) requestAnimationFrame(read);
-          };
-          requestAnimationFrame(read);
-        }"""
-    )
-
-    page.locator("#wallet-edge-tab").click()
-    page.wait_for_function("document.querySelector('#regional-dec-drawer')?.open === true", timeout=5_000)
-    settle(page)
-    page.set_viewport_size({"width": 1536, "height": 864})
-    settle(page)
-    page.mouse.click(10, 10)
-    page.wait_for_function("document.querySelector('#regional-dec-drawer')?.open === false", timeout=5_000)
-    page.wait_for_function("document.querySelector('#wallet-picker')?.dataset.open === 'false'", timeout=5_000)
-    page.evaluate(
-        """() => {
-          window.__ir7330Sampling = false;
-          return window.__ir7330Frames;
-        }"""
-    )
-    frames = page.evaluate("() => window.__ir7330Frames")
-
-    assert frames, "the requestAnimationFrame sampler captured no frames"
-    for frame in frames:
-        assert frame["pickerTarget"] == ("true" if frame["drawerTarget"] == "open" else "false")
-        assert abs(frame["handleProgress"] - frame["panelProgress"]) <= 0.08, frame
-        if frame["handleProgress"] >= 0.99:
-            assert frame["panelProgress"] >= 0.90, frame
-        if frame["panelProgress"] >= 0.99:
-            assert frame["handleProgress"] >= 0.90, frame
-        if frame["handleProgress"] <= 0.01 or frame["panelProgress"] <= 0.01:
-            assert frame["handleProgress"] <= 0.01 and frame["panelProgress"] <= 0.01, frame
-    assert any(frame["pickerTarget"] == "true" and frame["drawerOpen"] for frame in frames)
-    assert any(frame["pickerTarget"] == "false" and not frame["drawerOpen"] for frame in frames)
-    assert frames[-1]["pickerAria"] == "false"
     page.close()
 
 
@@ -570,8 +492,8 @@ def test_mobile_theme_toggle_only_occupies_the_open_filter_sheet(live_browser: t
     assert closed_dock["display"] == "none"
     assert all(value == 0 for value in closed_dock["rect"].values()), "closed mobile dock must have a zero rect"
 
-    go_hit = _centre_hit("#player-go-btn")
-    assert go_hit["matches"], f"mobile Go centre hit {go_hit['hit']} at ({go_hit['x']}, {go_hit['y']})"
+    player_hit = _centre_hit("#player-input")
+    assert player_hit["matches"], f"player field centre hit {player_hit['hit']} at ({player_hit['x']}, {player_hit['y']})"
 
     page.locator("#mobile-filters-btn").click()
     picker = page.locator(".theme-picker .theme-toggle")

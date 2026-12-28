@@ -25,7 +25,7 @@ def test_planning_entry_switch_and_retry_schedule_unmounted_plots():
 (async () => {
   globalThis.Event = class { constructor(type) { this.type = type; } };
   document.body.dataset = {};
-  BOARD = {player: 'player0014', generated_at: 'stamp', plots: [
+  BOARD = {player: 'player0016', generated_at: 'stamp', plots: [
     {deed_uid: 'a', plot: '1'}, {deed_uid: 'b', plot: '2'}, {deed_uid: 'c', plot: '3'}], totals: {}};
   const calls = [];
   fetch = async (url, init) => {
@@ -67,7 +67,7 @@ def test_quiet_load_board_schedules_all_planned_rows_before_render():
 (async () => {
   globalThis.Event = class { constructor(type) { this.type = type; } };
   document.body.dataset = {};
-  BOARD = {player: 'player0014', generated_at: 'old', plots: [], totals: {}};
+  BOARD = {player: 'player0016', generated_at: 'old', plots: [], totals: {}};
   const store = boardPlanningStore();
   await store.setPlacement({deed_uid: 'a', group_id: 'worker', slot_index: 0, asset_ref: 'x'});
   await store.setPlacement({deed_uid: 'c', group_id: 'worker', slot_index: 0, asset_ref: 'y'});
@@ -81,7 +81,7 @@ def test_quiet_load_board_schedules_all_planned_rows_before_render():
           base_pp: 1, construction_pp: 1, harvest_pp: 1, capacity: {worker_count: 1, card_capacity: 5}}))})};
     }
     if (String(url).startsWith('/api/board')) return {ok: true, status: 200, json: async () => ({
-      player: 'player0014', generated_at: 'new', plots: [
+      player: 'player0016', generated_at: 'new', plots: [
         {deed_uid: 'a', plot: '1'}, {deed_uid: 'b', plot: '2'}, {deed_uid: 'c', plot: '3'}], totals: {}})};
     throw Error('unexpected endpoint ' + url);
   };

@@ -36,7 +36,6 @@ class ChangesLayoutGuard(unittest.TestCase):
         header = CHECKOUT[header_start:CHECKOUT.index("</header>", header_start)]
         signing = CHECKOUT.split("const signingSummary =", 1)[1].split("const note =", 1)[0]
         signing_card = CHECKOUT.split("const signingCard", 1)[1].split("return `<header", 1)[0]
-        footer = CHECKOUT.split('+ `<footer class="hm-foot"><span class="hm-note ch-signing-note"', 1)[1]
         self.assertNotIn("signingSummary", header)
         self.assertIn("signatureParts.join(', ')", signing)
         self.assertIn("${esc(signingSummary)}", signing_card)

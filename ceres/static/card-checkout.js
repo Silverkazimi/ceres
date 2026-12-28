@@ -299,9 +299,8 @@ function confirmHtml(quote) {
     ${txs > 1 ? `<p class="co-split">${esc(`Your wallet asks ${txs} times, once per purchase of up to ${quote.max_per_transaction || 150} listings.`)}</p>` : ''}
     <p class="co-pay-balance">You have ${amountHtml(cur, c.balance)}</p>
     <p class="co-key">Pay with ${esc(cur === 'DEC' ? 'DEC' : 'Credits')}. Your wallet asks for your <b>Active</b> key.${maxGroupsOf(co.items).length ? ` ${esc(TWO_SIGNATURES)} The combine (Posting key) is asked for only after every copy is confirmed bought.` : ''}</p>
-    ${ready ? '' : `<div class="co-wallet">${walletControlsHtml(co.player, 'co-wallet')}</div>`}
     <p class="cm-note co-undo" data-state="sold" role="note">${esc(UNDO_TEXT)}</p>
-    <div class="co-pay-head">${buy}</div></section>`;
+    <div class="co-pay-head">${ready ? buy : walletControlsHtml(co.player, 'co-wallet', { label: 'Log in to buy' })}</div></section>`;
 }
 
 // red only for a definite no -- the game's

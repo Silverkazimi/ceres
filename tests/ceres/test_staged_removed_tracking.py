@@ -95,4 +95,4 @@ def test_a_staged_sync_never_re_triggers_itself():
     """the production server  polled /api/me/staged every two seconds: the sync's own store write fired the change listener, which scheduled another sync."""
     js = (Path(__file__).parents[2] / "ceres/static/staged-sync.js").read_text()
     assert "!running && !stagedSavedHere(name)" in js      # only a REAL change of this device's staged changes starts a push
-    assert "if (!stagedSavedHere(name)) schedule();" in js  # and a change queued during a sync only counts if it is real
+    assert "if (account() !== name || !stagedSavedHere(name)) schedule();" in js  # and a change queued during a sync only counts if it is real, or for another board

@@ -102,6 +102,7 @@ context.window.localStorage = context.localStorage;
 context.__store = __store;
 const __regionalTrigger = { innerHTML: '', addEventListener() {}, focus() {} };
 const __regionalPanel = { innerHTML: '', querySelector() { return null; } };
+document.head = { append(node) { node.onload?.(); } };
 document.body = { append(node) { context.__regionalDrawer = node; } };
 document.getElementById = id => id === 'regional-dec-button' ? __regionalTrigger : null;
 document.createElement = tag => {
@@ -178,8 +179,7 @@ def test_dec_unprovable_entry_has_no_button_and_blocks_nothing():
   const html = globalThis.__regionalDrawer.__panel.innerHTML;
   if (/data-dec="dismiss"|>Dismiss</.test(html)) throw Error('a Dismiss control is still rendered');
   if (!/cannot prove whether this change was sent/.test(html) || !/dec-unprovable/.test(html)) throw Error('no honest unprovable line: ' + html.slice(0, 400));
-  const stake = html.match(/<button[^>]*data-dec="stake"[^>]*>/);
-  if (!stake || / disabled/.test(stake[0])) throw Error('Stake is blocked by an unprovable entry: ' + (stake && stake[0]));
+  if (/ww-outcome/.test(html)) throw Error('an unprovable entry hides the form: ' + html.slice(0, 400));
   console.log('IR9545_DEC_UNPROVABLE_OK');
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
 """, entry=STATIC / "regional-dec.js", extra_context_js=_REGIONAL_CONTEXT)

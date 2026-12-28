@@ -227,7 +227,8 @@ def test_claim_ui_is_wired():
     from pathlib import Path
     regional = (Path(__file__).parents[2] / "ceres" / "static" / "regional-dec.js").read_text()
     assert "claimAction(D, action.slice(6), render, account, () => Promise.all([loadWallet({ quiet: true }), loadRewards()]))" in regional
-    assert "withClaimInRewards(walletResourceHtml(D.tab, D.wallet, D.walletBusy), D.tab === 'SPS' ? claimHtml(D) : '')" in regional  # the Claim button closes the rewards card; the swap card follows
+    window = (Path(__file__).parents[2] / "ceres" / "static" / "wallet-window.js").read_text()
+    assert "claimHtml(D)" in window
     claim = (Path(__file__).parents[2] / "ceres" / "static" / "wallet-claim.js").read_text()
     assert "walletSignLabelHtml('Claim and sign with')" in claim
     assert "requestBroadcastThroughGate(D.player, fresh.operations" in claim
@@ -266,7 +267,7 @@ def test_tab_guard_allows_dec_and_sps_while_only_pending_blocks():
     assert "export function tabSwitchAllowed(D, tab) {" in js
     assert "if (!WALLET_TABS.includes(tab) || D.review || D.claim.review || D.busy) return false;" in js
     assert "if (((D.pending && !decUnprovable(D.pending)) || D.claim.pending) && !['DEC', 'SPS'].includes(tab)) return false;" in js
-    assert "if (!tabSwitchAllowed(D, tab) || swapLocked(D.player)) return;" in js  # a swap in flight keeps its tab
+    assert "const windowTabOpen = tab => !D.signing && !D.claim.busy && !swapLocked(D.player) && tabSwitchAllowed(" in js  # a swap in flight keeps its tab
 
 
 # staked DEC.
@@ -337,11 +338,8 @@ def test_pool_number_error_messages_are_family_specific():
 def test_staked_dec_line_source_guard_and_removed_evp_call():
     from pathlib import Path
     js = (Path(__file__).parents[2] / "ceres" / "static" / "regional-dec.js").read_text()
-    assert "function stakedDecHtml(wallet)" in js
-    assert "Staked DEC " in js
     assert "EVP" not in js
-    assert "${stakedDecHtml(D.wallet)}" in js
-    assert "regionLabel(r.region_uid)" in js  # per-region tooltip text
+    assert " staked" in (Path(__file__).parents[2] / "ceres" / "static" / "wallet-window.js").read_text()
     route = (Path(__file__).parents[2] / "ceres" / "routes_wallet.py").read_text()
     assert "stake_evp_pending" not in route
     assert "evp_pending" not in route

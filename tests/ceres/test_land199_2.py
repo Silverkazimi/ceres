@@ -31,6 +31,10 @@ def test_outpost_only_on_occupied_and_old_worksites_gone(monkeypatch):
     assert legal_targets('Tundra', None, 'occupied', '') == ['wood', 'essence', 'sps']
     for status in ('natural', 'magical', 'occupied'):
         assert not {'research', 'aura'} & set(legal_targets('Plains', None, status, 'life'))
+    legacy = build_swap_targets(terrain='Mountain', current_resource='research', status='magical', magic_type='fire',
+        total_construction_pp=100_000, total_boost=0, deed_status_token_boost=0, total_work_per_hour=10)
+    assert legacy[0]['target'] == 'research' and legacy[0]['is_current']
+    assert [tile['target'] for tile in legacy if not tile['is_current']] == ['iron', 'sparkstone', 'sps']
 
 
 def test_affinity_table_for_all_terrains():
@@ -39,6 +43,19 @@ def test_affinity_table_for_all_terrains():
                 'badlands': 'SPARKSTONE', 'river': 'STORM', 'lake': 'STORM', 'swamp': 'SOUL', 'bog': 'SOUL',
                 'desert': 'HELIO', 'caldera': 'HELIO', 'tundra': 'ESSENCE', 'canyon': 'ESSENCE'}
     assert {k: v[3] for k, v in AFFINITY.items()} == expected
+
+
+def test_board_terrain_food_shows_native_and_plot_specific_outputs(monkeypatch, report):
+    from ceres.board import project_board
+
+    monkeypatch.setenv('CERES_LAND199', '1')
+    plot = report['plots'][0]
+    plot['facts'].update(terrain='Mountain', status='magical', magic_type='fire')
+    row = next(item for item in project_board(report, lean=True)['plots'] if item['deed_uid'] == plot['deed_uid'])
+    assert row['terrain_food'] == {'element': 'Fire', 'food': 'FROXMASH', 'outputs': [
+        {'worksite': 'Ore Mine', 'resources': ['IRON', 'TIN', 'COPPER', 'RHODIUM', 'VANADIUM']},
+        {'worksite': 'Ember Forge', 'resources': ['SPARKSTONE']},
+    ]}
 
 
 def test_worksite_mint_rates_and_food(monkeypatch):
@@ -169,7 +186,7 @@ def test_tower_survives_lean_board_and_expanded_plot(monkeypatch, report):
         assert row['building']['orders']
     from ceres.building_broadcast import build_work_order_preview
     preview = build_work_order_preview(report, uid, account='player0006', action='place',
-                                       body={'symbol': 'GRAIN', 'qty': 1})
+                                       body={'symbol': 'RESEARCH', 'qty': 1})
     assert preview['kind'] == 'work_order_place'
 
 
@@ -240,10 +257,14 @@ def test_building_picker_uses_wrapped_full_size_worker_tiles():
     # the flowing slot groups continue to use their real capacity.
     assert "buildingCapacity = !!renderRow.building && !!worker" in editor
     assert "group.capacity > 20 && !row.building" in editor
-    assert '.slot-editor.is-building .editor-band .slot-group[data-group-id="worker"] > .slot-grid {' in css
-    assert '.slot-editor.is-building .slot-batch { display: contents; }' in css
-    assert 'grid-template-columns: repeat(5, 6.7rem)' in css
-    assert 'max-block-size: min(29rem, 54dvh)' in css
+    assert "slot-batch" not in css
+    # One sideways strip of full-size tiles replaced the five-column grid with its own height limit.
+    start = css.index('.slot-editor.is-expanded-capacity .editor-band .slot-group[data-group-id="worker"] > .slot-grid {')
+    strip = css[start:css.index("}", start)]
+    assert all(rule in strip for rule in ("display: flex;", "flex-wrap: nowrap;", "overflow: auto hidden;"))
+    tile = css.index('.slot-editor.is-expanded-capacity .slot-group[data-group-id="worker"] .slot-grid > :is(')
+    assert "flex: 0 0 var(--slot-w);" in css[tile:css.index("}", tile)]
+    assert 'grid-template-columns: repeat(5, 6.7rem)' not in css
 
 
 def test_wallet_icons_keep_one_horizontal_row():

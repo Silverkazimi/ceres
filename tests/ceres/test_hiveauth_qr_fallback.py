@@ -1,62 +1,95 @@
-""": saved HiveAuth sign-in must recover to a fresh QR without a live server."""
+""": a login over a saved HiveAuth connection must recover to a fresh QR code without a live server. Since 28 Dec 2026 in the one login box."""
 
 import pytest
 
-from tests.ceres.test_account_menu import run
-
+from tests.ceres.test_single_login_ui import run
 
 SETUP = r"""
-selectAccountWallet('alice', 'hiveauth');
-const baseFetch = fetch;
-fetch = (url, init) => String(url).startsWith('/api/me/')
-  ? Promise.resolve({ status: 404, json: async () => ({}), headers: { get() { return null; } } })
-  : baseFetch(url, init);
-window.fetch = fetch;
+rememberWallet('alice', 'hiveauth');
 localStorage.setItem('ceres:hiveauth-session:v1:alice', JSON.stringify({
   account: 'alice', username: 'alice', token: 'saved-token', key: 'saved-key', expire: Date.now() + 60000,
 }));
 const oldWorker = createHiveAuthWorker('alice', Date.now() + 60000);
-mountAccountMenu();
-__button.click({ stopPropagation() {} });
-const click = action => __panel.click({
-  target: { closest: selector => selector === '[data-account]' ? { dataset: { account: action }, disabled: false } : null },
-  stopPropagation() {},
-});
-click('player0018');
-await new Promise(resolve => setTimeout(resolve, 20));
-const challenge = oldWorker.messages.find(message => message.action === 'challenge');
-if (!challenge || oldWorker.messages.some(message => message.action === 'connect')) throw Error('saved session did not select challenge');
-if (!__panel.innerHTML.includes('Confirm in the Hive Keychain app') || __panel.innerHTML.includes('wallet-qr')) throw Error('saved session did not reproduce no-QR wait');
-if (!walletControlsHtml('alice').includes('data-wallet-pair-again')) throw Error('shared wallet request has no QR recovery action');
+mountStartLogin(__host, 'alice');
+startLogin('hiveauth');
+await until(() => oldWorker.messages.some(m => m.action === 'challenge'));
+const challenge = oldWorker.messages.find(m => m.action === 'challenge');
+check(challenge && !oldWorker.messages.some(m => m.action === 'connect'), 'the saved connection is asked first');
+check(__host.innerHTML.includes('Approve in the Keychain app') && !__host.innerHTML.includes('login-qr'), 'no code while the phone is asked');
+"""
+FRESH = r"""
+const newWorker = __workers.at(-1);
+const connect = newWorker.messages.find(m => m.action === 'connect');
+check(newWorker !== oldWorker && oldWorker.terminated && connect?.message === 'login text' && !connect.credentials, 'a fresh pairing with the same login text');
+newWorker.onmessage({ data: { id: connect.id, type: 'auth-wait', link: 'has://new-pairing', svg: '<svg id="fresh"></svg>' } });
+check(__host.innerHTML.includes('id="fresh"'), 'the fresh code is shown');
 """
 
 
-def test_saved_session_wait_offers_pair_again_and_new_qr():
+def test_a_silent_phone_offers_a_new_code_that_completes_the_login():
     run(SETUP + r"""
-if (!__panel.innerHTML.includes('data-account="pair-again"') || !__panel.innerHTML.includes('Pair again with a QR code')) throw Error('no recovery action while the old phone pairing is silent');
-click('pair-again');
-const newWorker = __workers.at(-1);
-const connect = newWorker?.messages.find(message => message.action === 'connect');
-if (newWorker === oldWorker || !oldWorker.terminated || !connect || connect.message !== 'login text' || connect.credentials) throw Error('pair again did not start a fresh login QR request');
-if (localStorage.getItem('ceres:hiveauth-session:v1:alice')) throw Error('pair again kept obsolete saved pairing');
-newWorker.onmessage({ data: { id: connect.id, type: 'auth-wait', link: 'has://new-pairing', svg: '<svg></svg>' } });
-if (!__panel.innerHTML.includes('HiveAuth connection QR code') || !__panel.innerHTML.includes('has://new-pairing')) throw Error('fresh QR missing after pair again');
+check(__host.innerHTML.includes('Show a QR code instead'), 'a way out while the old pairing is silent');
+pairAccountWalletAgain('alice');
+check(!localStorage.getItem('ceres:hiveauth-session:v1:alice'), 'the obsolete pairing is gone');
+""" + FRESH + r"""
 const expire = Date.now() + 60000;
 newWorker.onmessage({ data: { id: connect.id, type: 'connected', account: 'alice', expire,
   credentials: { account: 'alice', username: 'alice', token: 'new-token', key: 'new-key', expire }, signature: 'a'.repeat(130) } });
-await new Promise(resolve => setTimeout(resolve, 20));
-if (!hasSession('alice') || !__panel.innerHTML.includes('Signed in as alice')) throw Error('fresh QR approval did not complete the original sign-in');
+await until(() => hasLogin('alice'));
+check(hasLogin('alice') && walletReady('alice'), 'logged in');
 """)
 
 
 @pytest.mark.parametrize("response", ["challenge-failed", "declined", "not-sent"])
-def test_rejected_challenge_automatically_starts_fresh_qr(response):
-    run(SETUP + r"""
-oldWorker.onmessage({ data: { id: challenge.id, type: RESPONSE } });
-const newWorker = __workers.at(-1);
-const connect = newWorker?.messages.find(message => message.action === 'connect');
-if (newWorker === oldWorker || !oldWorker.terminated || !connect || connect.message !== 'login text' || connect.credentials) throw Error('failed challenge did not restart sign-in with fresh pairing');
-newWorker.onmessage({ data: { id: connect.id, type: 'auth-wait', link: 'has://after-error', svg: '<svg></svg>' } });
-if (!__panel.innerHTML.includes('HiveAuth connection QR code')) throw Error('automatic fallback QR missing');
-click('cancel');
-""".replace("RESPONSE", repr(response)))
+def test_a_rejected_request_starts_a_fresh_code_by_itself(response):
+    run(SETUP + "oldWorker.onmessage({ data: { id: challenge.id, type: RESPONSE } });".replace("RESPONSE", repr(response)) + FRESH)
+
+
+PAIR = r"""
+const fail = reason => { const w = __workers.at(-1); w.onmessage({ data: { id: w.messages.find(m => m.action === 'connect').id, type: 'connect-failed', reason } }); };
+const show = link => { const w = __workers.at(-1); w.onmessage({ data: { id: w.messages.find(m => m.action === 'connect').id, type: 'auth-wait', link, svg: `<svg id="${link}"></svg>` } }); };
+mountStartLogin(__host, 'alice');
+startLogin('hiveauth');
+await connectAsked();
+show('first');
+"""
+
+
+def test_a_refused_first_scan_gets_a_new_code_twice_and_then_ends():
+    run(PAIR + r"""
+check(__host.innerHTML.includes('Unlock the Keychain app before you scan'), 'a hint beside the code');
+for (const link of ['second', 'third']) {
+  const before = __workers.length;
+  fail('refused');
+  check(__workers.length === before + 1, 'a refused scan starts a new request');
+  check(__workers.at(-1).messages.find(m => m.action === 'connect').message === 'login text', 'the login text is kept');
+  show(link);
+  check(__host.innerHTML.includes(`id="${link}"`) && __host.innerHTML.includes('Not connected yet'), 'the new code and the reason');
+}
+const last = __workers.length;
+fail('refused'); await wait();
+check(__workers.length === last && __host.innerHTML.includes('login-name') && !verified().length, 'it ends at the form, where both wallets can be tried again');
+""")
+
+
+def test_a_proven_refusal_ends_at_once():
+    run(PAIR + r"""
+const before = __workers.length;
+fail('declined'); await wait();
+check(__workers.length === before && __host.innerHTML.includes('login-name'), 'a real refusal is not asked again');
+""")
+
+
+def test_a_refusal_keeps_a_stored_session():
+    run(r"""
+rememberWallet('alice', 'hiveauth');
+const key = 'ceres:hiveauth-session:v1:alice';
+localStorage.setItem(key, JSON.stringify({ account: 'alice', username: 'alice', token: 't', key: 'k', expire: Date.now() + 60000 }));
+connectHiveAuth('alice');
+for (let i = 0; i < 3; i += 1) {
+  const worker = __workers.at(-1), request = worker.messages.find(m => m.action === 'connect');
+  check(request.credentials, 'the stored session is used');
+  worker.onmessage({ data: { id: request.id, type: 'connect-failed', reason: 'refused' } });
+}
+check(localStorage.getItem(key), 'an unproven refusal keeps a valid session');
+""")

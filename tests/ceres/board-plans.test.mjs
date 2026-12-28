@@ -27,21 +27,21 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test('v1 migration keeps placement bytes and the old key', () => {
   const storage = memoryStorage();
-  const old = { version: 1, account: 'player0014', revision: 9, selected_id: 'legacy-id', plans: [
-    { id: 'legacy-id', name: 'Plan 1', account: 'player0014', revision: 3, placements: [
+  const old = { version: 1, account: 'player0016', revision: 9, selected_id: 'legacy-id', plans: [
+    { id: 'legacy-id', name: 'Plan 1', account: 'player0016', revision: 3, placements: [
       { deed_uid: 'plot-a', group_id: 'worker', slot_index: 0, asset_ref: 'card-a', name: 'Named Card' }] }] };
   const raw = JSON.stringify(old);
-  storage.setItem(boardPlanStoreKey('player0014'), raw);
-  const snapshot = createBoardPlanStore(storage, 'player0014').load();
+  storage.setItem(boardPlanStoreKey('player0016'), raw);
+  const snapshot = createBoardPlanStore(storage, 'player0016').load();
   assert.equal(snapshot.selectedId, 'legacy-id');
   assert.deepEqual(snapshot.plans[0].placements, old.plans[0].placements);
-  assert.equal(storage.getItem(boardPlanStoreKey('player0014')), raw);
-  assert.equal(JSON.parse(storage.getItem(boardPlanV2Key('player0014'))).schema_version, 2);
+  assert.equal(storage.getItem(boardPlanStoreKey('player0016')), raw);
+  assert.equal(JSON.parse(storage.getItem(boardPlanV2Key('player0016'))).schema_version, 2);
 });
 
 test('named setup CRUD, tombstone, undo, and duplicate without run state', async () => {
   const storage = memoryStorage();
-  const store = createBoardPlanStore(storage, 'player0014'); store.load();
+  const store = createBoardPlanStore(storage, 'player0016'); store.load();
   const original = store.snapshot().selectedId;
   await store.create('Grain');
   const grain = store.snapshot().selectedId;
@@ -63,14 +63,14 @@ test('named setup CRUD, tombstone, undo, and duplicate without run state', async
 
 test('different setup edits merge by stable id across tabs', async () => {
   const storage = memoryStorage();
-  const setup = createBoardPlanStore(storage, 'player0014'); setup.load();
+  const setup = createBoardPlanStore(storage, 'player0016'); setup.load();
   const original = setup.snapshot().selectedId;
   await setup.create('Other'); const other = setup.snapshot().selectedId;
-  const a = createBoardPlanStore(storage, 'player0014'); a.load();
-  const b = createBoardPlanStore(storage, 'player0014'); b.load();
+  const a = createBoardPlanStore(storage, 'player0016'); a.load();
+  const b = createBoardPlanStore(storage, 'player0016'); b.load();
   await a.rename(original, 'Original renamed');
   await b.rename(other, 'Other renamed');
-  const saved = createBoardPlanStore(storage, 'player0014').load();
+  const saved = createBoardPlanStore(storage, 'player0016').load();
   assert.equal(saved.plans.length, 2);
   assert.equal(saved.plans.find((plan) => plan.id === original).name, 'Original renamed');
   assert.equal(saved.plans.find((plan) => plan.id === other).name, 'Other renamed');
@@ -79,26 +79,26 @@ test('different setup edits merge by stable id across tabs', async () => {
 test('account keys stay isolated and commits enter the account lock', async () => {
   const storage = memoryStorage();
   let lockCalls = 0;
-  const owner = createBoardPlanStore(storage, 'player0014', { lock: (task) => { lockCalls++; return task(); } });
+  const owner = createBoardPlanStore(storage, 'player0016', { lock: (task) => { lockCalls++; return task(); } });
   const other = createBoardPlanStore(storage, 'other01');
   owner.load(); other.load();
   await owner.create('My setup');
   assert.equal(lockCalls, 1);
   assert.equal(other.snapshot().plans.length, 1);
   assert.equal(other.snapshot().plans[0].name, 'Plan 1');
-  assert.notEqual(boardPlanV2Key('player0014'), boardPlanV2Key('other01'));
+  assert.notEqual(boardPlanV2Key('player0016'), boardPlanV2Key('other01'));
 });
 
 test('concurrent delete and edit retain the edited setup as a conflict copy', async () => {
   const storage = memoryStorage();
-  const seed = createBoardPlanStore(storage, 'player0014'); seed.load();
+  const seed = createBoardPlanStore(storage, 'player0016'); seed.load();
   await seed.create('Other');
   const id = seed.snapshot().selectedId;
-  const deleting = createBoardPlanStore(storage, 'player0014'); deleting.load();
-  const editing = createBoardPlanStore(storage, 'player0014'); editing.load();
+  const deleting = createBoardPlanStore(storage, 'player0016'); deleting.load();
+  const editing = createBoardPlanStore(storage, 'player0016'); editing.load();
   await editing.rename(id, 'Edited in other tab');
   await deleting.delete(id);
-  const saved = createBoardPlanStore(storage, 'player0014').load();
+  const saved = createBoardPlanStore(storage, 'player0016').load();
   assert.ok(saved.tombstones[id]);
   assert.equal(saved.plans.some((plan) => plan.id === id), false);
   assert.equal(saved.plans.filter((plan) => plan.name.includes('conflict copy')).length, 0,
@@ -107,16 +107,16 @@ test('concurrent delete and edit retain the edited setup as a conflict copy', as
 
 test('undo deletion survives an unrelated tab save', async () => {
   const storage = memoryStorage();
-  const initial = createBoardPlanStore(storage, 'player0014'); initial.load();
+  const initial = createBoardPlanStore(storage, 'player0016'); initial.load();
   const first = initial.snapshot().selectedId;
   await initial.create('Other');
   const other = initial.snapshot().selectedId;
-  const deleting = createBoardPlanStore(storage, 'player0014'); deleting.load();
+  const deleting = createBoardPlanStore(storage, 'player0016'); deleting.load();
   const deleted = await deleting.delete(other);
-  const elsewhere = createBoardPlanStore(storage, 'player0014'); elsewhere.load();
+  const elsewhere = createBoardPlanStore(storage, 'player0016'); elsewhere.load();
   await elsewhere.rename(first, 'Renamed elsewhere');
   await deleting.undoDelete(deleted.deleted);
-  const saved = createBoardPlanStore(storage, 'player0014').load();
+  const saved = createBoardPlanStore(storage, 'player0016').load();
   assert.equal(saved.tombstones[other], undefined);
   assert.equal(saved.plans.find((plan) => plan.id === other).name, 'Other');
   assert.equal(saved.plans.find((plan) => plan.id === first).name, 'Renamed elsewhere');
@@ -124,47 +124,47 @@ test('undo deletion survives an unrelated tab save', async () => {
 
 test('quota failure leaves durable revision, holds unsaved edit, and permits retry', async () => {
   const storage = memoryStorage();
-  const store = createBoardPlanStore(storage, 'player0014'); store.load();
-  const saved = storage.getItem(boardPlanV2Key('player0014'));
+  const store = createBoardPlanStore(storage, 'player0016'); store.load();
+  const saved = storage.getItem(boardPlanV2Key('player0016'));
   const set = storage.setItem;
   let fail = true;
-  storage.setItem = (key, value) => { if (fail && key === boardPlanV2Key('player0014')) throw new Error('quota'); set(key, value); };
+  storage.setItem = (key, value) => { if (fail && key === boardPlanV2Key('player0016')) throw new Error('quota'); set(key, value); };
   await assert.rejects(store.rename(store.snapshot().selectedId, 'Unsaved'), /quota/);
-  assert.equal(storage.getItem(boardPlanV2Key('player0014')), saved);
+  assert.equal(storage.getItem(boardPlanV2Key('player0016')), saved);
   assert.equal(store.snapshot().dirty, true);
   assert.throws(() => store.create('Cannot switch'), /unsaved changes/);
   fail = false;
   await store.persist();
-  assert.equal(readSelectedBoardPlan(storage, 'player0014').name, 'Unsaved');
+  assert.equal(readSelectedBoardPlan(storage, 'player0016').name, 'Unsaved');
 });
 
 test('stale second store places into the latest selected setup', async () => {
   const storage = memoryStorage();
-  const a = createBoardPlanStore(storage, 'player0014'); a.load();
+  const a = createBoardPlanStore(storage, 'player0016'); a.load();
   const x = a.snapshot().selectedId;
   await a.create('Y'); const y = a.snapshot().selectedId;
   await a.select(x);
-  const b = createBoardPlanStore(storage, 'player0014'); b.load();
+  const b = createBoardPlanStore(storage, 'player0016'); b.load();
   await b.select(y);
   await a.setPlacement({ deed_uid: 'plot-y', group_id: 'worker', slot_index: 0, asset_ref: 'asset-y' });
   assert.equal(a.snapshot().selectedId, y);
   assert.equal(a.selected().placements[0].asset_ref, 'asset-y');
-  assert.equal(createBoardPlanStore(storage, 'player0014').load().plans.find((plan) => plan.id === x).placements.length, 0);
+  assert.equal(createBoardPlanStore(storage, 'player0016').load().plans.find((plan) => plan.id === x).placements.length, 0);
 });
 
 test('corrupt primary can restore the verified backup; newer schema cannot', async () => {
   const storage = memoryStorage();
-  const seed = createBoardPlanStore(storage, 'player0014'); seed.load();
-  const saved = createBoardPlanStore(storage, 'player0014'); saved.load();
+  const seed = createBoardPlanStore(storage, 'player0016'); seed.load();
+  const saved = createBoardPlanStore(storage, 'player0016'); saved.load();
   await saved.rename(saved.snapshot().selectedId, 'Last saved');
-  storage.setItem(`${boardPlanV2Key('player0014')}:backup`, storage.getItem(boardPlanV2Key('player0014')));
-  storage.setItem(boardPlanV2Key('player0014'), '{broken');
-  const recover = createBoardPlanStore(storage, 'player0014');
+  storage.setItem(`${boardPlanV2Key('player0016')}:backup`, storage.getItem(boardPlanV2Key('player0016')));
+  storage.setItem(boardPlanV2Key('player0016'), '{broken');
+  const recover = createBoardPlanStore(storage, 'player0016');
   assert.equal(recover.load().readOnly, true);
   assert.equal(recover.restoreBackup().readOnly, false);
   assert.equal(recover.selected().name, 'Last saved');
-  storage.setItem(boardPlanV2Key('player0014'), JSON.stringify({ schema_version: 3, account: 'player0014' }));
-  const future = createBoardPlanStore(storage, 'player0014');
+  storage.setItem(boardPlanV2Key('player0016'), JSON.stringify({ schema_version: 3, account: 'player0016' }));
+  const future = createBoardPlanStore(storage, 'player0016');
   assert.equal(future.load().readOnly, true);
   assert.throws(() => future.restoreBackup(), /No recoverable backup/);
 });
@@ -175,27 +175,27 @@ test('verified main write fits alongside the previous one-envelope backup', asyn
   const limit = 2;
   storage.setItem = (key, value) => {
     const next = new Map(storage.data); next.set(key, String(value));
-    const envelopes = [...next].filter(([k]) => k.startsWith(boardPlanV2Key('player0014'))).length;
+    const envelopes = [...next].filter(([k]) => k.startsWith(boardPlanV2Key('player0016'))).length;
     if (envelopes > limit) throw new Error('quota');
     baseSet(key, value);
   };
-  const store = createBoardPlanStore(storage, 'player0014'); store.load();
+  const store = createBoardPlanStore(storage, 'player0016'); store.load();
   await store.rename(store.snapshot().selectedId, 'Fits');
   assert.equal(store.selected().name, 'Fits');
-  assert.ok(storage.getItem(`${boardPlanV2Key('player0014')}:backup`));
+  assert.ok(storage.getItem(`${boardPlanV2Key('player0016')}:backup`));
 });
 
 test('undo of deleting the last setup removes only its unchanged empty replacement; writes prune old tombstones', async () => {
   const storage = memoryStorage();
-  const store = createBoardPlanStore(storage, 'player0014'); store.load();
+  const store = createBoardPlanStore(storage, 'player0016'); store.load();
   const deleted = await store.delete(store.snapshot().selectedId);
   await store.undoDelete(deleted.deleted);
   assert.equal(store.snapshot().plans.length, 1);
   assert.equal(store.snapshot().plans[0].name, 'Plan 1');
-  const envelope = JSON.parse(storage.getItem(boardPlanV2Key('player0014')));
+  const envelope = JSON.parse(storage.getItem(boardPlanV2Key('player0016')));
   envelope.tombstones['old-plan'] = new Date(Date.now() - 31 * 86400000).toISOString();
   envelope.revision += 1;
-  storage.setItem(boardPlanV2Key('player0014'), JSON.stringify(envelope));
+  storage.setItem(boardPlanV2Key('player0016'), JSON.stringify(envelope));
   store.refresh();
   await store.rename(store.snapshot().selectedId, 'Prune');
   assert.equal(store.snapshot().tombstones['old-plan'], undefined);
@@ -203,15 +203,15 @@ test('undo of deleting the last setup removes only its unchanged empty replaceme
 
 test('unsupported v2 refuses mutation and corrupt primary retains previous good revision', async () => {
   const storage = memoryStorage();
-  storage.setItem(boardPlanV2Key('player0014'), JSON.stringify({ schema_version: 3, account: 'player0014' }));
-  const future = createBoardPlanStore(storage, 'player0014');
+  storage.setItem(boardPlanV2Key('player0016'), JSON.stringify({ schema_version: 3, account: 'player0016' }));
+  const future = createBoardPlanStore(storage, 'player0016');
   assert.match(future.load().readOnlyReason, /newer version.*read-only/);
   assert.throws(() => future.create('No'), /read-only/);
   storage.data.clear();
-  const store = createBoardPlanStore(storage, 'player0014'); store.load();
+  const store = createBoardPlanStore(storage, 'player0016'); store.load();
   await store.rename(store.snapshot().selectedId, 'Good');
-  storage.setItem(boardPlanV2Key('player0014'), '{broken');
-  const recovered = createBoardPlanStore(storage, 'player0014');
+  storage.setItem(boardPlanV2Key('player0016'), '{broken');
+  const recovered = createBoardPlanStore(storage, 'player0016');
   const snapshot = recovered.load();
   assert.equal(snapshot.readOnly, true);
   assert.equal(snapshot.plans[0].name, 'Plan 1');
@@ -231,43 +231,43 @@ test('Start from live copies loaded occupants with names and no live mutation', 
 
 test('creates one clean autosaved Plan 1 per account, separate from the live stage store', async () => {
   const storage = memoryStorage();
-  storage.setItem('ceres:stage-plan:v1:player0014', '{"live":true}');
-  const store = createBoardPlanStore(storage, 'player0014');
+  storage.setItem('ceres:stage-plan:v1:player0016', '{"live":true}');
+  const store = createBoardPlanStore(storage, 'player0016');
   const created = store.load();
   assert.equal(created.plans.length, 1);
   assert.equal(created.plans[0].name, 'Plan 1');
   assert.deepEqual(created.plans[0].placements, []);
-  assert.equal(boardPlanStoreKey('player0014'), 'ceres:board-plans:v1:player0014');
-  assert.ok(storage.data.has('ceres:board-plans:v2:player0014'));
+  assert.equal(boardPlanStoreKey('player0016'), 'ceres:board-plans:v1:player0016');
+  assert.ok(storage.data.has('ceres:board-plans:v2:player0016'));
   await store.setPlacement({ deed_uid: 'plot-a', group_id: 'worker', slot_index: 0, asset_ref: 'asset-a',
     asset: { name: 'Card A', image: 'a.png', cooldown: { state: 'ready', ready: true }, total_harvest_pp: 99 } });
-  const reloaded = createBoardPlanStore(storage, 'player0014').load();
+  const reloaded = createBoardPlanStore(storage, 'player0016').load();
   const saved = reloaded.plans[0].placements[0];
   assert.equal(saved.asset_ref, 'asset-a');
   assert.equal(saved.asset.name, 'Card A');
   assert.equal(saved.asset.cooldown, undefined, 'no game state is saved in a plan');
   assert.equal(saved.asset.total_harvest_pp, undefined);
-  assert.equal(storage.getItem('ceres:stage-plan:v1:player0014'), '{"live":true}', 'the live stage store is untouched');
-  assert.equal(readSelectedBoardPlan(storage, 'player0014').placements.length, 1);
+  assert.equal(storage.getItem('ceres:stage-plan:v1:player0016'), '{"live":true}', 'the live stage store is untouched');
+  assert.equal(readSelectedBoardPlan(storage, 'player0016').placements.length, 1);
 });
 
 test('one asset per plan, one asset per slot, replace and remove, concurrent edits make a copy', async () => {
   const storage = memoryStorage();
-  createBoardPlanStore(storage, 'player0014').load();
-  const writerA = createBoardPlanStore(storage, 'player0014'); writerA.load();
-  const writerB = createBoardPlanStore(storage, 'player0014'); writerB.load();
+  createBoardPlanStore(storage, 'player0016').load();
+  const writerA = createBoardPlanStore(storage, 'player0016'); writerA.load();
+  const writerB = createBoardPlanStore(storage, 'player0016'); writerB.load();
   const originalId = writerA.snapshot().selectedId;
   await writerA.setPlacement({ deed_uid: 'plot-a', group_id: 'worker', slot_index: 0, asset_ref: 'asset-a' });
   await writerB.setPlacement({ deed_uid: 'plot-b', group_id: 'worker', slot_index: 0, asset_ref: 'asset-b' });
-  assert.equal(createBoardPlanStore(storage, 'player0014').load().plans.length, 1, 'both tabs target the stored selected setup');
-  const current = createBoardPlanStore(storage, 'player0014'); current.load();
+  assert.equal(createBoardPlanStore(storage, 'player0016').load().plans.length, 1, 'both tabs target the stored selected setup');
+  const current = createBoardPlanStore(storage, 'player0016'); current.load();
   await current.select(originalId);
   await assert.rejects(current.setPlacement({ deed_uid: 'plot-b', group_id: 'worker', slot_index: 1, asset_ref: 'asset-a' }), /already planned/);
   await current.setPlacement({ deed_uid: 'plot-a', group_id: 'worker', slot_index: 0, asset_ref: 'asset-c' });
-  let plan = readSelectedBoardPlan(storage, 'player0014');
+  let plan = readSelectedBoardPlan(storage, 'player0016');
   assert.deepEqual(plan.placements.map((p) => p.asset_ref).sort(), ['asset-b', 'asset-c'], 'choosing for a planned slot replaces it in the selected setup');
   assert.equal(await current.removePlacement({ deed_uid: 'plot-a', group_id: 'worker', slot_index: 0 }), true);
-  plan = readSelectedBoardPlan(storage, 'player0014');
+  plan = readSelectedBoardPlan(storage, 'player0016');
   assert.deepEqual(plan.placements.map((p) => p.asset_ref), ['asset-b']);
   await assert.rejects(current.setPlacement({ deed_uid: 'plot-a', group_id: 'nonsense', slot_index: 0, asset_ref: 'x' }), /Invalid placement/);
 });
@@ -491,7 +491,7 @@ test('evaluator: a superseded capture adopts the newer board once and asks again
 
 test('submenu row actions rename and delete a nonselected setup by id', async () => {
   const storage = memoryStorage();
-  const store = createBoardPlanStore(storage, 'player0014'); store.load();
+  const store = createBoardPlanStore(storage, 'player0016'); store.load();
   const first = store.snapshot().selectedId;
   await store.create('Second');
   const selected = store.snapshot().selectedId;
@@ -540,16 +540,16 @@ test('test_ir9682_whole_board_batches_6303_rows_and_checks_stamp', async () => {
 });
 
 test('test_ir9685_structure_survives_reload_switch_and_duplicate_per_account', async () => {
-  const storage = memoryStorage(); const store = createBoardPlanStore(storage, 'player0014'); store.load();
+  const storage = memoryStorage(); const store = createBoardPlanStore(storage, 'player0016'); store.load();
   const original = store.snapshot().selectedId;
   const structure = { kind: 'building', target: 'Mill', name: 'Mill', level: 2, specialization: 'BREAD' };
   await store.setStructure('plot-a', structure);
   await store.duplicate(original);
   assert.deepEqual(store.selected().structures['plot-a'], structure);
   await store.select(original);
-  const reload = createBoardPlanStore(storage, 'player0014'); reload.load();
+  const reload = createBoardPlanStore(storage, 'player0016'); reload.load();
   assert.deepEqual(reload.selected().structures['plot-a'], structure);
-  const other = createBoardPlanStore(storage, 'player02'); other.load();
+  const other = createBoardPlanStore(storage, 'player0017'); other.load();
   assert.equal(other.selected().structures['plot-a'], undefined);
   await reload.setStructure('plot-a', null);
   assert.equal(reload.selected().structures['plot-a'], undefined);

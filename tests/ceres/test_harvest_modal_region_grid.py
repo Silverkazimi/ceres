@@ -38,7 +38,7 @@ def _region_receipt_html(member_count: int = 2, token_count: int = 7, width: int
 
 
 def _width_classes(width: int) -> str:
-    thresholds = (1919, 1759, 1659, 1439, 1279, 767, 1099, 544, 960)
+    thresholds = (1919, 1899, 1659, 1439, 1279, 767, 1099, 544, 960)
     classes = [f"ceres-lw-le-{threshold}" for threshold in thresholds if width <= threshold]
     if width >= 1400:
         classes.append("ceres-lw-ge-1400")

@@ -8,6 +8,7 @@ import logging
 import time
 import threading
 from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from .transaction_diagnostics import record_verification
 from .hive_rpc import BY_ID_ADMIT, known_transaction_status
@@ -31,11 +32,11 @@ from . import client_limits
 from . import capture as capture_mod
 from . import combine_evidence
 from . import capture_freshness
-from .board import load_details_by_id
+from .board import load_details_by_id, project_board, project_single_plot
 from .card_browser import plot_label
 from .op_preview import PreviewValidationError, build_preview
 from .worksite_broadcast import build_worksite_cancel_preview, build_worksite_completion_preview, build_worksite_preview
-from .building_broadcast import build_building_preview, build_work_order_preview
+from .building_broadcast import build_building_preview, build_work_order_preview, building_dec_funding, building_material_funding, material_funding
 from .notices import format_notice, notice_catalog, verification_notice
 from fides_land.ops import CUSTOM_JSON_ID, LandOpError
 from .security import player_for_request
@@ -326,6 +327,130 @@ def plot_worksite_preview(deed_uid: str, body: dict[str, Any], request: Request,
         return _plot_worksite_preview(deed_uid, body, request, player)
 
 
+def _building_region_inventory(account: str, region_uid: str) -> dict | None:
+    from .routes_harvest import _balances
+    regional, _issue = _balances(account, fresh=True, inflight=True)
+    return ((regional or {}).get(region_uid) or {}).get("balances")
+
+
+@router.get("/api/building-box-balance")
+def building_box_balance(request: Request, player: str | None = None):
+    from .land199 import active as land199_active
+    from .routes_wallet import _balances
+
+    if not land199_active():
+        raise HTTPException(status_code=404, detail="Building previews are disabled")
+    client_limits.limit(request, "plot_read")
+    account = player_for_request(request, player)
+    try:
+        boxes = [row for row in _balances(account) if row.get("token") == "BIB"]
+        available = float(boxes[0]["balance"]) if boxes else 0
+        if len(boxes) > 1 or not math.isfinite(available) or available < 0:
+            raise ValueError("invalid building box balance")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Building in a Box balance unavailable") from exc
+    return JSONResponse({"available": available}, headers={"Cache-Control": "no-store"})
+
+
+def _work_order_wallet_balance(account):
+    rows = SplinterlandsClient(timeout=10, retries=1).balances(account).data
+    if not isinstance(rows, list):
+        return lambda _symbol: None
+
+    def balance(symbol):
+        matches = [row for row in rows if isinstance(row, dict)
+                   and row.get("player") == account and row.get("token") == symbol]
+        if len(matches) > 1:
+            return None
+        try:
+            value = float(matches[0]["balance"]) if matches else 0
+            return value if math.isfinite(value) and value >= 0 else None
+        except (ValueError, KeyError, TypeError):
+            return None
+    return balance
+
+
+@router.post("/api/plots/{deed_uid}/work-order-plan")
+def work_order_plan(deed_uid: str, body: dict[str, Any], request: Request, player: str | None = None):
+    from . import land199
+    from .work_order_plan import plan_work_orders
+
+    if not land199.active():
+        raise HTTPException(status_code=404, detail="Work order planning is unavailable")
+    client_limits.limit(request, "preview")
+    account = player_for_request(request, player)
+    _config, report = _snapshot(request, account)
+    plot = next((p for p in report.get("plots", []) if p.get("deed_uid") == deed_uid), None)
+    if not plot or not isinstance(body.get("body"), dict):
+        raise HTTPException(status_code=422, detail="Choose a goal on one of your plots.")
+    kind = body.get("kind")
+    goal = body["body"]
+    region = (goal.get("source_region_uid") if kind == "order" else None) or (plot.get("facts") or {}).get("region")
+    if not isinstance(region, str):
+        raise HTTPException(status_code=422, detail="The goal's source region is unavailable.")
+    regional = _building_region_inventory(account, region)
+    land = LandClient(timeout=8, retries=1)
+    try:
+        active = land.building_work_orders(account)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not read the live work order queue.") from exc
+
+    wallet = None
+
+    def wallet_balance(symbol):
+        nonlocal wallet
+        if wallet is None:
+            try:
+                wallet = _work_order_wallet_balance(account)
+            except Exception:
+                wallet = lambda _symbol: None
+        return wallet(symbol)
+
+    queue_cache = {}
+    queue_read_limit = 32
+    skipped_queues = set()
+
+    def read_plot_queue(plot_id):
+        try:
+            return land.building_work_orders(None, plot_id=plot_id)
+        except Exception:
+            return None
+
+    def queues(plot_ids):
+        missing = sorted(plot_ids - queue_cache.keys())
+        if missing:
+            budget = max(0, queue_read_limit - len(queue_cache))
+            to_read, skipped = missing[:budget], missing[budget:]
+            skipped_queues.update(skipped)
+            if to_read:
+                with ThreadPoolExecutor(max_workers=min(4, len(to_read))) as pool:
+                    queue_cache.update(zip(to_read, pool.map(read_plot_queue, to_read)))
+        return {plot_id: queue_cache.get(plot_id) for plot_id in plot_ids}
+
+    try:
+        board = project_board(report, load_details_by_id(), lean=True)
+        rates = {row["deed_uid"]: row["building"]["pp_per_hour"] for row in board["plots"]
+                 if row.get("building") and (row["building"].get("pp_per_hour") or 0) > 0
+                 and math.isfinite(row["building"]["pp_per_hour"])}
+        now = datetime.now(timezone.utc)
+        args = (report, deed_uid, account, kind, goal, regional, wallet_balance, active)
+        plan = plan_work_orders(*args, rates=rates, queues=queues, now=now)
+        if plan["steps"] and rates:
+            split = plan_work_orders(*args, rates=rates, queues=queues, parallel=True, now=now)
+            split_time, single_time = split["eta_seconds"], plan["eta_seconds"]
+            if split["steps"] != plan["steps"] and (
+                split_time is None or single_time is None or split_time < single_time
+            ):
+                plan["parallel"] = split
+        if skipped_queues:
+            plan["queue_read_limit"] = queue_read_limit
+        if any(queue is None for queue in queue_cache.values()):
+            plan["queue_estimates_incomplete"] = True
+    except (LandOpError, ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return JSONResponse(plan, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/api/plots/{deed_uid}/building-preview")
 def plot_building_preview(deed_uid: str, body: dict[str, Any], request: Request, player: str | None = None):
     from .land199 import active as land199_active
@@ -336,12 +461,76 @@ def plot_building_preview(deed_uid: str, body: dict[str, Any], request: Request,
     try:
         action = body.get("action", "construct")
         if action in ("place", "claim"):
-            return JSONResponse(content=build_work_order_preview(
-                report, deed_uid, account=account, action=action, body=body, app=app_identity()))
-        return JSONResponse(content=build_building_preview(
+            preview = build_work_order_preview(report, deed_uid, account=account, action=action, body=body, app=app_identity())
+            if action == "place":
+                src = preview["source_region_uid"]
+                costs = preview.pop("order_cost")
+                regional = _building_region_inventory(account, src) if src else None
+                wallet_balance = lambda _symbol: None
+                if any(cost["type"] == "PB" for cost in costs):
+                    try:
+                        wallet_balance = _work_order_wallet_balance(account)
+                    except Exception:
+                        logger.warning("work order wallet balances unavailable")
+                funding = material_funding(costs, wallet_balance, regional)
+                preview["order_funding"] = funding
+                preview["order_ready"] = all(item["shortfall"] == 0 for item in funding)
+                if not preview["order_ready"]:
+                    preview.update(chunks=[], operations=[], operation_count=0, chunk_count=0)
+            return JSONResponse(content=preview)
+        preview = build_building_preview(
             report, deed_uid, account=account, bldg_type=body.get("bldg_type"),
             target_level=body.get("target_level"), time_crystals=body.get("time_crystals", 0),
-            specialization=body.get("specialization"), bib=body.get("bib"), app=app_identity()))
+            specialization=body.get("specialization"), bib=body.get("bib"), app=app_identity())
+        try:
+            rows = SplinterlandsClient(timeout=10, retries=1).balances(account).data
+            if not isinstance(rows, list):
+                raise ValueError("missing balances")
+
+            def balance_for(symbol):
+                matches = [row for row in rows if isinstance(row, dict) and row.get("player") == account and row.get("token") == symbol]
+                if len(matches) > 1:
+                    raise ValueError("duplicate balance")
+                value = float(matches[0]["balance"]) if matches else 0
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError("invalid balance")
+                return value
+
+            staking = _worksite_client.deed_staking(deed_uid).data["data"]
+            preview["dec_funding"] = building_dec_funding(staking, balance_for("DEC"), preview["construction_cost"])
+            regional = _building_region_inventory(account, preview["region_uid"]) if any(
+                cost["type"] == "LR" for cost in preview["construction_cost"]
+            ) else None
+            preview["material_funding"] = building_material_funding(preview, balance_for, regional)
+            blockers = []
+            reported_cap = staking.get("foreman_base_pp_cap")
+            preview["requires_foreman"] = not (type(reported_cap) in (int, float)
+                                                and math.isfinite(reported_cap) and reported_cap > 0)
+            if preview["requires_foreman"]:
+                # An unbuilt plot can report zero building capacity before it has a
+                # building. Confirm eligibility from the actual staked worker slots.
+                live_report = capture_mod.expand_plot(_config, account, deed_uid)
+                live_plot = project_single_plot(live_report, deed_uid, load_details_by_id()) or {}
+                powered_slots = (live_plot.get("capacity") or {}).get("powered_slots") or 0
+                preview["requires_foreman"] = not any(
+                    worker.get("foreman_cap", 0) and worker["foreman_cap"] > 0
+                    and type(worker.get("slot")) is int and 1 <= worker["slot"] <= powered_slots
+                    for worker in live_plot.get("workers") or ()
+                )
+            if preview["requires_foreman"]:
+                blockers.append("Stake an eligible Foreman before starting construction.")
+            if staking.get("is_runi_staked") is True:
+                blockers.append("Remove the Runi before starting construction.")
+            preview["construction_blockers"] = blockers
+            preview["construction_ready"] = (preview["dec_funding"]["ready"] and not blockers
+                                             and all(item["shortfall"] == 0 for item in preview["material_funding"]))
+        except LandOpError:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="Live plot stake or construction balances are unavailable. Try the review again.") from exc
+        if not preview["construction_ready"]:
+            preview.update(chunks=[], operations=[], operation_count=0, chunk_count=0)
+        return JSONResponse(content=preview)
     except LandOpError as exc:
         logger.warning("building operation refused for %s: %s", account, exc)
         raise HTTPException(status_code=400, detail=f"operation construction refused: {exc}") from exc
@@ -355,6 +544,8 @@ def _plot_worksite_preview(deed_uid: str, body: dict[str, Any], request: Request
     `{target: "research", time_crystals: 0}`. Never broadcasts; the response is the same
     shape `build_preview` returns for card moves (`account`/`chunks`/`operations`/`notices`)
     so the frontend's existing review rendering pattern applies unchanged."""
+    from . import land199
+
     config = request.app.state.ceres_config
     account = player_for_request(request, player)
     _config, report = _snapshot(request, account)
@@ -367,11 +558,19 @@ def _plot_worksite_preview(deed_uid: str, body: dict[str, Any], request: Request
             worksite_override = payload.get("data") if isinstance(payload, dict) else {}
             if worksite_override is None:
                 worksite_override = {}
+            live_worker_slots = None
+            if body["action"] == "complete" and land199.active():
+                assets = _worksite_client.assets(deed_uid).data
+                cards = assets.get("data", {}).get("cards") if isinstance(assets, dict) else None
+                if not isinstance(cards, list):
+                    raise ValueError("worker slots missing from the live response")
+                live_worker_slots = [int(card["slot"]) for card in cards]
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"live worksite read unavailable ({type(exc).__name__}); try again") from exc
         try:
             builder = build_worksite_cancel_preview if body["action"] == "cancel" else build_worksite_completion_preview
-            return JSONResponse(content=builder(report, deed_uid, account=account, app=app_identity(), worksite_override=worksite_override))
+            completion_args = {"live_worker_slots": live_worker_slots} if body["action"] == "complete" else {}
+            return JSONResponse(content=builder(report, deed_uid, account=account, app=app_identity(), worksite_override=worksite_override, **completion_args))
         except LandOpError as exc:
             logger.warning("worksite completion refused for %s: %s", account, exc)
             raise HTTPException(status_code=400, detail=f"operation construction refused: {exc}") from exc
@@ -658,8 +857,14 @@ def _verify_validated(config, account, tx_id, expected, raw_operations, verifica
     # is not this IR's defect).
     combine_nonce: str | None = None
     try:
-        if len(expected) == 1 and expected[0].operation_id in {"sm_place_work_order", "sm_claim_work_orders"}:
-            # Work orders carry a numeric plot id or an account-wide claim mode.
+        direct_building_verdict = len(expected) == 1 and (
+            expected[0].operation_id in {"sm_place_work_order", "sm_claim_work_orders", "sm_set_building_props"}
+            or (expected[0].operation_id == "sm_land_operation"
+                and isinstance(expected[0].json_payload, dict)
+                and expected[0].json_payload.get("op") == "building_construction")
+        )
+        if direct_building_verdict:
+            # Construction acceptance and slot availability are separate events.
             # Require both the matching chain transaction and the game's own acceptance.
             accepted = chain.get("status") == "chain_verified" and game.get("status") == "game_accepted"
             domain = {"status": "domain_verified" if accepted else "domain_pending",

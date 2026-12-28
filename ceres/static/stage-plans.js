@@ -1,10 +1,11 @@
 // phase 2 (maintainer-accepted stage planner, staged
 // changes are the maintainer's plans -- kept per account in this browser (K1) until undone or signed, and re-checked against
 // the page load's own live capture before they are drawn (: game facts never come from the store).
-import { BOARD, CURRENT_PLAYER, adoptLatestCapture, catalogNotice, noticeMessage, playerQueryAppend } from './board.js';
-import { isRuniWorker } from './format.js';
+import { BOARD, CURRENT_PLAYER, adoptLatestCapture, catalogNotice, loadBoard, noticeMessage, playerQueryAppend } from './board.js';
+import { buildingLevelLabel, isRuniWorker } from './format.js';
 import { mergeStaged, compactChains, withStagedAccountLock } from './account-space.js';
-import { batchCheckoutRenders, renderCheckoutSurface } from './checkout.js';
+import { batchCheckoutRenders, CERES_WORKSITE_SIGNING, renderCheckoutSurface } from './checkout.js';
+import { CERES_BROADCAST_ACTIVE } from './operations.js';
 import { EXPANDED_DATA_LOADED, updateMountedRow } from './rows.js';
 import { CERES_STAGE, CERES_STAGED_WORKSITES, applyRemovalImpactToStage, applyStageToRow, cloneStageAsset, refreshStageImpactForRow, removalImpact, restoreStagedMove, stageForSlot, stageToast } from './staging.js';
 
@@ -50,22 +51,46 @@ const DROP_TEXT = {
 };
 
 const WORKSITE_RETRY_DELAYS_MS = [250, 750];
-let boardRevealRetryQueued = false;
+const SAVED_CHECK_DELAYS_MS = [1500, 4000, 10000, 30000];
+let savedCheckTimer = null;
+let savedCheckAttempts = 0;
+let savedCheckRunning = false;
+let savedCheckNeedsCollection = false;
+let savedCheckRefreshedCollection = false;
 
-function schedulePendingWorksiteRetry() {
-  if (!PLANS.pendingWorksites.size) return;
-  if (!PLANS.ready) {
-    boardRevealRetryQueued = true;
-    return;
-  }
-  boardRevealRetryQueued = false;
-  queueMicrotask(() => {
-    if (PLANS.pendingWorksites.size && PLANS.ready) restoreStagePlans();
-  });
+function currentPlanAccount() { return String(CURRENT_PLAYER || BOARD?.player || '').toLowerCase(); }
+
+function hasValidationBoard(account) {
+  return account && BOARD?.generated_at && !BOARD.partial && Array.isArray(BOARD.plots)
+    && String(BOARD.player || '').toLowerCase() === account;
 }
 
-window.addEventListener('ceres:board-revealed', schedulePendingWorksiteRetry);
-window.addEventListener('ceres:board-capture-settled', schedulePendingWorksiteRetry);
+function clearSavedCheckTimer() {
+  clearTimeout(savedCheckTimer);
+  savedCheckTimer = null;
+}
+
+function scheduleSavedCheck(immediate = false) {
+  const account = PLANS.account;
+  const id = PLANS.restoreId;
+  const isCurrent = () => id === restoreSerial && account === currentPlanAccount();
+  if (!PLANS.ready || !isCurrent() || !hasValidationBoard(account) || !pendingStagePlanCount() || savedCheckRunning || document.hidden) return;
+  if (savedCheckTimer !== null && !immediate) return;
+  clearSavedCheckTimer();
+  const delay = immediate ? 0 : SAVED_CHECK_DELAYS_MS[Math.min(savedCheckAttempts, SAVED_CHECK_DELAYS_MS.length - 1)];
+  savedCheckTimer = setTimeout(() => {
+    savedCheckTimer = null;
+    if (!isCurrent() || !hasValidationBoard(account) || !pendingStagePlanCount() || document.hidden) return;
+    if (CERES_WORKSITE_SIGNING || CERES_BROADCAST_ACTIVE) { scheduleSavedCheck(); return; }
+    savedCheckAttempts += 1;
+    return verifyPendingStagePlans(isCurrent);
+  }, delay);
+}
+
+window.addEventListener('ceres:board-revealed', () => scheduleSavedCheck(true));
+window.addEventListener('ceres:board-capture-settled', () => scheduleSavedCheck(true));
+window.addEventListener('online', () => scheduleSavedCheck(true));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSavedCheck(true); });
 
 export function planKey(entry) { return `${entry.deed_uid}|${entry.group_id}|${entry.slot_index}`; }
 function storeKey(account) { return account ? `ceres:stage-plan:v1:${account}` : null; }
@@ -97,10 +122,31 @@ function readStore(account) {
 // Guard 1 (plan §F.1): closed from the start of a board load or player switch until the new account's plans are
 // loaded, so the load's own stage wipe is never written over the kept plans.
 let restoreSerial = 0;
-export function closePlanStore() { restoreSerial += 1; PLANS.open = false; PLANS.ready = false; }
+export function closePlanStore() {
+  restoreSerial += 1;
+  clearSavedCheckTimer();
+  savedCheckRunning = false;
+  savedCheckAttempts = 0;
+  savedCheckNeedsCollection = false;
+  savedCheckRefreshedCollection = false;
+  PLANS.open = false;
+  PLANS.ready = false;
+}
 export function stagePlansReady() { return PLANS.ready; }
 export function pendingWorksitePlanCount(deedUid = null) { return deedUid ? Number(PLANS.pendingWorksites.has(deedUid)) : PLANS.pendingWorksites.size; }
-export function pendingStagePlanCount() { return PLANS.pending.size + PLANS.pendingWorksites.size; }
+export function pendingStagePlanCount(deedUid = null) {
+  if (deedUid == null) return PLANS.pending.size + PLANS.pendingWorksites.size;
+  if (PLANS.account !== currentPlanAccount()) return 0;
+  return Number(PLANS.pendingWorksites.has(deedUid)) + [...PLANS.pending.values()].filter(plan => plan.deed_uid === deedUid).length;
+}
+
+export function savedChangeCheckText(deedUid = null) {
+  const count = pendingStagePlanCount(deedUid);
+  if (!count) return '';
+  const label = `${count} saved change${count === 1 ? '' : 's'}`;
+  return savedCheckRunning || !PLANS.ready ? `Checking ${label} against the live board…`
+    : `${label} waiting for live data. Ceres will check again automatically.`;
+}
 export function pendingIncomingRefElsewhere(ref, deedUid, groupId, slotIndex) {
   if (!ref) return false;
   return [...PLANS.pending.values()].some((plan) => plan.action !== 'unstake' && String(plan.asset_ref) === String(ref)
@@ -111,6 +157,9 @@ export function discardPendingStagePlans() {
   if (!account || PLANS.account !== account || PLANS.restoreId !== restoreSerial) return false;
   restoreSerial += 1;
   PLANS.restoreId = restoreSerial;
+  clearSavedCheckTimer();
+  savedCheckRunning = false;
+  savedCheckAttempts = 0;
   PLANS.pending.clear();
   PLANS.pendingWorksites.clear();
   PLANS.open = true;
@@ -158,6 +207,12 @@ function persistStagePlansLocked() {
   const worksites = Object.fromEntries(PLANS.pendingWorksites);
   CERES_STAGED_WORKSITES.forEach((entry, deedUid) => {
     delete worksites[deedUid];
+    if (entry?.kind === 'building') {
+      const { target, targetLabel, level, building, construction, txId, confirmed, pendingAccount, pendingOperations, attemptUpdatedAt } = entry;
+      worksites[deedUid] = { deed_uid: deedUid, kind: 'building', target, targetLabel, level, building, construction,
+        txId, confirmed, pendingAccount, pendingOperations, attemptUpdatedAt, created_at: entry.created_at || new Date(entry.stagedAt).toISOString() };
+      return;
+    }
     if (!entry?.target || entry.txId) return;
     worksites[deedUid] = {
       deed_uid: deedUid, target: entry.target, targetLabel: entry.targetLabel || entry.target,
@@ -240,6 +295,10 @@ function stageFromPlan(plan, verdict) {
   const asset = plan.asset
     ? { ...plan.asset, cooldown }
     : plan.action === 'unstake' ? null : { asset_ref: plan.asset_ref, uid: plan.asset_ref, name: fallbackName, cooldown };
+  if (asset && verdict.live && Object.hasOwn(verdict.live, 'foreman_cap')) {
+    const { level, bcx, bcx_max, foreman_cap } = verdict.live;
+    Object.assign(asset, { level, bcx, bcx_max, foreman_cap });
+  }
   const liveSource = verdict.location?.deed_uid && verdict.location.deed_uid !== plan.deed_uid ? verdict.location.deed_uid : null;
   if (stageForSlot(plan.deed_uid, plan.group_id, plan.slot_index, plan.action, plan.asset_ref, null, plan.evict_asset_ref || null,
     fallbackName, liveSource, plan.base || null, cooldown, asset) === false) return null; // base restored
@@ -257,36 +316,50 @@ function stageFromPlan(plan, verdict) {
     entry._plan_invalid_detail = verdict.detail || null;
   }
   if (!entry._previous_asset) entry._previous_asset = cloneStageAsset(plan.action === 'unstake' ? (plan.previous_asset || plan.asset) : plan.previous_asset);
+  return entry;
 }
 
 async function checkPlans(plans) {
   const account = CURRENT_PLAYER || BOARD?.player;
   const current = () => account === (CURRENT_PLAYER || BOARD?.player);
+  let latestVerdicts = [];
+  let lastTransientCode = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (!current()) throw new Error('the account changed');
     const response = await fetch(playerQueryAppend('/api/stage-plans/check'), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000),
       body: JSON.stringify({ plans, capture_generated_at: BOARD?.generated_at || null }),
     });
     const payload = await response.json().catch(() => ({}));
     if (!current()) throw new Error('the account changed');
-    if (response.status === 409 && payload?.detail?.code === 'capture_superseded') { await adoptLatestCapture(); continue; } // idiom
+    // The first board can paint while the capture is still filling in the collection.
+    if (response.status === 409 && ['capture_superseded', 'capture_unknown', 'collection_incomplete'].includes(payload?.detail?.code)) {
+      lastTransientCode = payload.detail.code;
+      await adoptLatestCapture();
+      continue;
+    }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    lastTransientCode = null;
     const verdicts = payload.verdicts || [];
+    latestVerdicts = verdicts;
     const missingDeeds = [...new Set(verdicts.filter((v) => v.verdict === 'needs_assets').map((v) => v.deed_uid))];
     if (!missingDeeds.length) return verdicts;
     // plots missing details are read three at a time instead of one after another.
     for (let index = 0; index < missingDeeds.length; index += 3) {
       if (!current()) throw new Error('the account changed');
-      const reads = await Promise.all(missingDeeds.slice(index, index + 3).map((deedUid) =>
-        fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}/expand`), { method: 'POST' })));
-      const failed = reads.find((expanded) => !expanded.ok);
-      if (failed) throw new Error(`Plot details HTTP ${failed.status}`);
+      const reads = await Promise.allSettled(missingDeeds.slice(index, index + 3).map((deedUid) =>
+        fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}/expand`), { method: 'POST', signal: AbortSignal.timeout(20000) })));
+      if (!current()) throw new Error('the account changed');
+      if (reads.every(read => read.status === 'rejected' || !read.value.ok)) {
+        if (verdicts.some(verdict => verdict.verdict !== 'needs_assets')) return verdicts;
+        throw new Error('Plot details remain unavailable');
+      }
     }
     if (!current()) throw new Error('the account changed');
     await adoptLatestCapture();
   }
-  throw new Error('the board kept changing or plot details remain unavailable');
+  if (latestVerdicts.some(verdict => verdict.verdict !== 'needs_assets')) return latestVerdicts;
+  throw Object.assign(new Error('the board kept changing or plot details remain unavailable'), { code: lastTransientCode });
 }
 
 // phase 4: the route checks at most 200 plans per request; larger sets go in serial chunks, and the verdicts
@@ -295,7 +368,14 @@ async function checkAllPlans(request) {
   for (let pass = 0; pass < 3; pass += 1) {
     const stamp = BOARD?.generated_at;
     const verdicts = [];
-    for (let index = 0; index < request.length; index += 200) verdicts.push(...await checkPlans(request.slice(index, index + 200)));
+    for (let index = 0; index < request.length; index += 200) {
+      try { verdicts.push(...await checkPlans(request.slice(index, index + 200))); }
+      catch (error) {
+        if (BOARD?.generated_at !== stamp) break;
+        if (verdicts.length) return verdicts;
+        throw error;
+      }
+    }
     if (BOARD?.generated_at === stamp) return verdicts;
   }
   throw new Error('the board kept changing');
@@ -352,6 +432,20 @@ async function restoreWorksitePlans(stored, isCurrent) {
       PLANS.dropped.push({ ...plan, deed_uid: deedUid, name: plan.targetLabel || plan.target, reason: 'plot_gone' });
       continue;
     }
+    if (plan.kind === 'building') {
+      if (!plan.building || !plan.construction || !Number.isInteger(plan.level) || plan.level < 1 || plan.level > 5
+          || !Number.isInteger(plan.building.slots_total) || plan.building.slots_total < 1 || plan.building.slots_total > 50
+          || plan.construction.bldg_type !== plan.target || plan.construction.target_level !== plan.level) {
+        PLANS.pendingWorksites.delete(deedUid);
+        archiveWorksitePlan(deedUid, plan, 'invalid_plan');
+        PLANS.dropped.push({ ...plan, deed_uid: deedUid, name: plan.targetLabel || plan.target, reason: 'invalid_plan' });
+        continue;
+      }
+      CERES_STAGED_WORKSITES.set(deedUid, { ...plan, targetLabel: buildingLevelLabel(plan.building.name || plan.target, plan.level), stagedAt: Date.parse(plan.created_at) || Date.now() });
+      PLANS.pendingWorksites.delete(deedUid);
+      restored += 1;
+      continue;
+    }
     // Lean board rows omit swap targets; only a successful full read can invalidate a saved build.
     const detail = await fetchWorksiteDetailWithRetry(deedUid, isCurrent);
     if (!isCurrent()) return null;
@@ -390,14 +484,13 @@ async function restoreWorksitePlans(stored, isCurrent) {
 
 // Plan §F.3: runs after the table is revealed, so it never delays first paint.
 export async function restoreStagePlans() {
-  const account = String(CURRENT_PLAYER || BOARD?.player || '').toLowerCase();
-  if (!account) return;
-  PLANS.ready = false;
-  PLANS.open = false;
-  const restoreId = ++restoreSerial;
+  const account = currentPlanAccount();
+  // Account sync can finish before the board loads. Only a complete capture can prove a plot is gone.
+  if (!hasValidationBoard(account)) return;
+  closePlanStore();
+  const restoreId = restoreSerial;
   // Quiet board refreshes preserve this account's plan session; explicit reload/switch closes it.
-  const isCurrent = () => restoreId === restoreSerial
-    && String(CURRENT_PLAYER || BOARD?.player || '').toLowerCase() === account;
+  const isCurrent = () => restoreId === restoreSerial && currentPlanAccount() === account;
   const rawStore = readStore(account);
   const rawChains = rawStore?.chains && typeof rawStore.chains === 'object' && !Array.isArray(rawStore.chains) ? rawStore.chains : {};
   const malformedStored = new Set(Object.entries(rawChains)
@@ -462,8 +555,36 @@ export async function restoreStagePlans() {
       updateMountedRow(earlier.deed_uid);
     }
   }
-  renderCheckoutSurface(); // every saved change counts from the first frame, marked as being checked
-  const worksiteResult = await restoreWorksitePlans(store.worksites, isCurrent);
+  await verifyPendingStagePlans(isCurrent);
+}
+
+async function verifyPendingStagePlans(isCurrent) {
+  if (!isCurrent() || savedCheckRunning) return;
+  const pendingDeeds = new Set([...PLANS.pendingWorksites.keys(), ...[...PLANS.pending.values()].map(plan => plan.deed_uid)]);
+  const wasReady = PLANS.ready;
+  const pendingBefore = pendingStagePlanCount();
+  savedCheckRunning = true;
+  try {
+    renderCheckoutSurface();
+    pendingDeeds.forEach(deedUid => updateMountedRow(deedUid));
+    if (savedCheckNeedsCollection && !savedCheckRefreshedCollection && savedCheckAttempts >= 2) {
+      savedCheckRefreshedCollection = true;
+      try { await loadBoard({ quiet: true }); } catch (error) { /* the next check still keeps the saved intent */ }
+    }
+    if (isCurrent() && hasValidationBoard(PLANS.account)) await applyPendingStageChecks(isCurrent, wasReady);
+  } finally {
+    if (isCurrent()) {
+      savedCheckRunning = false;
+      if (pendingStagePlanCount() < pendingBefore) savedCheckAttempts = 0;
+      scheduleSavedCheck();
+      pendingDeeds.forEach(deedUid => updateMountedRow(deedUid));
+      renderCheckoutSurface();
+    }
+  }
+}
+
+async function applyPendingStageChecks(isCurrent, wasReady) {
+  const worksiteResult = await restoreWorksitePlans(Object.fromEntries(PLANS.pendingWorksites), isCurrent);
   if (!worksiteResult || !isCurrent()) return;
   const restoredWorksites = worksiteResult.restored;
   let fulfilled = worksiteResult.fulfilled;
@@ -471,13 +592,12 @@ export async function restoreStagePlans() {
   PLANS.open = true; // the next write equals the store plus anything staged since, so nothing is lost
   if (!PLANS.pending.size) {
     PLANS.ready = true;
-    window.dispatchEvent(new CustomEvent('ceres:chain-plans-restored'));
+    if (!wasReady || restoredWorksites) window.dispatchEvent(new CustomEvent('ceres:chain-plans-restored'));
     persistStagePlans();
     renderCheckoutSurface();
     if (PLANS.dropped.length) stageToast(PLANS.dropped.map((item) => noticeMessage(catalogNotice('stage_plan_dropped', { name: item.name || 'A plan', reason: dropReasonText(item.reason) }))).join(' '), true);
     else if (restoredWorksites) stageToast(noticeMessage(catalogNotice('stage_plans_restored', { count: restoredWorksites })));
     else if (fulfilled) stageToast(`${fulfilled} staged change${fulfilled === 1 ? ' was' : 's were'} already done — removed`);
-    if (boardRevealRetryQueued) schedulePendingWorksiteRetry();
     return;
   }
   // the expected card does not exist in the collection yet. Restore its kept
@@ -508,15 +628,12 @@ export async function restoreStagePlans() {
   let verdicts;
   try {
     verdicts = await checkAllPlans(request);
+    if (isCurrent()) savedCheckNeedsCollection = false;
   } catch (error) {
-    if (isCurrent() && PLANS.account === account) {
-      PLANS.ready = true;
-      renderCheckoutSurface();
-      if (PLANS.pending.size) stageToast(noticeMessage(catalogNotice('stage_plans_unchecked', { count: PLANS.pending.size })), true);
-    }
-    return; // kept, not shown; checked again on the next load
+    if (isCurrent()) savedCheckNeedsCollection = error.code === 'collection_incomplete';
+    verdicts = []; // The saved intents stay in the store and the background check retries them.
   }
-  if (!isCurrent() || PLANS.account !== account || !PLANS.open) return; // the player changed meanwhile
+  if (!isCurrent() || !PLANS.open) return; // the player changed meanwhile
   let restored = restoredWorksites;
   const invalid = [];
   const touched = new Set();
@@ -524,22 +641,24 @@ export async function restoreStagePlans() {
   batchCheckoutRenders(() => verdicts.forEach((liveVerdict) => {
     const plan = PLANS.pending.get(liveVerdict.key);
     if (!plan) return;
-    PLANS.pending.delete(liveVerdict.key);
     const verdict = keptPlanVerdict(plan, liveVerdict);
-    if (keptPlanIsFulfilled(plan, verdict)) { fulfilled += 1; return; }
+    if (!['ok', 'done', 'drop'].includes(verdict.verdict)) return;
+    if (CERES_STAGE.some(entry => planKey(entry) === liveVerdict.key)) {
+      PLANS.pending.delete(liveVerdict.key);
+      return;
+    }
+    if (keptPlanIsFulfilled(plan, verdict)) { PLANS.pending.delete(liveVerdict.key); fulfilled += 1; return; }
     if (verdict.verdict === 'ok') {
       if (verdict.action === 'stake' && plan.action === 'replace') { plan.action = 'stake'; plan.evict_asset_ref = null; } // healed
-      stageFromPlan(plan, verdict); restored += 1; touched.add(plan.deed_uid); return;
     }
-    if (verdict.verdict === 'drop') {
-      stageFromPlan(plan, verdict);
-      invalid.push(plan);
-      restored += 1;
-      touched.add(plan.deed_uid);
-    }
+    if (!stageFromPlan(plan, verdict)) return;
+    PLANS.pending.delete(liveVerdict.key);
+    if (verdict.verdict === 'drop') invalid.push(plan);
+    restored += 1;
+    touched.add(plan.deed_uid);
   }));
   PLANS.ready = true;
-  window.dispatchEvent(new CustomEvent('ceres:chain-plans-restored'));
+  if (!wasReady || restored) window.dispatchEvent(new CustomEvent('ceres:chain-plans-restored'));
   persistStagePlans();
   renderCheckoutSurface();
   if (invalid.length) {
@@ -549,7 +668,6 @@ export async function restoreStagePlans() {
   } else if (restored) {
     stageToast(noticeMessage(catalogNotice('stage_plans_restored', { count: restored })));
   }
-  if (boardRevealRetryQueued) schedulePendingWorksiteRetry();
   // the changes are ready and listed first
   // each removal's live price fills in afterwards, so the button never drops its count while prices load.
   // each touched plot is refreshed once. The Changes surface re-renders when a price lands (prices fill in

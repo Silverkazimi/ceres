@@ -3,16 +3,22 @@ import { playerQueryAppend } from './board.js';
 const queues = new Map();
 const TTL_MS = 60_000;
 
-function queueUrl(deedUid) {
-  return playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}/work-orders`);
+function queueUrl(deedUid, wholePlot) {
+  const suffix = wholePlot ? '?whole_plot=true' : '';
+  return playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}/work-orders${suffix}`);
 }
 
-export function workOrderQueue(deedUid) {
-  return queues.get(queueUrl(deedUid))?.orders ?? null;
+export function workOrderQueue(deedUid, { wholePlot = false } = {}) {
+  return queues.get(queueUrl(deedUid, wholePlot))?.orders ?? null;
 }
 
-export function refreshWorkOrderQueue(deedUid, { force = false } = {}) {
-  const url = queueUrl(deedUid);
+export function workOrderQueueNeedsRead(deedUid, { wholePlot = false } = {}) {
+  const entry = queues.get(queueUrl(deedUid, wholePlot));
+  return !entry?.pending && !(entry?.expires > Date.now());
+}
+
+export function refreshWorkOrderQueue(deedUid, { force = false, wholePlot = false } = {}) {
+  const url = queueUrl(deedUid, wholePlot);
   const previous = queues.get(url);
   if (previous?.pending && !force) return previous.pending;
   if (!force && previous?.expires > Date.now()) return Promise.resolve(previous.orders);
@@ -29,6 +35,11 @@ export function refreshWorkOrderQueue(deedUid, { force = false } = {}) {
     entry.expires = Date.now() + TTL_MS;
   });
   return entry.pending;
+}
+
+export function invalidateWorkOrderQueues() {
+  queues.clear();
+  document.querySelectorAll('[data-work-order-bar]').forEach(bar => delete bar.dataset.nextQueueRead);
 }
 
 export function workOrderProgress(order, now) {
