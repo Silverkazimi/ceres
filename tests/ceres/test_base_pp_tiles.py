@@ -13,8 +13,9 @@ from playwright.sync_api import Browser, Page
 from ceres.candidates import rank_candidates
 
 from .conftest import spawn_live_ceres
+from .vm_context import read_entry_source
 
-EDITOR_JS = Path(__file__).parents[2] / "ceres" / "static" / "editor.js"
+APP_JS = Path(__file__).parents[2] / "ceres" / "static" / "app.js"
 NOW = datetime(2026, 8, 24, tzinfo=timezone.utc)
 
 
@@ -132,9 +133,9 @@ def test_worker_tile_footer_guard_actually_guards(live_browser: tuple[Browser, s
     `is-filled` regardless of `column.figure` (the shape of a regression that silently
     drops the footer figure back to nothing, with no per-tile figure to fall back on
     either -- exactly the dead end v0.7.132's move would create if the footer broke).
-    Injection served via `page.route` on `**/static/editor.js*`; watched red: no
+    Injection served via `page.route` on `**/static/app.js*`; watched red: no
     `.is-filled` footer cell is left to find."""
-    real_source = EDITOR_JS.read_text(encoding="utf-8")
+    real_source = read_entry_source()
     anchor = "  const classes = ['editor-base-pp-cell', ...(column.figure ? ['is-filled'] : []), ...column.flags];"
     assert real_source.count(anchor) == 1, "renderEditorBasePpRow's cell-class line moved; update this test's injection string"
     broken_source = real_source.replace(
@@ -152,13 +153,13 @@ def test_worker_tile_footer_guard_actually_guards(live_browser: tuple[Browser, s
         injection_seen = True
         route.fulfill(status=200, content_type="application/javascript", body=broken_source)
 
-    page.route("**/static/editor.js*", fulfill_injected_app)
+    page.route("**/static/app.js*", fulfill_injected_app)
     deed_uid = _worker_plot_with_occupant(base_url)
     page.goto(base_url)
     page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=30_000)
     page.locator(f"tr.plot-row[data-deed-uid='{deed_uid}']").click()
     page.locator(".slot-editor:visible").wait_for(timeout=30_000)
-    assert injection_seen, "injected editor.js response was not intercepted"
+    assert injection_seen, "injected app.js response was not intercepted"
     footer_cell = page.locator(".slot-editor:visible .editor-base-pp-row .editor-base-pp-cell.is-filled")
     with pytest.raises(Exception):
         footer_cell.first.wait_for(timeout=5_000)

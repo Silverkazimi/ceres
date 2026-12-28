@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-land199="{{CERES_LAND199}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,7 +11,37 @@
  filter row is drawn once with the fields of that mode; card-market.js initialMode() reads the same two sources.
  : with no player (none in the address, none remembered) it starts on the Market, which needs no player. -->
 <script>(function(){try{var t=localStorage.getItem('ceres:theme');document.documentElement.setAttribute('data-theme',t||'dark');}catch(_){document.documentElement.setAttribute('data-theme','dark');}}());
-(function(){var m=null;try{m=new URLSearchParams(location.search).get('mode');if(m==='combine')m='cards';if(m!=='market'&&m!=='cards'&&m!=='purchases'){var q=new URLSearchParams(location.search).get('player')||localStorage.getItem('ceres:lastPlayer');m=!q||localStorage.getItem('ceres:cards:mode')==='market'?'market':'cards';}}catch(_){m='cards';}document.documentElement.setAttribute('data-cb-start',m);}());</script>
+(function(){var m=null;try{m=new URLSearchParams(location.search).get('mode');if(m==='combine')m='cards';if(m!=='market'&&m!=='cards'&&m!=='purchases'){var q=new URLSearchParams(location.search).get('player')||localStorage.getItem('ceres:lastPlayer');m=!q||localStorage.getItem('ceres:cards:mode')==='market'?'market':'cards';}}catch(_){m='cards';}document.documentElement.setAttribute('data-cb-start',m);
+var l='';try{var p=(new URLSearchParams(location.search).get('player')||localStorage.getItem('ceres:lastPlayer')||'').trim().toLowerCase(),a='';try{a=JSON.parse(localStorage.getItem('ceres:login:v1')||'null').account;if(typeof a!=='string')a='';}catch(_){}l=a?(!p||a===p?'own':'other'):(p?'none':'guest');}catch(_){l='none';}document.documentElement.setAttribute('data-cb-login',l);}());</script>
+<!-- Speed review #1: mirrors three page states onto <html> classes that ceres.css reads instead of document-wide
+ :has() rules (each of those made the browser restyle the whole page on every DOM change). One observer, O(1) work per batch;
+ it runs before the next style pass, so what is drawn is unchanged. The same observer switches the phone-tier sheets
+ (link.ceres-phone-css): media "all" while <html> has ceres-lw-le-1279, "not all" otherwise. They are linked enabled,
+ so a phone never paints without them; on desktop their rules cannot match until this switches them off. -->
+<script>(function(){
+  var root=document.documentElement;
+  var phoneSheets=document.getElementsByClassName('ceres-phone-css');
+  function syncPhoneSheets(){
+    var media=root.classList.contains('ceres-lw-le-1279')?'all':'not all';
+    for(var i=0;i<phoneSheets.length;i++){if(phoneSheets[i].media!==media)phoneSheets[i].media=media;}
+  }
+  window.ceresSyncPhoneSheets=syncPhoneSheets;
+  var hazards=document.getElementsByClassName('harvest-overlay'), slotHazards=document.getElementsByClassName('slot-hazard-overlay');
+  function shown(el,body){return !!el&&!el.hasAttribute('hidden')&&body.contains(el);}
+  function any(list,body){for(var i=0;i<list.length;i++){if(shown(list[i],body))return true;}return false;}
+  function sync(){
+    syncPhoneSheets();
+    var body=document.body;
+    if(!body)return;
+    var loading=document.getElementById('board-loading');
+    root.classList.toggle('ceres-board-loading-visible',shown(loading,body)&&!loading.classList.contains('is-done'));
+    root.classList.toggle('ceres-hazard-overlay-open',any(hazards,body)||any(slotHazards,body)||shown(document.getElementById('worksite-modal-overlay'),body));
+    root.classList.toggle('ceres-reload-banner-visible',shown(document.getElementById('reload-banner'),body));
+  }
+  new MutationObserver(sync).observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','class']});
+  document.addEventListener('DOMContentLoaded',sync);
+  sync();
+}());</script>
 <script>(function(){
   var root=document.documentElement;
   function apply(){
@@ -26,7 +56,7 @@
     root.style.setProperty('--ceres-vw',(w/100)+'px');
     root.style.setProperty('--ceres-vh',(window.innerHeight/100)+'px');
     root.classList.toggle('ceres-lw-le-1919',e<=1919);
-    root.classList.toggle('ceres-lw-le-1759',e<=1759);
+    root.classList.toggle('ceres-lw-le-1899',e<=1899);
     root.classList.toggle('ceres-lw-le-1659',e<=1659);
     root.classList.toggle('ceres-lw-le-1439',e<=1439);
     root.classList.toggle('ceres-lw-le-1279',e<=1279);
@@ -41,17 +71,35 @@
   window.addEventListener('resize',apply);
 }());</script>
 <link rel="stylesheet" href="/static/ceres.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" class="ceres-phone-css" href="/static/ceres-phone.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/buttons.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/badge-colours.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/card-browser.css?v={{CERES_VERSION}}">
+<link rel="stylesheet" class="ceres-phone-css" href="/static/card-browser-phone.css?v={{CERES_VERSION}}">
+<script>window.ceresSyncPhoneSheets&&window.ceresSyncPhoneSheets();</script>
 <link rel="stylesheet" href="/static/card-purchases.css?v={{CERES_VERSION}}">
 <link rel="stylesheet" href="/static/card-checkout.css?v={{CERES_VERSION}}"><!-- checkout dialog (+ wallet.css) -->
+<link rel="stylesheet" href="/static/login.css?v={{CERES_VERSION}}">
 <!-- the compact filter names leave room for Clear all on the same desktop line.
  Reserve its footprint at first paint so enabling a filter cannot change the row's height. -->
 <style>
 html:not(.ceres-lw-le-1279) .card-browser .cb-controls { column-gap: 0.4rem; }
 html:not(.ceres-lw-le-1279) .card-browser .cb-controls #cb-clear[hidden] { display: inline-flex; visibility: hidden; pointer-events: none; }
 </style>
+<!-- The closed theme picker's width depends on the computer's emoji font: measure it before the first paint, as
+ card-browser.js placeThemeDock() does once the picker exists, so the header controls do not slide. -->
+<script>(function(){
+  var root=document.documentElement;
+  if(root.classList.contains('ceres-lw-le-1279'))return;
+  var icons={alchemical:'✨',dark:'🌚',light:'🌞',wood:'🌳'};
+  var probe=document.createElement('div'), toggle=document.createElement('span');
+  probe.className='theme-picker'; probe.style.visibility='hidden';
+  toggle.className='theme-opt theme-toggle'; toggle.style.boxSizing='border-box'; toggle.textContent=icons[root.getAttribute('data-theme')]||icons.dark;
+  probe.appendChild(toggle); root.appendChild(probe);
+  var width=probe.getBoundingClientRect().width;
+  root.removeChild(probe);
+  if(width>0)root.style.setProperty('--hdr-pad-right',Math.max(Math.ceil(width+12),16)+'px');
+}());</script>
 </head>
 <body class="card-browser">
 <!-- the board's new-version banner, so a deploy is announced on this page too. -->
@@ -72,6 +120,8 @@ html:not(.ceres-lw-le-1279) .card-browser .cb-controls #cb-clear[hidden] { displ
   <span class="player-switch">
     <!-- the board's avatar medallion, left of the field (card-browser.js syncCardsAvatar). -->
     <button type="button" id="player-avatar" class="player-avatar" aria-label="Refresh cards" data-tip="Refresh cards" data-tip-body="Read this player's cards again while keeping your filters" hidden></button>
+    <!-- The login badge, as on the board. Both states are here so the first paint already has the right one (data-cb-login); cards-login.js draws it from then on. -->
+    <button type="button" id="account-menu-btn" class="account-menu-btn has-label ceres-btn ceres-btn--primary" data-control-density="header" aria-haspopup="true" aria-expanded="false" aria-controls="account-menu" aria-label="Log in"><span class="cb-login-out">Log in</span><span class="cb-login-in"><img class="wallet-logo" src="/static/vendor/wallet/keychain.svg" alt="" aria-hidden="true"><span>Logged in</span></span></button>
     <input type="text" id="player-input" class="player-input ceres-wide-input" placeholder="player…" autocomplete="off" spellcheck="false" aria-label="Player name">
     <button class="player-go-btn ceres-btn ceres-btn--primary" data-control-density="header" data-control-mode="icon" id="cb-player-go" type="button" aria-label="Show this player's cards"><svg class="hdr-ic" viewBox="0 0 24 24" aria-hidden="true"><circle class="f" cx="8.6" cy="7.2" r="3.9"/><path class="f" d="M1.8 20.2c.5-4.3 3.3-7 6.8-7s6.3 2.7 6.8 7z"/><path class="d" d="M6.9 13.8 8.6 16l1.7-2.2"/><path class="a" d="M14.6 9.4h4.2V6.8l4.2 4.2-4.2 4.2v-2.6h-4.2z"/></svg></button>
   </span>
@@ -81,8 +131,8 @@ html:not(.ceres-lw-le-1279) .card-browser .cb-controls #cb-clear[hidden] { displ
   <button type="button" id="cb-mode-market" class="ceres-btn ceres-btn--choice" data-control-density="header" data-control-mode="icon" data-header-icon="market" aria-label="Market" data-tip="Market" aria-pressed="false"></button>
   <button type="button" id="cb-mode-purchases" class="ceres-btn ceres-btn--choice" data-control-density="header" data-control-mode="icon" data-header-icon="purchases" aria-label="My purchases" data-tip="My purchases" aria-pressed="false"></button>
   </span>
-  <!-- phone only (<= 1279), icon-only, at the end of the mode line (the logo line is full at 390 px) -- the desktop opens the same wallet from the right-edge slide-out below, as the board does (cards-wallet.js). -->
-  <button type="button" id="regional-dec-button" class="ceres-btn ceres-btn--primary cb-wallet-btn" data-control-density="header" data-control-mode="icon" aria-controls="regional-dec-drawer" aria-expanded="false" aria-haspopup="dialog" aria-label="Wallet" data-tip="Wallet"><img src="/static/assets/land/token-dec.png" alt=""><span>Wallet</span></button>
+  <!-- The wallet: in the header on every screen size (cards-wallet.js loads it on the first press). -->
+  <button type="button" id="regional-dec-button" class="cb-wallet-btn ceres-btn ceres-btn--primary" data-control-density="header" data-control-mode="icon" aria-controls="regional-dec-drawer" aria-expanded="false" aria-haspopup="dialog" data-tip="Wallet" aria-label="Wallet"><img src="/static/assets/land/token-dec.png" alt=""></button>
   <!-- the cart, with its count; the panel lists the listings by card.
  : icon and count only; the tooltip says "Cart · N items". -->
   <button type="button" class="ceres-btn ceres-btn--primary cm-cart-btn" data-control-density="header" id="cm-cart-btn" aria-label="Cart · 0 items" data-tip="Cart · 0 items" data-tip-kind="explain" aria-haspopup="dialog"><svg class="hdr-ic" viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M5.2 6.2h16l-2.1 8.3H7.3z"/><path class="d" d="M1.8 3.2h3l3 12.2h11"/><circle class="f" cx="9.2" cy="19.4" r="1.9"/><circle class="f" cx="17.6" cy="19.4" r="1.9"/></svg> <span class="cm-cart-count" id="cm-cart-count" data-state="empty">0</span></button>
@@ -96,6 +146,23 @@ html:not(.ceres-lw-le-1279) .card-browser .cb-controls #cb-clear[hidden] { displ
   </div>
   </div>
 </header>
+<div id="login-bar" class="login-bar" role="status" hidden><span><b>View only.</b> You can look at everything. Log in to buy or sign.</span><button type="button" class="ceres-btn ceres-btn--primary" data-control-density="comfortable" data-login-bar="login">Log in</button></div>
+<!-- What the static bar and badge cannot know: whose cards these are and which wallet logged in. In the page itself, so it runs before the first paint;
+ the words are those of login-view.js, which draws them from then on. -->
+<script>(function () {
+  var state = document.documentElement.getAttribute('data-cb-login');
+  if (state !== 'own' && state !== 'other') return;
+  try {
+    var login = JSON.parse(localStorage.getItem('ceres:login:v1'));
+    if (login.wallet === 'hiveauth') document.querySelector('#account-menu-btn .wallet-logo').src = '/static/vendor/wallet/hiveauth.svg';
+    if (state !== 'other') return;
+    var shown = (new URLSearchParams(location.search).get('player') || localStorage.getItem('ceres:lastPlayer') || '').trim().toLowerCase();
+    var bar = document.getElementById('login-bar'), button = bar.querySelector('button');
+    bar.firstElementChild.lastChild.textContent = ' These are the cards of ' + shown + '. You are logged in as ' + login.account + '.';
+    button.dataset.loginBar = 'own';
+    button.textContent = 'Open my cards';
+  } catch (_) { /* cards-login.js draws it */ }
+}());</script>
 <script src="/static/header-icons.js?v={{CERES_VERSION}}"></script>
 <div id="header" class="theme-picker-dock"></div>
 <!-- until card-browser.js draws the dropdowns, each select is hidden as the dropdown hides it and a copy of the
@@ -126,10 +193,6 @@ html:not(.ceres-lw-le-1279) .card-browser .cb-controls #cb-clear[hidden] { displ
   <div class="board-clear-filters-row">
   <button type="button" id="cb-clear" class="board-clear-filters ceres-btn ceres-btn--secondary" data-control-density="compact" data-control-mode="icon" data-tip="Clear all filters" aria-label="Clear all filters" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
-</div>
-<!-- the board's wallet slide-out (index.html #edge-tabs), at the right edge of the filter row; desktop only. -->
-<div id="edge-tabs" class="edge-tabs">
-  <div id="wallet-picker" class="edge-picker" data-open="false"><div id="wallet-picker-tray" class="edge-tray" role="tablist" aria-label="Wallet resource"></div><button type="button" id="wallet-edge-tab" class="edge-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="wallet-picker-tray" data-tip="Wallet" aria-label="Wallet"></button></div>
 </div>
 <main id="cb-main" class="cb-main">
   <div class="cp-only"><div id="cp-root"><section class="card-purchases" aria-label="My purchases"><div class="cp-bar"><h1 class="cp-bar-title cb-view-heading">My purchases</h1><button type="button" class="ceres-btn ceres-btn--primary" data-control-density="compact" data-cp-action="load">Load my purchases</button><span class="cp-windows" role="group" aria-label="Window"><button type="button" class="ceres-btn ceres-btn--choice" data-control-density="compact" data-cp-days="7" aria-pressed="false">7 days</button><button type="button" class="ceres-btn ceres-btn--choice" data-control-density="compact" data-cp-days="14" aria-pressed="false">14 days</button><button type="button" class="ceres-btn ceres-btn--choice" data-control-density="compact" data-cp-days="30" aria-pressed="true">30 days</button></span><span class="cp-note">Nothing is read until you press the button. The game's history reaches back about 30 days.</span></div><div class="cp-main"></div></section></div></div>
@@ -166,6 +229,7 @@ html:not(.ceres-lw-le-1279) .card-browser .cb-controls #cb-clear[hidden] { displ
   <div class="cb-sentinel" id="cm-sentinel" aria-hidden="true"></div>
   </div>
 </main>
+{{CERES_IMPORTMAP}}
 <script type="module" src="/static/card-browser.js?v={{CERES_VERSION}}"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from decimal import ROUND_HALF_DOWN, Decimal, localcontext
@@ -271,6 +272,33 @@ def _check_drift(reviewed: dict, fresh: dict) -> None:
             raise HTTPException(409, "Wallet LP quote moved outside the reviewed limit")
 
 
+@router.post("/api/wallet/lp/split")
+async def split(request: Request, player: str | None = None):
+    """Add to a pool from one resource (maintainer 2026-12-26): how much of it to sell so the DEC received pairs with the rest.
+    One pools read, no operation. The sale and the deposit are each previewed and signed on their own afterwards."""
+    body = await _body(request)
+    player = player_for_request(request, player)
+    client_limits.limit(request, "wallet_lp")
+    if "swap_sell" in LP_GATE_REASONS or "add" in LP_GATE_REASONS:
+        raise HTTPException(409, LP_GATE_REASONS.get("swap_sell") or LP_GATE_REASONS.get("add"))
+    try:
+        symbol = operations._swap_symbol(body.get("resource_symbol"))
+        if symbol in TWO_STEP_SELL:
+            raise routing.RoutingError("This pool is outside the game; swap first, then add")
+        pools = await asyncio.to_thread(_pools)
+        if symbol not in pools:
+            raise routing.RoutingError("This pool is unavailable")
+        # The deposit is built again from the DEC the sale really paid, so only the smallest allowed margin is kept here.
+        view = routing.liquidity_funding_split(pools[symbol], body.get("amount"), "0.5")
+    except routing.RoutingError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, "Liquidity pools are unavailable") from exc
+    return {"player": player, "resource_symbol": symbol, "total": view["total_resource"], "sell": view["swap_resource"],
+            "dec": view["estimated_dec"], "rest": view["deposit_resource"], "rest_dec": view["required_dec"],
+            "upstream_calls": {"pools": 1}}
+
+
 @router.post("/api/wallet/lp/quote")
 async def quote(request: Request, player: str | None = None):
     """: a live quote for the swap card while the amount is typed -- exactly one pools read, no
@@ -460,7 +488,8 @@ def _verify(info, player: str, tx: str, body: dict) -> dict:
     if ((expected_kind == "swap_sell" and ("resource_amount" not in payload or "from_symbol" in payload))
             or (expected_kind == "swap_resource" and "from_symbol" not in payload)
             or (expected_kind == "swap_buy" and "dec_amount" not in payload)
-            or ((expected_kind == "transfer") != ("to_player" in payload))):  # only a transfer names another player
+            # a transfer names another player, or moves one resource between the player's own regions
+            or ((expected_kind == "transfer") != ("to_player" in payload or ("from_symbol" in payload and payload["from_symbol"] == payload["to_symbol"])))):
         raise HTTPException(409, "Transaction swap direction does not match the wallet LP intent")
     if {key: value for key, value in payload.items() if key != "app"} != {key: value for key, value in expected.items() if key != "app"}:
         raise HTTPException(409, "Transaction operation, pool, region or nonce differs from the wallet LP intent")
@@ -613,7 +642,7 @@ def _pending_id(effects: dict, key: str):
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
-SPS_BRIDGE_ACCOUNT = "player0021"  # the game's SPS/DEC pool account (a tx <tx id>: params.to)
+SPS_BRIDGE_ACCOUNT = "player0024"  # the game's SPS/DEC pool account (a tx <tx id>: params.to)
 
 
 def sps_funding_operation(player: str, info, tx: str, body: dict) -> dict:
@@ -694,21 +723,66 @@ def settlement_view(settled: dict) -> dict:
             "deposited": receipt.get("deposited") or []}
 
 
+FUNDING_LIFETIME_S = 3900  # Hive's longest transaction lifetime plus the inclusion grace
+FUNDING_PAGES = 20
+RESOLVE_BUDGET_S = 16  # no read starts later than this; the browser waits 30 seconds
+
+
+def _utc(value) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def funding_since(player: str, recipient: str, memo: str, quantity, since: datetime, until: datetime,
+                  deadline: float | None = None) -> tuple[str | None, bool]:
+    """The SPS transfer of one sale in the player's own history, read back to the sale. The second value says whether a
+    missing transfer is proof that it was never sent: the reads reached the sale, and the same history
+    already holds one of the player's operations from after `until`, the last moment the transfer could arrive. Another account's
+    rows would not do: they may come from another node, and one that lags proves nothing."""
+    from .harvest_routing_bridge import _history, in_time, row_time
+    cursor, current = -1, False
+    for _ in range(FUNDING_PAGES):
+        in_time(deadline)
+        rows = _history(player, cursor)
+        if cursor == -1:
+            newest = row_time(rows[-1]) if rows else None
+            current = newest is not None and newest > until
+        elif not rows or rows[-1][0] != cursor:   # a page from a lagging node leaves a gap the transfer could be in
+            return None, False
+        found = find_funding_in_history(rows, player, recipient, memo, quantity)
+        if found:
+            return found, True
+        first = row_time(rows[0]) if rows else None
+        if first is None:
+            return None, False
+        if first <= since or rows[0][0] <= 0:
+            return None, current
+        cursor = rows[0][0]
+    return None, False
+
+
 @router.post("/api/wallet/lp/settle")
 async def settle_swap(request: Request, player: str | None = None):
     """ (stuck states): has the pool settled this confirmed swap? ONLY on the maintainer's explicit "Check again" -- `settle()` reads one bounded window of the
     pool account's public Hive history, so no client ever calls this on a timer or on open."""
-    from .harvest_routing_bridge import settle
+    from .harvest_routing_bridge import settle, settle_at
     body = await _body(request)
+    resolve = body.get("resolve") is True   # an old action: look where the payment must be, and say when it can no longer come
     player = player_for_request(request, player)
     client_limits.limit(request, "wallet_lp")
+    if resolve:
+        client_limits.limit(request, "wallet_lp_resolve")
+    deadline = time.monotonic() + RESOLVE_BUDGET_S
     tx, nonce, kind = body.get("tx_id"), body.get("nonce"), body.get("kind")
     if not isinstance(tx, str) or not _TX.fullmatch(tx) or not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{16}", nonce) or kind not in ("swap_sell", "swap_buy", "add", "remove"):
         raise HTTPException(422, "Invalid wallet LP transaction reference")
     cursor = body.get("cursor")
     if cursor is not None and (isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0):
         raise HTTPException(422, "Invalid history cursor")
-    funding_tx = body.get("funding_tx")
+    funding_tx, found_funding = body.get("funding_tx"), None
     try:
         info = await asyncio.to_thread(lookup_trx_info, FixedGetTransport(timeout=10, retries=1).get_json, tx)
         verdict = _verify(info, player, tx, body)
@@ -722,7 +796,6 @@ async def settle_swap(request: Request, player: str | None = None):
             return {"status": "settled", "received": []}
         symbol = operations._swap_symbol((body.get("expected_payload") or {}).get("resource_symbol"))
         funded = isinstance(funding_tx, str) and bool(_TX.fullmatch(funding_tx))
-        found_funding = None
         if not funded and not withdrawal:
             # (audit #4): the wallet's answer to the SPS transfer was lost. Look for that transfer in the player's OWN recent
             # history by its memo (/: only the maintainer's own transfer, by its reference). Not found proves nothing
@@ -738,15 +811,32 @@ async def settle_swap(request: Request, player: str | None = None):
                 found_funding = find_funding_in_history(rows, player, str(effects.get("external_transfer_account") or ""),
                                                         f"{'lpdid' if deposit else 'lpsid'}:{pending}", routing.amount(amount_text, positive=True))
             funded = found_funding is not None
+            sold_at = _utc(info.get("created_date")) if isinstance(info, dict) else None
+            if not funded and resolve and sold_at and pending is not None and amount_text is not None:
+                # Every approval of the transfer has run out by `until`; after that it can no longer arrive.
+                until = max(filter(None, (sold_at, _utc(body.get("funding_asked_at"))))) + timedelta(seconds=FUNDING_LIFETIME_S)
+                found_funding, proven = await asyncio.to_thread(funding_since, player, str(effects.get("external_transfer_account") or ""),
+                                                                 f"{'lpdid' if deposit else 'lpsid'}:{pending}", routing.amount(amount_text, positive=True), sold_at, until, deadline)
+                funded = found_funding is not None
+                if proven and not funded and datetime.now(timezone.utc) >= until:
+                    return {"status": "unfunded"}
             if not funded:
                 return {"status": "settling", "funding": "not_found"}
         step = settlement_step(tx, kind, symbol, effects, funded, cursor)
         settled = await asyncio.to_thread(settle, player, step, older=cursor is not None)
+        if resolve and settled.get("state") == "settling":
+            paid_from = None if withdrawal else (await asyncio.to_thread(lookup_trx_info, FixedGetTransport(timeout=10, retries=1).get_json, found_funding or funding_tx) or {}).get("created_date")
+            when = _utc(paid_from) or _utc(info.get("created_date"))
+            if when:
+                settled = await asyncio.to_thread(settle_at, player, step, when, deadline)
         view = settlement_view(settled)
         return {**view, "funding_tx": found_funding} if found_funding else view
     except HTTPException:
         raise
     except routing.RoutingError as exc:
-        return {"status": "settling", "note": str(exc)}
+        return {"status": "settling", "note": str(exc), "unavailable": True,   # unread: says nothing about the payment
+                **({"funding_tx": found_funding} if found_funding else {})}
     except Exception as exc:
+        if found_funding:
+            return {"status": "settling", "unavailable": True, "funding_tx": found_funding}
         raise HTTPException(502, "The pool settlement could not be read; check again later") from exc

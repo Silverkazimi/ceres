@@ -86,11 +86,15 @@ class Pool:
                    amount(row.get("dec_quantity"), positive=True), amount(row.get("total_shares"), positive=True), external)
 
     def factor(self, double_leg: bool) -> Decimal:
-        # Land 1.99 fee 5% per ordinary leg (announced; maintainer ).
-        # Wallet VOUCHER remains at 10%; SPS retains its 0.5% external-pool fee.
+        # Land 1.99: 5% for a swap with DEC, 2.5% per leg when one swap goes resource -> DEC -> resource (2026-12-27
+        # the game client's own table, and 24 of 24 same-resource moves on Hive, e.g. 53558b53, 4b8f62a2). The game
+        # refused a two-step quote about 5 % LOWER than its own result (ea8cc5af), so a cautious fee is not a safe one.
+        # Wallet VOUCHER remains at 10% (seen for swaps with DEC; two-step unproven); SPS 0.5% external-pool fee.
         if self.symbol == "SPS":
             return Decimal("0.995")
-        return Decimal("0.90") if self.symbol == "VOUCHER" else Decimal("0.95")
+        if self.symbol == "VOUCHER":
+            return Decimal("0.90")
+        return Decimal("0.975") if double_leg else Decimal("0.95")
 
 
 def output_for_input(value: Decimal, input_reserve: Decimal, output_reserve: Decimal, factor: Decimal) -> Decimal:

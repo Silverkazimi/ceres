@@ -14,7 +14,8 @@ SELECTOR = "html.ceres-lw-le-1919.ceres-lw-le-1279"
 
 
 def _ceres_css() -> str:
-    return (STATIC / "ceres.css").read_text()
+    # speed review #1: ceres.css's phone-tier :has() rules live in ceres-phone.css, cascaded right after it
+    return (STATIC / "ceres.css").read_text() + (STATIC / "ceres-phone.css").read_text()
 
 
 def _mobile_plot_css() -> str:
@@ -39,10 +40,10 @@ def test_mobile_player_avatar_sizing_lives_in_mobile_plot_css():
     assert "inline-size: 3.25rem;" in block
     assert "block-size: 3.25rem;" in block
     # ceres.css keeps only the overlap margin (not shadowed, since
-    # mobile-plot.css never sets margin-inline-end on this selector) -- it
+    # mobile-plot.css never sets margin-inline-start on this selector) -- it
     # must not re-declare inline-size/block-size, which would be dead.
     ceres = _ceres_css()
-    assert f"{SELECTOR} .board-header .player-avatar {{ margin-inline-end: -1.15rem; }}" in ceres
+    assert f"{SELECTOR} .board-header .player-avatar {{ margin-inline-start: -1.15rem; }}" in ceres
     assert "2.35rem" not in ceres
 
 
@@ -85,9 +86,10 @@ def test_mobile_player_field_is_narrower_pushed_right_and_wins_the_cascade():
 
 
 def test_mobile_player_field_left_corners_are_square_and_covered_by_avatar():
-    ceres = _ceres_css()
+    # The avatar sits at the right end of the field, so the right corners are the square ones.
+    ceres = (STATIC / "ceres-phone.css").read_text(encoding="utf-8")
     padding_rule = (
         f"{SELECTOR} .board-header .player-switch:has(.player-avatar:not([hidden])) .player-input "
-        "{ padding-inline-start: 1.35rem; border-start-start-radius: 0; border-end-start-radius: 0; }"
+        "{ padding-inline-end: 1.35rem; border-start-end-radius: 0; border-end-end-radius: 0; }"
     )
     assert padding_rule in ceres

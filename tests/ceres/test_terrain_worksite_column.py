@@ -45,7 +45,7 @@ def test_plot_table_header_order_keeps_terrain_and_worksite_separate() -> None:
     html = INDEX_HTML.read_text(encoding="utf-8")
     head = _slice(html, 'id="table-head-sticky"', "</thead>")  # #plot-table's own sticky thead
     keys = [line.split('data-key="')[1].split('"')[0] for line in head.splitlines() if "data-key=" in line]
-    assert keys[:5] == ["plot", "rarity_rank", "plot_status_rank", "terrain", "resource"]
+    assert keys[:5] == ["plot", "rarity_rank", "plot_status_rank", "terrain", "structure"]
 
     body = _slice(html, '<table class="plot-table" id="plot-table">', "</colgroup>")
     cols = re.findall(r"<col[ >]", body)
@@ -116,7 +116,7 @@ def test_pre_merge_cells_render_terrain_background_input_and_worksite_icon(live_
     resource_img = resource_cell.locator("img.resource-icon")
     assert resource_img.count() == 1
     assert resource_key.replace(" ", "") in (resource_img.get_attribute("src") or "").lower()
-    assert resource_cell.locator("span").count() == 0, "resource cell must stay icon-only, no visible label span"
+    assert resource_cell.inner_text().strip() == "", "structure cell must stay icon-only, no visible label"
     page.close()
 
 

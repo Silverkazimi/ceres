@@ -14,6 +14,7 @@ from . import capture as capture_mod
 from . import capture_freshness
 from .board import load_details_by_id
 from .fill_plot import clean_settings, planning_fill_report, price_fill, propose_fill
+from .land199_buildings import project_staged_building
 from .routes_board import _config, _read_snapshot_or_503, _require_same_origin
 from .security import player_for_request
 
@@ -110,11 +111,30 @@ async def post_fill_proposal(deed_uid: str, request: Request, player: str | None
         seen_refs = set()
     if not planning:
         planned = _clean_moves(body.get("planned_moves"))
+    refill_slot = body.get("refill_slot")
+    if refill_slot is not None:
+        if type(refill_slot) is not int or not 0 <= refill_slot < 50 or body.get("price_moves") is not None:
+            raise HTTPException(status_code=422, detail="Choose one worker slot to refill.")
+        fixed = _clean_moves(body.get("fixed_moves"))
+        fixed_slots = {(move["group_id"], move["slot_index"] if move["group_id"] == "worker" else 0) for move in fixed}
+        if len(fixed_slots) != len(fixed) or ("worker", refill_slot) in fixed_slots:
+            raise HTTPException(status_code=422, detail="Fixed moves must leave the refill slot open.")
+        planned = [move for move in planned if (move["group_id"], move["slot_index"] if move["group_id"] == "worker" else 0) not in fixed_slots] + fixed
     staged_worksite = body.get("staged_worksite")
     if staged_worksite is not None and (
         not isinstance(staged_worksite, str) or not staged_worksite.strip() or len(staged_worksite) > 32
     ):
         raise HTTPException(status_code=422, detail="staged_worksite must be a non-empty string of at most 32 characters")
+    staged_building = body.get("staged_building")
+    if staged_building is not None:
+        if not isinstance(staged_building, str) or len(staged_building) > 40 or planning or staged_worksite is not None:
+            raise HTTPException(status_code=422, detail="Choose a staged building or a staged worksite.")
+        try:
+            report = project_staged_building(report, deed_uid, staged_building)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"unknown deed_uid: {deed_uid}") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if isinstance(body.get("price_moves"), list):  # re-price an exact set, no search
         moves = _clean_moves(body["price_moves"])
         for raw, clean in zip(body["price_moves"], moves):
@@ -155,7 +175,7 @@ async def post_fill_proposal(deed_uid: str, request: Request, player: str | None
             lambda: propose_fill(report, deed_uid, player=account, settings=settings, planned_moves=planned,
                                  now=datetime.now(timezone.utc), details_by_id=load_details_by_id(),
                                  excluded_asset_refs=set(excluded), hold_slots=hold_slots,
-                                 staged_worksite_type=staged_worksite, planning=planning))
+                                 staged_worksite_type=staged_worksite, planning=planning, refill_slot=refill_slot))
     except KeyError as exc:
         if exc.args != (deed_uid,):
             raise

@@ -114,7 +114,7 @@ async def create_run(request: Request, player: str | None = None):
     player = player_for_request(request, player)
     try:
         preview = harvest_evidence.load_preview(player, body.get("preview_id"), body.get("preview_digest"))
-        if preview is None:
+        if preview is None or not preview.get("setup_etag"):   # only a preview of the stored setup can start a run
             raise routing.RoutingError("Routing preview expired or changed")
         # IN-1264 rounds 2 and 3: starting routing frees this account's held id-less claims (begun or not), on the
         # server's own proof only (past Hive's expiry, own history read), and checks claims it attached; it never
@@ -158,7 +158,31 @@ async def claim_bundle(request: Request, player: str | None = None):
         return await asyncio.to_thread(_execute, request, player, body.get("run_id"),
             lambda folder, record: runs.claim(folder, record, body.get("bundle_id"),
                 set(_config(request).routing_kinds), bool(_config(request).harvest_routing_signing_enabled),
-                body.get("excluded_route_ids", [])))
+                body.get("excluded_route_ids")))
+    except routing.RoutingError as exc:
+        raise _refused(request, player, exc) from exc
+
+
+@router.post("/api/harvest/routing/v2/exclude")
+async def exclude_share(request: Request, player: str | None = None):
+    """: tick or untick one sale share of a planned bundle; stored in the run, read by the claim."""
+    body = await _body(request)
+    player = player_for_request(request, player)
+    try:
+        return await asyncio.to_thread(_execute, request, player, body.get("run_id"),
+            lambda folder, record: runs.set_excluded(folder, record, body.get("bundle_id"), body.get("route_id"), body.get("excluded")))
+    except routing.RoutingError as exc:
+        raise _refused(request, player, exc) from exc
+
+
+@router.post("/api/harvest/routing/v2/handoff")
+async def hand_off_bundle(request: Request, player: str | None = None):
+    """: the one-time wallet hand-off mark of a claimed bundle; a second one is refused."""
+    body = await _body(request)
+    player = player_for_request(request, player)
+    try:
+        return await asyncio.to_thread(_execute, request, player, body.get("run_id"),
+            lambda folder, record: runs.hand_off(folder, record, body.get("bundle_id")))
     except routing.RoutingError as exc:
         raise _refused(request, player, exc) from exc
 

@@ -70,6 +70,20 @@ export function cartSerialise(cart) {
 export function cartLoad(storage, player) {
   try { return cartParse(storage ? storage.getItem(cartStorageKey(player)) : null); } catch (_) { return { items: [], removed: [] }; }
 }
+// What was collected without a player moves to the account that logged in; true when something moved. A bundle moves whole or not at all: with one of its
+// listings already in the cart, the rest would no longer make the card it promises. The guest cart goes only once the new one is saved.
+export function cartAdoptGuest(storage, player) {
+  if (cartStorageKey(player) === cartStorageKey('')) return false;
+  const guest = cartLoad(storage, '').items;
+  if (!guest.length) return false;
+  const own = cartLoad(storage, player).items;
+  const known = new Set(own.map((item) => item.lkey));
+  const broken = new Set(guest.filter((item) => item.group && known.has(item.lkey)).map((item) => item.group));
+  const moved = guest.filter((item) => !known.has(item.lkey) && !broken.has(item.group));
+  if (own.length + moved.length > CART_MAX_ITEMS || !cartStore(storage, player, { items: [...own, ...moved] })) return false;
+  try { storage.removeItem(cartStorageKey('')); } catch (_) { /* a copy stays; the next visit adds nothing twice */ }
+  return true;
+}
 export function cartStore(storage, player, cart) {
   try { if (storage) storage.setItem(cartStorageKey(player), cartSerialise(cart)); return true; } catch (_) { return false; }
 }

@@ -1,0 +1,65 @@
+/* The one Ceres login (login-box.js, login-bar.js): start page, dialog over the board, account panel and the view-only bar. */
+.login-box { box-sizing: border-box; display: grid; gap: .7rem; inline-size: min(25rem, calc(100vw - 32px)); padding: 1rem; border-radius: var(--radius); text-align: start; color: var(--body); }
+body.start-page .login-box { background: color-mix(in srgb, var(--shadow) 82%, transparent); backdrop-filter: blur(4px); box-shadow: 0 0 18px -3px var(--primary); margin: 0; }
+:is([data-theme="light"], [data-theme="wood"]) body.start-page .login-box { background: color-mix(in srgb, var(--bg2) 92%, transparent); }
+:is(.login-box, .account-menu) :is(.ceres-btn, a.ceres-btn) { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; text-decoration: none; }
+.login-box > .ceres-btn { box-sizing: border-box; inline-size: 100%; }
+.login-box .login-name { box-sizing: border-box; inline-size: 100%; min-block-size: 2.75rem; padding-inline: .9rem; font-size: 1rem; }
+.login-box .wallet-logo { inline-size: 1.35rem; block-size: 1.35rem; flex: none; }
+.login-with { margin: 0 0 -.25rem; font-weight: 700; color: var(--heading); }
+.login-wallets { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.login-wallets .ceres-btn { min-inline-size: 0; padding-inline: .4rem; white-space: nowrap; }
+.login-small, .login-text { margin: 0; line-height: 1.35; }
+.login-small { color: var(--muted); font-size: .86rem; }
+.login-note { margin: 0; padding: .6rem .75rem; border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); line-height: 1.35; }
+.login-box .wallet-scan-hint { max-inline-size: none; padding: .6rem .75rem; border: 1px solid var(--accent); border-radius: 8px; color: var(--heading); background: color-mix(in srgb, var(--accent) 12%, transparent); line-height: 1.35; text-wrap: wrap; }
+.login-wait { display: flex; align-items: center; gap: .7rem; margin: 0; color: var(--warn); font-weight: 700; }
+.login-qr { justify-self: center; box-sizing: border-box; inline-size: 12.5rem; block-size: 12.5rem; overflow: hidden; border-radius: 8px; }   /* the code brings its own white margin */
+.login-qr svg { display: block; inline-size: 100%; block-size: 100%; }
+.login-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.login-head h2 { margin: 0; color: var(--heading); font-size: 1.15rem; }
+.login-view.ceres-btn { justify-self: center; padding: .5rem; border: 0; background: none; color: var(--heading); font: inherit; font-size: .95rem; text-decoration: underline; cursor: pointer; text-shadow: 0 1px 6px var(--shadow); }
+.login-dialog { padding: 0; border: 1px solid color-mix(in srgb, var(--heading) 35%, transparent); border-radius: var(--radius); background: var(--bg2); color: var(--body); box-shadow: 0 0 18px -3px var(--primary); max-block-size: calc(100vh - 2rem); overflow-y: auto; }
+.login-dialog::backdrop { background: color-mix(in srgb, var(--shadow) 62%, transparent); }
+.login-bar { position: relative; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; box-sizing: border-box; inline-size: 100%; padding: .5rem .9rem; color: var(--heading); background: color-mix(in srgb, var(--primary) 45%, var(--bg)); border-block: 1px solid color-mix(in srgb, var(--heading) 30%, transparent); }
+.login-bar[hidden] { display: none; }
+.login-bar.is-ended { background: color-mix(in srgb, var(--warn) 22%, var(--bg)); border-color: var(--warn); }
+.login-bar > span { flex: 1 1 14rem; line-height: 1.3; }
+/* The account panel: who is logged in, then one row per action. */
+.account-menu { align-content: start; }
+.account-menu > * { box-sizing: border-box; inline-size: 100%; }
+.acct-head { display: flex; align-items: center; gap: .75rem; }
+.acct-head > div { min-inline-size: 0; }
+.acct-head .wallet-logo { inline-size: 2rem; block-size: 2rem; flex: none; }
+.acct-head .acct-name { overflow-wrap: anywhere; line-height: 1.2; }
+.acct-rows { display: grid; gap: .25rem; padding-block-start: .5rem; border-block-start: 1px solid color-mix(in srgb, var(--heading) 20%, transparent); }
+.account-menu .acct-row.ceres-btn { box-sizing: border-box; inline-size: 100%; min-block-size: 2.5rem; justify-content: flex-start; gap: .75rem; padding-inline: .5rem; text-align: start; }
+.account-menu .acct-row.ceres-btn:not(:hover, :focus-visible) { border-color: transparent; background: transparent; box-shadow: none; }
+.acct-icon { inline-size: 1.25rem; block-size: 1.25rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.acct-row[aria-expanded="true"] .acct-icon { transform: rotate(180deg); }
+/* The header button: who is logged in, or the way to log in. */
+header.board-header .account-menu-btn.has-label { display: inline-flex; align-items: center; gap: .4rem; inline-size: auto; padding-inline: .7rem; white-space: nowrap; }
+.account-menu-btn.is-signed-in { border-color: var(--ok); }
+html.ceres-lw-le-1279 .account-menu-btn.is-signed-in > span { display: none; }
+/* With an avatar the button is a badge on its edge; the avatar itself still refreshes the board. Without one it stays a button beside the name. */
+header.board-header .player-switch:has(> .player-avatar:not([hidden])) > .account-menu-btn.has-label { position: absolute; z-index: 4; inset-block-end: -.25rem; inset-inline-end: -.25rem; box-sizing: border-box; min-inline-size: 0; min-block-size: 0; block-size: 1.75rem; margin: 0; padding: 0 .5rem; justify-content: center; border-radius: 999px; background: var(--bg2); }
+header.board-header .player-switch:has(> .player-avatar:not([hidden])) > .account-menu-btn.is-signed-in { inline-size: 1.75rem; padding: 0; border-color: var(--ok); }
+header.board-header .player-switch:has(> .player-avatar:not([hidden])) > .account-menu-btn.is-signed-in > span { display: none; }
+header.board-header .player-switch > .player-avatar:not([hidden]) ~ .account-menu-btn::after { content: ''; position: absolute; inset: -.25rem -.5rem -.5rem -.25rem; }   /* easier to hit than it looks */
+header.board-header .player-switch[data-login="own"] > .player-avatar:not([hidden]) { border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent), 0 0 16px color-mix(in srgb, var(--ok) 45%, transparent); }
+header.board-header .player-switch[data-login="none"] > .player-avatar:not([hidden]) { border-color: var(--muted); box-shadow: none; }
+header.board-header .player-switch[data-login="none"] > .player-avatar:not([hidden]) > img { filter: grayscale(1) brightness(.75); }
+@media (max-width: 700px), (max-height: 760px) { body.start-page .start-lead { display: none; } body.start-page .start-logo { max-block-size: 18vh; } }
+@media (max-width: 700px) { body.start-page .start-title { font-size: 1.5rem; } body.start-page .start-logo { max-block-size: 14vh; } body.start-page #start-page { padding-block-end: 4vh; gap: .7rem; } }
+/* Cards, before cards-login.js runs: the login this browser remembers decides the first paint, so nothing moves afterwards. */
+html:is([data-cb-login="none"], [data-cb-login="other"]) .card-browser .login-bar[hidden]:not([data-ready]) { display: flex; }
+.cb-login-in { display: none; }
+html:is([data-cb-login="own"], [data-cb-login="other"]) .cb-login-out { display: none; }
+html:is([data-cb-login="own"], [data-cb-login="other"]) .cb-login-in { display: contents; }
+html.ceres-lw-le-1279 .cb-login-in > span { display: none; }
+/* On Cards the avatar stands left of the name field (on the board right of it), so the badge is placed from the left: centred under the avatar, or on its edge. */
+.card-browser header.board-header .player-switch:has(> .player-avatar:not([hidden])) > .account-menu-btn.has-label { inset-inline: 30px auto; translate: -50% 0; }   /* not transform: that is the button's hover effect */
+.card-browser header.board-header .player-switch:has(> .player-avatar:not([hidden])) > .account-menu-btn.is-signed-in { inset-inline-start: 50px; }
+html.ceres-lw-le-1279 .card-browser header.board-header .player-switch:has(> .player-avatar:not([hidden])) > .account-menu-btn.has-label { inset-inline-start: calc(30px - 1.15rem); }
+html.ceres-lw-le-1279 .card-browser header.board-header .player-switch:has(> .player-avatar:not([hidden])) > .account-menu-btn.is-signed-in { inset-inline-start: calc(50px - 1.15rem); }
+.login-dialog .login-box { max-inline-size: 100%; }
