@@ -84,8 +84,9 @@ if (after === before || [...after.values()].flat().length !== 1) throw Error('th
 
 def test_l4_06_a_hostile_protected_dec_value_cannot_stop_routing_setup():
     source = _src("routing-setup.js")
-    assert "typeof saved.protected_wallet_dec === 'string' || typeof saved.protected_wallet_dec === 'number'" in source
-    assert "String(saved.protected_wallet_dec ?? '0')" not in source
+    # the floor now comes from the the production server document (adopt()); behaviour: test_ir8550 hostile stored values
+    assert "S.protectedWalletDec = typeof floor === 'string' || typeof floor === 'number' ? String(floor) : '0';" in source
+    assert "String(saved.protected_wallet_dec ?? '0')" not in source and "String(floor ?? '0')" not in source
 
 
 def test_l4_07_route_chips_answer_enter_and_space():

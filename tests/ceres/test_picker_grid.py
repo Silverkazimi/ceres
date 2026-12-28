@@ -219,11 +219,11 @@ def test_list_branch_remains_frozen_while_item_grids_use_rarity_buttons() -> Non
     # splinter cardSplinters() (//, commit 8e962b96), the shared
     # `ceres-btn ceres-btn--secondary` classes on "Stake here"/"Replace" (), and
     # bloodlinePairBadgeHtml (commit d748157b), 's Ability filter markup
-    # and 's building-only PP display. The hash is re-pinned to that content.
+    # 's building-only PP display and 's foreman-only capacity label.
     list_start = CANDIDATES.index("function renderCandidateRow")
     grid_start = CANDIDATES.index("function candidateReadinessOverlayHtml")
     list_branch = CANDIDATES[list_start:grid_start]
-    assert hashlib.sha256(list_branch.encode()).hexdigest() == "950a661844f93e9d45bfe863f6625d384e0c71ac00fcfd20e02a232fac5b09d6"
+    assert hashlib.sha256(list_branch.encode()).hexdigest() == "b6b10cd851b768b71e4d101b9d4db3fe91f4eb46c6f24f06c9d39d298cf4d968"
     assert 'class="candidate-row candidate-card ${candidate.planned ? \'is-planned \' : \'\'}${classification}' in list_branch
     assert 'candidate-status">${status.html}' in list_branch
     assert 'candidate-plot-change' in list_branch
@@ -416,6 +416,18 @@ def test_grid_renderers_cover_readiness_terrain_native_stage_and_item_rarity_but
         const survivalHtml = renderCandidateGridCard(survival, 2, picker, false);
         const goldHtml = renderCandidateGridCard(gold, 3, picker, false);
         const blackHtml = renderCandidateGridCard(black, 4, picker, false);
+        const buildingPicker = {...picker, row: {building: {level: 1, level_cap: 5000}}};
+        const foreman = {...ready, foreman_cap: 5000};
+        for (const render of [renderCandidateGridCard, renderCandidateRow]) {
+          const workerHtml = render(ready, 0, picker, false);
+          const buildingWorkerHtml = render({...ready, foreman_cap: 0}, 0, buildingPicker, false);
+          const foremanHtml = render(foreman, 0, buildingPicker, false);
+          if ([workerHtml, buildingWorkerHtml, foremanHtml].some(html => !html.includes('>Lv 3 · 1/400 CC</span>')))
+            throw Error('All workers should use the same level and CC label');
+          if ([workerHtml, buildingWorkerHtml].some(html => html.includes('candidate-foreman-fit'))
+              || !foremanHtml.includes('>Foreman · Full</span>') || foremanHtml.includes('>Building level'))
+            throw Error('Only an eligible foreman should show capacity, without repeating the plot level');
+        }
         if (!readyHtml.includes('<button type="button" class="candidate-grid-select candidate-grid-stage" data-picker-action="choose"') || readyHtml.includes('candidate-readiness-overlay')) process.exit(20);
         if (!readyHtml.includes('candidate-grid-boostable is-positive')) process.exit(21);
         if (!coolingHtml.includes('candidate-readiness-overlay is-danger') || !coolingHtml.includes('<span>Ready in</span><span class="candidate-readiness-badge">')) process.exit(22);

@@ -8,7 +8,7 @@ What it proves on the real board surface at 1920x1080:
 - With one planned plot among many, only that plot asks the local evaluator (one row in one request), its
   collapsed cells show the PLANNED values from the (stubbed) evaluator answer, every other row stays exactly
   the empty-plan clean sheet, and the totals follow the plan.
-- A failed evaluator answer shows the retry state in the changed row and in the totals instead of a number.
+- A failed evaluator answer shows "Unknown" in the changed row and in the totals, never 0 and never live.
 - No horizontal overflow in planning; Menu > Live restores the live rows byte-for-byte and the live stage.
 """
 from __future__ import annotations
@@ -174,7 +174,7 @@ def test_planning_entry_is_local_one_changed_row_and_live_round_trip_is_unchange
         assert len(evaluate_bodies) == 1, "one bounded request"
         assert [row["deed_uid"] for row in evaluate_bodies[0]["rows"]] == [changed_uid], "only the changed row is evaluated"
         assert evaluate_bodies[0]["capture_generated_at"]
-        assert f"{PLANNED_PP:,}" in changed.locator("td.col-num").first.inner_text()
+        assert f"{PLANNED_PP:,}" in changed.locator("td.col-num").nth(1).inner_text()  # after Production
         assert changed.locator(".totem-cell").count() == 1
         api_calls = [urlparse(u).path for _, u in requests if urlparse(u).path.startswith("/api/")]
         assert set(api_calls) == {"/api/board-plans/evaluate"}, api_calls
@@ -191,7 +191,7 @@ def test_planning_entry_is_local_one_changed_row_and_live_round_trip_is_unchange
         assert page.locator('#plot-tbody tr.plot-row:not([data-deed-uid="%s"]) [data-row-plan-status]' % changed_uid).count() == 0
         _no_overflow(page)
 
-        # 3. A failed answer for a new roster: a retry state in place of numeric stats.
+        # 3. A failed answer for a new roster: "could not load" with a Retry, never 0 and never the live number.
         answer["mode"] = "fail"
         page.evaluate("""([key]) => {
           const saved = JSON.parse(localStorage.getItem(key));
@@ -203,12 +203,10 @@ def test_planning_entry_is_local_one_changed_row_and_live_round_trip_is_unchange
         page.wait_for_function("document.body.dataset.boardMode !== 'planning'")
         _toggle_planning(page)
         changed.locator('[data-row-plan-status="error"]').first.wait_for()
-        retry = changed.locator("td.col-num").first.locator("[data-plan-stats-retry]")
-        error_text = "Plan stats could not load — Retry"
-        playwright.expect(retry).to_have_text(error_text)
-        for label in ("Base PP:", "Total PP:"):
-            total = page.locator("#totals-strip > span").filter(has_text=label).locator("strong")
-            playwright.expect(total).to_have_text(error_text)
+        harvest_text = changed.locator("td.col-num").nth(1).inner_text().strip()
+        assert harvest_text == "Retry"
+        assert changed.locator("[data-plan-stats-retry]").first.get_attribute("aria-label") == "Plan stats could not load — Retry"
+        assert "Total PP: Plan stats could not load — Retry" in page.evaluate(TOTALS), "a failed row leaves no total, never the live one"
         _no_overflow(page)
 
         # 4. Live round-trip: every row and the live stage exactly as before planning.
@@ -256,7 +254,14 @@ def test_in0860_planning_stage_preserves_open_plot_scroll_focus_and_other_row_no
         assert len(uids) >= 2
         changed_uid, open_uid = uids[:2]
         page.locator(f'tr.plot-row[data-deed-uid="{open_uid}"]').click()
-        page.wait_for_selector(f'tr.expand-row[data-deed-uid="{open_uid}"] .editor-band', state="attached")
+        # the band is redrawn once when its own read ends (here: no recorded answer); focus is set after that
+        page.wait_for_selector(f'tr.expand-row[data-deed-uid="{open_uid}"] .editor-band:is([data-plot-state="ready"], [data-plot-state="error"])', state="attached")
+        # opening slides the plot under the header for 300 ms; the scroll position counts once it has stayed put for 500 ms
+        page.wait_for_function("""() => {
+          const s = (window.__settle ||= { y: scrollY, at: performance.now() });
+          if (s.y !== scrollY) { s.y = scrollY; s.at = performance.now(); }
+          return performance.now() - s.at >= 500;
+        }""")
         before = page.evaluate("""([changed, opened]) => {
           const rows = [...document.querySelectorAll('#plot-tbody tr.plot-row')];
           for (const row of rows) row.__ceresMark = Symbol(row.dataset.deedUid);

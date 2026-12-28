@@ -109,8 +109,10 @@ async function check(D, render) {
   let reads = 0;
   try {
     const since = Number(intent.sent_at || intent.asked_at) || Date.now();
-    const onUpdate = () => {
+    let timedOut = false;
+    const onUpdate = update => {
       if (!mine()) return;
+      if (Boolean(update?.timedOut) !== timedOut) { timedOut = !timedOut; render(); }
       if (Date.now() - since >= CLAIM_CAP_MS) { if (cur().phase !== 'late') { save({ ...cur(), phase: 'late' }); render(); } }
       else if (++reads === 4) { save({ ...cur(), phase: 'retried' }); render(); }
     };
@@ -140,7 +142,7 @@ async function check(D, render) {
             apply: payout => payoutArrived(D, render, intent.nonce, txId, payout), stop: () => player !== D.player || (!!D.claim.pending && D.claim.pending.nonce !== intent.nonce && D.claim.parked?.nonce !== intent.nonce) }).catch(() => {});
         }
       }
-    } else savePending(D, { ...D.claim.pending, status: 'failed', phase: 'failed', message: answer.error || 'The claim was not sent. Nothing changed.' });
+    } else savePending(D, { ...D.claim.pending, status: 'failed', phase: 'failed', ...(answer.timedOut ? { timed_out: true } : {}), message: answer.error || 'The claim was not sent. Nothing changed.' });
     render();
   } finally { if (player === D.player && D.claim.checking === intent.nonce) D.claim.checking = false; }
 }
@@ -179,7 +181,7 @@ export async function claimAction(D, name, render, account, reload) {
     if (name === 'sign') {
       const fresh = await api(D, 'preview');
       if (account() !== D.player) throw new Error('Player changed. Close and reopen the wallet.');
-      if (!fresh.signing_enabled || !walletReady(D.player)) throw new Error('Connect a wallet before signing.');
+      if (!fresh.signing_enabled || !walletReady(D.player)) throw new Error('Log in before signing.');
       if (fresh.total !== claim.review.total) { claim.review = fresh; throw new Error('The claimable amount changed. Review it before signing.'); }
       claim.parked = null;
       savePending(D, { nonce: fresh.nonce, total: fresh.total, status: 'pending', phase: 'asked', asked_at: Date.now(), ops: fresh.operations });

@@ -1,11 +1,20 @@
-""": the optional Posting-key login. Nothing here is required to browse, to route or to stage locally; it only gives a player the choice of a
-server space reachable from any device. The login signs a text, never a transaction."""
+"""The one Ceres login (; single login, maintainer 28 Dec 2026). Any board can be viewed without it; saving and signing need it. The login signs a text,
+never a transaction.
+
+The browser holds the session in an HttpOnly cookie, so no page script can read it. A cookie is sent by itself, so a request that changes something and
+is authorised by the cookie must also carry `X-Ceres-Request: 1` and this server's own Origin (`session_token`). `Authorization: Bearer` stays for callers
+that are not a browser page: the laptop's Ceres forwarding to its account home (account_home.py) and command-line use."""
 from __future__ import annotations
 
 import asyncio
+import functools
+import logging
 import os
+import sqlite3
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 
 from . import auth, client_limits, hive_authority
 from .routes_board import _require_same_origin
@@ -16,13 +25,46 @@ DELETE_SCOPES = {
     "space": "all saved data: routing setup, staged changes and their older versions on this server",
     "cache": "cached game data of this account on this server",
 }
+logger = logging.getLogger("ceres.auth")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+def _session_file(state):
+    root = getattr(getattr(state, "ceres_config", None), "root", None)
+    return Path(root) / "auth" / "sessions.sqlite3" if root else None
+
+
+class LoginStore(auth.Sessions):
+    """The login file behind the routes: an error while it is read or written is a plain 503. Nobody gets in, and nothing is deleted."""
+
+
+def _or_unavailable(name: str):
+    method = getattr(auth.Sessions, name)
+
+    @functools.wraps(method)
+    def guarded(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except sqlite3.Error as exc:
+            logger.error("the login file cannot be used: %s", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="logins are not available right now") from exc
+    return guarded
+
+
+for _name in ("create", "get", "revoke", "revoke_account"):
+    setattr(LoginStore, _name, _or_unavailable(_name))
 
 
 def _state(request: Request):
     state = request.app.state
     if not hasattr(state, "auth_challenges"):
-        state.auth_challenges, state.auth_sessions = auth.Challenges(), auth.Sessions()
+        try:
+            state.auth_sessions = LoginStore(_session_file(state))
+        except (OSError, sqlite3.Error) as exc:   # unreadable or broken: say so, never delete or replace the file by itself
+            logger.error("the login file cannot be opened: %s", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="logins are not available right now") from exc
+        state.auth_challenges = auth.Challenges()
     return state.auth_challenges, state.auth_sessions
 
 
@@ -56,11 +98,51 @@ def bearer(request: Request) -> str | None:
     return header[7:].strip() if header[:7].lower() == "bearer " else None
 
 
+def _secure(request: Request) -> bool:
+    try:
+        return audience(request).startswith("https://")
+    except HTTPException:
+        return False
+
+
+def cookie_name(request: Request) -> str:
+    """`__Host-` pins the cookie to this exact https host. A browser shares http cookies between all ports of 127.0.0.1, so the local name carries the port:
+    two local copies of Ceres never overwrite each other's login."""
+    return "__Host-ceres_session" if _secure(request) else f"ceres_session_{request.app.state.ceres_config.port}"
+
+
+def set_session_cookie(request: Request, response: Response, token: str) -> None:
+    response.set_cookie(cookie_name(request), token, max_age=auth.SESSION_MAX_SECONDS, path="/", secure=_secure(request), httponly=True, samesite="strict")
+
+
+def clear_session_cookie(request: Request, response: Response) -> None:
+    response.delete_cookie(cookie_name(request), path="/", secure=_secure(request), httponly=True, samesite="strict")
+
+
+def from_page(request: Request) -> bool:
+    """The header only this page's own scripts can send: a cross-site form cannot set it, and a cross-site fetch needs a preflight Ceres never grants."""
+    return request.headers.get("x-ceres-request") == "1"
+
+
+def session_token(request: Request) -> str | None:
+    """The caller's session token: the bearer header, else the login cookie. A cookie never authorises a change without `from_page` and a present, own Origin."""
+    token = bearer(request)
+    if token is not None:
+        return token
+    token = request.cookies.get(cookie_name(request))
+    if token and request.method not in ("GET", "HEAD"):
+        if not from_page(request) or not request.headers.get("origin"):
+            raise HTTPException(status_code=403, detail="request refused; reload the page")
+        _require_same_origin(request)
+    return token or None
+
+
 def session_account(request: Request) -> str:
-    """The account of a valid bearer session, else 401. Every private `/api/me/...` resource derives its account from this -- never from a name in the request."""
+    """The account of a valid session, else 401. Every private `/api/me/...` resource derives its account from this -- never from a name in the request."""
     _challenges, sessions = _state(request)
-    account = sessions.account_for(bearer(request))
-    if account is None:
+    account = sessions.account_for(session_token(request))
+    meant = request.headers.get("x-ceres-account")   # the account this page shows; another tab may have switched the login since
+    if account is None or (meant is not None and meant != account):
         raise HTTPException(status_code=401, detail="sign in required")
     return account
 
@@ -117,21 +199,52 @@ async def verify(request: Request):
     body = await _json(request)
     _challenges, sessions = _state(request)
     item = await prove(request, body, "login")
+    wallet = body.get("wallet") if body.get("wallet") in auth.WALLETS else ""
     try:
-        token = sessions.create(item.account)
+        token = sessions.create(item.account, wallet=wallet)
     except auth.AuthError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
-    return {"account": item.account, "token": token, "idle_seconds": auth.SESSION_IDLE_SECONDS, "max_seconds": auth.SESSION_MAX_SECONDS}
+    answer = {"account": item.account, "idle_seconds": auth.SESSION_IDLE_SECONDS, "max_seconds": auth.SESSION_MAX_SECONDS}
+    if not from_page(request):   # not a page: the caller keeps the token itself (the laptop's Ceres turns it into its own cookie)
+        return JSONResponse({**answer, "token": token}, headers=NO_STORE)
+    sessions.revoke(request.cookies.get(cookie_name(request)))   # one login per browser: the new one replaces the old one
+    response = JSONResponse(answer, headers=NO_STORE)
+    set_session_cookie(request, response, token)
+    return response
 
 
 @router.get("/api/auth/session")
 async def session(request: Request):
-    return {"account": session_account(request)}
+    _challenges, sessions = _state(request)
+    item = sessions.get(session_token(request))
+    if item is None and from_page(request):   # the page asks on every load; "nobody" is a normal answer
+        return JSONResponse({"account": None}, headers=NO_STORE)
+    if item is None:
+        raise HTTPException(status_code=401, detail="sign in required")
+    return JSONResponse({"account": item.account, "wallet": item.wallet, "expires_at": int(item.expires),
+                         "latest_end": int(item.issued + auth.SESSION_MAX_SECONDS)}, headers=NO_STORE)
 
 
 @router.post("/api/auth/logout")
 async def logout(request: Request):
     _require_same_origin(request)
     _challenges, sessions = _state(request)
-    sessions.revoke(bearer(request))
-    return {"ok": True}
+    token = session_token(request)
+    meant, account = request.headers.get("x-ceres-account"), sessions.account_for(token)
+    if account is not None and meant is not None and meant != account:   # an old tab: the login is somebody else's by now
+        raise HTTPException(status_code=401, detail="sign in required")
+    sessions.revoke(token)
+    response = JSONResponse({"ok": True}, headers=NO_STORE)
+    clear_session_cookie(request, response)
+    return response
+
+
+@router.post("/api/auth/logout-all")
+async def logout_all(request: Request):
+    """End every login of this account, on every device."""
+    account = session_account(request)
+    _challenges, sessions = _state(request)
+    ended = sessions.revoke_account(account)
+    response = JSONResponse({"ok": True, "ended": ended}, headers=NO_STORE)
+    clear_session_cookie(request, response)
+    return response

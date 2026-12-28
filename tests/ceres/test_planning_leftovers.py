@@ -51,7 +51,7 @@ def test_sort_follows_the_plan_values_never_the_live_figures():
   const rowA = liveRow('deed-a', '1-1-1', 9000);
   const rowB = liveRow('deed-b', '1-1-2', 5000);
   const rowC = liveRow('deed-c', '1-1-3', 1000);
-  BOARD = { player: 'player0014', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB, rowC], notices: [], totals: {} };
+  BOARD = { player: 'player0016', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB, rowC], notices: [], totals: {} };
   S.SORT_KEY = 'harvest_pp'; S.SORT_DIR = -1;
   // table.js render()'s own filter+sort, verbatim (the sandbox's bare `render` name is ambiguous across modules --
   // the same sidestep as test_board_guards.py); the source guard below pins that line.
@@ -96,7 +96,7 @@ def test_badges_rail_slideout_and_pulse_read_the_plan_never_live():
   const rowA = liveRow('deed-a', '1-1-1', 4000, { badges: ['unpowered', 'underfilled'], region_efficiency: 0.5,
     notices: [{ code: 'unpowered', message: 'live notice' }], ability_holders: [{ asset_ref: 'h1', name: 'Live Holder', codes: ['ENERGIZED'] }] });
   const rowB = liveRow('deed-b', '1-1-2', 3000, { badges: ['over_cap'] });
-  BOARD = { player: 'player0014', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB], notices: [], totals: {} };
+  BOARD = { player: 'player0016', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB], notices: [], totals: {} };
   CERES_STAGE.push({ deed_uid: 'deed-a', group_id: 'worker', action: 'stake', asset_ref: 'staged-1', slot_index: 1 });
   const codes = (uid) => badgeCodesFor(rowForDeedUid(uid)).join(',');
   // The row pulse and the rail clock both come from badgeStripStatus() of this row (badge-overlay.js sync, renderRow).
@@ -138,7 +138,7 @@ def test_power_warning_in_the_open_plot_reads_the_plan_never_live():
     workers: [{ slot: 1, asset_ref: 'live-w', name: 'Live Worker', card_name: 'Live Worker', base_pp: 100 }] });
   const rowB = liveRow('deed-b', '1-1-2', 3000, { staking_facts: { ...facts, is_power_core_staked: true }, assets_loaded: true,
     workers: [{ slot: 1, asset_ref: 'live-w2', name: 'Live Worker 2', card_name: 'Live Worker 2', base_pp: 100 }] });
-  BOARD = { player: 'player0014', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB], notices: [], totals: {} };
+  BOARD = { player: 'player0016', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB], notices: [], totals: {} };
   const warns = (row) => renderSlotEditor(row).includes('data-plot-warning-kind="power"');
   const liveA = renderSlotEditor(rowA);
   if (!warns(rowA) || warns(rowB)) fail('live fixture: A warns, B (Power Core) does not');
@@ -179,7 +179,7 @@ def test_filters_read_the_plan_projection_never_the_live_row():
   document.getElementById = (id) => els[id] || null;
   const rowA = liveRow('deed-a', '1-1-1', 4000, { badges: ['unpowered'], worker_names: ['Live Worker'] });
   const rowB = liveRow('deed-b', '1-1-2', 3000, { badges: [], worker_names: ['Other Live'] });
-  BOARD = { player: 'player0014', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB], notices: [], totals: {} };
+  BOARD = { player: 'player0016', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB], notices: [], totals: {} };
   CERES_STAGE.push({ deed_uid: 'deed-a', group_id: 'worker', action: 'stake', asset_ref: 'staged-1', slot_index: 1 });
   const pick = (f) => { setFilters(f); return BOARD.plots.filter((row) => matchesFilters(row)).map((row) => row.deed_uid).join(','); };
   const live = [pick({ 'badge-filter': ['unpowered'] }), pick({ 'badge-filter': ['idle'] }), pick({ text: 'live worker' }), pick({ staged: true })];
@@ -215,7 +215,7 @@ def test_open_plot_footer_has_no_live_harvest_and_affinity_is_a_plot_fact():
   const biome = { fire: 0.1, water: -0.1 };
   const rowA = liveRow('deed-a', '1-1-1', 4000, { staking_facts: facts, assets_loaded: true, harvest, biome,
     workers: [{ slot: 1, asset_ref: 'live-w', name: 'Live Worker', card_name: 'Live Worker', base_pp: 100 }] });
-  BOARD = { player: 'player0014', generated_at: '2026-10-30T10:00:00Z', plots: [rowA], notices: [], totals: {} };
+  BOARD = { player: 'player0016', generated_at: '2026-10-30T10:00:00Z', plots: [rowA], notices: [], totals: {} };
   const footer = (html) => html.slice(html.indexOf('<footer class="slot-editor-footer"'), html.indexOf('</footer>'));
   const affinity = (html) => (html.match(/<span class="terrain-affinity"[^>]*>.*?<\/span><\/span>|data-terrain-affinity="[^"]*"[^>]*>/g) || []).join('');
   const liveBand = renderSlotEditor(rowA);
@@ -242,7 +242,7 @@ def test_plot_fact_badges_stay_including_the_deeds_unstable_totem():
   const rowA = liveRow('deed-a', '1-1-1', 4000, { badges: ['unstable_totem', 'building_in_box', 'worksite_incomplete', 'unpowered'],
     notices: [{ code: 'building_in_box', message: 'BiB note' }, { code: 'unstable_totem', message: 'UT note' }, { code: 'unpowered', message: 'live power note' }] });
   const rowB = liveRow('deed-b', '1-1-2', 3000, { badges: ['no_worksite', 'unstable_totem'] });
-  BOARD = { player: 'player0014', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB], notices: [], totals: {} };
+  BOARD = { player: 'player0016', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB], notices: [], totals: {} };
   const codes = (uid) => badgeCodesFor(rowForDeedUid(uid)).slice().sort().join(',');
   const liveA = codes('deed-a');
   planOn();

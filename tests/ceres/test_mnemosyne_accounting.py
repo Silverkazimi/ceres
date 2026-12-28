@@ -27,6 +27,7 @@ from ceres import capture as capture_mod
 from ceres.config import CeresConfig
 from ceres import routes_op_preview as routes
 from fides import verify as fides_verify
+from praetoria import transport as praetoria_transport
 from praetoria.api import SplinterlandsClient
 from praetoria.errors import SchemaError, TransportError, UpstreamError
 from praetoria.land_analysis import LandCapture, LandClient
@@ -129,6 +130,11 @@ class FakeWire:
         # pools, or a warm connection keeps the previous fixture's reply closure.
         monkeypatch.setattr(capture_mod, "_SHARED_LAND_CLIENT", LandClient())
         monkeypatch.setattr(capture_mod, "_SHARED_COLLECTION_CLIENT", SplinterlandsClient())
+        # Speed review #13: warm connections are pooled per process (per timeout), shared by every transport
+        # including ones built by earlier tests; empty every pool so no earlier fake connection answers this wire.
+        for free_list, guard in list(praetoria_transport._SHARED_FREE_LISTS.values()):
+            with guard:
+                free_list.clear()
 
 
 def get_transport(monkeypatch, wire, adapter, *, retries=3, max_response_bytes=1024):
@@ -482,7 +488,7 @@ def test_g12_board_loading_copy_uses_plot_progress_without_request_fallback():
 
     result = run_in_module_context("""
       const absent = boardLoadingMessage({requests_made: 99});
-      const progress = boardLoadingMessage({fetched_deeds: 2, total_deeds: 3, requests_made: 99});
+      const progress = boardLoadingMessage({phase: 'plots', fetched_deeds: 2, total_deeds: 3, requests_made: 99});
       console.log(JSON.stringify({absent, progress}));
     """)
     rendered = json.loads(result.stdout)

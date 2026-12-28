@@ -162,12 +162,12 @@ def test_cancel_requires_review_before_mocked_wallet(live_browser: tuple[Browser
     page.add_init_script("window.__cancelWallets = 0; window.__cancelOps = null; window.hive_keychain = {requestBroadcast(_a,_o,_k,cb){ window.__cancelWallets++; window.__cancelOps = _o; cb({success:true,result:{id:'mock-cancel'},data:{key:'Posting'}}); }}")
     deed, row = _open_plot(page, base_url, construction=True)
     operation = ["custom_json", {"id": "sm_land_operation", "required_auths": [],
-                 "required_posting_auths": ["player0006"], "json": json.dumps({
+                 "required_posting_auths": ["sample01"], "json": json.dumps({
                      "op": "cancel_construction", "region_uid": row["region"], "deed_uids": [deed],
                      "time_crystals": 0, "project_id": 413623, "auto_buy_grain": False,
                      "app": app_identity(), "n": "mock-nonce"})}]
     page.route("**/worksite-preview*", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({
-        "kind": "worksite_cancel", "account": "player0006", "key_tier": "Posting", "deed_uid": deed,
+        "kind": "worksite_cancel", "account": "sample01", "key_tier": "Posting", "deed_uid": deed,
         "project_id": 413623, "chunks": [{"operations": [operation]}], "operations": [operation],
     })))
     bar = page.locator(f'.harvest-bar[data-deed-uid="{deed}"]')
@@ -187,6 +187,6 @@ def test_cancel_requires_review_before_mocked_wallet(live_browser: tuple[Browser
     page.wait_for_function('window.__cancelWallets === 1', timeout=15_000)
     signed = page.evaluate('window.__cancelOps')
     assert signed == [operation]
-    assert signed[0][1]['required_posting_auths'] == ['player0006']
+    assert signed[0][1]['required_posting_auths'] == ['sample01']
     assert json.loads(signed[0][1]['json'])['app'] == app_identity()
     page.close()

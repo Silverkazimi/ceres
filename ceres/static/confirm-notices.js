@@ -40,6 +40,7 @@ export function confirmNoticeText(row, { afterNeverAsked = false } = {}) {
 
 const confirmNoticeSeen = new Map();
 const confirmNoticeLines = [];
+const NOTICE_VISIBLE_MS = 16000;
 const initialAttempts = new Set();
 try { for (const row of allConfirmations()) initialAttempts.add(`${row.id}#${row.attempt || 1}`); } catch (_) {}
 const samePageAttempts = new Set();
@@ -104,13 +105,17 @@ function baselineAt() { try { return Number(globalThis.localStorage?.getItem(BAS
 function dropLine(key) {
   const index = confirmNoticeLines.findIndex(line => line.key === key);
   if (index < 0) return false;
-  confirmNoticeLines.splice(index, 1);
+  const [line] = confirmNoticeLines.splice(index, 1);
+  clearTimeout(line.timer);
   return true;
 }
 function addLine(line) {
   rememberShown(line.key);
   confirmNoticeLines.push(line);
-  if (confirmNoticeLines.length > 3) confirmNoticeLines.shift();
+  if (confirmNoticeLines.length > 3) dropLine(confirmNoticeLines[0].key);
+  if (globalThis.document?.createElement) line.timer = setTimeout(() => {
+    if (dropLine(line.key)) drawConfirmNotices();
+  }, NOTICE_VISIBLE_MS);
   drawConfirmNotices();
   return line;
 }
@@ -207,6 +212,12 @@ export function confirmStorageNotice() { return storageNotice; }
 subscribeStorage(full => {
   const next = full ? { key: 'storage-full', text: STORAGE_FULL, tone: 'warn' } : null;
   if (Boolean(next) === Boolean(storageNotice)) return;
+  clearTimeout(storageNotice?.timer);
   storageNotice = next;
+  if (next && globalThis.document?.createElement) next.timer = setTimeout(() => {
+    if (storageNotice !== next) return;
+    storageNotice = null;
+    drawConfirmNotices();
+  }, NOTICE_VISIBLE_MS);
   drawConfirmNotices();
 });

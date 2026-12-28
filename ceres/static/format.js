@@ -1,5 +1,5 @@
-import { rarityGemHtml, resourceIconHtml, titleIconHtml, titleRarityGem, tooltipIconPath, totemIconHtml } from './icons.js';
-import { DARK_ENERGY_ICON, DARK_ENERGY_SRC, tipAttrs, tipIcon } from './tooltip.js';
+import { producedResource, rarityGemHtml, resourceIconHtml, titleIconHtml, titleRarityGem, tooltipIconPath, totemIconHtml } from './icons.js';
+import { DARK_ENERGY_ICON, DARK_ENERGY_SRC, DEC_TOKEN_ICON, DEC_TOKEN_SRC, tipAttrs, tipIcon } from './tooltip.js';
 import { esc } from './escape.js';
 
 // his words: "Rename \"DEC needed\" to \"DEC stake\" and add an approprite tooltip
@@ -8,8 +8,31 @@ import { esc } from './escape.js';
 // for that (i.e. Runi or Dark Discount)." Runi zeroes the plot's whole DEC requirement
 // regardless of Dark Discount; Dark Discount lowers it by the strongest holder's rate
 // (library/land-worker-abilities.md §8); a plot with no workers simply needs none.
+function isBuildingDecStake(row) {
+  return Boolean(row?.building || row?.planned_building || row?.dec?.building_staked || row?.dec?.source === 'building_plot_stake');
+}
+
+export function worksiteDecStake(row) {
+  return isBuildingDecStake(row) ? null : row?.dec?.needed;
+}
+
+// The figure the column shows and sorts by: a building's locked DEC, otherwise what the workers need.
+export function shownDecStake(row) {
+  return isBuildingDecStake(row) ? row.dec?.building_staked ?? row.dec?.needed : row?.dec?.needed;
+}
+
 export function decStakeCell(row) {
-  const needed = row?.dec?.needed;
+  if (isBuildingDecStake(row)) {
+    const locked = shownDecStake(row);
+    const verb = row?.building ? 'is' : 'will be';   // a planned building holds nothing yet
+    return { html: locked == null ? '—' : `${num(locked)}<img class="dec-stake-icon" src="${DEC_TOKEN_SRC}" alt="" aria-hidden="true">`,
+      tip: tipAttrs({ title: verb === 'is' ? 'DEC locked in the building' : 'DEC for the planned building', icon: DEC_TOKEN_ICON, items: [
+        `${locked == null ? 'DEC' : `${num(locked)} ${tipIcon(DEC_TOKEN_ICON)}DEC`} ${verb} locked inside this building.`,
+        'You only get it back by deconstructing the building.',
+        'It does not change how fast the building works.',
+      ].map((effect) => ({ name: '', effect })), peer: 'plot_metrics' }) };
+  }
+  const needed = worksiteDecStake(row);
   const dec = tipIcon(DARK_ENERGY_ICON);
   const dd = tipIcon('abilities/ability_dark-discount.png');
   const discount = Number(row?.dec?.needed_discount);
@@ -234,6 +257,12 @@ export const TERRAIN_AFFINITY_SPLINTERS = Object.freeze([
   Object.freeze(['gold', 'Dragon']),
 ]);
 
+const terrainFoodOrder = [...TERRAIN_AFFINITY_SPLINTERS.map(([, splinter]) => splinter), 'Neutral'];
+export function terrainFoodRank(profile) {
+  const index = terrainFoodOrder.indexOf(profile?.element);
+  return index < 0 ? terrainFoodOrder.length : index;
+}
+
 function terrainAffinityValue(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -341,7 +370,7 @@ export function fmtWorkPerHour(row) {
   const future = !staged && row.future_work_per_hour && !row.planning_view ? row.future_work_per_hour : null;
   if (future) row = { ...row, resource: future.resource, work_per_hour: future.value, work_per_hour_unscaled: future.unscaled };
   if (row.work_per_hour === null || row.work_per_hour === undefined)
-    return staged ? `Expected — ${resourceIconHtml(row.resource)}` : '—';
+    return staged ? `Expected — ${resourceIconHtml(producedResource(row.resource))}` : '—';
   if (!row.resource) return '—';
   const digits = staged ? 2 : Math.abs(row.work_per_hour) < 10 ? 3 : 0;
   const n = staged ? Number(row.work_per_hour).toFixed(2) : num(row.work_per_hour, digits);
@@ -356,8 +385,8 @@ export function fmtWorkPerHour(row) {
   }
   // the figure is the GROSS production (it equals the
   // game's rewards_per_hour); the game keeps 10% as tax at harvest. The tooltip shows both.
-  const resource = String(row.resource).toLowerCase();
-  const name = staged && resource === 'iron' ? 'Ores' : resource === 'sps' ? 'SPS' : resource.charAt(0).toUpperCase() + resource.slice(1);
+  const resource = String(producedResource(row.resource)).toLowerCase();
+  const name = resource === 'ore' ? 'Ores' : resource === 'sps' ? 'SPS' : resource.charAt(0).toUpperCase() + resource.slice(1);
   const icon = tooltipIconPath('resource', resource);
   const gross = Number(row.work_per_hour);
   const tax = gross * 0.1;
@@ -381,7 +410,7 @@ export function fmtWorkPerHour(row) {
   const spsNote = resource === 'sps' && gross > 0 && row.harvest_pp > 0
     ? ` ${fmtSpsPerPp(gross / row.harvest_pp)} SPS per PP per hour on this plot now; the shared pool's rate changes during the day.` : '';
   const tip = { title: `${tipIcon(icon)}${staged ? 'Expected ' : future ? 'Future ' : ''}${name} per hour — before tax`, items, foot: `${staged ? 'Projected for the unsigned staged worksite and staged workers. Nothing is being harvested yet.' : future ? 'Expected after this worksite finishes construction. It is not being harvested yet.' : 'What this plot produces per hour.'} The game keeps 10% as tax when you harvest.${effNote}${spsNote}`, peer: 'harvest_per_hour' };
-  return `${staged ? 'Expected ' : future ? 'Future ' : ''}<span${shortRegion ? ' class="is-region-short"' : ''}${tipAttrs(tip)}>${n}</span> ${resourceIconHtml(row.resource)}`;
+  return `${staged ? 'Expected ' : future ? 'Future ' : ''}<span${shortRegion ? ' class="is-region-short"' : ''}${tipAttrs(tip)}>${n}</span> ${resourceIconHtml(resource)}`;
 }
 
 // Exact-value DOM attribute for the three PP columns (the owner, 2026-08-21
@@ -414,9 +443,11 @@ export function basePpTipAttrs(row) {
   const cap = Number(row?.base_pp_cap);
   const loss = before - after;
   const capReached = row?.base_pp_cap_reached === true;
-  if (!capReached) return tipAttrs({ title: 'Base PP', key: num(after), body: 'Base PP before terrain and production modifiers.', peer: 'plot_metrics' });
+  const count = buildingWorkerCount(row);
+  const workers = count === null ? '' : ` ${num(count, 0)} ${count === 1 ? 'worker' : 'workers'}.`;
+  if (!capReached) return tipAttrs({ title: 'Base PP', key: num(after), body: `Base PP before terrain and production modifiers.${workers}`, peer: 'plot_metrics' });
   const capText = loss > 0 ? ` The plot's ${num(cap)} cap removes ${num(loss)} PP.` : ` The plot is at its ${num(cap)} cap.`;
-  return tipAttrs({ title: 'Base PP', key: num(after), body: `Before cap ${num(before)}. After cap ${num(after)}.${capText}`, peer: 'plot_metrics' });
+  return tipAttrs({ title: 'Base PP', key: num(after), body: `Before cap ${num(before)}. After cap ${num(after)}.${capText}${workers}`, peer: 'plot_metrics' });
 }
 
 const PP_MODIFIER_LABELS = {
@@ -429,21 +460,30 @@ function ppPercent(value) {
   return `${Number(value) >= 0 ? '+' : ''}${num(Number(value) * 100)}%`;
 }
 
+function buildingWorkerCount(row) {
+  const count = row?.capacity?.worker_count;
+  return (row?.building || row?.planned_building) && Number.isInteger(count) && count >= 0 ? count : null;
+}
+
 function ppWorkers(row) {
+  if (row?.building || row?.planned_building) {
+    const count = buildingWorkerCount(row);
+    return count === null ? 'Count unavailable' : num(count, 0);
+  }
   const workers = Array.isArray(row?.pp_tooltip?.workers) ? row.pp_tooltip.workers : row?.worker_names;
   return Array.isArray(workers) && workers.length ? workers.join(', ') : 'No workers reported';
 }
 
-export function boostablePpTipAttrs(row) {
+export function boostablePpTipAttrs(row, label = 'Boostable PP') {
   const detail = row?.pp_tooltip || {};
   const terrain = Number(detail.terrain_boost);
   const items = [
     { name: 'Workers', effect: ppWorkers(row) },
     { name: 'Base PP after cap', effect: num(row?.base_pp_after_cap ?? row?.base_pp) },
     ...(Number.isFinite(terrain) ? [{ name: 'Terrain modifier', effect: ppPercent(terrain) }] : []),
-    { name: 'Boostable PP', effect: num(row?.construction_pp) },
+    { name: label, effect: num(row?.construction_pp) },
   ];
-  return tipAttrs({ title: 'Boostable PP', items, foot: 'This plot’s game-reported Base PP after cap and terrain modifier.', peer: 'plot_metrics' });
+  return tipAttrs({ title: label, items, foot: 'This plot’s game-reported Base PP after cap and terrain modifier.', peer: 'plot_metrics' });
 }
 
 export function totalPpTipAttrs(row) {
@@ -558,6 +598,10 @@ export function fmtTotem(row) {
 // as everywhere else on this board. The surrounding title slot owns that model
 // so either icon hover drives the same singleton tooltip without moving the
 // icon boxes. The "tier unknown" anomaly stays in the tooltip body.
+// The one name for a building at a level: "Runology Tower III".
+export function buildingLevelLabel(name, level) {
+  return `${name} ${['', 'I', 'II', 'III', 'IV', 'V'][level] || level}`;
+}
 export function fmtTitle(row) {
   const bonus = row._live_bonus || row.bonus;
   const title = bonus && bonus.title;
@@ -666,7 +710,7 @@ export function multiplierPartsHtml(parts) {
 // an explicit timezone name so "which clock is this" is never ambiguous. Seconds
 // dropped per his instruction; a relative form ("in 2d 4h") is ADDED, not a
 // replacement -- he asked specifically for the actual time.
-export function humanizeInstant(iso) {
+export function humanizeInstant(iso, { compactDate = false } = {}) {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
@@ -675,7 +719,15 @@ export function humanizeInstant(iso) {
   // timezone name separately and concatenate, so the reader always sees an
   // explicit clock (e.g. "PDT") rather than silently losing it to a caught
   // exception. Seconds are never present: 'short' timeStyle omits them.
-  const absoluteDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  let absoluteDateTime;
+  if (compactDate) {
+    const localDate = [date.getDate(), date.getMonth() + 1, date.getFullYear() % 100]
+      .map((part) => String(part).padStart(2, '0')).join('.');
+    const localTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(date);
+    absoluteDateTime = `${localDate} ${localTime}`;
+  } else {
+    absoluteDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  }
   let tzLabel = '';
   try {
     const zonePart = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(date)
@@ -692,5 +744,5 @@ export function humanizeInstant(iso) {
   if (days) parts.push(`${days}d`);
   parts.push(`${hours}h`);
   const relative = `${past ? '' : 'in '}${parts.join(' ')}${past ? ' ago' : ''}`;
-  return { absolute, relative };
+  return { absolute, local: absoluteDateTime, relative };
 }

@@ -33,7 +33,7 @@ BODY = r"""
     bonus: { totem: { name: 'Live Totem', rarity: 'epic', boost: 0.75 }, title: null }, badges: [], notices: [] });
   const rowA = liveRow('deed-a', '1-2-3', 4242);
   const rowB = liveRow('deed-b', '1-2-4', 5353);
-  BOARD = { player: 'player0014', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB], notices: [],
+  BOARD = { player: 'player0016', generated_at: '2026-10-30T10:00:00Z', plots: [rowA, rowB], notices: [],
     totals: { base_pp: 6666, harvest_pp: 9595, dec_needed: 1974, plots_idle: 0, plots: 2 } };
   const liveFigures = ['4,242', '4,231', '3,333', '1.75x', '987', '4/5', '5,353'];
   const cells = (row, i) => plotRowCellsHtml(row, i);

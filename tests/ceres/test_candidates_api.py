@@ -91,6 +91,22 @@ def _idle_worker(asset_ref: str) -> dict:
     }
 
 
+def test_ordinary_worker_candidates_report_card_copies_without_foreman_capacity():
+    report = _report(powered=True)
+    worker = _idle_worker("ordinary-worker")
+    worker["facts"].update(bcx=7, edition=7, rarity="common", gold=False)
+    report["cards"].append(worker)
+
+    body = rank_candidates(
+        report, "plot-api", "worker", player="player0006", now=NOW,
+        bucket="idle", details_by_id=BASIC_DETAILS,
+    )
+    row = next(row for row in body["candidates"] if row["asset_ref"] == "ordinary-worker")
+    assert row["bcx"] == 7
+    assert "bcx_max" in row
+    assert not row.get("foreman_cap")
+
+
 def test_worker_ready_at_uses_stake_end_without_an_extra_cooldown():
     """A worker is ready at its observed stake_end_date, not 78 hours later.
 
@@ -859,6 +875,17 @@ def test_item_candidates_resolve_catalogue_names_and_effects_from_old_snapshot()
     assert by_id[319]["boost"] == 0.25
     assert body["source"] == "Available item catalogue"
     assert by_id[318]["asset_kind"] == "item"
+
+
+def test_hill_fill_does_not_match_an_unselected_primary_splinter():
+    report = _report(powered=True)
+    report["plots"][0]["staking_facts"].update(green_biome_modifier=0.0, red_biome_modifier=0.1)
+    report["cards"] = [_idle_worker("dual-worker")]
+    details = {**BASIC_DETAILS, 40001: {**BASIC_DETAILS[40001], "color": "Green", "secondary_color": "Red"}}
+    options = dict(player="player0006", now=NOW, bucket="idle", details_by_id=details)
+    assert rank_candidates(report, "plot-api", "worker", splinter="fire", **options)["total"] == 1
+    assert rank_candidates(report, "plot-api", "worker", splinter="fire", primary_splinter_only=True, **options)["total"] == 0
+    assert rank_candidates(report, "plot-api", "worker", splinter="earth", primary_splinter_only=True, **options)["total"] == 1
 
 
 @pytest.mark.parametrize("secondary", [0.0, 0.1, -0.25])

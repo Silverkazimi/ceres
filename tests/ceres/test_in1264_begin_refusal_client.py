@@ -61,6 +61,7 @@ const api = async (_player, path, body) => {
     return { authority: 'Posting', member_nonces: ['m1'], operations: OPS,
       changed_amount_review: [{ operation_id: 'op-1', route_id: 'r1', resource_amount: '1', dec_amount: '1', confirmed_sale_dec: '2' }] };
   }
+  if (path === 'handoff') return record;   // the one-time hand-off mark is kept by the server run record
   if (path === 'head') return { head_block_number: 1, head_block_id: '0'.repeat(40), time: '2026-11-18T12:00:00' };
   if (path === 'envelope') return record;
   if (path === 'attach') { record.bundles['bundle-1'] = { state: 'confirmed', tx_id: body.tx_id }; record.state = 'complete'; return record; }
@@ -85,14 +86,14 @@ const run = createRoutingRun({ player: 'alice', api,
 def test_t4_a_parked_review_released_meanwhile_never_reaches_head_envelope_or_sign():
     out = _run(T4 % "true", "T4_RESULT")
     assert out["calls"][:4] == ["state", "claim", "state", "state"], out["calls"]   # parked, then read again first
-    assert not {"head", "envelope", "attach"} & set(out["calls"]), out["calls"]
+    assert not {"handoff", "head", "envelope", "attach"} & set(out["calls"]), out["calls"]   # no hand-off either
     assert out["signs"] == 0 and out["wallet"] == 0
     assert "This approval was released by Ceres while it waited for your review. Nothing was signed or sent." in out["html"]
 
 
 def test_t4_control_a_parked_review_still_claimed_is_signed_once():
     out = _run(T4 % "false", "T4_RESULT")
-    assert out["calls"][:6] == ["state", "claim", "state", "state", "head", "envelope"], out["calls"]
+    assert out["calls"][:7] == ["state", "claim", "state", "state", "handoff", "head", "envelope"], out["calls"]   # hand-off
     assert out["signs"] == 1
     assert "released by Ceres while it waited" not in out["html"]
 
@@ -119,6 +120,7 @@ const api = async (_player, path, body) => {
   if (path === 'run' || path === 'state') return record;
   if (path === 'client-report') return {};
   if (path === 'claim') { record.bundles['bundle-1'] = { state: 'claimed' }; return { authority: 'Posting', member_nonces: ['m1'], operations: OPS }; }
+  if (path === 'handoff') return record;   // the one-time hand-off mark is kept by the server run record
   if (path === 'head') return { head_block_number: 1, head_block_id: '0'.repeat(40), time: '2026-11-18T12:00:00' };
   if (path === 'envelope') return record;
   throw Error('unexpected endpoint ' + path);
