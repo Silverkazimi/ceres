@@ -95,7 +95,7 @@ def _open_worker_picker(page, base_url: str, deed_uid: str) -> None:
     empty = page.locator(".slot-group[data-group-id='worker'] .slot-tile.is-empty").first
     empty.wait_for(timeout=30_000)
     empty.click()
-    page.locator(".candidate-row").first.wait_for(timeout=30_000)
+    page.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
 
 NOW = datetime(2026, 8, 25, tzinfo=timezone.utc)
 

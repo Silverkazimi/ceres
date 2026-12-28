@@ -67,10 +67,10 @@ MARKET = {"player": "sample01", "read_at": "2026-10-15T12:00:00Z", "filters": {}
 
 def _page_html() -> str:
     html = (STATIC / "cards.html").read_text(encoding="utf-8")
-    return html.replace("{{CERES_VERSION}}", "t").replace("{{CERES_RELEASED_VERSION}}", "1.0.0").replace("{{CERES_LOCAL_MARKER}}", "")
+    return html.replace("{{CERES_VERSION}}", "t").replace("{{CERES_RELEASED_VERSION}}", "1.0.0").replace("{{CERES_LOCAL_MARKER}}", "").replace("{{CERES_IMPORTMAP}}", "")
 
 
-def _serve():
+def _serve(toggle_width: int | None = None):
     page_html = _page_html()
 
     def handle(route):
@@ -79,6 +79,8 @@ def _serve():
             return route.fulfill(status=200, content_type="text/html", body=page_html)
         if path.startswith("/static/"):
             file = STATIC / path[len("/static/"):]
+            if toggle_width and file.name == "canonical.css":
+                return route.fulfill(status=200, content_type="text/css", body=file.read_text(encoding="utf-8") + f"\n.theme-toggle {{ width: {toggle_width}px; }}")
             if file.is_file():
                 kind = "text/javascript" if file.suffix == ".js" else (mimetypes.guess_type(file.name)[0] or "application/octet-stream")
                 return route.fulfill(status=200, content_type=kind, body=file.read_bytes())
@@ -122,7 +124,7 @@ SAMPLER = r"""
 """
 
 
-def _run(width: int, height: int, mode: str) -> dict:
+def _run(width: int, height: int, mode: str, toggle_width: int | None = None) -> dict:
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=['--disable-gpu'])
         try:
@@ -132,7 +134,7 @@ def _run(width: int, height: int, mode: str) -> dict:
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("request", lambda r: requests.append(urlparse(r.url).path))
             page.add_init_script(SAMPLER)
-            page.route("**/*", _serve())
+            page.route("**/*", _serve(toggle_width))
             page.goto(f"{ORIGIN}/cards?player=sample01&mode={mode}")
             if mode == "purchases":
                 page.wait_for_selector('body[data-cb-mode="purchases"] #cp-root[data-cp-ready="true"]', timeout=30000)
@@ -141,7 +143,10 @@ def _run(width: int, height: int, mode: str) -> dict:
             else:
                 page.wait_for_selector('body[data-view-ready="true"] #cb-grid > .cb-tile', timeout=30000)
             settle(page)  # the fade-ins and any late frame
-            got = page.evaluate("({ shifts: window.__shifts, frames: window.__frames })")
+            got = page.evaluate("({ shifts: window.__shifts, frames: window.__frames, paint: performance.getEntriesByName('first-paint')[0].startTime })")
+            # the browser may lay out a half-read page before it paints anything: start at the frame that the first paint shows
+            before = [i for i, f in enumerate(got["frames"]) if f["t"] <= got["paint"]]
+            got["frames"] = got["frames"][before[-1] if before else 0:]
             got["errors"] = errors
             got["requests"] = requests
             return got
@@ -151,17 +156,16 @@ def _run(width: int, height: int, mode: str) -> dict:
 
 def _header_only(shift: dict) -> bool:
     # design 4: the desktop header row spans the width, so the controls at its right end (Harvest, the player field)
-    # are what the late --hdr-pad-right moves, not the row itself; they are the same known header slide (xfail below).
-    header = ("DIV#.board-header-row", "SPAN#.player-switch", "BUTTON#cb-harvest-btn.", "BUTTON#cm-cart-btn.")
+    # are what the late --hdr-pad-right moves, not the row itself; the header test below checks them.
+    header = ("DIV#.board-header-row", "SPAN#.player-switch", "BUTTON#cb-harvest-btn.", "BUTTON#cm-cart-btn.", "BUTTON#regional-dec-button.")
     return bool(shift["nodes"]) and all(n.startswith(header) for n in shift["nodes"])
 
 
-@pytest.mark.xfail(strict=True, reason=" header row: card-browser.js placeThemeDock() sets --hdr-pad-right from the measured "
-                   "theme picker after the first paint (ceres.css fallback 4.25rem = 68 px, measured 44 px at 1536), so the header "
-                   "controls slide 24 px right; remove this xfail when the header reserves its final padding before the first paint")
+# The theme picker shows an emoji, whose width depends on the computer's fonts: 41 px stands for a machine with a wider one.
+@pytest.mark.parametrize("toggle_width", [None, 41])
 @pytest.mark.parametrize("mode", ["cards", "market"])
-def test_header_does_not_move_from_first_paint_to_loaded(mode):
-    got = _run(1536, 864, mode)
+def test_header_does_not_move_from_first_paint_to_loaded(mode, toggle_width):
+    got = _run(1536, 864, mode, toggle_width)
     header = [s for s in got["shifts"] if not s["input"] and _header_only(s)]
     assert sum(s["value"] for s in header) == 0, header
 

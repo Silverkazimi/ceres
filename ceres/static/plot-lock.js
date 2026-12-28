@@ -5,6 +5,7 @@ import { confirmAction, confirmationState, registerReview, waitThrough } from '.
 import { walletCanSignTransaction } from './wallet.js';
 import { currentCeresAppIdentity } from './transaction-queue.js';
 import { playerQueryAppend } from './board.js';
+import { stepChangesItem } from './changes-run-state.js';
 
 const LOCK_PLAN_PREFIX = 'ceres:plot-lock-plan:v1:';
 export const STAGED_PLOT_LOCKS = new Map();
@@ -128,6 +129,7 @@ export function reconcilePlotLockPlans(board) {
 }
 
 function announce(uid, status, message = '') {
+  stepChangesItem(`lock:${uid}`, status === 'accepted' ? 'confirmed' : 'failed', message || (status === 'not_found' ? 'Hive has no record of it. Your deed did not change.' : ''));
   window.dispatchEvent(new CustomEvent('ceres:plot-lock-verdict', { detail: { uid, status, message } }));
 }
 
@@ -291,6 +293,7 @@ export async function signPlotLockReview(row) {
   if (!current.known || current.days !== entry.baselineDays || row.unlock_date !== entry.baselineUnlockDate) throw new Error('The live deed lock state changed. Refresh before signing.');
   reviews.delete(row.deed_uid);
   let result;
+  stepChangesItem(`lock:${row.deed_uid}`, 'wallet', '', { operations: review.operations });
   try {
     result = await requestSignatureThroughGate(planAccount, review.operations, null, 'Active', review.prepared,
       { reviewedActiveLock: review.witness, actionId: review.actionId || actionId });
@@ -301,6 +304,7 @@ export async function signPlotLockReview(row) {
   }
   entry.actionId = confirmationState(planAccount, review.operations)?.actionId || actionId || null;
   entry.txId = result.txId;
+  stepChangesItem(`lock:${row.deed_uid}`, 'sent', '', { txId: result.txId });
   entry.operations = review.operations;   // the shared confirmer's identity for this lock
   entry.signedAt = Date.now();
   savePlans();

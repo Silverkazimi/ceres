@@ -99,7 +99,7 @@ def _stage_incoming(page: Page, expand, before: int) -> int:
     slot_index = int(target.get_attribute("data-slot-index"))
     with page.expect_request("**/api/plots/*/candidates*"):
         target.click()
-    candidate = expand.locator(".candidate-row").first
+    candidate = expand.locator(".candidate-row button.candidate-primary[data-picker-action='choose']:enabled").first
     candidate.wait_for(timeout=30_000)
     candidate.click()
     page.wait_for_function(

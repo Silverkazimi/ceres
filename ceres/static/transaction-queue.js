@@ -1,4 +1,5 @@
 import { requestWalletSignature, walletCanSignTransaction } from './wallet.js';
+import { BLUEPRINT_SYMBOL } from './building-preview.js';
 import { announceBegin, beginAttempt, confirmationState, markAnswered, waitThrough } from './shared-confirmer.js';
 
 const QUEUE_PREFIX = 'ceres:signed-queue:v1:';
@@ -24,9 +25,9 @@ function queueAccount(account) {
   if (!/^[a-z][a-z0-9.-]{2,15}$/.test(value)) throw new Error('Invalid transaction account.');
   return value;
 }
-function queueLock(name, callback) {
+function queueLock(name, callback, signal) {
   if (!globalThis.navigator?.locks?.request) throw new Error('Safe transaction coordination requires browser Web Locks.');
-  return navigator.locks.request(name, { mode: 'exclusive' }, callback);
+  return navigator.locks.request(name, { mode: 'exclusive', ...(signal ? { signal } : {}) }, callback);
 }
 export function signedQueueRows(account) {
   const data = JSON.parse(localStorage.getItem(QUEUE_PREFIX + queueAccount(account)) || '[]');
@@ -120,7 +121,7 @@ export function currentCeresAppIdentity() {
   if (!version) throw new Error('The loaded Ceres version is unavailable.');
   return `ceres/${version}`;
 }
-export function isActiveWorkOrder(account, operations) {
+export function isActiveWorkOrder(account, operations, reviewedWorkOrderApp) {
   if (!Array.isArray(operations) || operations.length !== 1) return false;
   const [kind, body] = operations[0] || [];
   if (kind !== 'custom_json' || body?.id !== 'sm_place_work_order'
@@ -130,17 +131,22 @@ export function isActiveWorkOrder(account, operations) {
   try { payload = JSON.parse(body.json); } catch (_) { return false; }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
   const allowed = ['app', 'n', 'plot_id', 'symbol', 'qty', 'time_crystals', 'source_region_uid', 'dest_region_uid', 'max_rent_int', 'max_end_date'];
+  // The server can prepare a fresh review while this tab still shows the previous release.
+  const expectedApp = reviewedWorkOrderApp ?? currentCeresAppIdentity();
+  const blueprint = typeof payload.symbol === 'string' && BLUEPRINT_SYMBOL.test(payload.symbol);
   return Object.keys(payload).every(key => allowed.includes(key))
-    && payload.app === currentCeresAppIdentity() && /^[A-Za-z0-9]{10}$/.test(payload.n || '')
+    && typeof expectedApp === 'string' && /^ceres\/\d+\.\d+\.\d+$/.test(expectedApp)
+    && payload.app === expectedApp && /^[A-Za-z0-9]{10}$/.test(payload.n || '')
     && Number.isSafeInteger(payload.plot_id) && payload.plot_id > 0
     && typeof payload.symbol === 'string' && /^[A-Z0-9_.]+$/.test(payload.symbol)
-    && Number.isSafeInteger(payload.qty) && payload.qty >= 1 && payload.qty <= 100000
+    && typeof payload.qty === 'number' && payload.qty >= 1 && payload.qty <= 100000
+    && (blueprint ? /^\d+(?:\.\d{1,3})?$/.test(String(payload.qty)) && !('dest_region_uid' in payload) : Number.isSafeInteger(payload.qty))
     && Number.isSafeInteger(payload.time_crystals) && payload.time_crystals >= 0 && payload.time_crystals <= 1000000000
     && ['source_region_uid', 'dest_region_uid', 'max_end_date'].every(key => !(key in payload) || (typeof payload[key] === 'string' && payload[key].length > 0))
     && (!('max_rent_int' in payload) || (Number.isSafeInteger(payload.max_rent_int) && payload.max_rent_int >= 0));
 }
 
-function validateQueueOperations(account, operations, authority, reviewedActiveLock = null, maxOpsPerTx = 4) {
+function validateQueueOperations(account, operations, authority, { reviewedActiveLock, reviewedWorkOrderApp, maxOpsPerTx = 4 } = {}) {
   if (!['Posting', 'Active'].includes(authority) || !Array.isArray(operations) || !operations.length || operations.length > maxOpsPerTx) throw new Error('Unsupported transaction shape.');
   for (const operation of operations) {
     const [kind, body] = operation || [];
@@ -153,7 +159,7 @@ function validateQueueOperations(account, operations, authority, reviewedActiveL
     const other = authority === 'Posting' ? body.required_auths : body.required_posting_auths;
     if (canonicalQueueValue(auth) !== canonicalQueueValue([account]) || canonicalQueueValue(other) !== '[]') throw new Error('The transaction authority does not match the reviewed account.');
     if (authority === 'Active' && !reviewedActiveLockOperation(account, operations, reviewedActiveLock)
-      && !isActiveWorkOrder(account, operations)
+      && !isActiveWorkOrder(account, operations, reviewedWorkOrderApp)
       && !(operations.length === 1 && body.id === 'sm_sps' && payload.action === 'token_transfer'
       && payload.params?.token === 'SPS' && /^(lpsid|lpdid):[1-9][0-9]*$/.test(payload.params.memo || '')
       && Number.isFinite(payload.params.qty) && payload.params.qty > 0 && typeof payload.params.to === 'string' && typeof payload.params.n === 'string')) {
@@ -192,7 +198,8 @@ export async function prepareQueueBatch(account, operationGroups, authority = 'P
   if (!walletCanSignTransaction(account)) return null;
   const maxOpsPerTx = Number.isInteger(metadata?.maxOpsPerTx) && metadata.maxOpsPerTx > 0
     ? metadata.maxOpsPerTx : 4;
-  operationGroups.forEach(operations => validateQueueOperations(account, operations, authority, metadata?.reviewedActiveLock, maxOpsPerTx));
+  const { reviewedActiveLock, reviewedWorkOrderApp } = metadata || {};
+  operationGroups.forEach(operations => validateQueueOperations(account, operations, authority, { reviewedActiveLock, reviewedWorkOrderApp, maxOpsPerTx }));
   const runId = typeof metadata?.runId === 'string' && metadata.runId ? metadata.runId : null;
   const now = Date.now();
   for (const [cachedRunId, value] of queueHeadCache) {
@@ -215,7 +222,9 @@ export async function prepareQueueBatch(account, operationGroups, authority = 'P
     const transaction = { ref_block_num: props.head_block_number & 65535, ref_block_prefix: prefix,
       expiration: new Date(Date.parse(props.time + 'Z') + SIGNED_QUEUE_EXPIRY_MS).toISOString().slice(0, 19),
       operations: cloneQueueValue(operations), extensions: [] };
-    prepared.push({ account, authority, maxOpsPerTx, transaction, txId: await queueTransactionId(transaction), batchId, ...(metadata?.reviewedActiveLock ? { reviewedActiveLock: cloneQueueValue(metadata.reviewedActiveLock) } : {}), ...(runId ? { runId } : {}), ...(runKind ? { runKind } : {}),
+    prepared.push({ account, authority, maxOpsPerTx, transaction, txId: await queueTransactionId(transaction), batchId,
+      ...(reviewedActiveLock ? { reviewedActiveLock: cloneQueueValue(reviewedActiveLock) } : {}),
+      ...(reviewedWorkOrderApp ? { reviewedWorkOrderApp } : {}), ...(runId ? { runId } : {}), ...(runKind ? { runKind } : {}),
       dependsOn: prepared.at(-1)?.txId || null });
   }
   return prepared;
@@ -243,8 +252,8 @@ function queueOperationIdentities(account, operations) {
     return JSON.stringify([account, type, body.id, String(payload.n || payload.params?.n)]);
   });
 }
-export function withQueueSigningLock(account, callback) {
-  return queueLock(`ceres:sign:${queueAccount(account)}`, callback);
+export function withQueueSigningLock(account, callback, signal) {
+  return queueLock(`ceres:sign:${queueAccount(account)}`, callback, signal);
 }
 export function hasSignedQueueClaim(account, operations) {
   account = queueAccount(account);
@@ -252,9 +261,10 @@ export function hasSignedQueueClaim(account, operations) {
   return signedQueueRows(account).some(row => !['cancelled', 'expired', 'rejected', 'blocked'].includes(row.state)
     && queueOperationIdentities(account, row.transaction.operations).some(identity => identities.has(identity)));
 }
-export async function signQueuedTransaction(prepared) {
+export async function signQueuedTransaction(prepared, { preparationSignal, onWalletRequested } = {}) {
   const { account, txId } = prepared;
   return withQueueSigningLock(account, async () => {
+    preparationSignal?.throwIfAborted();
     const existingRows = signedQueueRows(account);
     const identities = new Set(queueOperationIdentities(account, prepared.transaction.operations));
     const oldClaims = JSON.parse(localStorage.getItem(`ceres:broadcast-claims:v1:${encodeURIComponent(account)}`) || '[]');
@@ -263,8 +273,9 @@ export async function signQueuedTransaction(prepared) {
       && queueOperationIdentities(account, row.transaction.operations).some(identity => identities.has(identity))))
       || oldClaims.some(identity => identities.has(identity));
     if (duplicate) throw queueError('This operation already has a transaction record. Open Receipts to recover it; do not sign it again.', prepared);
-    validateQueueOperations(account, prepared.transaction.operations, prepared.authority, prepared.reviewedActiveLock, prepared.maxOpsPerTx);
+    validateQueueOperations(account, prepared.transaction.operations, prepared.authority, prepared);
     if (await queueTransactionId(prepared.transaction) !== txId || queueExpired(prepared)) throw queueError('The prepared transaction changed or expired. Review again.', prepared, true);
+    preparationSignal?.throwIfAborted();
     await updateQueueRow(account, txId, { ...cloneQueueValue(prepared), state: 'signing', createdAt: new Date().toISOString() });
     let signed;
     try {
@@ -276,6 +287,8 @@ export async function signQueuedTransaction(prepared) {
       const begun = confirmationState(account, prepared.transaction.operations);
       await updateQueueRow(account, txId, { attemptId: attempt.attemptId, beginToken: begun?.beginToken || null,
         actionId: begun?.actionId || null });
+      preparationSignal?.throwIfAborted();
+      onWalletRequested?.();
       signed = await new Promise((resolve, reject) => {
         let finished = false;
         const timer = setTimeout(() => { finished = true; reject(new Error('The signing request timed out. No transaction was broadcast; any late signature will be discarded.')); }, QUEUE_SIGN_TIMEOUT);
@@ -300,7 +313,7 @@ export async function signQueuedTransaction(prepared) {
     const submitted = waitForQueuedSubmission(account, txId);
     submitted.catch(() => {});
     return { txId, blockNum: null, queued: true, submitted };
-  });
+  }, preparationSignal);
 }
 // find_transaction first (it tells "still in the mempool" and "expired" apart from "not seen"); inclusion is
 // still only accepted from get_transaction with a matching hash. A node without transaction_status_api falls back to the

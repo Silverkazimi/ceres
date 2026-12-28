@@ -17,6 +17,7 @@ from ceres.routes_op_preview import op_verify
 from praetoria.transport import ResponseData
 
 from .conftest import settle, spawn_live_ceres, wait_for_board
+from .stage_harness import changes_result, hide_running_constructions
 from . import board_basic_recording as recording
 
 
@@ -29,7 +30,9 @@ def live_browser() -> tuple[Browser, str]:
 def _page(live_browser: tuple[Browser, str]) -> Page:
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1400, "height": 900})
-    page.goto(base_url)
+    # Without this the run also signs the recording's finished feed, under the same fake transaction id.
+    hide_running_constructions(page)
+    page.goto(f"{base_url}/?player=sample01")  # without an account the start page opens
     wait_for_board(page)
     return page
 
@@ -163,25 +166,17 @@ def test_runi_confirmation_controls_tile_notice_and_keychain_surface(
             "document.querySelector('#checkout-btn')?.hidden === false && document.querySelector('.slot-tile.is-pending-removal')",
             timeout=30_000,
         )
-        # Since a pending signed change shows the "Awaiting confirmation" banner by design.
-        pending_banner = page.locator("#ceres-confirmation-banner")
-        pending_banner.wait_for(timeout=30_000)
-        assert "Awaiting confirmation" in pending_banner.inner_text()
+        changes_result(page, "Awaiting confirmation")
     else:
         page.wait_for_function(
             "index => !document.querySelectorAll('tr.expand-row')[index]?.querySelector(\".slot-power .slot-power-large .slot-tile[data-group-id='runi'][data-occupied='1']\")",
             arg=index,
             timeout=30_000,
         )
-        banner = page.locator("#ceres-confirmation-banner")
-        banner.wait_for(timeout=30_000)
-        detail = banner.locator(".ceres-pill-detail")
-        assert "Runi removed from the Power slot" in detail.inner_text()
-        full_detail = detail.get_attribute("title") or ""
-        assert "+100% production boost" in full_detail
-        assert "no unstake cooldown" in full_detail
-        assert page.locator("#checkout-panel").is_hidden()
-        assert banner.is_visible()
+        detail = changes_result(page, "Runi unstaked").locator("small").get_attribute("title")
+        assert "Runi removed from the Power slot" in detail
+        assert "+100% production boost" in detail
+        assert "no unstake cooldown" in detail
     page.close()
 
 
@@ -201,24 +196,19 @@ def test_runi_not_applied_verdict_clears_in_flight_and_explains_re_stake(
     # Opening Changes requests the portfolio preview and arms the Sign button.
     panel.locator(".op-preview-review").wait_for(timeout=30_000)
     panel.locator("button[data-op-action='confirm']").click()
-    banner = page.locator("#ceres-confirmation-banner.phase-mismatch")
-    banner.wait_for(timeout=30_000)
-    text = banner.inner_text()
-    assert "landed on chain" in text
-    assert "did not apply this change" in text
-    # The pill truncates the notice; its title contains the full message.
-    assert "Prepare and sign again" in (banner.locator(".ceres-pill-detail").get_attribute("title") or "")
-    assert page.locator("#checkout-panel .checkout-move-status").count() == 0
+    status = changes_result(page, "The game did not apply this change")
+    assert "tone-danger" in status.get_attribute("class")
+    detail = status.locator("small").get_attribute("title")
+    assert "landed on chain" in detail
+    assert "Prepare and sign again" in detail
+    # Every staged move shows its state now; what must be gone is the locked, in-flight one.
+    assert page.locator("#checkout-panel .checkout-move-status.is-dim").count() == 0
     assert page.evaluate(
         "Object.keys(JSON.parse(localStorage.getItem('ceres:in-flight:v1:player0006') || '{\"records\":{}}').records).length"
     ) == 0
     page.wait_for_function("document.querySelector('#checkout-btn')?.hidden === false", timeout=30_000)
-    # design 4: the confirmation notice overlaps Changes on desktop (maintainer: accepted); close it with its X first.
-    dismiss = page.locator("#ceres-confirmation-banner .worksite-banner-dismiss")
-    if dismiss.is_visible():
-        dismiss.click()
-        page.locator("#ceres-confirmation-banner").wait_for(state="hidden", timeout=30_000)
-    page.locator("#checkout-btn").click()
+    # Changes stays open with the change still staged, ready to sign again.
+    assert panel.is_visible()
     page.wait_for_function(
         "document.querySelector('#checkout-panel button[data-op-action=confirm]')?.disabled === false",
         timeout=30_000,

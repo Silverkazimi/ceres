@@ -28,9 +28,9 @@ from playwright.sync_api import Browser, Page
 
 from ceres.notices import verification_notice
 
-from .conftest import LIVE_PLAYER, spawn_live_ceres, wait_for_board
+from .conftest import spawn_live_ceres, wait_for_board
 from .conftest import hide_running_constructions
-from .stage_harness import stage_two_distinct_workers as _stage_two_workers
+from .test_live_checkout import _stage_worker
 
 ROOT = Path(__file__).parents[2]
 
@@ -124,6 +124,33 @@ def live_browser() -> tuple[Browser, str]:
         yield browser, base_url
 
 
+def _expand(page: Page, index: int) -> None:
+    row = page.locator("#plot-tbody > tr.plot-row").nth(index)
+    if row.locator("xpath=following-sibling::tr[1]").evaluate("node => node.style.display") == "none":
+        row.click()
+    page.locator("tr.expand-row").nth(index).locator(".slot-editor").wait_for(timeout=30_000)
+    # The editor first draws a loading skeleton (view-only empty tiles with a spinner)
+    # until the plot's details arrive; only then are its empty slots real.
+    page.wait_for_function(
+        f"!document.querySelectorAll('tr.expand-row')[{index}]?.querySelector('.slot-editor .slot-loading-spinner')",
+        timeout=30_000,
+    )
+
+
+def _stage_two_workers(page: Page) -> tuple[str, str]:
+    """Stage two different workers on two plots; returns the two deed_uids."""
+    staged: list[tuple[str, str]] = []
+    for index in range(page.locator("#plot-tbody > tr.plot-row").count()):
+        try:
+            deed_uid, name, _ = _stage_worker(page, index, staged[0][1] if staged else None)
+        except AssertionError:
+            continue
+        staged.append((deed_uid, name))
+        if len(staged) == 2:
+            return staged[0][0], staged[1][0]
+    raise AssertionError("could not stage a worker on two plots")
+
+
 def _two_chunk_preview(deed_a: str, deed_b: str) -> dict:
     def operation(deed_uid: str) -> list:
         import json as _json
@@ -132,14 +159,14 @@ def _two_chunk_preview(deed_a: str, deed_b: str) -> dict:
             "custom_json",
             {
                 "id": "sm_stake_change",
-                "json": _json.dumps({"deed_uid": deed_uid, "stake": {"cards": [{"card_uid": "CARD-1"}]}, "unstake": {"cards": []}, "n": hashlib.sha256(deed_uid.encode()).hexdigest()[:16]}),
+                "json": _json.dumps({"deed_uid": deed_uid, "stake": {"cards": [{"card_uid": "CARD-1"}]}, "unstake": {"cards": []}}),
                 "required_auths": [],
-                "required_posting_auths": [LIVE_PLAYER],
+                "required_posting_auths": ["player0006"],
             },
         ]
 
     return {
-        "account": LIVE_PLAYER,
+        "account": "player0006",
         "chunks": [{"operations": [operation(deed_a)]}, {"operations": [operation(deed_b)]}],
     }
 
@@ -177,7 +204,7 @@ def test_unrecognised_verdict_does_not_abort_the_batch(live_browser: tuple[Brows
     verify_requests: list = []
     page.on("request", lambda request: verify_requests.append(request) if "/api/op-verify" in request.url else None)
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(base_url)
     wait_for_board(page)
     deed_a, deed_b = _stage_two_workers(page)
 
@@ -233,7 +260,7 @@ def test_domain_mismatch_clears_only_the_matching_entry(live_browser: tuple[Brow
     page.add_init_script(_keychain_stub())
     _mock_confirm_begin(page)
     hide_running_constructions(page)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}&ir1882-guard=1")
+    page.goto(f"{base_url}?ir1882-guard=1")
     wait_for_board(page)
     deed_a, deed_b = _stage_two_workers(page)
 

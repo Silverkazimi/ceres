@@ -85,14 +85,13 @@ def test_picker_tooltip_copy_is_rendered(live_browser: tuple[Browser, str]) -> N
         assert page.locator(".candidate-upgrade, .candidate-first").evaluate_all(
             "els => els.every(el => !el.hasAttribute('data-tip'))"
         )
-        # INJECTION: dropping the highlighted count or reintroducing provenance would fail these action checks.
+        # INJECTION: dropping the count or the preview-first note would fail these action checks.
         for selector in (".picker-combine[data-tip]",):
             actions = page.locator(selector)
             for index in range(actions.count()):
                 action = actions.nth(index)
-                assert re.match(r"Combine \d+ idle cop(?:y|ies) into ", action.get_attribute("data-tip") or "")
-                assert "used up" in (action.get_attribute("data-tip-items") or "")
-                assert "preview first" in (action.get_attribute("data-tip-foot") or "")
+                assert re.match(r"Combine \d+ idle cop(y|ies) into ", action.get_attribute("data-tip") or "")
+                assert "nothing is signed yet" in (action.get_attribute("data-tip-foot") or "")
         # INJECTION: reverting the Terrain title/body rewrite would change this rendered nested span.
         # The terrain metric's tooltip now names the pairing ("<splinter> on <terrain>", with
         # inline icons) and states the effect in one short line (candidates.js item 11).

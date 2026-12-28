@@ -478,6 +478,9 @@ def test_colour_allowlist_schema_is_explicit():
         assert set(entry) == {"file", "match_key", "value", "reason", "expiry_phase", "expiry_date"}
         assert entry["file"].startswith("ceres/static/")
         assert entry["match_key"] and entry["value"]
+        if entry["reason"] == "maintainer-approved 2026-12-24":   # live in 1.12.35 and accepted as they are: no expiry
+            assert entry["expiry_phase"] is None and entry["expiry_date"] is None
+            continue
         assert entry["reason"] == "pre- legacy"
         assert entry["expiry_phase"] == 1
         assert date.fromisoformat(entry["expiry_date"]) >= date.today(), f"expired legacy colour: {entry!r}"

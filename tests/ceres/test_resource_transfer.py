@@ -67,10 +67,11 @@ def test_transfer_shape_is_refused_when_it_is_not_one_resource_to_another_player
     for wrong in ({**payload, "to_symbol": "WOOD"}, {**payload, "to_player": "x"}, {**payload, "extra": 1}, {**payload, "to_region_uid": "PR-BRL-0"}):
         with pytest.raises(RoutingError):
             operations.validate_payload(wrong)
-    # a same-player two-resource swap still validates and still needs two different resources
+    # without a player it stays in the account: one resource may move to another own region, never into the region it is in
     same = {key: value for key, value in payload.items() if key != "to_player"}
-    with pytest.raises(RoutingError):
-        operations.validate_payload(same)
+    operations.validate_payload(same)
+    with pytest.raises(RoutingError, match="another region"):
+        operations.validate_payload({**same, "to_region_uid": same["from_region_uid"]})
     operations.validate_payload({**same, "to_symbol": "WOOD"})
 
 
@@ -86,23 +87,37 @@ def test_routing_builder_is_unchanged_by_the_shared_field_builder():
     assert "to_player" not in payload
 
 
-POOLS = {"GRAIN": Pool(1, "GRAIN", Decimal("1000000"), Decimal("8000"), Decimal("1000"))}
+POOLS = {"GRAIN": Pool(1, "GRAIN", Decimal("1000000"), Decimal("800000"), Decimal("1000"))}
 
 
-def test_quote_is_the_routing_quote_with_two_five_percent_legs():
-    view = transfer_routes.transfer_view("GRAIN", "10", POOLS)
-    quote = routing.swap_quote("GRAIN", "GRAIN", "10", POOLS, "2.5")
-    assert view["input"] == "10" and view["output"] == routing.text(quote.output) and view["minimum"] == routing.text(quote.minimum)
+def test_quote_is_the_routing_quote_with_two_legs_of_two_and_a_half_percent():
+    view = transfer_routes.transfer_view("GRAIN", "100", POOLS)
+    quote = routing.swap_quote("GRAIN", "GRAIN", "100", POOLS, "2.5")
+    assert view["input"] == "100" and view["output"] == routing.text(quote.output) and view["minimum"] == routing.text(quote.minimum)
     assert view["intermediate_dec"] == routing.text(quote.intermediate_dec)
     one, two = view["legs"]
-    assert (one["pay"], one["receive"], one["fee_percent"], one["fee"], one["fee_symbol"]) == ("GRAIN", "DEC", "5", "0.500", "GRAIN")
-    assert (two["pay"], two["receive"], two["fee_percent"], two["fee_symbol"]) == ("DEC", "GRAIN", "5", "DEC")
-    assert two["fee"] == routing.text(routing.floor(quote.intermediate_dec * Decimal("0.05")))
-    assert view["fee_percent"] == "10" and view["slippage"] == "2.5"
-    # the maintainer's figures: 10 Grain in -> about 9.06 out at a 10 % total fee
-    assert Decimal("8.9") < Decimal(view["output"]) < Decimal("9.1")
+    assert (one["pay"], one["receive"], one["fee_percent"], one["fee"], one["fee_symbol"]) == ("GRAIN", "DEC", "2.5", "2.500", "GRAIN")
+    assert (two["pay"], two["receive"], two["fee_percent"], two["fee_symbol"]) == ("DEC", "GRAIN", "2.5", "DEC")
+    assert two["fee"] == routing.text(routing.floor(quote.intermediate_dec * Decimal("0.025")))
+    assert view["fee_percent"] == "5" and view["slippage"] == "2.5"
+    # 100 Grain in a deep pool -> 95.06 % arrives, as in the moves on Hive of 2026-12-27 (<tx id>, <tx id>)
+    assert Decimal("94") < Decimal(view["output"]) < Decimal("96")
     with pytest.raises(RoutingError):
         transfer_routes.transfer_view("VOUCHER", "1", POOLS)
+
+
+def test_an_amount_the_game_refuses_as_too_small_is_stopped_before_signing():
+    """Owner 2026-12-27: 10 Grain to an own region, 0.073 DEC in between, came back as "Cannot swap such a small amount" (<tx id>)."""
+    real = {"GRAIN": Pool(1, "GRAIN", Decimal("13316700"), Decimal("100000"), Decimal("1000"))}   # 1,000 Grain = 7.32 DEC
+    assert transfer_routes.size_of("GRAIN", "10", real) == {"works_from": "290", "too_small": True}
+    with pytest.raises(RoutingError, match="such a small amount"):
+        transfer_routes.transfer_view("GRAIN", "10", real)
+    assert transfer_routes.transfer_view("GRAIN", "100", real)["works_from"] == "290"      # never seen: a warning, no block
+    assert transfer_routes.size_of("GRAIN", "100", real)["too_small"] is False
+    assert transfer_routes.size_of("GRAIN", "290", real) == {}                             # accepted on Hive with 2.121 DEC
+    assert "works_from" not in transfer_routes.transfer_view("GRAIN", "1000", real)
+    dear = {"VANADIUM": Pool(2, "VANADIUM", Decimal("1000"), Decimal("4000"), Decimal("1000"))}
+    assert transfer_routes.size_of("VANADIUM", "0.01", dear) == {"works_from": "0.55", "too_small": True}
 
 
 def _regions(rows):
@@ -156,6 +171,21 @@ def _app(monkeypatch, tmp_path, *, signing=True, pools=None):
 BODY = {"resource_symbol": "GRAIN", "from_region_uid": "PR-CEF-65", "to_player": "player0005", "to_region_uid": "PR-BRL-41", "in_amount": "10"}
 
 
+def test_a_move_between_own_regions_is_reviewed_then_signed_without_a_player(monkeypatch, tmp_path):
+    app, _ = _app(monkeypatch, tmp_path)
+    monkeypatch.setattr(transfer_routes, "_regions", lambda name: _regions([("PR-CEF-65", "065 - Mandar Camden", 101, 50), ("PR-BRL-41", "041 - Pandon Reach", 3, 0)]))
+    own = {**BODY, "to_player": "player0006"}
+    with TestClient(app) as client:
+        review = client.post("/api/wallet/transfer/preview", json=own).json()
+        assert "to_player" not in review["payload"] and review["payload"]["to_region_uid"] == "PR-BRL-41"
+        signed = client.post("/api/wallet/transfer/preview", json={**own, "sign": True, "reviewed_payload": review["payload"]})
+        assert signed.status_code == 200 and signed.json()["payload"] == review["payload"]
+        # a reviewed move never becomes a transfer to somebody else, nor the other way round
+        assert client.post("/api/wallet/transfer/preview", json={**BODY, "sign": True, "reviewed_payload": review["payload"]}).status_code in (409, 422)
+        for wrong in ({"to_region_uid": "PR-CEF-65"}, {"to_region_uid": "PR-PNW-1"}, {"in_amount": "51"}):
+            assert client.post("/api/wallet/transfer/preview", json={**own, **wrong}).status_code == 422, wrong
+
+
 def test_routes_read_on_demand_with_counted_calls_and_sign_needs_the_review(monkeypatch, tmp_path):
     app, calls = _app(monkeypatch, tmp_path)
     with TestClient(app) as client:
@@ -196,18 +226,31 @@ def test_sign_is_refused_when_the_pool_moved_past_the_reviewed_slippage(monkeypa
     app, _ = _app(monkeypatch, tmp_path)
     with TestClient(app) as client:
         review = client.post("/api/wallet/transfer/preview", json=BODY).json()
-    moved = {"GRAIN": Pool(1, "GRAIN", Decimal("1300000"), Decimal("8000"), Decimal("1000"))}  # Grain 30 % cheaper
+    moved = {"GRAIN": Pool(1, "GRAIN", Decimal("1300000"), Decimal("800000"), Decimal("1000"))}  # Grain 30 % cheaper
     app, _ = _app(monkeypatch, tmp_path, pools=moved)
     with TestClient(app) as client:
         response = client.post("/api/wallet/transfer/preview", json={**BODY, "sign": True, "reviewed_payload": review["payload"]})
         assert response.status_code == 409
 
 
-def test_sign_keeps_both_reviewed_output_floors_when_the_quote_moves_within_tolerance(monkeypatch, tmp_path):
+def test_sign_asks_for_a_new_review_when_the_pool_gives_much_more_than_reviewed(monkeypatch, tmp_path):
+    """The game refused a quote about 5 % below its own result, so an outdated low one is not signed."""
     app, _ = _app(monkeypatch, tmp_path)
     with TestClient(app) as client:
         review = client.post("/api/wallet/transfer/preview", json=BODY).json()
-    moved = {"GRAIN": Pool(1, "GRAIN", Decimal("1000000"), Decimal("7800"), Decimal("1000"))}
+    dearer = {"GRAIN": Pool(1, "GRAIN", Decimal("1000000"), Decimal("870000"), Decimal("1000"))}  # Grain about 9 % dearer
+    monkeypatch.setattr(transfer_routes, "_pools", lambda: dearer)
+    with TestClient(app) as client:
+        response = client.post("/api/wallet/transfer/preview", json={**BODY, "sign": True, "reviewed_payload": review["payload"]})
+    assert response.status_code == 409 and "review the transfer again" in response.json()["detail"]
+
+
+def test_sign_keeps_both_reviewed_output_floors_when_the_quote_moves_within_tolerance(monkeypatch, tmp_path):
+    app, _ = _app(monkeypatch, tmp_path)
+    monkeypatch.setattr(transfer_routes, "_pools", lambda: {"GRAIN": Pool(1, "GRAIN", Decimal("1000000"), Decimal("12000"), Decimal("1000"))})
+    with TestClient(app) as client:
+        review = client.post("/api/wallet/transfer/preview", json=BODY).json()
+    moved = {"GRAIN": Pool(1, "GRAIN", Decimal("1000000"), Decimal("11820"), Decimal("1000"))}
     monkeypatch.setattr(transfer_routes, "_pools", lambda: moved)
     with TestClient(app) as client:
         signed = client.post("/api/wallet/transfer/preview", json={**BODY, "sign": True,
@@ -276,7 +319,7 @@ for (const tab of ['VOUCHER', 'SPS', 'DEC', 'WOOD']) if (swapHtml(tab, wallet, '
 const st = swapState('player0006', 'GRAIN');
 st.tab = 'transfer';
 let html = swapHtml('GRAIN', wallet, 'player0006');
-if (!html.includes('data-lp-tab="transfer"') || !html.includes('To player') || !html.includes('data-lp-transfer-to') || !html.includes('You send')) throw new Error('empty form: ' + html);
+if (!html.includes('data-lp-tab="transfer"') || !html.includes('data-dec="lp:transfer-who:player"') || !html.includes('data-dec="lp:transfer-who:self"') || !html.includes('data-lp-transfer-to') || !html.includes('You send')) throw new Error('empty form: ' + html);
 if (!/data-dec="lp:transfer-find"[^>]*disabled/.test(html) || !/data-dec="lp:transfer-review"[^>]*disabled/.test(html) || !html.includes('Find the player first')) throw new Error('nothing can be reviewed yet: ' + html);
 st.xfer.to = 'player0005';
 st.xfer.recipient = { status: 'ok', account: 'player0005', regions: [{ region_uid: 'PR-BRL-41', name: '041 - Pandon Reach', plots_owned: 0 }, { region_uid: 'PR-CEF-65', name: '065 - Mandar Camden', plots_owned: 3 }] };
@@ -426,4 +469,30 @@ def test_regional_dec_binds_the_transfer_fields_and_css_uses_tokens_only():
     css = (STATIC / "wallet.css").read_text(encoding="utf-8")
     block = css[css.index(".wallet-transfer"):]
     import re
-    assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\bwhite\b", block)
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\bwhite\b(?!-space)", block)
+
+
+def test_a_two_step_quote_is_the_games_own_to_the_last_decimal():
+    """Owner, 2026-12-27: Ceres quoted 2631.851 / 1815.331 for this move and the game refused it (<tx id>, "Swap exceeds
+    the maximum allowed slippage"); the game's own screen sent the figures below from the same pool and it went through
+    (<tx id>, 1906.786 received). A quote that is too low is refused like one that is too high."""
+    pool = {"DREIDAK": routing.Pool(164, "DREIDAK", Decimal("23641.59"), Decimal("35379"), Decimal("22437.731"))}
+    quote = routing.swap_quote("DREIDAK", "DREIDAK", "2000.05", pool, "2.5")
+    assert (quote.intermediate_dec, quote.output) == (Decimal("2695.833"), Decimal("1906.788"))
+    # A swap with DEC keeps 5 % (maintainer, 2026-12-26: several sales were paid as quoted, e.g. <tx id>).
+    assert pool["DREIDAK"].factor(False) == Decimal("0.95")
+
+
+def test_a_two_step_quote_through_two_pools_takes_the_fee_once_per_pool():
+    """The game client's own maths: 10 x 0.975 in a 1000/500 pool, then that DEC x 0.975 in a 800/2000 pool."""
+    pools = {"WOOD": routing.Pool(1, "WOOD", Decimal(1000), Decimal(500), Decimal(1)),
+             "GRAIN": routing.Pool(2, "GRAIN", Decimal(2000), Decimal(800), Decimal(1))}
+    quote = routing.swap_quote("WOOD", "GRAIN", "10", pools, "2.5")
+    assert (quote.intermediate_dec, quote.output) == (Decimal("4.828"), Decimal("11.699"))
+
+
+def test_vouchers_and_sps_keep_their_own_fee_in_both_kinds_of_swap():
+    # Voucher in a two-step swap is not proven by a real transaction; this only records what Ceres assumes.
+    fees = {symbol: routing.Pool(1, symbol, Decimal(10), Decimal(10), Decimal(1)) for symbol in ("VOUCHER", "SPS")}
+    assert {pool.factor(legs) for legs in (True, False) for pool in [fees["VOUCHER"]]} == {Decimal("0.90")}
+    assert {pool.factor(legs) for legs in (True, False) for pool in [fees["SPS"]]} == {Decimal("0.995")}

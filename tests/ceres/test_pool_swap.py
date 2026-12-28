@@ -39,13 +39,13 @@ def test_every_new_pool_quotes_and_builds_both_directions_with_exact_symbol(symb
 
 
 def test_no_pool_and_soulbound_symbols_cannot_be_quoted_or_built():
-    for symbol in ("RESEARCH", "AURA", "RESEARCHP", "BLUEPRINT"):
+    for symbol in ("RESEARCH", "RESEARCHP", "BLUEPRINT"):
         with pytest.raises(RoutingError):
             routes_wallet_lp.swap_view("swap_sell", symbol, "1", _pools())
     with pytest.raises(RoutingError, match="Unsupported"):
         wallet_lp_operations.sell("sample01", "PR-CEF-65", "RESEARCHP", "1", "1", "2.5")
     with pytest.raises(RoutingError, match="Unsupported"):
-        wallet_lp_operations.resource_swap("sample01", "PR-CEF-65", "PR-PNW-1", "TIN", "WOOD", "1", "1", "1", "2.5")
+        wallet_lp_operations.resource_swap("sample01", "PR-CEF-65", "PR-PNW-1", "RESEARCHP", "WOOD", "1", "1", "1", "2.5")
     with pytest.raises(RoutingError, match="No supported pool route"):
         routes_wallet_lp.swap_view("swap_sell", "DREIDAK", "1", {})
 

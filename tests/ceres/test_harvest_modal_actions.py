@@ -44,6 +44,54 @@ if (afterClick.includes('harvest-routing')) throw Error(afterClick);
 """, entry=ENTRY, source=_source_with_mutable_modal_bindings())
 
 
+def test_waiting_shows_status_and_transaction_without_receipt_placeholders():
+    run_in_module_context(r"""
+M.scopeKind = 'all'; M.mode = 'batch'; M.player = 'alice';
+M.run = {phase:'confirming', busy:true, chunks:2, txId:'a'.repeat(40),
+  members:[{outcome:'pending', region_uid:'PR-BRL-41'}]};
+for (const phase of ['confirming', 'pending']) {
+  M.run.phase = phase;
+  const html = modalBodyHtml();
+  if (!titleHtml().includes('Waiting for the game’s results') || !html.includes('role="status"')) throw Error(html);
+  if (html.includes('role="table"') || html.includes('Resources spent') || html.includes('Region 041')) throw Error(html);
+  if (!html.includes(M.run.txId) || !html.includes('Stop after this transaction')) throw Error(html);
+}
+""", entry=ENTRY, source=_source_with_mutable_modal_bindings())
+
+
+def test_multi_region_receipt_packs_resources_and_starts_with_breakdown_closed():
+    run_in_module_context(r"""
+const members = [
+  {outcome:'success', region_uid:'PR-BRL-41', received_by_token:{IRON:12, WOOD:0, VANADIUM:0}, costs_by_token:{GRAIN:5, STONE:0}},
+  {outcome:'success', region_uid:'PR-LOP-65', received_by_token:{RESEARCH:10}, costs_by_token:{GRAIN:3}},
+];
+for (const mobile of [false, true]) {
+  document.documentElement.classList.contains = name => mobile && name === 'ceres-lw-le-1279';
+  const html = harvestSuccessHtml({members}, {layout:{resources:['GRAIN','WOOD','STONE','IRON']}});
+  const total = html.slice(html.indexOf('Total · net after tax and costs'), html.indexOf('<details'));
+  const resources = [...total.matchAll(/data-resource="([^"]+)"/g)].map(match => match[1]);
+  if (resources.join(',') !== 'GRAIN,IRON,RESEARCH,VANADIUM' || html.includes('is-empty')) throw Error(html);
+  if (!/<details class="hm-batch-regions hm-region-breakdown" data-hm-region-breakdown="receipt"><summary>/.test(html)) throw Error(html);
+  if (!html.includes('>041</span>') || !html.includes('>065</span>')) throw Error(html);
+}
+""", entry=ENTRY, source=_source_with_mutable_modal_bindings())
+
+
+def test_harvest_all_shows_one_total_and_the_region_picker_shows_rows():
+    run_in_module_context(r"""
+M.scopeKind = 'all';
+M.regionLayout = {resources:['IRON'], rows:[{region_uid:'PR-BRL-41', region_number:'041', resources:['IRON']}]};
+const all = batchBodyHtml();
+if (!all.includes('hm-batch-total') || all.includes('hm-batch-region"') || all.includes('data-hm-region-breakdown')) throw Error(all);
+M.preview = {regions:[{region_uid:'PR-BRL-41', region_number:'041', status:'included', net_by_token:{IRON:5}, cost_now:{}}], issues:[]};
+if (!batchBodyHtml().includes('Included: 041')) throw Error('Harvest all must name the regions it covers');
+M.scopeKind = 'regions';
+M.selectedRegions.add('PR-BRL-41');
+const selected = batchBodyHtml();
+if (selected.includes('data-hm-region-breakdown') || !selected.includes('>041</span>')) throw Error(selected);
+""", entry=ENTRY, source=_source_with_mutable_modal_bindings())
+
+
 def test_close_interrupts_one_active_run_clears_transient_state_and_preserves_signed_queue():
     run_in_module_context(r"""
 (async () => {

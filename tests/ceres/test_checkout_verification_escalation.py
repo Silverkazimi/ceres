@@ -14,7 +14,7 @@ import pytest
 from playwright.sync_api import Browser, Page
 
 from .conftest import settle, spawn_live_ceres, wait_for_board
-from .stage_harness import hide_running_constructions
+from .stage_harness import changes_result, hide_running_constructions
 
 
 @pytest.fixture(scope="module")
@@ -144,19 +144,18 @@ def test_checkout_verification_escalates_on_scheduled_checks(
     panel.locator("button[data-op-action='confirm']").wait_for(timeout=30_000)
     panel.locator("button[data-op-action='confirm']").click()
 
-    banner = page.locator("#ceres-confirmation-banner.phase-pending")
-    banner.wait_for(state="visible", timeout=30_000)
-    assert page.locator("#ceres-confirmation-banner [data-confirmation-action='retry-verification']").count() == 0
+    changes_result(page, "Awaiting confirmation")
+    assert page.locator("#checkout-panel [data-ch-transaction-retry]").count() == 0
     page.screenshot(path=str(tmp_path / "pending_change_check_again.png"))
 
-    page.locator("#ceres-confirmation-banner.phase-pending-escalated").wait_for(timeout=30_000)
+    status = changes_result(page, "Still not confirmed")
     assert attempts_seen[:5] == [1, 2, 3, 4, 5]
     page.screenshot(path=str(tmp_path / "escalated_pending.png"))
 
     # The abandoned-chunk defect this whole surface guards against: nothing must
     # have been aborted -- the Confirm/broadcast button was consumed by the single
     # real broadcast, never re-shown as if the batch had failed.
-    assert page.locator("#ceres-confirmation-banner.phase-mismatch").count() == 0
+    assert "tone-danger" not in status.get_attribute("class")
     page.close()
 
 
@@ -219,16 +218,16 @@ def test_escalation_schedule_is_stake_only_for_the_settle_floor(
     panel.locator("button[data-op-action='confirm']").click()
 
     if operation_id == "sm_stake_change":
-        page.locator("#ceres-confirmation-banner.phase-mismatch").wait_for(timeout=30_000)
+        changes_result(page, "The game did not apply this change")
         assert attempts == [1, 2, 3, 4, 5, 6]
         assert page.evaluate("window.__floorBroadcastCount") == 1
         # A not-applied verdict clears the tx marker but keeps the staged
         # change available for review; the power tile still shows Core only.
         page.locator("tr.expand-row").nth(index).locator(".slot-power[data-power-state='core-only']").wait_for(timeout=30_000)
     else:
-        page.locator("#ceres-confirmation-banner.phase-pending-escalated").wait_for(timeout=30_000)
+        changes_result(page, "Still not confirmed")
         settle(page)
         assert attempts == [1, 2, 3, 4, 5]
         assert page.evaluate("window.__floorBroadcastCount") == 1
-        assert page.locator("#ceres-confirmation-banner [data-confirmation-action='retry-verification']").count() == 0
+        assert page.locator("#checkout-panel [data-ch-transaction-retry]").count() == 0
     page.close()

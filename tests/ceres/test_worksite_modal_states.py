@@ -118,7 +118,7 @@ def _install_state_routes(page: Page, state: str) -> dict[str, str]:
     return selected
 
 
-def _open_modal(live_browser: tuple[Browser, str], state: str) -> tuple[Page, dict[str, str]]:
+def _open_modal(live_browser: tuple[Browser, str], state: str, *, switch: bool = False) -> tuple[Page, dict[str, str]]:
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1920, "height": 1080})
     selected = _install_state_routes(page, state)
@@ -135,7 +135,15 @@ def _open_modal(live_browser: tuple[Browser, str], state: str) -> tuple[Page, di
     button.wait_for(timeout=30_000)
     button.click()
     page.locator("#worksite-modal-overlay").wait_for(state="visible", timeout=10_000)
+    if switch:
+        _switch_structure(page)
     return page, selected
+
+
+def _switch_structure(page: Page) -> None:
+    """A plot that already has a worksite opens on it; the other worksites are one step further."""
+    page.locator("#worksite-modal-overlay button[data-structure-view='switch']").click()
+    page.locator("#worksite-modal-overlay .worksite-tile-option").first.wait_for(timeout=10_000)
 
 
 def _title_parts(page: Page) -> tuple[str, str]:
@@ -174,6 +182,7 @@ def test_worksite_modal_state_title_and_panel_state(live_browser, state: str) ->
     assert panel.get_attribute("data-worksite-state") == "choose"
     assert _title_parts(page) == ("Change worksite", _plot_label(selected["uid"]))
     if state == "refused":
+        _switch_structure(page)
         assert page.locator(".worksite-modal-stage").count() == 1
         assert page.locator("[data-worksite-action='broadcast']").count() == 0
     page.close()
@@ -214,12 +223,11 @@ def test_exactly_one_dismiss_control(live_browser, state: str) -> None:
 @pytest.mark.parametrize("state", ["choose", "completion"])
 def test_primary_action_is_in_the_footer(live_browser, state: str) -> None:
     """Mutation: add `Feed workers` back as a `.slot-review` button in the completion body; red result: the body-button assertion measured 1 instead of 0."""
-    page, _ = _open_modal(live_browser, state)
-    modal = page.locator("#worksite-modal-overlay")
-    primary = modal.locator(".worksite-modal-panel > footer .worksite-modal-confirm")
-    primary.wait_for(state="visible")
-    assert modal.locator(".worksite-modal-confirm").count() == 1
-    assert modal.locator(".worksite-modal-body button[class*='slot-review']").count() == 0
+    page, _ = _open_modal(live_browser, state, switch=state == "choose")
+    # The preview's answer redraws the footer, so the button is looked up inside it, never held across a redraw.
+    page.locator(".worksite-modal-panel > footer .worksite-modal-confirm").wait_for(timeout=10_000)
+    assert page.locator(".worksite-modal-confirm").count() == 1
+    assert page.locator(".worksite-modal-body button[class*='slot-review']").count() == 0
     page.close()
 
 
@@ -248,7 +256,7 @@ def test_refused_state_is_narrow_and_has_no_confirm(live_browser) -> None:
     """Mutation: remove the refused/completion 34rem rule; red result: the refused panel measured 1090px wide and the <=700px assertion failed."""
     # A refused plot is offered staging only now (see test_worksite_modal_state_title_and_panel_state)
     # no live sign and no Time Crystal line; the Stage button takes the refusal's place.
-    page, _ = _open_modal(live_browser, "refused")
+    page, _ = _open_modal(live_browser, "refused", switch=True)
     panel = page.locator(".worksite-modal-panel")
     assert page.locator("[data-worksite-action='broadcast']").count() == 0
     assert page.locator(".worksite-modal-tc").is_hidden()
@@ -262,7 +270,11 @@ def test_refused_state_is_narrow_and_has_no_confirm(live_browser) -> None:
 def test_focus_lands_inside_the_panel_in_every_state(live_browser, state: str) -> None:
     """Mutation: delete `focusTarget?.focus()`; red result: the choose-state active element was outside the panel."""
     page, _ = _open_modal(live_browser, state)
-    assert page.locator(".worksite-modal-panel").evaluate("el => el.contains(document.activeElement)")
+    panel = page.locator(".worksite-modal-panel")
+    assert panel.evaluate("el => el.contains(document.activeElement)")
+    if state != "completion":
+        _switch_structure(page)
+        assert panel.evaluate("el => el.contains(document.activeElement)")
     page.close()
 
 

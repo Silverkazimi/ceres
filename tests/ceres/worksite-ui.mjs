@@ -15,7 +15,8 @@ class Element {
   querySelector(sel) { if (!this.children.has(sel)) this.children.set(sel,new Element()); return this.children.get(sel); }
   querySelectorAll() { return []; }
   addEventListener(type, cb) { (this.events[type] ||= []).push(cb); }
-  focus() {} setAttribute() {}
+  focus() {} setAttribute() {} scrollIntoView() {}
+  replaceChildren() { this.innerHTML = ''; }
 }
 const document = {getElementById: id => elements.get(id), createElement: () => new Element(), activeElement:null,
   body:{appendChild(el){elements.set(el.id,el);}}};
@@ -44,12 +45,17 @@ const values = {
 const context=vm.createContext({document,window:{addEventListener(){}}, console, setTimeout, clearTimeout,
   fetch: async(url, options)=> {fetched.push({url, body:JSON.parse(options.body)}); return {ok:false,json:async()=>({detail:'test preview'})}; }});
 const modules = new Map();
-async function get(name) {
+function make(name) {
   if(modules.has(name)) return modules.get(name);
   const mod = sources[name] ? new vm.SourceTextModule(sources[name],{context,identifier:name}) :
     new vm.SyntheticModule([...names.get(name)],function(){for(const key of names.get(name))this.setExport(key, key in values ? values[key] : ()=> '');},{context,identifier:name});
   modules.set(name,mod);
-  await mod.link(spec=>get(spec.replace('./','')));
+  return mod;
+}
+// Node links the whole graph itself, imports that lead back to an earlier module included.
+async function get(name) {
+  const mod=make(name);
+  if(mod.status==='unlinked') await mod.link(spec=>make(spec.replace('./','')));
   return mod;
 }
 const worksite=await get('worksite.js'); await worksite.evaluate();
@@ -61,13 +67,13 @@ assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/Mill/);
 assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/25 TC/);
 building.previewBuildingPick(row,'Foundry',1);
 await worksite.namespace.openWorksiteModal(row);
-assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/Foundry · target level 1/);
+assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/Build Foundry · level 1/);
 assert.match(overlay.querySelector('[data-worksite-sign]').innerHTML,/Build Foundry to level 1/);
 assert.doesNotMatch(overlay.querySelector('[data-worksite-sign]').innerHTML,/data-l199-set/);
 building.setBuildingPick(row,'Mill',1);
 await worksite.namespace.openWorksiteModal(row);
 assert.match(overlay.querySelector('.worksite-modal-body').innerHTML,/Remove the Mill plan/);
-const click={target:{closest:s=>s==='[data-building-preview]'?{}:null}};
+const click={target:{closest:selector=>selector.split(',').some(part=>part.trim()==='[data-building-preview]')?{}:null}};
 for(const cb of overlay.events.click) cb(click);
 await new Promise(r=>setTimeout(r,0));
 assert.equal(fetched.at(-1).body.bldg_type,'mill');
@@ -95,7 +101,7 @@ assert.equal(fetched.at(-1).body.staged_worksites[0].target,'sps');
 console.log('browser request retains staged Time Crystals');
 assert.match(overlay.querySelector('.worksite-modal-body').innerHTML, /data-worksite-section="current"/);
 assert.match(overlay.querySelector('.worksite-modal-body').innerHTML, /data-worksite-section="options"/);
-assert.match(overlay.querySelector('.worksite-modal-body').innerHTML, /worksite-tile worksite-tile-option l199-building-choice/);
+assert.match(overlay.querySelector('.worksite-modal-body').innerHTML, /ws-catalog-card[\s\S]*data-l199-building="Mill"[\s\S]*data-l199-building="Foundry"/);
 assert.doesNotMatch(overlay.querySelector('.worksite-modal-body').innerHTML, /Work order symbol|l199-actions|style=/);
 planning=true;
 await worksite.namespace.openWorksiteModal(row);

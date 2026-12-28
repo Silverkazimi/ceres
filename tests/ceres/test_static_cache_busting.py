@@ -47,12 +47,14 @@ def client(tmp_path) -> TestClient:
 
 
 def _assert_versioned_html(html: str, version: str = __version__) -> None:
-    assert f'src="/static/app.js?v={version}"' in html
-    assert f'href="/static/ceres.css?v={version}"' in html
+    # The served page also carries `&h=<content hash>` after the version (speed review #3, review F2).
+    token = re.escape(version) + r'(?:&h=[0-9a-f]{12})?"'
+    assert re.search(r'src="/static/app\.js\?v=' + token, html)
+    assert re.search(r'href="/static/ceres\.css\?v=' + token, html)
 
 
 def test_served_html_references_versioned_static_urls(client: TestClient) -> None:
-    resp = client.get("/")
+    resp = client.get("/?player=someaccount")
     assert resp.status_code == 200
     _assert_versioned_html(resp.text, served_version())
 
