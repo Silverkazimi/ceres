@@ -20,7 +20,7 @@ export const HDR_MENU_GROUPS = [
   ] },
   { title: 'Player', entries: [
     { key: 'refresh', name: 'Refresh', desc: 'Reload this player’s data', icon: 'refresh' },
-    { key: 'account', name: 'Account', desc: 'Sign in and your keys', icon: 'account' },
+    { key: 'account', name: 'Account', desc: 'Log in, log out, saved data', icon: 'account' },
   ] },
 ];
 

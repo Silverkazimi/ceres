@@ -3,6 +3,7 @@
 // browser (card-browser-model.js). Tiles reuse the worker picker's grid card classes and the
 // board's filter-row controls (customSelect.js, .board-filter-field, .board-filter-pill).
 // Only the tiles near the viewport are built: the grid grows in chunks as the page scrolls.
+import './refresh-reset.js';   // first: nothing may read a hanging transaction before this ran
 import { mountThemePicker } from './theme.js';
 import { mountHeaderMenu } from './header-menu.js';
 import { initCustomSelect, selectValues, setSelectValues, syncCustomSelect } from './customSelect.js';
@@ -23,6 +24,8 @@ import { initMarket, setMode } from './card-market.js';
 import { initCombinables, renderCombinables } from './card-combinables.js';
 import { initPurchases } from './card-purchases.js';
 import { initCardsWallet } from './cards-wallet.js';
+import { initCardsLogin } from './cards-login.js';
+import { goTo } from './login-state.js';
 import { cartOpenOwnedMenu, cartRefreshOwned } from './card-cart.js';
 
 const ASSET_BASE = '/static/assets';
@@ -182,7 +185,7 @@ function abilityRow(card) {
     // the plot tiles' ability tooltip (name and effect) on each icon, from card-browser-tips.js.
     return `<span class="slot-ability-item">${src ? `<img class="ability-icon" src="${src}" alt=""${cbAbilityTip(entry)}>` : `<span class="ability-icon ability-icon-text"${cbAbilityTip(entry)}>${esc(name.slice(0, 2))}</span>`}</span>`;
   }).join('');
-  return `<span class="slot-ability-row is-centred cb-abilities" aria-label="Land abilities"><span class="slot-ability-row">${items}</span></span>`;
+  return `<span class="slot-ability-row is-centred cb-abilities" aria-label="Land abilities"><span class="slot-ability-line">${items}</span></span>`;
 }
 
 // current CC / the print's max CC; "—" when the max is
@@ -569,7 +572,7 @@ function initHeader() {
   input.value = state.player || '';
   const go = () => {
     const name = String(input.value || '').trim().toLowerCase();
-    if (name) location.href = `/cards?player=${encodeURIComponent(name)}`;
+    if (name) goTo(`/cards?player=${encodeURIComponent(name)}`);
   };
   $('cb-player-go').addEventListener('click', go);
   input.addEventListener('keydown', (event) => { if (event.key === 'Enter') go(); });
@@ -580,10 +583,10 @@ function initHeader() {
   // design 4 (maintainer go ): the desktop Menu and the header's Harvest. Each entry presses today's control on this
   // page (the view buttons, the Find combinables pill, the avatar's refresh); Plots, Harvest, Changes and Account are the
   // board's own (header Harvest and the Menu go there with ?open=, app.js runs it once the board has loaded).
-  const toBoard = (open) => { location.href = state.player ? `${boardUrl(state.player)}&open=${open}` : boardUrl(null); };
+  const toBoard = (open) => goTo(state.player ? `${boardUrl(state.player)}&open=${open}` : boardUrl(null));
   const viewButton = (id) => () => $(id)?.click();
   mountHeaderMenu({ page: 'cards', actions: {
-    plots: () => { location.href = boardUrl(state.player); },
+    plots: () => goTo(boardUrl(state.player)),
     myCards: viewButton('cb-mode-cards'),
     market: viewButton('cb-mode-market'),
     purchases: viewButton('cb-mode-purchases'),
@@ -597,7 +600,7 @@ function initHeader() {
     changes: () => toBoard('changes'),
     planning: () => toBoard('planning'),  // IN-0267: planning is a state of the board
     refresh: viewButton('player-avatar'),
-    account: () => toBoard('account'),
+    account: () => $('account-menu-btn')?.click(),
   } });
   $('cb-harvest-btn')?.addEventListener('click', () => toBoard('harvest'));
 }
@@ -754,6 +757,7 @@ function init() {
     $('cb-mode-purchases').setAttribute('aria-pressed', 'true');
   });
   initCardsWallet();
+  initCardsLogin(() => state.player);
   // the dropdowns are drawn (both sorts included); their stand-ins from cards.html go in the same task, before a paint
   document.querySelectorAll('.cb-pre-select').forEach((el) => el.remove());
   document.addEventListener('error', onArtError, true);

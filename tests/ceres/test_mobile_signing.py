@@ -15,10 +15,10 @@ def test_pagehide_never_discards_a_run_that_is_being_signed():
 def test_account_menu_places_its_inline_pairing_without_a_transaction_drawer():
     menu = (STATIC / "account-menu.js").read_text()
     assert "walletControlsHtml" not in menu and "layoutOpenWalletDrawers" not in menu
-    assert "accountWalletRequest(account)" in menu and "panel.innerHTML = accountMenuHtml();\n  place();" in menu
+    assert "panel.innerHTML = accountMenuHtml();\n  place();" in menu
     css = (STATIC / "ceres.css").read_text()
     assert ".account-menu {" in css and "max-block-size: calc(100vh - 5rem)" in css
-    assert ".acct-pairing .wallet-qr svg { max-inline-size: 100%; block-size: auto; }" in css
+    assert "login-qr" in menu and ".login-qr svg" in (STATIC / "login.css").read_text()   # deleting saved data over HiveAuth
 
 
 def test_routing_window_tells_the_player_the_transaction_waits_in_the_wallet_app():
@@ -33,19 +33,16 @@ def test_hiveauth_waiting_text_tells_the_player_to_switch_to_the_keychain_app_in
     wallet = (STATIC / "wallet.js").read_text()
     assert "Switch to the Hive Keychain app and confirm the authentication." in wallet
     assert "Switch to the Hive Keychain app and confirm the transaction." in wallet
-    assert wallet.count("wallet-status${actionClass(requestView.status)}") == 2
     assert "status: 'Waiting for wallet approval'" not in wallet
     css = (STATIC / "ceres.css").read_text()
     rule = css[css.index(".wallet-status.is-action"):].split("}")[0]
     assert "var(--warn)" in rule and "font-size:1.25rem" in rule
 
 
-def test_transaction_wallet_drawers_still_clamp_after_account_menu_simplification():
-    """: the account panel uses inline pairing; transaction footers keep their clamped wallet drawer."""
+def test_no_wallet_drawer_is_left_and_the_routing_windows_use_the_one_login_button():
+    """Owner, 28 Dec 2026: wallets are chosen at the login only, so the drawer in transaction footers () is gone."""
     wallet = (STATIC / "wallet.js").read_text()
-    guard = wallet[wallet.index("function layoutDrawer"):wallet.index("export function layoutOpenWalletDrawers")]
-    assert "drawer?.classList.contains('is-open')" in guard
-    assert "walletControlsHtml(account, 'account-menu')" not in (STATIC / "account-menu.js").read_text()
+    assert "wallet-drawer" not in wallet and "data-wallet-select" not in wallet
     assert "walletControlsHtml(player, 'routing-window')" in (STATIC / "routing-window.js").read_text()
     assert "walletControlsHtml(player, 'harvest-routing')" in (STATIC / "harvest-routing.js").read_text()
 

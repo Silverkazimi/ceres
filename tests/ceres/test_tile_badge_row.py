@@ -45,7 +45,7 @@ def test_tile_markup_has_one_band_slot_and_the_tag_row() -> None:
     assert "slot-flag-unpowered" not in editor  # unpowered is the "Not powered" band now (Echo's .tc-badge--unpowered)
     assert 'class="slot-wait-badge is-unpowered"' in editor and "Not powered" in editor
     assert "tileBand({ removal:" in editor and "tileBand({ moving:" in editor
-    assert "const tags = tileTagsHtml(foremanBadge, kinBadges, coolingFlag);" in editor
+    assert "const tags = tileTagsHtml(foremanBadge, kinBadges, borrowedFlag, coolingFlag);" in editor  # R-120 adds the borrowed mark
     assert 'class="slot-kin-badge is-foreman building-foreman-badge"' in editor
 
 

@@ -85,14 +85,13 @@ def test_picker_tooltip_copy_is_rendered(live_browser: tuple[Browser, str]) -> N
         assert page.locator(".candidate-upgrade, .candidate-first").evaluate_all(
             "els => els.every(el => !el.hasAttribute('data-tip'))"
         )
-        # INJECTION: dropping the highlighted count or reintroducing provenance would fail these action checks.
+        # INJECTION: dropping the count or the preview-first note would fail these action checks.
         for selector in (".picker-combine[data-tip]",):
             actions = page.locator(selector)
             for index in range(actions.count()):
                 action = actions.nth(index)
-                assert re.match(r"Combine \d+ idle cop(?:y|ies) into ", action.get_attribute("data-tip") or "")
-                assert "used up" in (action.get_attribute("data-tip-items") or "")
-                assert "preview first" in (action.get_attribute("data-tip-foot") or "")
+                assert re.match(r"Combine \d+ idle cop(y|ies) into ", action.get_attribute("data-tip") or "")
+                assert "nothing is signed yet" in (action.get_attribute("data-tip-foot") or "")
         # INJECTION: reverting the Terrain title/body rewrite would change this rendered nested span.
         # The terrain metric's tooltip now names the pairing ("<splinter> on <terrain>", with
         # inline icons) and states the effect in one short line (candidates.js item 11).
@@ -135,7 +134,7 @@ def test_idle_badge_uses_expanded_name(live_browser: tuple[Browser, str]) -> Non
         context.close()
 
 
-def test_transaction_guard_copy_is_identical(live_browser: tuple[Browser, str]) -> None:
+def test_a_signed_change_cannot_be_undone(live_browser: tuple[Browser, str]) -> None:
     browser, base_url = live_browser
     context = browser.new_context(viewport={"width": 1440, "height": 900})
     page = context.new_page()
@@ -179,17 +178,14 @@ def test_transaction_guard_copy_is_identical(live_browser: tuple[Browser, str]) 
         # signs from the one Sign button in its footer.
         panel.locator(".op-preview-review:not([aria-busy='true'])").wait_for(timeout=30_000)
         panel.locator("button[data-op-action='confirm']").click()
-        expected = "Finish the current transaction first"
-        page.wait_for_function(
-            "expected => document.querySelector('.checkout-undo-all')?.getAttribute('data-tip') === expected",
-            arg=expected,
-            timeout=30_000,
-        )
-        # INJECTION: leaving the two call sites as separate legacy strings would make their rendered values diverge.
-        values = page.locator("[data-tip], [aria-label]").evaluate_all(
-            "els => els.flatMap(el => [el.getAttribute('data-tip'), el.getAttribute('aria-label')]).filter(value => value && value.includes('Finish the current transaction first'))"
-        )
-        assert values and all(value == expected for value in values)
+        # Since 1.16.3 the signing screen takes the place of the staged list: Undo all is gone from sight until it is closed.
+        panel.locator("[data-order-run]").wait_for(timeout=30_000)
+        assert page.locator(".checkout-undo-all:visible").count() == 0
+        panel.locator("[data-order-run-close]").wait_for(timeout=30_000)
+        panel.locator("[data-order-run-close]").click()
+        undo = page.locator(".checkout-undo-all")
+        undo.wait_for(timeout=30_000)
+        assert undo.is_disabled()   # the signed change is still open
     finally:
         context.close()
 

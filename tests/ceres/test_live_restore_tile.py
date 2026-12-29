@@ -12,10 +12,11 @@ valid when the account's staked plots change.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Page
+from playwright.sync_api import Browser, Page, expect
 
 from .conftest import spawn_live_ceres, wait_for_board
 
@@ -86,11 +87,11 @@ def _expand_deed(page: Page, deed_uid: str):
     if row.locator("+ tr.expand-row").evaluate("node => node.style.display") == "none":
         row.click()
     expand = row.locator("+ tr.expand-row")
-    expand.locator(".slot-editor").wait_for(timeout=30_000)
+    # The band is drawn empty first; its tiles exist once the plot's detail has landed.
+    expand.locator(".editor-band:not([data-eos-detail-scaffold]) .slot-group").first.wait_for(timeout=30_000)
     return expand
 
 
-@pytest.mark.xfail(strict=True, reason=": removal-impact bloodline notice absent since v0.8.61; held by his /")
 def test_restore_bloodline_pair_break(live_browser: tuple[Browser, str]) -> None:
     page = _page(live_browser)
     fixture = _bloodline_pair_fixture(page)
@@ -119,8 +120,7 @@ def test_restore_sole_power_source_clears_zero_capacity_warning(live_browser: tu
 
     # Power Core shares the Power slot, so select its tile by the asset group.
     core_tile = expand.locator(".slot-tile[data-group-id='power_core'][data-occupied='1']").first
-    if core_tile.count() == 0:
-        pytest.skip(f"{deed_uid} has no staked Power Core in this account's live snapshot")
+    core_tile.wait_for(timeout=15_000)
     worker_count_before = int(expand.locator(".slot-group[data-group-id='worker'] .slot-group-count").inner_text().split("/")[1])
     assert worker_count_before > 0, "expected a staffed plot to see the zero-capacity warning"
 
@@ -132,17 +132,16 @@ def test_restore_sole_power_source_clears_zero_capacity_warning(live_browser: tu
     hazard.wait_for(timeout=15_000)
     hazard.locator("[data-hazard-action='confirm']").click()
 
-    # Zero-capacity warning appears once the removal is staged; the Power
-    # Core slot itself must ghost, not read as a plain empty "add" tile.
+    # Zero-capacity warning appears once the removal is staged. The large tile then offers a Runi () and
+    # the core's own bubble is the undo: one click on it brings the core back ().
     zero_state = expand.locator('.slot-zero-state, .plot-warning-row[data-plot-warning-kind="power"]')
     zero_state.first.wait_for(timeout=15_000)
-    ghost = expand.locator(".slot-power .slot-tile.is-pending-removal[data-group-id='power_core']")
-    ghost.wait_for(timeout=15_000)
-    assert ghost.get_attribute("data-slot-action") == "restore"
-    assert ghost.locator(".slot-restore-label").count() == 0
-    page.screenshot(path=str(SCREEN_DIR / "03_power_ghost_tile.png"))
+    bubble = expand.locator(".slot-power .power-satellite.is-empty[data-group-id='power_core'][data-slot-action='add-power-core']")
+    bubble.wait_for(timeout=15_000)
+    expect(page.locator("#checkout-btn")).to_have_attribute("aria-label", re.compile(r"\b1 staged"))
+    page.screenshot(path=str(SCREEN_DIR / "03_power_core_undo_bubble.png"))
 
-    ghost.click()
+    bubble.click()
 
     # Restore brings the Power Core back and clears the zero-capacity warning
     # exact restoration, same as the v0.5.20 core undo already proved.
@@ -150,9 +149,10 @@ def test_restore_sole_power_source_clears_zero_capacity_warning(live_browser: tu
         "() => document.querySelector(\"tr.expand-row .slot-power .slot-tile[data-group-id='power_core'][data-occupied='1']\") !== null",
         timeout=15_000,
     )
-    assert expand.locator(".slot-power .slot-tile.is-pending-removal[data-group-id='power_core']").count() == 0
+    expect(bubble).to_have_count(0)
     assert expand.locator(".slot-power .slot-tile[data-group-id='power_core'][data-occupied='1']").count() == 1
-    assert expand.locator('.plot-warning-row[data-plot-warning-kind="power"]').count() == 0
-    assert page.locator("#checkout-btn").is_hidden()
+    expect(expand.locator('.plot-warning-row[data-plot-warning-kind="power"]')).to_have_count(0)
+    # The button itself can stay: it also counts the account's running worksite constructions.
+    expect(page.locator("#checkout-btn")).not_to_have_attribute("aria-label", re.compile(r"\b[1-9]\d* staged"))
     page.screenshot(path=str(SCREEN_DIR / "04_power_restored.png"))
     page.close()

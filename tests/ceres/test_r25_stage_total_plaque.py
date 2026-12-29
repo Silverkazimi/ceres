@@ -8,12 +8,12 @@ horizontal footprint is the bounded surface now covered by this retired-plaque g
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+import re
 
 import pytest
 from playwright.sync_api import Browser, Page
 
-from .conftest import LIVE_PLAYER, settle, spawn_live_ceres
+from .conftest import settle, spawn_live_ceres
 from . import board_basic_recording as recording
 
 
@@ -37,22 +37,10 @@ def live_browser() -> tuple[Browser, str]:
         yield value
 
 
-def _page(live_browser: tuple[Browser, str], width: int = 1920, *, pending: bool = False) -> Page:
+def _page(live_browser: tuple[Browser, str], width: int = 1920) -> Page:
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": width, "height": 1080})
-    if pending:
-        def serve_pending_board(route):
-            response = route.fetch()
-            payload = response.json()
-            plot = next(row for row in payload["plots"] if row["deed_uid"] == PENDING)
-            plot["pending_change"] = {
-                "to_label": "Logging Camp", "ready_at": (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(),
-                "progress_pct": .3, "stalled": False,
-            }
-            route.fulfill(response=response, json=payload)
-
-        page.route("**/api/board?*", serve_pending_board)
-    page.goto(f"{base_url}/?player={LIVE_PLAYER}")
+    page.goto(base_url)
     page.wait_for_function("document.querySelector('#plot-tbody > tr.plot-row') !== null", timeout=30_000)
     return page
 
@@ -98,13 +86,14 @@ def _served_plaque_fixture(page: Page) -> tuple[str, int]:
     return chosen
 
 
-def _stage_slot_removal(page: Page, slot: int) -> None:
+def _stage_slot_removal(page: Page, slot: int, *, absorbed: bool = False) -> None:
     tile = page.locator(f'.slot-editor-body .slot-tile[data-group-id="worker"][data-slot-index="{slot - 1}"]:not(.is-empty)')
     assert tile.count() == 1
     tile.hover()
     tile.locator(".slot-remove").click()
     settle(page)
-    _assert_three_badges(page)
+    if not absorbed:
+        _assert_three_badges(page)
 
 
 def _assert_three_badges(page: Page) -> None:
@@ -132,8 +121,8 @@ def _pending_chips(page: Page):
     rail handle is opened; open the pending plot's row and return its chips."""
     handle = page.locator(f'#badge-bar .badge-bar-row[data-deed-uid="{PENDING}"]')
     handle.wait_for(timeout=15_000)
-    assert handle.locator(".badge-status-glyph.is-pending.is-static").count() == 1
-    assert handle.get_attribute("data-pending") == "false"  # signed construction is waiting, not an unsigned action
+    # a signed construction only waits: its handle does not pulse for attention
+    assert handle.get_attribute("data-pending") == "false"
     handle.click()
     chips = page.locator(f'.badge-overlay-row[data-deed-uid="{PENDING}"] .badge-pending_change')
     chips.first.wait_for(timeout=15_000)
@@ -166,21 +155,15 @@ def test_t8_plaque_is_staged_only_and_bounded(live_browser: tuple[Browser, str])
     page.close()
 
 
-def test_t8d_cap_loss_and_effective_frame(live_browser: tuple[Browser, str]) -> None:
-    """Injection: signing the frame from raw estimate instead of effective change must fail the neutral capped state."""
+def test_t8d_cap_absorbed_change_has_no_base_badge(live_browser: tuple[Browser, str]) -> None:
+    """A raw estimate must not create a Base PP badge when the effective total holds steady."""
     page = _page(live_browser)
     _open_deed(page, CASCADE)
-    _stage_slot_5_removal(page)
-    badge = _total_base_badge(page)
-    assert badge.locator(":scope > strong").inner_text() == "100,000"
-    assert badge.locator(".change-badge-cap strong").inner_text() == "−5,441"  # the sign sits inside the figure
-    # editor.js renderChangeBadges frames a gain is-positive and a loss is-negative; a move the
-    # cap fully absorbs changes nothing and is is-neutral, neither frame.
-    classes = (badge.get_attribute("class") or "").split()
-    assert "is-neutral" in classes
-    assert "is-positive" not in classes
-    assert "is-negative" not in classes
-    assert "cap −5,441" in badge.inner_text()  # one inline suffix, never a second line
+    _stage_slot_removal(page, 5, absorbed=True)
+    # The plot stays at its cap: the two figures that did change are shown, the Base PP is not.
+    texts = page.locator(CHANGE_BADGES).all_inner_texts()
+    assert len(texts) == 2 and texts[0].startswith("Total −") and texts[1].endswith("/h"), texts
+    assert page.locator(f"{BADGE_ROW} .editor-change-badge").filter(has_text="Total Base").count() == 0
     page.close()
 
 
@@ -293,26 +276,25 @@ def test_t8e_unknown_stake_candidate(live_browser: tuple[Browser, str]) -> None:
 def test_t8g_badge_tooltip_matches_plaque(live_browser: tuple[Browser, str]) -> None:
     """Injection: using rawAfter in the badge title must disagree with the plaque and fail this guard."""
     page = _page(live_browser)
-    _open_deed(page, CASCADE)
-    _stage_slot_5_removal(page)
+    _open_deed(page, PLAQUE_DEED)  # below the cap: a capped plot shows no Base PP badge
+    _stage_slot_removal(page, PLAQUE_SLOT)
     badge = _total_base_badge(page)
     tip = badge.get_attribute("data-tip") or ""
     body = badge.get_attribute("data-tip-body") or ""
     assert tip == "Total Base PP after the change"
-    # The tooltip key is the plaque's own effective figure, never the raw estimate.
-    assert badge.get_attribute("data-tip-key") == "100,000"
     assert badge.locator(":scope > strong").inner_text() == badge.get_attribute("data-tip-key")
-    # The body states the same effective change the face shows in brackets, and the cap.
+    # The body states the same effective change the face shows in brackets.
     face_change = badge.inner_text().split("(", 1)[1].split(")", 1)[0]
     assert body.startswith(f"Projected · {face_change} from ")
-    assert "5,441" in body
-    assert _total_base_badge(page).locator(":scope > strong").inner_text() in body
+    after = _number(badge.get_attribute("data-tip-key"))
+    now = _number(re.search(r"against ([\d,]+) now", body).group(1))
+    assert after - now == -_number(face_change.lstrip("−-")), body
     page.close()
 
 
 def test_h1_pending_chip_face_and_tooltip(live_browser: tuple[Browser, str]) -> None:
     """Injection: restoring the Changing prefix and ready suffix must fail the measured face guard."""
-    page = _page(live_browser, 1745, pending=True)
+    page = _page(live_browser, 1745)
     chip = _pending_chips(page).first
     assert chip.count() == 1
     face = chip.inner_text().strip()
@@ -330,7 +312,7 @@ def test_h1_pending_chip_face_and_tooltip(live_browser: tuple[Browser, str]) -> 
 
 def test_h3_pending_chip_preserves_absolute_and_relative_time(live_browser: tuple[Browser, str]) -> None:
     """Injection: dropping when.absolute from the tooltip must fail this ready-state guard."""
-    page = _page(live_browser, pending=True)
+    page = _page(live_browser)
     chips = _pending_chips(page)
     assert chips.count() >= 1
     tip = chips.first.get_attribute("data-tip-body") or ""

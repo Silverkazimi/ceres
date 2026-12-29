@@ -29,6 +29,7 @@ NOT yet mutation-proven the way the retired file's `_mutation_is_red` twins were
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -120,7 +121,7 @@ def _install_idle_cards_mock(page: Page, copies: list[dict]) -> None:
 
 def _mock_combine_preview(page: Page, survivor_uid: str, destroyed_uids: list[str]) -> dict:
     preview = {
-        "account": "player0006", "buildable": True,
+        "account": "sample01", "buildable": True,
         "predicted_survivor_uid": survivor_uid,
         "hazard": {"destroyed_uids": destroyed_uids},
         "observed_at": None,
@@ -138,7 +139,7 @@ def _mock_combine_build(page: Page, preview: dict) -> None:
     the page signs only when that preview still names the reviewed survivor, result and destroyed
     copies (`combineReviewMatches`, static/combine-dialog.js), so the reviewed preview is echoed."""
     body = json.dumps({"operation": ["custom_json", {
-        "id": "sm_combine_cards", "json": json.dumps({"n": "c0b1c0b1c0b1c0b1"}), "required_auths": [], "required_posting_auths": ["player0006"],
+        "id": "sm_combine_cards", "json": json.dumps({"n": "c0b1c0b1c0b1c0b1"}), "required_auths": [], "required_posting_auths": ["sample01"],
     }], "preview": preview})
     page.route(
         "**/api/combine/build*",
@@ -377,6 +378,53 @@ def test_headline_leads_the_confirmed_panel() -> None:
                 "return !!h && !!l && !!(h.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING); }"
             )
             assert order is True, "the headline must lead, ahead of the ledger"
+        finally:
+            page.close()
+
+
+def test_confirmed_panel_stays_visible_while_the_board_reloads() -> None:
+    """The confirmed combine reloads the board behind its loading scene, which hides everything else on the page. The
+    result window must stay readable and on top of it (expected red without `.is-confirmed`: visibility is hidden)."""
+    with spawn_live_ceres() as (browser, base_url):
+        row, worker = _first_combinable_worker(base_url)
+        survivor, consumed = _survivor_and_consumed(worker)
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        try:
+            _install_idle_cards_mock(page, [survivor, consumed])
+            preview = _mock_combine_preview(page, survivor["uid"], [consumed["uid"]])
+            _mock_combine_build(page, preview)
+            _install_keychain_stub(page)
+            _mock_op_verify(page, [{"state": "domain-confirmed", "combine_refresh": None}])
+            _open_dialog(page, base_url, row, worker)
+            held = []
+            page.route(re.compile(r"/api/board(?:\?|$)"), lambda route: held.append(route))
+
+            _sign(page)
+            page.wait_for_function("() => document.documentElement.classList.contains('ceres-board-loading-visible')", timeout=30_000)
+            state = page.evaluate("""() => {
+                const headline = document.querySelector('#combine-dialog-body .combine-arrival-headline');
+                const box = headline.getBoundingClientRect();
+                const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+                return { text: headline.innerText, shown: getComputedStyle(headline).visibility,
+                         onTop: document.getElementById('combine-dialog-overlay').contains(top),
+                         table: getComputedStyle(document.getElementById('plot-table-scroll')).visibility };
+            }""")
+            assert "Combine confirmed!" in state["text"]
+            assert (state["shown"], state["onTop"], state["table"]) == ("visible", True, "hidden")
+
+            for _ in range(50):  # the board request may start just after the scene appears
+                if held:
+                    break
+                page.wait_for_timeout(100)
+            assert held, "the confirmed combine must reload the board"
+            page.unroute(re.compile(r"/api/board(?:\?|$)"))
+            for route in held:
+                route.continue_()
+            page.wait_for_function("() => document.getElementById('board-loading').hidden", timeout=30_000)
+            assert "Combine confirmed!" in page.locator("#combine-dialog-body .combine-arrival-headline").inner_text()
+            assert page.locator("#plot-table-scroll").evaluate("node => getComputedStyle(node).visibility") == "visible"
+            page.locator('#combine-dialog-body [data-combine-action="close-dialog"]').click()
+            assert page.locator("#combine-dialog-overlay").evaluate("node => node.hidden && !node.classList.contains('is-confirmed')")
         finally:
             page.close()
 

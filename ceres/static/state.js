@@ -29,6 +29,8 @@ export const S = {
   // worker-table Combine button, and the picker column's Combine button) read
   // IDLE_CARDS_CACHE directly and would otherwise go dark.
   IDLE_CARDS_CACHE: null,
+  // true when a new board or a confirmed plot change may have moved cards: the next board draw re-reads the list once.
+  IDLE_CARDS_STALE: false,
 };
 // Stage B visual layer (2026-08-21). Cell-decoration helpers only -- the
 // table structure (columns, sort, filters, sections) is untouched per
@@ -36,11 +38,11 @@ export const S = {
 // ceres/static/assets/manifest.json's inventory; nothing is fetched or
 // guessed at runtime that isn't already in that manifest.
 export const ASSET_BASE = '/static/assets';
-// The plot table's total DOM column count -- Plot, Rarity, Type, Terrain, Worksite
-// Total PP, Boostable, Base PP, Totem, Title, Boost, Harvest/hr, Food/hr, Wood/hr, Stone/hr
+// The plot table's total DOM column count -- Plot, Rarity, Type, Terrain, Structure
+// Production, Total PP, Boosted, Base PP, Totem, Title, Boost, Food/hr, Wood/hr, Stone/hr
 // Iron/hr, Workers, DEC stake, Lock, Count (the listed-plot counter, ). Used by every expand/error/spacer colSpan (rows.js, table.js)
 // keep it and index.html's <colgroup>/<thead> in lockstep. A display:none column (the
-// html.ceres-lw-le-1759 Wood/Stone/Iron hide, see ceres.css) still counts: colSpan measures DOM
+// html.ceres-lw-le-1899 Wood/Stone/Iron hide, see ceres.css) still counts: colSpan measures DOM
 // columns, not visible ones.
 export const PLOT_TABLE_COLUMN_COUNT = 20;
 

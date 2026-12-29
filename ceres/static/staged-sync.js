@@ -3,6 +3,8 @@
 // does not come back from the other device. Without a sign-in nothing here runs and staged changes stay on this device.
 import { hasSession, stagedDigest, stagedSyncedDigest, syncStaged } from './account-space.js';
 import { CURRENT_PLAYER, BOARD } from './board.js';
+import { readyState } from './ceres-ready.js';
+import { loginChecked } from './login-state.js';
 import { onPlansChanged, persistStagePlans, restoreStagePlans } from './stage-plans.js';
 
 const PUSH_DELAY_MS = 2000;
@@ -35,11 +37,13 @@ export async function syncStagedNow() {
       read: () => { const latest = readLocal(name); if (!latest.ok) throw new Error('Unreadable staged plans'); return latest.data; },
       write: merged => { localStorage.setItem(storeKey(name), JSON.stringify({ ...merged, revision: (Number(readLocal(name).data.revision) || 0) + 1, account: name, dropped: [] })); },
     });
-    if (result.ok && result.changed && account() === name) await restoreStagePlans();   // adopt what the other device staged, checked against the live board like any kept plan
+    // During a reload, the full board will restore from the merged store after it arrives.
+    if (result.ok && result.changed && account() === name && readyState().board === 'full') await restoreStagePlans();
     return result;
   } catch (_) { return { ok: false, reason: 'failed' }; } finally {
     running = false;
-    if (again) { again = false; if (!stagedSavedHere(name)) schedule(); }   // only a real change queued meanwhile; a sync's own echo is not one
+    // Only a real change queued meanwhile counts, a sync's own echo is not one; and another player's board opened meanwhile has not been read yet.
+    if (again) { again = false; if (account() !== name || !stagedSavedHere(name)) schedule(); }
   }
 }
 
@@ -56,5 +60,8 @@ export function stagedSavedHere(name = account()) {
 export function mountStagedSync() {
   // Only a REAL change of this device's staged changes starts a sync (a write that equals the last synced state, such as the one a sync itself causes, does not): without this guard a sync re-triggered itself forever.
   onPlansChanged(() => { const name = account(); if (name && hasSession(name) && !running && !stagedSavedHere(name)) schedule(); });
-  window.addEventListener('ceres:space-changed', () => { if (hasSession(account())) syncStagedNow(); });
+  const read = () => { if (hasSession(account())) syncStagedNow(); };
+  window.addEventListener('ceres:space-changed', read);
+  window.addEventListener('ceres:player-changed', read);   // another board of the player's own login, for example after "Switch account"
+  loginChecked.then(read);   // a remembered login: another device may have changed something since
 }

@@ -33,7 +33,7 @@ def test_waiting_move_before_invalid_ready_move_keeps_original_error_index(monke
     report = _report()
     report["plots"][0]["asset_fetch"] = {"worker_detail_pending": ["old-ref"]}
     report["plots"].append(_plot("ready", workers=0))
-    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda request, player: "player0006")
+    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda request, player: "player0007")
     monkeypatch.setattr(routes_op_preview, "_snapshot", lambda request, account: (object(), report))
     monkeypatch.setattr(routes_op_preview.capture_mod, "load_card_pool", lambda value: value)
     monkeypatch.setattr(routes_op_preview.capture_mod, "read_plots_live",
@@ -66,7 +66,7 @@ def test_first_clear_parks_addition_and_build_but_signs_independent_removal():
         {"deed_uid": "deed-1", "group_id": "worker", "action": "unstake", "asset_ref": "old-ref"},
         {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0},
     ]
-    result = build_preview(report, moves, account="player0006",
+    result = build_preview(report, moves, account="player0007",
                            staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}])
     assert [entry["index"] for entry in result["excluded_moves"]] == [1]
     assert [entry["deed_uid"] for entry in result["parked_worksites"]] == ["deed-1"]
@@ -93,7 +93,7 @@ def test_later_source_parking_rebuilds_earlier_first_clear_and_keeps_plain_remov
         {"deed_uid": "A", "group_id": "runi", "action": "stake", "asset_ref": "runi-ref"},
         {"deed_uid": "B", "group_id": "worker", "action": "unstake", "asset_ref": "other-ref"},
     ]
-    result = build_preview(report, moves, account="player0006",
+    result = build_preview(report, moves, account="player0007",
                            staged_worksites=[{"deed_uid": deed, "target": "grain"} for deed in worksite_order])
     assert [entry["index"] for entry in result["excluded_moves"]] == [0]
     assert [entry["deed_uid"] for entry in result["parked_worksites"]] == ["B"]
@@ -112,14 +112,14 @@ def test_first_clear_parking_excludes_both_explicit_item_move_entries(reverse_pa
     report["workers"][0]["stake_ref_uid"] = "B"
     report["bonus_assets"] = [{"asset_ref": "item-ref", "uid": "ITEM-TOTEM",
                                "stake_type_uid": "STK-LND-TOT", "stake_ref_uid": "B",
-                               "asset_kind": "totem", "player": "player0006"}]
+                               "asset_kind": "totem", "player": "player0007"}]
     pair = [
         {"deed_uid": "B", "group_id": "totem", "action": "unstake", "asset_ref": "item-ref"},
         {"deed_uid": "A", "group_id": "totem", "action": "stake", "asset_ref": "item-ref"},
     ]
     moves = [{"deed_uid": "B", "group_id": "worker", "action": "unstake", "asset_ref": "old-ref"}]
     moves.extend(reversed(pair) if reverse_pair else pair)
-    result = build_preview(report, moves, account="player0006",
+    result = build_preview(report, moves, account="player0007",
                            staged_worksites=[{"deed_uid": "B", "target": "grain"}])
     assert {entry["index"] for entry in result["excluded_moves"]} == {1, 2}
     assert result["combined_worksite_deeds"] == []
