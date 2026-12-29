@@ -19,7 +19,7 @@ context.AbortController = class {{ constructor() {{ this.signal = {{}}; }} abort
 context.queueMicrotask = queueMicrotask;
 context.__ceresListeners = __ceresListeners;
 context.__worksiteResponses = {responses};
-context.fetch = async () => context.__worksiteResponses.shift() || {{ ok: false, status: 503, json: async () => ({{}}) }};
+context.fetch = async (url) => (String(url).includes('/api/auth/session') ? {{ ok: true, status: 204 }} : context.__worksiteResponses.shift()) || {{ ok: false, status: 503, json: async () => ({{}}) }};
 context.document.body.appendChild = (node) => {{ context.__lastToast = node; }};
 """
 
@@ -195,7 +195,8 @@ def test_board_emits_the_final_capture_signal_after_settle() -> None:
         await loadBoard();
         if (events.filter((type) => type === 'ceres:board-revealed').length !== 1) throw new Error('board reveal signal did not fire once');
         if (events.filter((type) => type === 'ceres:board-capture-settled').length !== 1) throw new Error('capture-settled signal did not fire once');
-        await new Promise((resolve) => setTimeout(resolve, 1200));
+        // The re-check runs at once, or on the next saved-check delay when a check was already running.
+        for (let i = 0; i < 80 && pendingWorksitePlanCount() !== 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
         if (__worksiteDetailCalls !== 4) throw new Error('capture-settled retry did not re-run the worksite detail read');
         if (pendingWorksitePlanCount() !== 0) throw new Error('capture-settled retry did not clear the pending worksite');
         if (CERES_STAGED_WORKSITES.get('D-1')?.target !== 'stone') throw new Error('capture-settled retry did not restore the worksite');

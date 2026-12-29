@@ -47,7 +47,6 @@ if(CERES_STAGE.some(e=>e.deed_uid==='d'))throw Error('detached linked unstake re
 def test_sync_response_preserves_new_pending_combine():
     result = run_in_module_context(SETUP + r"""
 (async()=>{
-rememberSession('alice','offline-test',3600);
 const initial=JSON.parse(localStorage.getItem('ceres:stage-plan:v1:alice'));
 const remote={...initial,chains:{'cc-other':{...p,id:'cc-other'}}};
 loadDocument=async()=>({exists:true,document:{payload:remote},etag:'old'});

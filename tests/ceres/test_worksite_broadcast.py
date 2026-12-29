@@ -56,6 +56,18 @@ def _report(plot: dict, *, tc_balance=None) -> dict:
 
 
 class TestBuildWorksitePreview:
+    def test_completed_tower_can_start_ore_mine_but_cannot_complete_instantly_with_overflow(self, monkeypatch):
+        monkeypatch.setenv("CERES_LAND199", "1")
+        plot = _plot(terrain="Mountain", resource="RESEARCH", project_type="building_tower", worker_count=20)
+        plot["facts"].update(building_type="tower", building_level=2, time_crystal_value=1000)
+        report = _report(plot)
+        preview = build_worksite_preview(report, plot["deed_uid"], "iron", account="player0006")
+        operation = json.loads(preview["operations"][0][1]["json"])
+        assert operation["op"] == "worksite_iron_construction"
+        assert operation["time_crystals"] == 0
+        with pytest.raises(LandOpError, match="slots 6"):
+            build_worksite_preview(report, plot["deed_uid"], "iron", account="player0006", time_crystals=50)
+
     def test_builds_a_real_signable_op_for_a_healthy_plot(self):
         report = _report(_plot())
         preview = build_worksite_preview(report, "I-290-deed1", "research", account="player0006")
@@ -162,6 +174,8 @@ class TestBuildWorksitePreview:
         from ceres.transaction_identity import app_identity
         assert payload["app"] == app_identity()
         assert "peakmonsters" not in json.dumps(payload).lower()
+        with pytest.raises(LandOpError, match="slots 6"):
+            build_worksite_completion_preview(_report(plot), plot["deed_uid"], account="player0006", live_worker_slots=[1, 2, 6])
 
     def test_worksite_override_wins_over_a_stale_captured_report(self):
         # the stored capture can predate the countdown finishing (the build

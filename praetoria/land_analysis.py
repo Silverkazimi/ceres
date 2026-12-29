@@ -94,6 +94,11 @@ MAX_LAND_DEEDS_MERGED_BYTES = 256 * 1024 * 1024
 # the concurrent fan-out block itself, restoring the original min_delay immediately
 # after for every other call the same capture makes.
 CONCURRENT_DISPATCH_INTERVAL_SECONDS = 0.10
+# Speed review #5 (2026-12-21): set only by `ceres.fixture_upstream.install` (a recorded fixture set answers every
+# read in-process, so there is no shared API to protect). Zeroes the whole dispatch wait in `_request` -- the
+# `min_delay` pacing, which also carries the 0.10 s concurrent-dispatch interval above. The request budget, the
+# adaptive throttle cooldown and every reported value stay as they are. Never set on a live path.
+FIXTURE_SKIP_DISPATCH_GAP = False
 # Quick capture shares one third-party API across independent reads, so keep its
 # fan-out bounded while `_request` continues to pace dispatches globally.
 # Six top-level reads are scheduled by quick capture, and two of them (prior project
@@ -562,24 +567,62 @@ class LandClient:
             raise SchemaError("Land single-deed response names a different plot")
         return result
 
-    def building_work_orders(self, player: str, plot_id: int) -> list[dict[str, Any]]:
-        """Return the game's live queue for one plot and the viewing player."""
-        _require_player(player)
-        if type(plot_id) is not int or plot_id < 1:
+    def building_work_orders(self, player: str | None, plot_id: int | None = None) -> list[dict[str, Any]]:
+        """Return live orders for a player, a plot, or both."""
+        if player is not None:
+            _require_player(player)
+        elif plot_id is None:
+            raise ValueError("A player or plot id is required")
+        if plot_id is not None and (type(plot_id) is not int or plot_id < 1):
             raise ValueError("A numeric plot id is required")
         orders: list[dict[str, Any]] = []
         limit = 50
-        for offset in range(0, 250, limit):
-            query = urllib.parse.urlencode({"player": player, "plot_id": plot_id, "limit": limit, "offset": offset})
+        for offset in range(0, 10_000 if plot_id is None else 250, limit):
+            params = {"limit": limit, "offset": offset}
+            if player is not None:
+                params["player"] = player
+            if plot_id is not None:
+                params["plot_id"] = plot_id
+            query = urllib.parse.urlencode(params)
             result = self.transport.get_json(f"{LAND_ORIGIN}/land/buildings/wo/live?{query}").data
             data = result.get("data") if isinstance(result, dict) and result.get("status") == "success" else None
             rows = data.get("orders") if isinstance(data, dict) else None
-            if not isinstance(rows, list) or any(not isinstance(row, dict) or row.get("plot_id") != plot_id for row in rows):
+            if not isinstance(rows, list) or any(not isinstance(row, dict) or (plot_id is not None and row.get("plot_id") != plot_id) for row in rows):
                 raise SchemaError("Invalid live work order response")
             orders.extend(rows)
             if len(rows) < limit or (type(data.get("total_count")) is int and len(orders) >= data["total_count"]):
                 return orders
         raise SchemaError("Live work order queue exceeds the read limit")
+
+    def plot_place(self, plot_id: int) -> dict[str, Any]:
+        """Where any player's plot lies: its region-tract-plot label, region and territory."""
+        if type(plot_id) is not int or plot_id < 1:
+            raise ValueError("A numeric plot id is required")
+        payload = self.transport.get_json(f"{LAND_ORIGIN}/land/deeds/{plot_id}").data
+        data = payload.get("data") if isinstance(payload, dict) and payload.get("status") == "success" else None
+        numbers = [data.get(f"{name}_number") for name in ("region", "tract", "plot")] if isinstance(data, dict) else []
+        if not numbers or data.get("plot_id") != plot_id or any(type(number) is not int for number in numbers):
+            raise SchemaError("Invalid plot response")
+        return {"plot": "-".join(map(str, numbers)), "region": data.get("region_uid"), "territory": data.get("territory")}
+
+    def building(self, plot_id: int) -> dict[str, Any] | None:
+        """The finished building on a plot with its rent settings and queue, or None."""
+        if type(plot_id) is not int or plot_id < 1:
+            raise ValueError("A numeric plot id is required")
+        payload = self.transport.get_json(f"{LAND_ORIGIN}/land/buildings/plot/{plot_id}").data
+        data = payload.get("data") if isinstance(payload, dict) and payload.get("status") == "success" else None
+        building = data.get("current_building") if isinstance(data, dict) else False
+        if building is not None and not isinstance(building, dict):
+            raise SchemaError("Invalid building response")
+        return building
+
+    def building_candidates(self, player: str, symbol: str, quantity: int | float) -> ResponseData:
+        """The game's list of buildings for one order: the player's own first, then rentable ones, including those whose
+        limits it exceeds."""
+        _require_player(player)
+        query = urllib.parse.urlencode({"player": player, "item_symbol": symbol, "quantity": quantity,
+                                        "is_include_invalid": 1})
+        return self.transport.get_json(f"{LAND_ORIGIN}/land/buildings/candidate?{query}")
 
     def deed_staking(self, deed_uid: str) -> ResponseData:
         encoded = urllib.parse.quote(deed_uid, safe="")
@@ -1099,7 +1142,7 @@ def analyze_bundle(
             card = raw  # the parsed payload is not kept or mutated; a second copy per card was a whale's biggest cost
             classification = classify_card(card, as_of, player, assigned.get(str(card["uid"])), str(card.get("stake_ref_uid")) in assets_by_deed)
             # built at final size. Popping keys from a full copy left every dict at its
-            # original ~70-key table -- 125,097 of them held ~270 MB on player0022.
+            # original ~70-key table -- 125,097 of them held ~270 MB on player0025.
             if DROPPED_COLLECTION_FIELDS.isdisjoint(card):
                 # a stream-parsed row is already at its final key set; one plain copy
                 # keeps the report's facts independent of the ETag memo's rows.
@@ -1391,6 +1434,8 @@ class LandCapture:
             # request model, so concurrent workers can overlap their I/O wait while
             # the rate NEW requests are fired at the shared API stays bounded.
             wait = (self.min_delay - (now - self._last_request)) if self._last_request else 0.0
+            if FIXTURE_SKIP_DISPATCH_GAP:
+                wait = 0.0
             # Adaptive backoff: a burst of consecutive failures (very likely
             # FixedGetTransport exhausting its own 429/5xx retries) widens the
             # dispatch ceiling for a cooldown window instead of retrying at full

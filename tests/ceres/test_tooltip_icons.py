@@ -177,10 +177,12 @@ def test_harvest_per_hour_resources_keep_icons_without_worksite_tooltip_input():
     """Restore ``|| !worksiteType`` in resourceIconHtml's guard -> red."""
     context, page = _loaded_page()
     try:
-        cells = _column_cells(page, "Harvest/hr")
+        cells = _column_cells(page, "Production")
         values = cells.evaluate_all(
             """elements => elements
-            .filter(element => element.textContent.trim() && element.textContent.trim() !== '—')
+            // a building shows its work orders here, a worksite its hourly production
+            .filter(element => element.textContent.trim() && element.textContent.trim() !== '—'
+              && !element.hasAttribute('data-board-orders'))
             .map(element => ({
                 value: element.textContent.trim(),
                 icons: element.querySelectorAll('img.resource-icon').length,
@@ -197,7 +199,7 @@ def test_worksite_modal_needs_resources_keep_icons_without_worksite_tooltip_inpu
     """Restore ``|| !worksiteType`` in resourceIconHtml's guard -> red."""
     context, page = _loaded_page()
     try:
-        worksite_cells = _column_cells(page, "Worksite").filter(has=page.locator("img"))
+        worksite_cells = _column_cells(page, "Structure").filter(has=page.locator("img"))
         assert worksite_cells.count()
         worksite_cells.first.click()
         # The worksite window opens from the harvest-bar cog now (`data-slot-action=
@@ -207,6 +209,8 @@ def test_worksite_modal_needs_resources_keep_icons_without_worksite_tooltip_inpu
         modal_button.wait_for(timeout=10_000)
         modal_button.click()
         page.locator("#worksite-modal-overlay").wait_for(state="visible", timeout=10_000)
+        # it opens on the plot's own structure; the other worksites are one step further
+        page.locator('#worksite-modal-overlay button[data-structure-view="switch"]').click()
         needs = page.locator(".worksite-tile-needs-icons:visible")
         assert needs.count()
         assert needs.locator("img").count() >= 1
@@ -219,7 +223,7 @@ def test_worksite_column_keeps_icons_and_genuine_missing_worksites_as_dashes():
     """Restore ``|| !worksiteType`` in resourceIconHtml's guard -> red."""
     context, page = _loaded_page()
     try:
-        cells = _column_cells(page, "Worksite")
+        cells = _column_cells(page, "Structure")
         values = cells.evaluate_all(
             """elements => elements.map(element => ({
                 text: element.textContent.trim(),

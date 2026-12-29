@@ -86,7 +86,7 @@ def test_missing_slot_rescued_by_asset_ref_through_staging():
 CURRENT_PLAYER='alice'; PLANS.open=true;PLANS.ready=true;PLANS.account='alice';
 const card={name:'Worker',card_uid:null,asset_ref:'aaaaaaaaaaaaaaaaaaaaaaaa',bcx:2,edition:4,foil:0,rarity:'rare',land_base_pp:'100.000'};
 const group={id:'worker',slots:[null,null,card]};
-BOARD={player:'alice',plots:[{deed_uid:'plot',group}]};
+BOARD={player:'alice',generated_at:'2026-10-05T00:00:00Z',plots:[{deed_uid:'plot',group}]};
 editorGroups=row=>[row.group];let loaded=0;loadPlotDetail=async()=>{loaded++};
 renderUpgradeWindow=()=>{};renderCheckoutSurface=()=>{};updateMountedRow=()=>{};
 openCombinePlanDialog=()=>{};closeCombineDialog=()=>{};stageToast=()=>{};

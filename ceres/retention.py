@@ -21,7 +21,7 @@ from .security import validate_player
 
 log = logging.getLogger("ceres.retention")
 CACHE_DAYS = 7
-SNAPSHOT_PATTERNS = ("board-{p}-*", "land-{p}-latest.json", "land-{p}-cards-latest.json", "sps-rate-{p}.json")
+SNAPSHOT_PATTERNS = ("board-{p}-*", "land-{p}-latest.json", "land-{p}-cards-latest.json", "sps-rate-{p}.json", "pool-regions-{p}.json")
 PRAETORIA_PATTERNS = ("land_deeds_{p}.json", "land_available_*_{p}_*.json", "collection_unbinding_v2_{p}.etag", "collection_unbinding_v2_{p}.etag.json")
 
 
@@ -73,6 +73,8 @@ def purge_stale_caches(root: Path, *, now: float | None = None, days: int = CACH
     snapshots = Path(root) / "snapshots"
     for path in snapshots.glob("board-*-counter.json"):
         players.add(path.name[len("board-"):-len("-counter.json")])
+    for path in snapshots.glob("pool-regions-*.json"):   # written without a board read
+        players.add(path.name[len("pool-regions-"):-len(".json")])
     purged: list[str] = []
     for player in sorted(players):
         try:

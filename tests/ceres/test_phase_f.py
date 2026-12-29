@@ -49,10 +49,8 @@ def test_mobile_plot_sheet_uses_the_existing_staging_handler_and_forces_grid() -
 
 
 def test_missing_keychain_guidance_replaces_the_dead_mobile_sign_button_in_vm() -> None:
-    # v0.9.511 ("Add account-bound HiveAuth alternative to Ceres signing", maintainer decision
-    # 2026-09-16: Keychain app browser + explicit HiveAuth alternative) replaced the old
-    # copy-link-only Keychain guidance with the shared wallet chooser (walletControlsHtml)
-    # offering both providers regardless of board tier; it renders only once an account is known.
+    # Owner, 28 Dec 2026: one login. Without a usable wallet the sign button gives way to the one login button, which offers
+    # both wallets; no screen has its own wallet choice. It renders only once an account is known.
     run_in_module_context(
         r"""
 function assert(ok, message) { if (!ok) throw new Error(message); }
@@ -60,14 +58,14 @@ document.documentElement.classList = {contains(name) { return name === 'ceres-lw
 assert(mobileKeychainGuidanceHtml() === '', 'no account known yet -> no wallet controls to show');
 BOARD = {player: 'testaccount'};
 const guidance = mobileKeychainGuidanceHtml();
-assert(guidance.includes('data-wallet-select="keychain"'), 'guidance must offer Hive Keychain');
-assert(guidance.includes('data-wallet-select="hiveauth"'), 'guidance must offer the HiveAuth alternative');
+assert(guidance.includes('data-login-open'), 'the login button must be offered');
+assert(!guidance.includes('data-wallet-select'), 'no wallet choice outside the login');
 """,
         entry=STATIC / "checkout.js",
     )
     assert "const mobileKeychainMissing = mobileBoardTier() && !keychainReady;" in CHECKOUT_JS
-    note_line = next(line for line in CHECKOUT_JS.splitlines() if line.lstrip().startswith("const note ="))
-    assert ": mobileKeychainMissing ? 'Wallet not connected.'" in note_line  # after the upgrade-plan-only branch
+    note = CHECKOUT_JS[CHECKOUT_JS.index("const note = onlyUpgradePlans"):]
+    assert ": mobileKeychainMissing ? 'Log in to sign.'" in note[:note.index("prepareDisabled")]  # after the upgrade-plan-only branch
     assert "navigator.clipboard.writeText(window.location.href)" in PICKER_JS
 
 

@@ -59,7 +59,7 @@ def _shared_capture() -> LandCapture:
     capture.budget_for_deeds = derive_request_budget  # sized from the live deed list, first read included
     # (2026-09-14): Ceres fetches the collection live on every read (ttl=0, ) and
     # never reads `collection_<player>.json` back, yet each whale read wrote it to the praetoria
-    # cache (162.8 MB per read on player0022). Skip the write; `land_deeds_<player>` stays persisted
+    # cache (162.8 MB per read on player0025). Skip the write; `land_deeds_<player>` stays persisted
     # for `previous_bundle` in capture_quick. Ordinary plot expand now uses narrow live reads.
     capture.persist_cache = lambda key: not key.startswith("collection_")
     return capture
@@ -75,7 +75,57 @@ def persist_static_reference_only(key: str) -> bool:
 
 
 _lock = threading.Lock()
-_run_state: dict[str, "_RunState"] = {}
+# Speed review #5 (2026-12-21): the `/api/capture/status?wait=` long-poll used to re-check every 0.20 s. Every
+# change to `_run_state` (a new entry, or a field written on an existing one) bumps this epoch and wakes the
+# waiters, so a waiting request answers as soon as the run state moves. The 0.20 s re-check stays as the fallback
+# for what lives on disk only, so a missed wake-up can never make a wait longer than before.
+_status_changed = threading.Condition(threading.Lock())
+_status_epoch = 0
+
+
+def notify_status_change() -> None:
+    global _status_epoch
+    with _status_changed:
+        _status_epoch += 1
+        _status_changed.notify_all()
+
+
+def status_epoch() -> int:
+    return _status_epoch
+
+
+def wait_status_change(since_epoch: int, timeout: float) -> int:
+    """Block until the run-state epoch moves past `since_epoch` or `timeout` passes; return the current epoch."""
+    with _status_changed:
+        if _status_epoch == since_epoch:
+            _status_changed.wait_for(lambda: _status_epoch != since_epoch, timeout=max(0.0, timeout))
+        return _status_epoch
+
+
+class _NotifyingRunStates(dict):
+    """`_run_state`: a dict that wakes status long-polls whenever an entry is replaced or removed."""
+
+    def __setitem__(self, key, value):
+        if isinstance(value, _RunState):
+            object.__setattr__(value, "_published", True)  # from now on its field writes wake long-polls
+        super().__setitem__(key, value)
+        notify_status_change()
+
+    def __delitem__(self, key):
+        super().__delitem__(key)
+        notify_status_change()
+
+    def pop(self, *args):
+        value = super().pop(*args)
+        notify_status_change()
+        return value
+
+    def clear(self):
+        super().clear()
+        notify_status_change()
+
+
+_run_state: dict[str, "_RunState"] = _NotifyingRunStates()
 
 # Per-player write serialisation (): `expand_plot` and `_save_merged` are both
 # read-modify-write (`latest_snapshot()` -> merge -> `save_snapshot()`), and FastAPI
@@ -136,7 +186,7 @@ _snapshot_cache_bytes: dict[str, int] = {}
 _snapshot_cache_total_bytes = 0
 _plot_overlay_cache: OrderedDict[str, tuple[tuple[Any, ...], dict[str, Any]]] = OrderedDict()
 _plot_overlay_lock = threading.Lock()
-# Byte budget, not just an entry cap: one parsed whale report (player0022, 6,303 deeds)
+# Byte budget, not just an entry cap: one parsed whale report (player0025, 6,303 deeds)
 # retains 105.6 MB, so a handful of distinct players already exhausts a 1.5GB production
 # cgroup (). 200MB fits roughly two whale-sized reports at once, which is the
 # realistic worst case for a small public deployment.
@@ -299,7 +349,7 @@ def _put_snapshot_cache_locked(
 # rather than fetched, , so it costs no request), plus a 10% margin
 # for short pages/retries. Derived, not a raised constant -- a fixed budget the size of
 # `DEFAULT_REQUEST_BUDGET` (200) fails outright for a whale account (e.g. 6,303 deeds
-# measured live for "player0022" on 2026-08-21).
+# measured live for "player0025" on 2026-08-21).
 _REQUEST_OVERHEAD = 6
 _BUDGET_MARGIN = 1.10
 
@@ -491,6 +541,9 @@ def estimate_quick_seconds(deed_count: int, config: CeresConfig | None = None, p
     return float(math.ceil(max(base, per_deed * max(int(deed_count), 0))))
 
 
+_UNSET_FIELD = object()
+
+
 @dataclass
 class _RunState:
     # "queued" = accepted and waiting only for a superseded worker to exit and be reaped.
@@ -518,6 +571,16 @@ class _RunState:
     board_ready: bool = False
     board_load_diagnostic: dict[str, Any] | None = None
     run_token: object | None = field(default=None, repr=False, compare=False)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # Speed review #5: a field written in place (phase, board_ready, progress, ...) wakes status long-polls
+        # but only on a state that is in `_run_state` and only when the value really changes. A throwaway default
+        # (`_run_state.get(player, _RunState())`) or the writes made while a state is being built signal nothing
+        # otherwise every freshness() call would wake every waiting long-poll and the wait would spin.
+        previous = self.__dict__.get(name, _UNSET_FIELD)
+        object.__setattr__(self, name, value)
+        if self.__dict__.get("_published") and not (previous is value or previous == value):
+            notify_status_change()
 
 
 @dataclass
@@ -592,7 +655,7 @@ class CaptureStatus:
             "phase": self.phase,
             # follow-up (2026-09-07): the field was added to both dataclasses in
             # v0.9.18 and NOT to this hand-written dict, so the status route never carried
-            # it and the browser's early render never fired. Found by a player0022 reproduction
+            # it and the browser's early render never fired. Found by a player0025 reproduction
             # that printed `board_ready: None` from the live status endpoint.
             "board_ready": self.board_ready,
             "interim": self.interim,
@@ -2341,7 +2404,7 @@ def _save_merged(config: CeresConfig, player: str, report: dict[str, Any], timin
     permanently 503/failed.
 
     : ONLY those two. A `MemoryError` (orjson could not get its parse buffer under
-    the worker's cap -- a 98.7 MB player0022 board) or any other failure while READING the
+    the worker's cap -- a 98.7 MB player0025 board) or any other failure while READING the
     existing snapshot aborts the save without writing anything and fails the run; the
     old blanket catch overwrote a good 6303-plot board with a 0-of-6303 one."""
     with _snapshot_write_lock(player):
@@ -2510,7 +2573,7 @@ def _self_heal_refetches(
         uid for uid in merged.get("coverage", {}).get("assets", {}).get("needs_refetch", [])
         if uid not in unfetched
     ][:_MAX_SELF_HEAL_DEEDS]
-    # history: v0.9.83 sent all 6,300 never-fetched player0022 plots in one batch and wedged the 1-vCPU
+    # history: v0.9.83 sent all 6,300 never-fetched player0025 plots in one batch and wedged the 1-vCPU
     # webserver; v0.9.84 capped it at 200 per read; v0.9.359 skipped it above 1000 plots; v0.9.360 ()
     # skips it for every account -- only retries are queued.
     if unfetched:

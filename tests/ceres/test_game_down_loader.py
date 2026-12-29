@@ -48,7 +48,9 @@ function element() {
 const elements = new Map();
 document.getElementById = (id) => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); };
 const loadingText = element();
-document.querySelector = (selector) => selector === '#board-loading .board-loading-text' ? loadingText : null;
+const loadingHost = document.getElementById('board-loading');
+loadingHost.querySelector = (selector) => selector === '.board-loading-text' ? loadingText : null;
+document.querySelector = () => null;
 document.querySelectorAll = () => [];
 window.scrollTo = () => {};
 """

@@ -2,18 +2,22 @@
 
 A player who wants their routing setup and staged changes kept in a server space proves they own the account by signing ONE harmless text with a Posting
 key (Hive Keychain `requestSignBuffer` / HiveAuth challenge). It is not a transaction: nothing is broadcast and nothing is paid. The server checks the
-signature against the account's CURRENT Posting authority read from a Hive node (one by-account read), then issues a memory-only session token.
+signature against the account's CURRENT Posting authority read from a Hive node (one by-account read), then issues a session token.
 
-Pure functions plus two small in-memory stores; no network and no files here (the Hive read and the HTTP routes live elsewhere).
+Pure functions, the pending challenges (memory only) and the sessions (one small SQLite file, so a restart or a deploy ends no HiveAuth login). No network here
+(the Hive read and the HTTP routes live elsewhere).
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
+import sqlite3
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ecdsa import SECP256k1, BadSignatureError, VerifyingKey
@@ -22,9 +26,13 @@ from ecdsa.util import sigdecode_string
 CHALLENGE_TTL_SECONDS = 300
 MAX_PENDING_CHALLENGES = 10_000
 MAX_ATTEMPTS = 5
-SESSION_IDLE_SECONDS = 30 * 60
-SESSION_MAX_SECONDS = 12 * 3600
-MAX_SESSIONS = 20_000
+SESSION_MAX_SECONDS = 24 * 3600   # maintainer, 29 Dec 2026 ("only for 1 day, NEVER for 30 days"; replaces IN-1292): fixed from the login, no visit extends it
+SESSION_MIN_SECONDS = 60
+PAGE_IDLE_SECONDS = 20 * 60   # a login that lives in one page (Keychain): the page ends it after 10 idle minutes; this ends one whose page is gone
+SESSION_TOUCH_SECONDS = 300   # `last_used` is written at most this often per session
+MAX_SESSIONS = 200_000
+MAX_SESSIONS_PER_ACCOUNT = 20   # the least recently used one makes room, so one account can never fill the table
+WALLETS = ("keychain", "hiveauth")
 MAX_SIGNATURES = 8
 MAX_AUTHORITY_ENTRIES = 40
 PURPOSES = ("login", "delete-all")
@@ -230,6 +238,19 @@ class Challenges:
             return self._items.pop(challenge_id, None) is not None
 
 
+def login_seconds(allowed: Any) -> int:
+    """How long a login lasts: what the player allowed in the wallet, never more than one day. An unusable value counts as one day."""
+    if isinstance(allowed, bool) or not isinstance(allowed, (int, float)) or allowed != allowed:
+        return SESSION_MAX_SECONDS
+    return int(max(SESSION_MIN_SECONDS, min(allowed, SESSION_MAX_SECONDS)))
+
+
+def remembered(wallet: Any) -> bool:
+    """May the browser keep this login in a cookie? Only HiveAuth, whose player sets a time in the app. A page cannot see whether Keychain is locked, so a
+    Keychain login lives in the open page only."""
+    return wallet == "hiveauth"
+
+
 # sessions
 
 @dataclass
@@ -237,58 +258,91 @@ class Session:
     account: str
     issued: float
     last_used: float
-    purposes: tuple[str, ...] = field(default_factory=lambda: ("login",))
+    wallet: str = ""
+
+    @property
+    def expires(self) -> float:
+        """The moment this login ends, used or not."""
+        return self.issued + SESSION_MAX_SECONDS
 
 
 class Sessions:
-    """Opaque bearer tokens kept only as hashes, in memory only: a restart or a full page refresh ends every session (the player signs in again)."""
+    """Opaque tokens, stored only as SHA-256 hashes (the token itself is 256 random bits, so a leaked file opens no session). `path=None` keeps them in
+    memory (tests); a server passes `<root>/auth/sessions.sqlite3` (folder 0700, file 0600). No key, signature, IP or device name is stored."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: Path | None = None) -> None:
         self._lock = threading.Lock()
-        self._items: dict[str, Session] = {}
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(path.parent, 0o700)
+            os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+            os.chmod(path, 0o600)
+        self._db = sqlite3.connect(str(path) if path is not None else ":memory:", timeout=5, check_same_thread=False, isolation_level=None)
+        self._db.execute("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, account TEXT NOT NULL, issued REAL NOT NULL,"
+                         " last_used REAL NOT NULL, wallet TEXT NOT NULL DEFAULT '')")
+        self._db.execute("CREATE INDEX IF NOT EXISTS sessions_account ON sessions (account)")
+        # Only a HiveAuth login may outlive the page it was made on. This also ends the Keychain logins 1.17.0 and 1.17.1 stored (incident, 29 Dec 2026).
+        self._db.execute("DELETE FROM sessions WHERE wallet <> 'hiveauth'")
 
     @staticmethod
     def _hash(token: str) -> str:
         return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
-    def create(self, account: str, now: float | None = None) -> str:
+    def create(self, account: str, now: float | None = None, wallet: str = "", lasts: int = SESSION_MAX_SECONDS) -> str:
+        """`lasts` (seconds, see `login_seconds`): a shorter login is stored with an earlier `issued`, so the file stays readable for an older version."""
         now = time.time() if now is None else now
+        issued = now - (SESSION_MAX_SECONDS - lasts)
+        token = secrets.token_urlsafe(32)
         with self._lock:
-            for key in [k for k, item in self._items.items() if self._expired(item, now)]:
-                del self._items[key]
-            if len(self._items) >= MAX_SESSIONS:
-                raise AuthError("too many open sessions; try again shortly")
-            token = secrets.token_urlsafe(32)
-            self._items[self._hash(token)] = Session(account, now, now)
-            return token
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.execute("DELETE FROM sessions WHERE issued < ?", (now - SESSION_MAX_SECONDS,))
+                self._db.execute("DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE account = ?"
+                                 " ORDER BY last_used DESC, issued DESC LIMIT -1 OFFSET ?)", (account, MAX_SESSIONS_PER_ACCOUNT - 1))
+                if self._db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] >= MAX_SESSIONS:
+                    raise AuthError("too many open sessions; try again shortly")
+                self._db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", (self._hash(token), account, issued, now, wallet if wallet in WALLETS else ""))
+                self._db.execute("COMMIT")
+            except BaseException:
+                if self._db.in_transaction:   # a full disk rolls back by itself; a second ROLLBACK would hide that error
+                    self._db.execute("ROLLBACK")
+                raise
+        return token
 
-    @staticmethod
-    def _expired(item: Session, now: float) -> bool:
-        return now - item.last_used > SESSION_IDLE_SECONDS or now - item.issued > SESSION_MAX_SECONDS
-
-    def account_for(self, token: Any, now: float | None = None) -> str | None:
+    def get(self, token: Any, now: float | None = None) -> Session | None:
+        """The live session of a token (this counts as a use), or None."""
         if not isinstance(token, str) or not 20 <= len(token) <= 100:
             return None
         now = time.time() if now is None else now
+        key = self._hash(token)
         with self._lock:
-            key = self._hash(token)
-            item = self._items.get(key)
-            if item is None:
+            row = self._db.execute("SELECT account, issued, last_used, wallet FROM sessions WHERE token_hash = ?", (key,)).fetchone()
+            if row is None:
                 return None
-            if self._expired(item, now):
-                del self._items[key]
+            item = Session(*row)
+            if now > item.expires or (not remembered(item.wallet) and now - item.last_used > PAGE_IDLE_SECONDS):
+                try:
+                    self._db.execute("DELETE FROM sessions WHERE token_hash = ?", (key,))
+                except sqlite3.OperationalError:   # full or locked: it is over either way
+                    pass
                 return None
-            item.last_used = now
-            return item.account
+            if now - item.last_used >= SESSION_TOUCH_SECONDS:
+                try:
+                    self._db.execute("UPDATE sessions SET last_used = ? WHERE token_hash = ?", (now, key))
+                    item.last_used = now
+                except sqlite3.OperationalError:   # full or locked: the login is still valid; the next request writes it
+                    pass
+            return item
+
+    def account_for(self, token: Any, now: float | None = None) -> str | None:
+        item = self.get(token, now)
+        return item.account if item else None
 
     def revoke(self, token: Any) -> None:
         if isinstance(token, str):
             with self._lock:
-                self._items.pop(self._hash(token), None)
+                self._db.execute("DELETE FROM sessions WHERE token_hash = ?", (self._hash(token),))
 
     def revoke_account(self, account: str) -> int:
         with self._lock:
-            gone = [key for key, item in self._items.items() if item.account == account]
-            for key in gone:
-                del self._items[key]
-            return len(gone)
+            return self._db.execute("DELETE FROM sessions WHERE account = ?", (account,)).rowcount

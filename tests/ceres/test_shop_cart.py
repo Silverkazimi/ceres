@@ -198,6 +198,23 @@ def _cart_vm(body: str) -> None:
     run_in_module_context(CART_JS + body, entry=MODEL)
 
 
+def test_a_guest_cart_moves_in_whole_bundles_or_stays():
+    _cart_vm(r"""
+const item = (n, group) => ({ lkey: String(n).padStart(8, '0'), pid: '1-2-0', name: 'Card', status: 'ok', price_usd: 1, group: group || null });
+const store = {}; const storage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } };
+const put = (who, items) => cartStore(storage, who, { items });
+const got = (who) => cartLoad(storage, who).items.map((i) => Number(i.lkey));
+put('me', [item(1, 'max-h'), item(2, 'max-h')]); put('', [item(2, 'max-g'), item(3, 'max-g'), item(4, 'max-g'), item(5), item(6, 'lv-x'), item(7, 'lv-x')]);
+eq([cartAdoptGuest(storage, 'me'), got('me'), got('')], [true, [1, 2, 5, 6, 7], []], 'a bundle that overlaps is left out whole, everything else moves');
+eq(cartAdoptGuest(storage, 'me'), false, 'nothing left to move');
+put('me', Array.from({ length: 195 }, (_, n) => item(n + 1))); put('', Array.from({ length: 10 }, (_, n) => item(n + 500)));
+eq([cartAdoptGuest(storage, 'me'), got('me').length, got('').length], [false, 195, 10], 'over the limit nothing is lost');
+put('me', [item(1)]); const set = storage.setItem; storage.setItem = () => { throw Error('full'); };
+eq([cartAdoptGuest(storage, 'me'), got('').length], [false, 10], 'a full storage keeps the guest cart'); storage.setItem = set;
+eq([cartAdoptGuest(storage, ''), got('').length], [false, 10], 'no player, nothing moves');
+""")
+
+
 def test_cart_add_remove_totals_groups_and_persistence():
     _cart_vm(r"""
 const cart = { items: [], removed: [] };

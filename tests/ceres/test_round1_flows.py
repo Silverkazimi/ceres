@@ -539,7 +539,7 @@ __mark({ state: result });
 # F1, F7, F10: the swap card
 SETTLE = r"""
 const s = SCENARIO; __world.scenario = s;
-const fundOp = ['custom_json', { id: 'sm_sps', required_auths: ['alice'], required_posting_auths: [], json: JSON.stringify({ action: 'token_transfer', params: { to: 'player0021', qty: 5, token: 'SPS', memo: 'lpsid:7', n: 'fd'.repeat(8) } }) }];
+const fundOp = ['custom_json', { id: 'sm_sps', required_auths: ['alice'], required_posting_auths: [], json: JSON.stringify({ action: 'token_transfer', params: { to: 'player0024', qty: 5, token: 'SPS', memo: 'lpsid:7', n: 'fd'.repeat(8) } }) }];
 const st = swapState('alice', 'SPS');
 const signedAt = new Date(__now()).toISOString();
 Object.assign(st, { stage: 'settling', receipt: { nonce: 'ab'.repeat(8), tx_id: 'ab'.repeat(20), kind: 'swap_sell', symbol: 'SPS', twoStep: true, payload: {}, signed_at: signedAt,
