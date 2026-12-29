@@ -19,12 +19,13 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request
 from praetoria.api import SplinterlandsClient
 from praetoria.land_analysis import LandClient
-from praetoria.singleflight import singleflight
+from praetoria.singleflight import recent, singleflight
 from praetoria.transport import API_ORIGIN, FixedGetTransport
 
 from .routes_board import _require_same_origin
 from .routes_harvest_routing import _pools
 from . import client_limits
+from . import pool_regions
 from . import resources as _res
 from .security import player_for_request
 from .transaction_identity import app_identity
@@ -100,10 +101,16 @@ def _text(value: Decimal) -> str:
     return format(value.quantize(Decimal("0.001")), "f")
 
 
+# Speed review #14: seconds a display read is shared between the wallet drawer and the DEC panel (see
+# praetoria.singleflight.recent: cleared on every transaction lookup and every write request).
+WALLET_READ_TTL_SECONDS = 10.0
+
+
 def _balances(player: str) -> list[dict]:
-    rows = singleflight(
+    rows = recent(
         ("GET", "/players/balances", ("username", player)),
         lambda: SplinterlandsClient(timeout=10, retries=1).balances(player),
+        WALLET_READ_TTL_SECONDS,
     ).data
     return [row for row in rows if isinstance(row, dict) and row.get("player") == player]
 
@@ -309,15 +316,17 @@ def wallet(request: Request, player: str | None = None):
     land = LandClient(timeout=10, retries=1)
     try:
         return build_wallet(player, _balances,
-                            lambda p: land.regional_balances(p).data, _pools,
+                            lambda p: land.regional_balances(p).data,
+                            lambda: recent(("wallet", "/land/liquidity/pools"), _pools, WALLET_READ_TTL_SECONDS),
                             lambda p: land.stake_dec_overall(p).data,
-                            lambda p: land.stake_dec_staked(p).data,
+                            lambda p: recent(("GET", "/land/stake/decstaked", ("player", p)),
+                                             lambda: land.stake_dec_staked(p).data, WALLET_READ_TTL_SECONDS),
                             bool(request.app.state.ceres_config.wallet_lp_signing_enabled))
     except Exception as exc:
         raise HTTPException(502, "The wallet could not be loaded. Please retry.") from exc
 
 
-# (read side): claimable SPS rewards by type. Evidence 2026-09-19 (player0006)
+# (read side): claimable SPS rewards by type. Evidence 2026-09-19 (player0007)
 # `/players/unclaimed_balances?username=&token_type=SPS` lists one row per reward type
 # (land_mining, wild, modern, brawl, focus, season, land, tax_collection, ...) with a string
 # balance and last_claim_date; the game's own client claims ALL of them with one Posting
@@ -380,6 +389,21 @@ def next_claim_at(last_claim_date, settings) -> str | None:
     if ready <= datetime.now(timezone.utc).timestamp():
         return None
     return datetime.fromtimestamp(ready, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+@router.get("/api/wallet/pool-regions")
+def pool_by_region(request: Request, player: str | None = None):
+    """Each region's part of the player's pool positions, from the regions named in the deposits; asked again until `done`."""
+    player = player_for_request(request, player)
+    client_limits.limit(request, "pool_regions")
+    try:
+        pools = recent(("wallet", "/land/liquidity/pools"), _pools, WALLET_READ_TTL_SECONDS)
+        positions = pool_section(_balances(player), pools)["positions"] or {}
+        land = {symbol: row for symbol, row in positions.items() if symbol not in ACCOUNT_SWAP_SYMBOLS}
+        found = pool_regions.shares_by_region(request.app.state.ceres_config.snapshots_dir, player, land)
+    except Exception as exc:
+        raise HTTPException(502, "The regions of your pool positions could not be read.") from exc
+    return {"player": player, **found}
 
 
 @router.get("/api/wallet/rewards")

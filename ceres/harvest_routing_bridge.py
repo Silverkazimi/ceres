@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from datetime import datetime, timedelta, timezone
 from http.client import HTTPSConnection
 from urllib.parse import urlencode
 
@@ -155,3 +157,82 @@ def settle(player: str, step: dict, *, older: bool = False) -> dict:
         result["refund_pending"] = True
         result["bridge_search_note"] = "The pool did not complete this swap; its refund transfer is not in this history window yet"
     return result
+
+
+def row_time(row) -> datetime | None:
+    try:
+        return datetime.fromisoformat(row[1]["timestamp"]).replace(tzinfo=timezone.utc)
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
+def in_time(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() >= deadline:
+        raise routing.RoutingError("Hive history took too long to read")
+
+
+# Dated rows of a pool account's history, found while searching: {account: {row index: time}}. Rows older than an hour no longer
+# change, so a search that ran out of time goes on from here instead of starting over.
+_DATED: dict[str, dict[int, datetime]] = {}
+_DATED_MAX = 512
+
+
+def _remember(account: str, rows: list) -> None:
+    old = datetime.now(timezone.utc) - timedelta(hours=1)
+    fresh = {row[0]: row_time(row) for row in (rows[0], rows[-1])}
+    fresh = {index: time for index, time in fresh.items() if time < old}
+    kept = _DATED.get(account, {})
+    _DATED[account] = {**(kept if len(kept) < _DATED_MAX else {}), **fresh}
+
+
+def settle_at(player: str, step: dict, when: datetime, deadline: float | None = None) -> dict:
+    """The payment of an old action, read where the pool's history holds it: a search by date (at most 17 reads, few in
+    practice: the position is estimated from the dates), then at most four windows from that moment on. The pool pays
+    within a minute, so newer pages need no reading."""
+    bridge = validate_player(step["game_result"]["result"]["data"].get("external_transfer_account"))
+    dated = _DATED.get(bridge, {})
+    low, low_time = max(((index, time) for index, time in dated.items() if time < when), default=(0, None))
+    high, high_time = min(((index, time) for index, time in dated.items() if time > when), default=(None, None))
+    last = None   # the newest row, once read; remembered rows say nothing about where the history ends
+    cursor = -1 if high is None else None
+    for turn in range(17):
+        if cursor is None:
+            if low >= high:   # remembered rows that contradict each other: forget them
+                _DATED.pop(bridge, None)
+                raise routing.RoutingError("Bridge history returned an unexpected response")
+            if high - low <= 1:
+                cursor = high
+                break
+            cursor = (low + high) // 2
+            if low_time and turn < 9:   # the pool acts steadily: aim the page's middle at the date, halve only if that fails
+                cursor = low + int((high - low) * ((when - low_time) / (high_time - low_time))) + 50
+            cursor = min(high, max(low + 1, cursor))
+        in_time(deadline)
+        rows = _history(bridge, cursor)
+        first, end = (row_time(rows[0]), row_time(rows[-1])) if rows else (None, None)
+        if first is None or end is None:
+            raise routing.RoutingError("Bridge history returned an unexpected response")
+        _remember(bridge, rows)
+        newest, cursor = cursor == -1, rows[-1][0]
+        last = cursor if newest else last
+        if first <= when <= end or (when > end and newest) or (when < first and rows[0][0] <= 0):
+            break
+        if when < first:
+            high, high_time = rows[0][0], first
+        else:
+            low, low_time = cursor, end
+        cursor = None
+    if cursor is None:   # not found yet, which is no answer about the payment; a retry goes on from the remembered rows
+        raise routing.RoutingError("The date was not found in the pool's history yet")
+    result = {"state": "settling"}
+    for _ in range(4):
+        in_time(deadline)
+        found = settle(player, {**step, "bridge_next_start": cursor}, older=True)
+        if found.get("state") != "settling":
+            return found
+        if found.get("refund_pending"):
+            result = found
+        if last is not None and cursor >= last:
+            break
+        cursor = cursor + 100 if last is None else min(last, cursor + 100)
+    return {**result, "bridge_next_start": None}

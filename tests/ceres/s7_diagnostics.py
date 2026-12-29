@@ -97,9 +97,6 @@ def print_diagnostics_on_failure(test):
             raise
         finally:
             if browser is not None:
-                try:
-                    del browser.new_page
-                except Exception:
-                    pass
+                browser.new_page = original   # the offline, logged-in one of conftest.py: deleting it left later tests with a bare page
 
     return wrapper

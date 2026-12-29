@@ -1,56 +1,43 @@
-// the OPTIONAL Posting-key login and the player's own server space (root routing setup, later staged changes).
-// Nothing here is required: browsing, routing and staging work locally without it. The player chooses "Save across devices"; the wallet signs ONE harmless text
-// (not a transaction, nothing is paid or broadcast); the server answers a memory-only session token that lives only in this page (a full refresh = sign in again).
-import { requestWalletSignChallenge, walletCanSignLogin } from './wallet.js';
-
-const sessions = new Map();   // account -> bearer token
-const sessionWallets = new Map();   // account -> 'keychain' | 'hiveauth', the wallet that signed this login
-// a page refresh keeps the login. The token also lives in sessionStorage (this tab only; gone when the tab closes, never in localStorage), with the moment it
-// was issued, and is dropped once the server's own maximum has passed. The server still decides: any 401 ends it. A restored token is checked once against the server.
-const SESSION_STORE = account => `ceres:space-session:v1:${account}`;
-const SESSION_STORE_PREFIX = 'ceres:space-session:v1:';
-const DEFAULT_MAX_MS = 12 * 3600 * 1000;
-function rememberSession(account, token, maxSeconds, wallet = '') {
-  sessions.set(account, token);
-  if (wallet === 'keychain' || wallet === 'hiveauth') sessionWallets.set(account, wallet);
-  try { sessionStorage.setItem(SESSION_STORE(account), JSON.stringify({ token, wallet: sessionWallets.get(account) || '', expires: Date.now() + (Number.isFinite(maxSeconds) && maxSeconds > 0 ? maxSeconds * 1000 : DEFAULT_MAX_MS) })); } catch (_) { /* blocked: this page still has it */ }
-}
-function dropSession(account) {
-  sessions.delete(account);
-  sessionWallets.delete(account);
-  try { sessionStorage.removeItem(SESSION_STORE(account)); } catch (_) { /* nothing stored */ }
-}
-const restored = [];
-try {
-  for (let i = sessionStorage.length - 1; i >= 0; i--) {
-    const key = sessionStorage.key(i);
-    if (!key || !key.startsWith(SESSION_STORE_PREFIX)) continue;
-    const account = key.slice(SESSION_STORE_PREFIX.length);
-    let saved = null;
-    try { saved = JSON.parse(sessionStorage.getItem(key)); } catch (_) { saved = null; }
-    if (saved && typeof saved.token === 'string' && saved.token && Number.isFinite(saved.expires) && saved.expires > Date.now()) { sessions.set(account, saved.token); if (saved.wallet === 'keychain' || saved.wallet === 'hiveauth') sessionWallets.set(account, saved.wallet); restored.push(account); }
-    else sessionStorage.removeItem(key);
-  }
-} catch (_) { /* no sessionStorage: every refresh signs in again, as before */ }
+// The player's own server space (the routing setup, staged changes) and the calls of the one Ceres login (login-state.js). The wallet signs ONE harmless
+// text (not a transaction, nothing is paid or broadcast); the server answers HiveAuth with an HttpOnly cookie; a Keychain login stays in the memory of this page.
+import { loginAccount, loginHeaders, loginWallet, hasLogin, pageOnlyLogin, recheckLogin, setLogin } from './login-state.js';
+import { forgetWallet, requestWalletSignChallenge, walletAllowedUntil, walletCanSignLogin } from './wallet.js';
 
 const hex = bytes => [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
 async function sha256Hex(text) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))); }
 
-export const hasSession = account => sessions.has(String(account).toLowerCase());
-export const sessionWallet = account => sessionWallets.get(String(account).toLowerCase()) || '';
+export const hasSession = account => hasLogin(account);
+export const sessionWallet = account => loginWallet(account);
 export function spaceAvailable(account) {   // the selected wallet can sign the login text (Keychain, or HiveAuth: it pairs and signs in one step)
   return walletCanSignLogin(account);
 }
 
-async function call(method, path, { account, body, headers = {} } = {}) {
-  const token = account ? sessions.get(String(account).toLowerCase()) : null;
-  const response = await fetch(path, { method, headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+async function call(method, path, { account, body, headers = {}, signal } = {}) {
+  const response = await fetch(path, { method, headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), 'X-Ceres-Request': '1', ...(account ? loginHeaders(account) : {}), ...headers },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}), ...(signal ? { signal } : {}) });
   let data = null;
   try { data = await response.json(); } catch (_) { data = null; }
-  if (response.status === 401 && account) dropSession(String(account).toLowerCase());   // the session ended: sign in again
-  return { status: response.status, data, etag: response.headers?.get?.('ETag') || null };
+  if (response.status === 401 && account && hasLogin(account)) await recheckLogin();   // the login ended, or another tab switched the account
+  return { status: response.status, data, etag: response.headers?.get?.('ETag') || null, merged: response.headers?.get?.('X-Routing-Merged') || null };
 }
+
+// (, ; maintainer ruling 20 Dec 2026): the routing setup has ONE home, the player's space on the production server. Routing copies an older
+// version kept in this browser (`ceres:harvest-routing:v1:`, `ceres:space-synced:v1:`, `ceres:routing-v2-members:`, `ceres:routing-v2-excluded:`)
+// are never read, shown, compared, uploaded or merged again ("the production server always wins"), and are left in place: nothing is deleted without the player.
+
+// One routing request to the production server, ended after ROUTING_TIMEOUT_MS so the screen says "Not saved" within 5 seconds. Without a login nothing is sent (401).
+export const ROUTING_TIMEOUT_MS = 5000;
+export async function routingRequest(account, method, { body, headers = {}, timeoutMs = ROUTING_TIMEOUT_MS } = {}) {
+  account = String(account).toLowerCase();
+  if (!hasLogin(account)) return { status: 401, data: null, etag: null, merged: null };
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = setTimeout(() => controller?.abort(), timeoutMs);
+  try { return await call(method, '/api/me/routing', { account, body, headers, signal: controller?.signal }); }
+  catch (_) { return { status: 0, data: null, etag: null, merged: null, reason: controller?.signal?.aborted ? 'timeout' : 'network' }; }
+  finally { clearTimeout(timer); }
+}
+// The login header for a request that must prove the account (the routing preview binds to the stored setup).
+export function sessionHeaders(account) { return loginHeaders(account); }
 
 function walletSign(account, message) {   // the selected wallet signs the text; both wallets answer the same way
   return new Promise((resolve, reject) => {
@@ -58,14 +45,14 @@ function walletSign(account, message) {   // the selected wallet signs the text;
       requestWalletSignChallenge(account, message, (answer) => {
         const signature = answer?.result;
         if (answer?.success && typeof signature === 'string' && /^[0-9a-f]{130}$/i.test(signature)) resolve(signature);
-        else reject(new Error('declined'));
+        else reject(new Error(answer?.reason === 'expired' ? 'no-answer' : answer?.declined || /cancel|reject|declin/i.test(String(answer?.error || '')) ? 'declined' : 'wallet'));
       }, { retryWithQr: true });
     } catch (error) { reject(error); }
   });
 }
 
 // Sign in: challenge -> wallet signs the exact text -> verify. Returns { ok } or { ok: false, reason }.
-export async function player0018(account, { sign = walletSign, shouldContinue = () => true, wallet = '' } = {}) {
+export async function signIn(account, { sign = walletSign, shouldContinue = () => true, wallet = '' } = {}) {
   account = String(account).toLowerCase();
   try {
     const verifier = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -75,21 +62,38 @@ export async function player0018(account, { sign = walletSign, shouldContinue = 
     if (!shouldContinue()) return { ok: false, reason: 'declined' };   // Cancel before the wallet request starts
     const signature = await sign(account, challenge.data.message);
     if (!shouldContinue()) return { ok: false, reason: 'declined' };
-    const verified = await call('POST', '/api/auth/verify', { body: { challenge_id: challenge.data.challenge_id, verifier, signatures: [signature] } });
-    if (verified.status !== 200 || typeof verified.data?.token !== 'string' || verified.data.account !== account) {
+    const allowed = walletAllowedUntil(account, wallet);   // the login never outlasts what the player allowed in the wallet
+    const verified = await call('POST', '/api/auth/verify', { body: { challenge_id: challenge.data.challenge_id, verifier, signatures: [signature], wallet,
+      ...(allowed ? { allowed_seconds: Math.max(1, Math.floor((allowed - Date.now()) / 1000)) } : {}) } });
+    if (verified.status !== 200 || verified.data?.account !== account) {
       return { ok: false, reason: verified.status === 401 ? 'refused' : verified.status === 503 ? 'unavailable' : 'failed' };
     }
-    if (!shouldContinue()) return { ok: false, reason: 'declined' };   // verification may finish after Cancel
-    rememberSession(account, verified.data.token, Number(verified.data.max_seconds), wallet);
+    // The cookie is set now, so the player IS logged in, even if Cancel came in the same moment.
+    const now = Date.now();
+    if (wallet !== 'hiveauth' && !verified.data.token) return { ok: false, reason: 'unavailable' };
+    setLogin({ account, wallet, expires: now + (Number(verified.data.idle_seconds) || 0) * 1000, latest: now + (Number(verified.data.max_seconds) || 0) * 1000 }, { token: wallet === 'hiveauth' ? '' : verified.data.token });
     return { ok: true };
-  } catch (error) { return { ok: false, reason: error?.message === 'declined' ? 'declined' : 'failed' }; }
+  } catch (error) { return { ok: false, reason: ['declined', 'no-answer', 'wallet'].includes(error?.message) ? error.message : 'failed' }; }
 }
 
-export async function signOut(account) {
+// Log out here, or on every device. Without a clear answer from the server the login stays, because the cookie does too.
+export async function signOut(account, { everywhere = false } = {}) {
   account = String(account).toLowerCase();
-  const token = sessions.get(account);
-  if (token) { try { await call('POST', '/api/auth/logout', { account }); } catch (_) { /* the session ends with the page anyway */ } }
-  dropSession(account);
+  if (!hasLogin(account)) return { ok: true };
+  try {
+    const reply = await call('POST', everywhere ? '/api/auth/logout-all' : '/api/auth/logout', { account });
+    if (reply.status !== 200 && reply.status !== 401 && (everywhere || !pageOnlyLogin())) return { ok: false };
+    if (everywhere && reply.status === 401) {   // this login was over already, so the server ended none of the others
+      const other = loginAccount();
+      if (other && other !== account) return { ok: false, reason: 'switched' };   // another tab switched the login: that one stays
+      if (other) setLogin(null, { ended: true });
+      forgetWallet(account);
+      return { ok: false, reason: 'ended' };
+    }
+  } catch (_) { if (everywhere || !pageOnlyLogin()) return { ok: false }; }   // a Keychain login ends with this page's memory, answered or not
+  if (hasLogin(account)) setLogin(null);
+  forgetWallet(account);
+  return { ok: true };
 }
 
 // GET the player's saved document: { exists:false } | { exists:true, document, etag } | { error }.
@@ -106,36 +110,6 @@ export async function saveDocument(account, kind, payload, etag) {
   if (reply.status === 200) return { ok: true, document: reply.data, etag: reply.etag };
   if (reply.status === 412) return { conflict: true, current: reply.data?.current || null };
   return { error: reply.status === 401 ? 'signed-out' : 'unavailable' };
-}
-
-// Lossless merge of this device's root routing setup and the saved one: every route of either side stays (matched by id), except routes the player
-// explicitly removed (tombstones, from either side); unknown fields of both are kept; the protected-DEC floor takes the larger (more protective) value.
-export function mergeRouting(local, saved) {
-  const a = local && typeof local === 'object' ? local : {}, b = saved && typeof saved === 'object' ? saved : {};
-  const dead = new Map();
-  for (const side of [a, b]) for (const tomb of Array.isArray(side.deleted) ? side.deleted : []) if (tomb && typeof tomb.id === 'string') dead.set(tomb.id, tomb);
-  const seen = new Set(), rules = [];
-  for (const rule of [...(Array.isArray(b.rules) ? b.rules : []), ...(Array.isArray(a.rules) ? a.rules : [])]) {
-    const id = rule && typeof rule === 'object' && !Array.isArray(rule) ? rule.id : undefined;
-    if (id !== undefined && (dead.has(id) || seen.has(id))) continue;
-    if (id !== undefined) seen.add(id);
-    rules.push(rule);
-  }
-  const floor = [a.protected_wallet_dec, b.protected_wallet_dec].map(Number).filter(Number.isFinite);
-  return { ...b, ...a, rules, deleted: [...dead.values()].slice(-5000), ...(floor.length ? { protected_wallet_dec: String(Math.max(...floor)) } : {}) };
-}
-
-// Bring this device and the saved space together (both directions, nothing lost), returning the merged root. `read`/`write` are this device's root setup.
-export async function syncRouting(account, { read, write }) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const remote = await loadDocument(account, 'routing');
-    if (remote.error) return { ok: false, reason: remote.error };
-    const merged = mergeRouting(read(), remote.exists ? remote.document.payload : null);
-    const saved = await saveDocument(account, 'routing', merged, remote.exists ? remote.etag : null);
-    if (saved.ok) { write(merged); markSynced(account, merged); return { ok: true, count: merged.rules.length }; }
-    if (!saved.conflict) return { ok: false, reason: saved.error || 'unavailable' };
-  }
-  return { ok: false, reason: 'busy' };
 }
 
 // A11: keep recent terminal detail, retain tiny permanent id tombstones.
@@ -168,6 +142,11 @@ export function mergeStaged(local, saved) {
     for (const side of [b, a]) for (const [id, item] of Object.entries(side[field] && typeof side[field] === 'object' && !Array.isArray(side[field]) ? side[field] : {})) {
       const key = field === 'worksites' ? `w:${id}` : id;
       if (removed[key] !== undefined && when(removed[key]) >= when(item?.created_at)) continue;
+      const current = out[id];
+      if (field === 'worksites' && current?.kind === 'building' && item?.kind === 'building'
+          && current.created_at === item.created_at) {
+        if (when(current.attemptUpdatedAt) > when(item.attemptUpdatedAt)) continue;
+      }
       if (!out[id] || when(item?.created_at) >= when(out[id]?.created_at)) out[id] = item;
     }
     return out;
@@ -302,63 +281,30 @@ export async function deleteSaved(account, scope, { sign = walletSign } = {}) {
     const signature = await sign(account, challenge.data.message);
     const done = await call('POST', '/api/me/delete', { body: { challenge_id: challenge.data.challenge_id, verifier, signatures: [signature], scope } });
     if (done.status !== 200) return { ok: false, reason: done.status === 401 ? 'refused' : 'unavailable' };
-    dropSession(account);   // the server ended its sessions; so does this page
+    if (scope === 'space') { if (hasLogin(account)) setLogin(null); forgetWallet(account); }   // the server ended its sessions; so does this page
     if (scope === 'space') { try { localStorage.removeItem(`ceres:space-synced:v1:${account}`); localStorage.removeItem(`ceres:staged-synced:v1:${account}`); } catch (_) { /* nothing to forget */ } }
     return { ok: true, ...done.data };
   } catch (error) { return { ok: false, reason: error?.message === 'declined' ? 'declined' : 'failed' }; }
 }
 
-const ROOT_KEY = account => `ceres:harvest-routing:v1:${String(account).toLowerCase()}`;
-function readRootLocal(account) {
-  try {
-    const raw = localStorage.getItem(ROOT_KEY(account));
-    if (raw === null) return { ok: true, data: {} };
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ok: true, data: parsed } : { ok: false, data: {} };
-  } catch (_) { return { ok: false, data: {} }; }
-}
-
-// The one place that signs in AND brings this device's root routing setup together with the saved copy (both directions, nothing lost). An unreadable
-// local record is never overwritten. Announces `ceres:space-changed` so an open routing screen adopts the merged routes.
-export async function connect(account, { shouldContinue = () => true, wallet = '' } = {}) {
+// Sign in and announce `ceres:space-changed`, so an open routing screen reads the stored routing from the production server (: nothing local is merged or uploaded).
+export async function connect(account, { shouldContinue = () => true, wallet = '', renew = false } = {}) {
   account = String(account).toLowerCase();
-  const signed = hasSession(account) ? { ok: true } : await player0018(account, { shouldContinue, wallet });
+  const signed = !renew && hasSession(account) ? { ok: true } : await signIn(account, { shouldContinue, wallet });
   if (!signed.ok) return signed;
-  if (!shouldContinue()) return { ok: false, reason: 'declined' };   // avoid syncing after Cancel
-  const local = readRootLocal(account);
-  const result = await syncRouting(account, { read: () => local.data, write: root => { if (local.ok) { try { localStorage.setItem(ROOT_KEY(account), JSON.stringify(root)); } catch (_) { /* blocked: the saved copy is correct */ } } } });
+  if (!shouldContinue()) return { ok: false, reason: 'declined' };   // nothing more after Cancel
   window.dispatchEvent(new CustomEvent('ceres:space-changed', { detail: { account } }));
-  return result.ok ? { ok: true, count: result.count } : { ok: false, reason: result.reason };
+  return { ok: true };
 }
 
-export async function disconnect(account) {
-  await signOut(account);
+export async function disconnect(account, options) {
+  const done = await signOut(account, options);
   window.dispatchEvent(new CustomEvent('ceres:space-changed', { detail: { account: String(account).toLowerCase() } }));
+  return done;
 }
 
-// What "saved across devices" means: the routes on THIS device equal the saved copy as last synced. The digest covers the EFFECTIVE routes (a removed route's
-// tombstone is left out) and the protected-DEC floor, so adding a route and removing it again lands back on the synced state.
-const SYNCED_KEY = account => `ceres:space-synced:v1:${String(account).toLowerCase()}`;
-function canonical(value) {
+function canonical(value) {   // key-sorted JSON text: the staged digest compares content, not key order
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
   return JSON.stringify(value);
-}
-export function rootDigest(root) {
-  const data = root && typeof root === 'object' ? root : {};
-  const dead = new Set((Array.isArray(data.deleted) ? data.deleted : []).map(tomb => tomb?.id));
-  const rules = (Array.isArray(data.rules) ? data.rules : []).filter(rule => !(rule && typeof rule === 'object' && dead.has(rule.id)));
-  const text = canonical({ rules: rules.map(canonical).sort(), floor: Number.isFinite(Number(data.protected_wallet_dec)) ? String(Number(data.protected_wallet_dec)) : '0' });
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index++) { hash ^= text.charCodeAt(index); hash = Math.imul(hash, 0x01000193) >>> 0; }
-  return `${text.length}:${hash.toString(16)}`;
-}
-function markSynced(account, root) { try { localStorage.setItem(SYNCED_KEY(account), rootDigest(root)); } catch (_) { /* storage blocked: the status just shows this device */ } }
-export function isSynced(account, root) { try { return localStorage.getItem(SYNCED_KEY(account)) === rootDigest(root); } catch (_) { return false; } }
-
-// after a refresh, ask the server once whether each restored login is still valid (a 401 drops it), then tell the screens.
-if (restored.length && typeof fetch === 'function') {
-  Promise.all(restored.map(account => call('GET', '/api/auth/session', { account }).catch(() => null))).then(() => {
-    try { window.dispatchEvent(new CustomEvent('ceres:space-changed', { detail: { account: restored[0] } })); } catch (_) { /* no window */ }
-  });
 }

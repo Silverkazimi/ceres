@@ -25,26 +25,26 @@ def test_capability_matrix_is_default_off_and_every_kind_opens_when_on():
 
 
 def test_lookup_matches_exact_player_operation_and_nonce_and_returns_game_result():
-    expected = operations.sell("player0006", "PR-CEF-65", "GRAIN", 2, 1, 2.5)["payload"]
+    expected = operations.sell("player0007", "PR-CEF-65", "GRAIN", 2, 1, 2.5)["payload"]
     tx = "a" * 40
-    info = {"id": tx, "player": "player0006", "type": "land_operation", "data": json.dumps(expected),
+    info = {"id": tx, "player": "player0007", "type": "land_operation", "data": json.dumps(expected),
             "success": True, "result": json.dumps({"data": {"amount": 1}})}
     body = {"tx_id": tx, "nonce": expected["n"], "kind": "swap_sell", "resource_symbol": "GRAIN",
             "region_uid": "PR-CEF-65", "expected_payload": expected}
-    assert lp_routes._verify(info, "player0006", tx, body) == {"status": "confirmed", "game_result": {"amount": 1}}
-    assert lp_routes._verify(None, "player0006", tx, body) == {"status": "not_found"}  # parity
+    assert lp_routes._verify(info, "player0007", tx, body) == {"status": "confirmed", "game_result": {"amount": 1}}
+    assert lp_routes._verify(None, "player0007", tx, body) == {"status": "not_found"}  # parity
     for wrong in ({**info, "player": "other"}, {**info, "type": "claim_rewards"},
                   {**info, "data": json.dumps({**expected, "n": "f" * 16})}):
         with pytest.raises(HTTPException):
-            lp_routes._verify(wrong, "player0006", tx, body)
+            lp_routes._verify(wrong, "player0007", tx, body)
 
 
 def test_lookup_refusal_is_a_game_failure_not_confirmation():
-    expected = operations.add("player0006", "PR-CEF-65", "GRAIN", 1, 1)["payload"]
-    info = {"id": "b" * 40, "player": "player0006", "type": "land_operation", "data": json.dumps(expected),
+    expected = operations.add("player0007", "PR-CEF-65", "GRAIN", 1, 1)["payload"]
+    info = {"id": "b" * 40, "player": "player0007", "type": "land_operation", "data": json.dumps(expected),
             "success": False, "error": "not enough balance"}
     body = {"nonce": expected["n"], "kind": "add", "expected_payload": expected}
-    assert lp_routes._verify(info, "player0006", "b" * 40, body) == {"status": "failed", "message": "not enough balance"}
+    assert lp_routes._verify(info, "player0007", "b" * 40, body) == {"status": "failed", "message": "not enough balance"}
 
 
 def test_preview_and_sign_refresh_each_make_three_fresh_reads(monkeypatch, tmp_path):
@@ -54,21 +54,21 @@ def test_preview_and_sign_refresh_each_make_three_fresh_reads(monkeypatch, tmp_p
         return {"GRAIN": Pool(1, "GRAIN", Decimal("100"), Decimal("100"), Decimal("100"))}
     def balances(player):
         calls["balances"] += 1
-        assert player == "player0006"
+        assert player == "player0007"
         return [{"player": player, "token": "DEC", "balance": 100}]
     class Land:
         def __init__(self, **_):
             pass
         def regional_balances(self, player):
             calls["regions"] += 1
-            assert player == "player0006"
+            assert player == "player0007"
             return type("Response", (), {"data": {"status": "success", "data": [
                 {"uid": "PR-CEF-65", "grain": 10, "wood": 0, "stone": 0, "iron": 0, "research": 0, "aura": 0}
             ]}})()
     monkeypatch.setattr(lp_routes, "_pools", pools)
     monkeypatch.setattr(lp_routes, "_balances", balances)
     monkeypatch.setattr(lp_routes, "LandClient", Land)
-    app = create_app(CeresConfig(root=tmp_path, player="player0006", wallet_lp_signing_enabled=True,
+    app = create_app(CeresConfig(root=tmp_path, player="player0007", wallet_lp_signing_enabled=True,
                                  card_art_cache_enabled=False))
     with TestClient(app) as client:
         first = client.post("/api/wallet/lp/preview", json={"kind": "add", "region_uid": "PR-CEF-65",
@@ -83,7 +83,7 @@ def test_preview_and_sign_refresh_each_make_three_fresh_reads(monkeypatch, tmp_p
 
 
 def test_preview_refuses_cross_origin(monkeypatch, tmp_path):
-    app = create_app(CeresConfig(root=tmp_path, player="player0006", wallet_lp_signing_enabled=True,
+    app = create_app(CeresConfig(root=tmp_path, player="player0007", wallet_lp_signing_enabled=True,
                                  card_art_cache_enabled=False))
     with TestClient(app) as client:
         cross_origin = client.post("/api/wallet/lp/preview", headers={"Origin": "https://outside.example"},
@@ -92,12 +92,12 @@ def test_preview_refuses_cross_origin(monkeypatch, tmp_path):
 
 
 def test_reviewed_drift_allows_only_protected_directions():
-    reviewed_add = operations.add("player0006", "PR-CEF-65", "GRAIN", 1, 2, nonce="a" * 16)["payload"]
+    reviewed_add = operations.add("player0007", "PR-CEF-65", "GRAIN", 1, 2, nonce="a" * 16)["payload"]
     fresh_add = {**reviewed_add, "dec_amount": 2.01}
     lp_routes._check_drift(reviewed_add, fresh_add)
     with pytest.raises(HTTPException):
         lp_routes._check_drift(reviewed_add, {**reviewed_add, "dec_amount": 2.1})
-    reviewed_sell = operations.sell("player0006", "PR-CEF-65", "GRAIN", 1, 2, 2.5, nonce="b" * 16)["payload"]
+    reviewed_sell = operations.sell("player0007", "PR-CEF-65", "GRAIN", 1, 2, 2.5, nonce="b" * 16)["payload"]
     with pytest.raises(HTTPException):
         lp_routes._check_drift(reviewed_sell, {**reviewed_sell, "shares_out": 1.94})
 
@@ -125,7 +125,7 @@ def _swap_fakes(monkeypatch, calls):
 def test_quote_makes_exactly_one_pools_read_and_builds_no_operation(monkeypatch, tmp_path):
     calls = {"pools": 0, "balances": 0, "regions": 0}
     _swap_fakes(monkeypatch, calls)
-    app = create_app(CeresConfig(root=tmp_path, player="player0006", card_art_cache_enabled=False))
+    app = create_app(CeresConfig(root=tmp_path, player="player0007", card_art_cache_enabled=False))
     with TestClient(app) as client:
         quote = client.post("/api/wallet/lp/quote", json={"kind": "swap_sell", "resource_symbol": "GRAIN", "amount": "1000"})
         assert quote.status_code == 200
@@ -151,7 +151,7 @@ def test_quote_makes_exactly_one_pools_read_and_builds_no_operation(monkeypatch,
 def test_sell_preview_projects_after_balances_from_the_same_fresh_reads(monkeypatch, tmp_path):
     calls = {"pools": 0, "balances": 0, "regions": 0}
     _swap_fakes(monkeypatch, calls)
-    app = create_app(CeresConfig(root=tmp_path, player="player0006", card_art_cache_enabled=False, wallet_lp_signing_enabled=False))
+    app = create_app(CeresConfig(root=tmp_path, player="player0007", card_art_cache_enabled=False, wallet_lp_signing_enabled=False))
     with TestClient(app) as client:
         review = client.post("/api/wallet/lp/preview", json={"kind": "swap_sell", "region_uid": "PR-CEF-65",
                              "resource_symbol": "GRAIN", "resource_amount": "1000"})
@@ -174,7 +174,7 @@ def test_swap_client_never_stores_and_never_prints_server_text():
     # (no stored board data) still holds: the only thing this module keeps in the browser is the open-swap intent that stops a second
     # signature after a reload ( S10, local to this browser, no board data, no keys); no session storage, no other key.
     assert "sessionStorage" not in js
-    assert set(re.findall(r"localStorage\.\w+\(([^,)]*)", js)) <= {"INTENT_KEY(player", "INTENT_KEY(ctx.player", "WATCH_KEY(player", "WATCH_KEY(ctx.player"}  # the watch list holds the same intent record
+    assert set(re.findall(r"localStorage\.\w+\(([^,)]*)", js)) <= {"INTENT_KEY(player", "INTENT_KEY(ctx.player", "WATCH_KEY(player", "WATCH_KEY(ctx.player", "PLAN_KEY(player", "PLAN_DONE_KEY(player", "PARKED_KEY(player"}  # the watch list holds the same intent record
     # the one exception -- a refused player-to-player transfer shows the game's own
     # refusal reason, escaped, on its red card. Exactly this line; any other server text still fails the guard.
     transfer_refusal = "Object.assign(st, { stage: 'refused', refusal: String(result.message || '') });"
@@ -192,7 +192,7 @@ def test_swap_client_never_stores_and_never_prints_server_text():
 def test_buy_preview_builds_the_owners_proven_shape_and_projects_both_balances(monkeypatch, tmp_path):
     calls = {"pools": 0, "balances": 0, "regions": 0}
     _swap_fakes(monkeypatch, calls)
-    app = create_app(CeresConfig(root=tmp_path, player="player0006", card_art_cache_enabled=False))
+    app = create_app(CeresConfig(root=tmp_path, player="player0007", card_art_cache_enabled=False))
     with TestClient(app) as client:
         review = client.post("/api/wallet/lp/preview", json={"kind": "swap_buy", "region_uid": "PR-CEF-65",
                              "resource_symbol": "GRAIN", "dec_amount": "1"})
@@ -205,7 +205,7 @@ def test_buy_preview_builds_the_owners_proven_shape_and_projects_both_balances(m
         assert (payload["op"], payload["region_uid"], payload["dec_amount"], payload["max_slippage"], payload["resource_symbol"]) == \
             ("swap_tokens", "PR-CEF-65", 1.0, 2.5, "GRAIN")
         assert payload["shares_out"] == float(data["quote"]["output"]) == 9.5
-        assert data["operations"][0][1]["required_posting_auths"] == ["player0006"] and data["operations"][0][1]["required_auths"] == []
+        assert data["operations"][0][1]["required_posting_auths"] == ["player0007"] and data["operations"][0][1]["required_auths"] == []
         assert data["projected"] == {"dec_after": "99.000", "region_after": "5009.500"}
         # More DEC than the wallet holds is refused before anything is built.
         too_much = client.post("/api/wallet/lp/preview", json={"kind": "swap_buy", "region_uid": "PR-CEF-65",
@@ -217,9 +217,9 @@ def test_wallet_lp_signing_is_on_by_default_and_the_env_can_switch_it_off(monkey
     # the live service had no Swap button because the switch defaulted to off. Ceres only hands the
     # transaction to the maintainer's wallet; it never signs itself.
     monkeypatch.delenv("CERES_WALLET_LP_SIGNING", raising=False)
-    assert CeresConfig(root=tmp_path, player="player0006").wallet_lp_signing_enabled is True
+    assert CeresConfig(root=tmp_path, player="player0007").wallet_lp_signing_enabled is True
     monkeypatch.setenv("CERES_WALLET_LP_SIGNING", "0")
-    assert CeresConfig(root=tmp_path, player="player0006").wallet_lp_signing_enabled is False
+    assert CeresConfig(root=tmp_path, player="player0007").wallet_lp_signing_enabled is False
 
 
 def test_one_click_swap_builds_with_the_shown_figure_and_refuses_a_worse_one(monkeypatch, tmp_path):
@@ -227,12 +227,12 @@ def test_one_click_swap_builds_with_the_shown_figure_and_refuses_a_worse_one(mon
     # "You receive" minus the fixed 2.5 %; otherwise 409 and nothing is built.
     calls = {"pools": 0, "balances": 0, "regions": 0}
     _swap_fakes(monkeypatch, calls)
-    app = create_app(CeresConfig(root=tmp_path, player="player0006", card_art_cache_enabled=False, wallet_lp_signing_enabled=True))
+    app = create_app(CeresConfig(root=tmp_path, player="player0007", card_art_cache_enabled=False, wallet_lp_signing_enabled=True))
     body = {"kind": "swap_sell", "region_uid": "PR-CEF-65", "resource_symbol": "GRAIN", "resource_amount": "1000", "sign": True}
     with TestClient(app) as client:
         shown = client.post("/api/wallet/lp/quote", json={"kind": "swap_sell", "resource_symbol": "GRAIN", "amount": "1000"}).json()["output"]
         ok = client.post("/api/wallet/lp/preview", json={**body, "seen_output": shown})
-        assert ok.status_code == 200 and ok.json()["operations"][0][1]["required_posting_auths"] == ["player0006"]
+        assert ok.status_code == 200 and ok.json()["operations"][0][1]["required_posting_auths"] == ["player0007"]
         assert calls == {"pools": 2, "balances": 1, "regions": 1}  # one quote read, then one fresh 3-read build
         worse = client.post("/api/wallet/lp/preview", json={**body, "seen_output": str(Decimal(shown) * 2)})
         assert worse.status_code == 409
@@ -244,7 +244,7 @@ def test_one_click_swap_builds_with_the_shown_figure_and_refuses_a_worse_one(mon
 def test_quote_works_backwards_from_the_amount_to_receive(monkeypatch, tmp_path):
     calls = {"pools": 0, "balances": 0, "regions": 0}
     _swap_fakes(monkeypatch, calls)
-    app = create_app(CeresConfig(root=tmp_path, player="player0006", card_art_cache_enabled=False))
+    app = create_app(CeresConfig(root=tmp_path, player="player0007", card_art_cache_enabled=False))
     with TestClient(app) as client:
         body = client.post("/api/wallet/lp/quote", json={"kind": "swap_buy", "resource_symbol": "GRAIN",
                                                           "target_output": "9", "max_input": "100"}).json()

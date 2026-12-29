@@ -19,13 +19,14 @@ from typing import Any, Mapping
 
 from praetoria.cache import JsonCache
 from praetoria.errors import CacheError, SchemaError
+from praetoria.ore_split import ORES
 from praetoria.sets import is_land_or_verico
 
 from . import SCHEMA_BOARD
 from . import aura_lab_state
 from . import resources as _res
 from . import land199
-from .land199_buildings import BUILDINGS, LEVELS, building_identity, building_projection
+from .land199_buildings import AFFINITY, BUILDINGS, LEVELS, building_identity, building_projection, food_discount, foreman_cap, lite_food_discount
 from .bcx_cap import resolve_bcx_max
 from .harvest import hourly_resource_costs
 from .level_cap import resolve_level_thresholds
@@ -47,7 +48,7 @@ from .metrics import (
     sole_holder_for,
 )
 from .notices import BADGE_ORDER, badge_meta_projection, badge_rank, format_notice, notice_catalog, notices_for_badges
-from .worksite_swap import build_pending_change, build_swap_targets, ready_worksite_change, swap_control_available, swap_eligibility
+from .worksite_swap import WORKSITE_NAME, build_pending_change, build_swap_targets, legal_targets, ready_worksite_change, swap_control_available, swap_eligibility
 from .card_pool_index import get_card_pool_index
 from .worker_upgrade import (
     WorkerUpgradeOptionsError,
@@ -125,13 +126,14 @@ SORTABLE = [
     # the three material-input columns, always numeric/None -- see wood_cost_per_hour etc.
     "wood_cost_per_hour", "stone_cost_per_hour", "iron_cost_per_hour",
     "totem_boost", "title_boost", "open_slots", "worker_count", "rarity_rank", "plot_status_rank", "terrain", "resource", "lock_state",
+    "structure", "production",
 ]
 
 BADGE_META = badge_meta_projection()
 
 # Mythic ranks ABOVE legendary ( board-fix batch: mythic is rarer than
 # legendary -- observed live on player0001's 2 kingdom/Keep-Castle plots, absent from
-# player0006's collection). No mythic rarity gem asset exists on the CDN (checked
+# player0007's collection). No mythic rarity gem asset exists on the CDN (checked
 # common/rare/epic/legendary is the full gem set), so mythic renders text-only in
 # the UI (see app.js:rarityGemHtml) rather than a broken <img>; the rank here is
 # independent of that and still needs to sort correctly above legendary.
@@ -368,6 +370,13 @@ def _worker_row(worker: dict[str, Any], level: int | None, skin: str | None, lev
     bcx_max = resolve_bcx_max(
         card_detail_id, worker.get("edition"), rarity, worker.get("gold"), worker.get("card_set"), worker.get("foil")
     )
+    # Foreman capacity depends on copies. An unavailable level only prevents
+    # us from listing the exact abilities when every level has a Land ability.
+    ability_table = detail.get("stats", {}).get("land_abilities")
+    is_ability_holder = row is not None or (
+        level is None and isinstance(ability_table, list) and bool(ability_table) and all(ability_table)
+    )
+    cap, foreman = foreman_cap([{**worker, "bcx_max": bcx_max, "is_ability_holder": is_ability_holder}])
     return {
         "asset_ref": worker.get("asset_ref"),
         # a plot's worker rows carry only the hashed asset_ref, so the RUNI number (the tail of its public card
@@ -387,6 +396,7 @@ def _worker_row(worker: dict[str, Any], level: int | None, skin: str | None, lev
         "foil": worker.get("foil"),
         "bcx": bcx,
         "bcx_max": bcx_max,
+        "foreman_cap": cap if foreman is not None else None,
         "gold": worker.get("gold"),
         "level": level,
         "level_state": level_state,
@@ -403,8 +413,28 @@ def _worker_row(worker: dict[str, Any], level: int | None, skin: str | None, lev
         "abilities_boost": _num(worker.get("card_abilities_boost")),
         "bloodlines_boost": _num(worker.get("card_bloodlines_boost")),
         "land_abilities": row,
-        "is_ability_holder": row is not None,
+        "is_ability_holder": is_ability_holder,
         "sole_holder_for": sole_holder_for(codes, other_codes),
+        "custody": None,  # R-120: set by _plot_row, which knows the plot maintainer
+    }
+
+
+def _worker_custody(worker: dict[str, Any], owned: bool, plot_owner: str | None) -> dict[str, Any] | None:
+    """R-120: say whose card a staked worker is when it is not the plot maintainer's.
+
+    Staking rented or delegated cards is normal use; this only labels them. The facts
+    come from the worker row already captured (`player`, `rental_type`,
+    `expiration_date`), so no new request is made. `None` means the plot maintainer's card,
+    including the maintainer's own card that carries a rental or delegation field: the tag
+    says "not your card", so it is never put on a card the plot maintainer owns.
+    """
+    if owned or (plot_owner and worker.get("player") == plot_owner):
+        return None
+    rented = bool(worker.get("rental_type"))
+    return {
+        "kind": "rented" if rented else "delegated",
+        "owner": worker.get("player") or None,
+        "expires_at": (worker.get("expiration_date") or None) if rented else None,
     }
 
 
@@ -534,6 +564,26 @@ def _worker_power_facts_current(worker: dict[str, Any], plot: dict[str, Any]) ->
     return stamps[0] >= stamps[1]
 
 
+def _terrain_food(facts):
+    if not land199.active():
+        return None
+    terrain = facts.get("terrain")
+    affinity = AFFINITY.get(str(terrain or "").lower())
+    if not affinity:
+        return None
+    element, food, _, _ = affinity
+    status = facts.get("status")
+    if status == "kingdom":
+        return {"element": element, "food": food, "outputs": [
+            {"worksite": "Tax claim", "resources": ["TRIFOIL"]},
+        ]}
+    targets = legal_targets(terrain, status=status, magic_type=facts.get("magic_type")) or []
+    return {"element": element, "food": food, "outputs": [
+        {"worksite": WORKSITE_NAME[target], "resources": list(ORES) if target == "iron" else [target.upper()]}
+        for target in targets if target != "sps"
+    ]}
+
+
 def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed: dict[str, list[dict[str, Any]]],
               level_by_asset: dict[str, int | None], skin_by_asset: dict[str, str | None],
               details_by_id: dict[int, dict[str, Any]],
@@ -545,7 +595,7 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
     # worker_rows (ability_holders, dec, badges, multiplier_parts) still runs exactly
     # as before, since the frontend list/main-table view needs those, just not the
     # raw per-worker identity rows (name/edition/foil/bcx/land_abilities/etc.) that
-    # only the expanded row's worker sub-table renders. Measured against player0006's
+    # only the expanded row's worker sub-table renders. Measured against player0007's
     # 130-plot fully-captured board (2026-08-21): "workers" is 41.6% of total board
     # payload size, the single largest field by a wide margin (next is "capacity" at
     # 7.9%) -- see CHANGELOG.md's entry for the full per-field breakdown.
@@ -579,9 +629,12 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
     worker_rows = []
     for i, (worker, level, level_state) in enumerate(zip(workers, levels, level_states)):
         other_codes = [c for j, c in enumerate(codes_per_worker) if j != i]
-        summary = _worker_row(worker, level, skin_by_asset.get(worker.get("asset_ref")), level_state, details_by_id, other_codes)
-        summary["is_owned"] = (worker.get("player") in (None, facts.get("owner"))
-                               and not worker.get("rental_type") and not worker.get("delegated_to"))
+        owned = (worker.get("player") in (None, facts.get("owner"))
+                 and not worker.get("rental_type") and not worker.get("delegated_to"))
+        summary = _worker_row({**worker, "is_owned": owned}, level,
+                              skin_by_asset.get(worker.get("asset_ref")), level_state, details_by_id, other_codes)
+        summary["is_owned"] = owned
+        summary["custody"] = _worker_custody(worker, owned, facts.get("owner"))
         worker_rows.append(summary)
     if land199.active() and (_num(plot["staking_facts"].get("deed_status_token_boost")) or 0.0):
         status_bonus = _num(plot["staking_facts"].get("deed_status_token_boost")) or 0.0
@@ -620,12 +673,13 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
     # resource-production/food.md, fetched 2026-08-21) states workers consume "Grain
     # at a rate of 0.01 Grain per base production point ... per hour", regardless of
     # what resource the worksite itself produces. `worksite_facts.grain_req_per_hour`
-    # is exactly that hourly rate -- verified against ALL 130 live plots in player0006's
+    # is exactly that hourly rate -- verified against ALL 130 live plots in player0007's
     # account with zero exceptions: grain_req_per_hour == total_base_pp_after_cap *
     # 0.01 * (1 + grain_food_discount + lite_food_discount) (the two known cap
     # residue plots, 7-25-93/7-81-20, only match on base_pp_AFTER_cap, confirming food
     # is priced off the capped total like harvest is). This also matches the exact
     # manually-tracked formula (base_pp * 0.01 = 400 for a 40,000-base_pp plot).
+    # The discount sum itself is `food_discount()`: above 20,000 Base PP the game leaves Light Rationing out (2026-12-24).
     # `worksite_facts.grain_required` (a separate, larger figure -- 8840 for that same
     # plot) is NOT this: it is a constant ~22.1x multiple of grain_req_per_hour across
     # every plot observed, cause not yet understood -- deliberately NOT surfaced here
@@ -703,7 +757,7 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
                     dec_discount=max(0, -(_num(sf.get("dec_stake_needed_discount")) or 0)),
                     plot_totals={"total_base_pp": sf.get("total_base_pp"), "total_base_pp_after_cap": sf.get("total_base_pp_after_cap"),
                                  "total_construction_pp": sf.get("total_construction_pp"), "worker_count": regular_worker_count},
-                    food_discount=(_num(sf.get("grain_food_discount")) or 0) + (_num(sf.get("lite_food_discount")) or 0))
+                    food_discount=food_discount(sf))
                 if facts.get("is_construction") is not True and candidate == building_name and candidate_level == building_level:
                     building = {**target, "specializations": facts.get("building_specializations")}
                 if not lean:
@@ -717,6 +771,9 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
                "shortfall": 0.0, "needed_discount": _num(sf.get("dec_stake_needed_discount"))}
         grain_cost_per_hour = building["food_per_hour"]
         material_costs_per_hour = None
+    # The DEC the game reports as locked in the building itself. It is not the region's worker stake.
+    if (_num(sf.get("building_dec_staked")) or 0) > 0:
+        dec = {**(dec or {}), "building_staked": _num(sf.get("building_dec_staked"))}
 
     diagnostics = [item.get("type") for item in plot.get("diagnostics", [])]
     assets_loaded = (plot.get("asset_fetch") or {}).get("status") == "retrieved"
@@ -893,7 +950,7 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
             resource_ability_rates=_resource_ability_rates(ability_holders, facts.get("resource"), sf.get("card_abilities_boost")),
             first_clear="no_worksite" in diagnostics, rarity=facts.get("rarity"),
             base_pp=sf.get("total_base_pp_after_cap"),
-            food_discount=(_num(sf.get("grain_food_discount")) or 0) + (_num(sf.get("lite_food_discount")) or 0),
+            food_discount=food_discount(sf),
             magic_type=facts.get("magic_type"),
             time_crystal_value=facts.get("time_crystal_value"),
         )
@@ -936,6 +993,8 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
     # only the game's live project. Reuse the swap preview's verified PP math.
     future_work_per_hour = None
     if pending_change is not None:
+        if (_num(sf.get("building_dec_staked")) or 0) > 0:
+            pending_change["replacing_building"] = True
         target = worksite_swap.resource_key(pending_change.get("to"))
         future_work_per_hour = {"resource": target, "value": None, "unscaled": None}
         construction_pp = _num(sf.get("total_construction_pp"))
@@ -975,6 +1034,7 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
         "plot_status": facts.get("status"),
         "occupied": worker_count > 0,
         "terrain": facts.get("terrain"),
+        "terrain_food": _terrain_food(facts),
         "resource": facts.get("resource"),
         "worksite_type": facts.get("worksite_type"),
         "building": building,
@@ -1021,7 +1081,7 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
         # `workers`/`idle_cards` above -- `biome` and `diagnostics` (below) are the
         # only two with ZERO references anywhere in the frontend, list or expanded
         # view alike (confirmed 2026-08-21, not merely "unused in the list"). Measured
-        # against player0022's current bulk-only board: together they're 17.7% of the
+        # against player0026's current bulk-only board: together they're 17.7% of the
         # already-lean per-plot payload (biome 8.1%, diagnostics 9.6%) -- real weight
         # for genuinely dead data. Both stay in the full (non-lean) contract
         # unchanged -- `tests/ceres/test_board_projection.py` still requires the KEYS
@@ -1068,12 +1128,12 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
         "iron_cost_per_hour": (material_costs_per_hour or {}).get("IRON"),
         # (): the Rationing/Light Rationing discount already inside
         # grain_cost_per_hour (a negative fraction, e.g. -0.3), so the tooltip can say so.
-        "food_discount": (_num(sf.get("grain_food_discount")) or 0.0) + (_num(sf.get("lite_food_discount")) or 0.0),
+        "food_discount": food_discount(sf),
         # which card applies each food discount, sent on EVERY row (lean list rows
         # carry no workers), so the food tooltip can name the worker with the Rationing icon.
         "food_discount_cards": [
             {"name": w["name"], "code": code, "rate": rate}
-            for code, plot_rate in (("RATIONING", _num(sf.get("grain_food_discount"))), ("RATIONING_LITE", _num(sf.get("lite_food_discount"))))
+            for code, plot_rate in (("RATIONING", _num(sf.get("grain_food_discount"))), ("RATIONING_LITE", lite_food_discount(sf)))
             if plot_rate
             for w in worker_rows if w.get("name")
             for e in (w.get("land_abilities") or [])
@@ -1087,6 +1147,7 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
             {
                 "asset_ref": w["asset_ref"], "name": w["name"], "card_detail_id": w["card_detail_id"],
                 "level": w["level"], "codes": ability_codes(w["land_abilities"]), "sole_holder_for": w["sole_holder_for"],
+                "foreman_cap": w["foreman_cap"],
                 "land_abilities": w["land_abilities"], "sub_type": w["sub_type"],
             }
             for w in ability_holders
@@ -1497,6 +1558,8 @@ def project_board(report: dict[str, Any], details_by_id: dict[int, dict[str, Any
     total_base = sum(row["base_pp"] or 0.0 for row in plot_rows)
     dec_committed_total = sum(row["dec"]["committed"] or 0.0 for row in plot_rows)
     dec_needed_total = sum(row["dec"]["needed"] or 0.0 for row in plot_rows)
+    regional_dec_values = [row["dec"]["needed"] for row in plot_rows
+                           if not row.get("building") and row["dec"]["needed"] is not None]
     dec_shortfall_total = sum(row["dec"]["shortfall"] or 0.0 for row in plot_rows)
     workers_staked = sum(row["capacity"]["worker_count"] for row in plot_rows)
 
@@ -1564,6 +1627,7 @@ def project_board(report: dict[str, Any], details_by_id: dict[int, dict[str, Any
             "base_pp": total_base,
             "dec_committed": dec_committed_total,
             "dec_needed": dec_needed_total,
+            "regional_dec_needed": sum(regional_dec_values) if regional_dec_values else None,
             "dec_shortfall": dec_shortfall_total,
             "portfolio_dec_efficiency": portfolio_dec_efficiency,
             "portfolio_dec_efficiency_excluded_plots": portfolio_dec_efficiency_excluded_plots,
@@ -1573,7 +1637,7 @@ def project_board(report: dict[str, Any], details_by_id: dict[int, dict[str, Any
             # `[]` below -- so the frontend's "Idle cards (N)" summary is accurate
             # without shipping the array; `GET /api/idle-cards` fetches the real list
             # lazily, only when that <details> section is actually opened (
-            # board-fix batch). Measured live against `player0006`'s fully-captured
+            # board-fix batch). Measured live against `player0007`'s fully-captured
             # account, 2026-08-21: `idle_cards` alone was 3.04 MB of a 3.4 MB total
             # board payload (89%) -- by a wide margin the single biggest field in the
             # ENTIRE response, bigger than every plot row's own "workers" field
@@ -1603,7 +1667,7 @@ def project_single_plot(report: dict[str, Any], deed_uid: str,
     discarding a complete PlotRow for every OTHER plot in the account) just to read
     ONE row back out -- on a 6,303-plot whale that meant 6,302 wasted `_plot_row()`
     calls per click, each doing real work (ability annotation, DEC calc, badge
-    computation). Measured against player0022 (2026-08-21): `project_board()` on the
+    computation). Measured against player0026 (2026-08-21): `project_board()` on the
     full report takes ~0.37s of CPU for all 6,303 plots; this function does the
     equivalent of ONE of those 6,303 `_plot_row()` calls, not all of them, so it
     stays fast regardless of account size. `workers`/`bonus_assets` are still

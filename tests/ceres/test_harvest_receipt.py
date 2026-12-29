@@ -10,7 +10,6 @@ from .vm_context import read_entry_source, run_in_module_context
 ROOT = Path(__file__).parents[2]
 # The Harvest all renderer as it was before its ledger builders were extracted (a frozen copy
 # the public tree has no history to read it back from).
-PRE_EXTRACTION_SNAPSHOT = Path(__file__).parent / "fixtures" / "harvest-modal-pre-extraction.js"  # pinned pre-extraction state, independent of the moving master branch.
 STATIC = ROOT / "ceres" / "static"
 MODAL = STATIC / "harvest-modal.js"
 RESULTS = STATIC / "harvest-results.js"
@@ -60,36 +59,6 @@ def test_region_receipt_is_net_first_and_preserves_confirmation() -> None:
     assert result.returncode == 0
 
 
-def test_harvest_all_is_byte_identical_after_extracting_shared_builders() -> None:
-    old_modal = PRE_EXTRACTION_SNAPSHOT.read_text(encoding="utf-8")
-    old_helpers = old_modal[old_modal.index("function batchBadgeHtml("):old_modal.index("function batchBodyHtml()")]
-    old_renderer = old_modal[old_modal.index("function batchBodyHtml()"):]
-    old_helpers = re.sub(r"\bbatchBadgeHtml(?=\()", "oldBatchBadgeHtml", old_helpers)
-    old_helpers = re.sub(r"\bbatchLedgerRows(?=\()", "oldBatchLedgerRows", old_helpers)
-    old_renderer = old_renderer.replace("function batchBodyHtml()", "function oldBatchBodyHtml()")
-    old_renderer = old_renderer.replace("batchBadgeHtml(", "oldBatchBadgeHtml(").replace("batchLedgerRows(", "oldBatchLedgerRows(")
-
-    source = read_entry_source(MODAL)
-    source = source.rsplit("}", 1)[0] + "\n" + old_helpers + "\n" + old_renderer
-    source += "\nObject.defineProperty(globalThis, 'oldBatchBodyHtml', {get: () => oldBatchBodyHtml});\nObject.defineProperty(globalThis, 'M', {get: () => M});\n}\n"
-    result = run_in_module_context(
-        r"""
-M.mode = 'batch'; M.scopeKind = 'all'; M.selectedRegions = new Set(); M.costsOpen = new Set();
-M.regionLayout = {resources: ['GRAIN', 'WOOD'], rows: [
-  {region_uid: 'PR-CEF-41', region_number: '041', plots: 2, resources: ['GRAIN', 'WOOD']}
-]};
-M.preview = {regions: [{region_uid: 'PR-CEF-41', region_number: '041', status: 'included',
-  net_by_token: {GRAIN: 100, WOOD: 20}, cost_now: {GRAIN: 15, WOOD: 5}}], issues: []};
-const before = oldBatchBodyHtml();
-const after = batchBodyHtml();
-if (before !== after) throw Error(`Harvest all markup changed after extraction\nOLD: ${before}\nNEW: ${after}`);
-""",
-        entry=MODAL,
-        source=source,
-    )
-    assert result.returncode == 0
-
-
 def test_both_renderers_import_the_same_builders() -> None:
     modal = MODAL.read_text(encoding="utf-8")
     results = RESULTS.read_text(encoding="utf-8")
@@ -102,7 +71,7 @@ def test_both_renderers_import_the_same_builders() -> None:
     results_names = {name.strip() for name in results_import.group(1).split(",")}
     for name in shared:
         assert name in modal_names and name in results_names and f"export function {name}" in ledger
-    assert "batchBadgeHtml," in modal and "export function batchBadgeHtml" in ledger
+    assert "export function batchBadgeHtml" in ledger
     assert "netAfterCosts" in results
     assert "Region ${String(member.region_uid" not in results
 

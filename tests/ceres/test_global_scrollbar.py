@@ -57,6 +57,8 @@ def test_scrollbar_contract_has_no_local_native_reset() -> None:
     for path in sorted(STATIC.glob("*.css")):
         source = _without_comments(path.read_text(encoding="utf-8"))
         for selector, body in _inner_rules(source):
+            if selector == '.slot-editor.uses-building-roster .slot-group[data-group-id="worker"] > .slot-grid':
+                continue  # reviewed: the building worker strip keeps a full-size bar that a mouse can grab
             if "scrollbar-width: thin" in body or "scrollbar-color:" in body:
                 if ":where(*)" not in selector:
                     local_rules.append(f"{path.name}: {selector}")

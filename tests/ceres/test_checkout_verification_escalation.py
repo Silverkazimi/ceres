@@ -14,7 +14,7 @@ import pytest
 from playwright.sync_api import Browser, Page
 
 from .conftest import settle, spawn_live_ceres, wait_for_board
-from .stage_harness import hide_running_constructions
+from .stage_harness import changes_result, hide_running_constructions
 
 
 @pytest.fixture(scope="module")
@@ -144,30 +144,27 @@ def test_checkout_verification_escalates_on_scheduled_checks(
     panel.locator("button[data-op-action='confirm']").wait_for(timeout=30_000)
     panel.locator("button[data-op-action='confirm']").click()
 
-    banner = page.locator("#ceres-confirmation-banner.phase-pending")
-    banner.wait_for(state="visible", timeout=30_000)
-    assert page.locator("#ceres-confirmation-banner [data-confirmation-action='retry-verification']").count() == 0
+    changes_result(page, "Waiting for the game", text="Not confirmed yet")
+    assert page.locator("#checkout-panel [data-ch-transaction-retry]").count() == 0
     page.screenshot(path=str(tmp_path / "pending_change_check_again.png"))
 
-    page.locator("#ceres-confirmation-banner.phase-pending-escalated").wait_for(timeout=30_000)
+    status = changes_result(page, "Waiting for the game", text="Still not confirmed")
     assert attempts_seen[:5] == [1, 2, 3, 4, 5]
     page.screenshot(path=str(tmp_path / "escalated_pending.png"))
 
     # The abandoned-chunk defect this whole surface guards against: nothing must
     # have been aborted -- the Confirm/broadcast button was consumed by the single
     # real broadcast, never re-shown as if the batch had failed.
-    assert page.locator("#ceres-confirmation-banner.phase-mismatch").count() == 0
+    assert status.get_attribute("data-tone") == "wait"
     page.close()
 
 
 @pytest.mark.parametrize("operation_id", ["sm_stake_change", "sm_land_operation"])
-def test_escalation_schedule_is_stake_only_for_the_settle_floor(
+def test_checks_go_on_after_the_escalated_wording(
     live_browser: tuple[Browser, str], operation_id: str,
 ) -> None:
-    """Guard 5. Mutation evidence: restore the unconditional escalation stop, or widen the
-    carve-out to every family; the stake row then misses attempt 6, or the worksite row polls
-    past escalation. The check uses observed poll requests and the exposed poller map, not a
-    source position or a state-only assertion."""
+    """Guard 5. Mutation evidence: restore the escalation stop; the stake row then misses attempt 6.
+    The check uses observed poll requests, not a source position or a state-only assertion."""
     page = _page(live_browser, compressed_schedule=True)
     index, deed_uid, detail = _runi_plot(page)
     runi_uid = next(worker["asset_ref"] for worker in detail.get("workers", []) if int(worker.get("slot", -1)) == 0)
@@ -219,16 +216,19 @@ def test_escalation_schedule_is_stake_only_for_the_settle_floor(
     panel.locator("button[data-op-action='confirm']").click()
 
     if operation_id == "sm_stake_change":
-        page.locator("#ceres-confirmation-banner.phase-mismatch").wait_for(timeout=30_000)
+        changes_result(page, "Not applied")
         assert attempts == [1, 2, 3, 4, 5, 6]
         assert page.evaluate("window.__floorBroadcastCount") == 1
         # A not-applied verdict clears the tx marker but keeps the staged
         # change available for review; the power tile still shows Core only.
         page.locator("tr.expand-row").nth(index).locator(".slot-power[data-power-state='core-only']").wait_for(timeout=30_000)
     else:
-        page.locator("#ceres-confirmation-banner.phase-pending-escalated").wait_for(timeout=30_000)
+        changes_result(page, "Waiting for the game", text="Still not confirmed")
+        while len(attempts) < 5:
+            page.wait_for_event("request", lambda request: "/api/op-verify" in request.url, timeout=30_000)
         settle(page)
-        assert attempts == [1, 2, 3, 4, 5]
+        # Since the reading never pauses: it goes on after the escalated wording, without a second signature.
+        assert attempts == list(range(1, len(attempts) + 1)) and len(attempts) >= 5
         assert page.evaluate("window.__floorBroadcastCount") == 1
-        assert page.locator("#ceres-confirmation-banner [data-confirmation-action='retry-verification']").count() == 0
+        assert page.locator("#checkout-panel [data-ch-transaction-retry]").count() == 0
     page.close()

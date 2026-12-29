@@ -81,7 +81,7 @@ def test_staging_a_tile_change_renders_badges_in_the_facts_row(
         "sel => [...document.querySelectorAll(sel)].map(e => e.textContent.trim())", BADGES
     )
     assert badges, "staging a tile change rendered no badge on the worker controls line"
-    assert any("Base" in b for b in badges), badges
+    assert not any("Base" in b for b in badges), badges
 
 
 def test_badges_never_wrap_the_facts_row_or_overflow_full_hd(

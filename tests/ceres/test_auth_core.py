@@ -113,13 +113,12 @@ def test_a_challenge_is_used_once_is_bound_to_its_browser_and_expires():
         store.take(again.challenge_id, verifier, now=3002.0)     # attempts used up: gone
 
 
-def test_sessions_are_memory_only_idle_and_absolute_limited_and_revocable():
+def test_sessions_are_memory_only_limited_and_revocable():
     sessions = auth.Sessions()
     token = sessions.create("alice", now=0.0)
     assert sessions.account_for(token, now=10.0) == "alice"
     assert sessions.account_for(token + "x", now=10.0) is None and sessions.account_for(None, now=10.0) is None
-    assert sessions.account_for(token, now=10.0 + auth.SESSION_IDLE_SECONDS + 1) is None            # idle
-    kept = sessions.create("bob", now=0.0)
+    kept = sessions.create("bob", now=0.0, wallet="hiveauth")
     now = 0.0
     while now < auth.SESSION_MAX_SECONDS:
         now += 600
