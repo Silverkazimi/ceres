@@ -14,7 +14,7 @@ def test_wallet_tabs_include_registered_zero_tiles_and_every_held_real_shape_sym
                                {"symbol": "TIN", "amount": "2.5"},
                                {"symbol": "MYSTERY99", "amount": "0"}]},
         {"uid": "PR-SYN-902", "plots_owned": 0,
-         "resource_balances": [{"symbol": "RESEARCHP", "amount": 4}]},
+         "resource_balances": [{"symbol": "RESEARCHP", "amount": 4}, {"symbol": "MYSTERY100", "amount": 4}]},
     ]}
     wallet = {"regions": regions_section(payload)}
     body = f"syncWalletTabs({json.dumps(wallet)}); process.stdout.write(JSON.stringify(WALLET_TABS));"
@@ -24,5 +24,6 @@ def test_wallet_tabs_include_registered_zero_tiles_and_every_held_real_shape_sym
 
     assert tabs[:9] == list(resources.ORDERS["wallet_tabs"][:9])
     assert set(resources.NEW_LAND199_SYMBOLS) <= set(tabs)  # retain zero-balance tiles
-    assert {"TIN", "RESEARCHP"} <= set(tabs)  # held across any region, even before registry metadata exists
+    assert "RESEARCHP" not in tabs  # maintainer, 26 Dec 2026: research points are no balance
+    assert {"TIN", "MYSTERY100"} <= set(tabs)  # held across any region, even before registry metadata exists
     assert "MYSTERY99" not in tabs  # unknown zero balances do not create tabs

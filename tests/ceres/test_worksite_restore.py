@@ -19,7 +19,7 @@ context.AbortController = class {{ constructor() {{ this.signal = {{}}; }} abort
 context.queueMicrotask = queueMicrotask;
 context.__ceresListeners = __ceresListeners;
 context.__worksiteResponses = {responses};
-context.fetch = async () => context.__worksiteResponses.shift() || {{ ok: false, status: 503, json: async () => ({{}}) }};
+context.fetch = async (url) => (String(url).includes('/api/auth/session') ? {{ ok: true, status: 204 }} : context.__worksiteResponses.shift()) || {{ ok: false, status: 503, json: async () => ({{}}) }};
 context.document.body.appendChild = (node) => {{ context.__lastToast = node; }};
 """
 
@@ -39,7 +39,7 @@ context.fetch = async (url) => {{
       ? {{ ok: true, status: 200, json: async () => ({{ state: 'running', board_ready: true, latest_snapshot: {{ token: 'capture-1' }} }}) }}
       : {{ ok: true, status: 200, json: async () => ({{ state: 'idle', latest_snapshot: {{ token: 'capture-1' }} }}) }};
   }}
-  if (path.includes('/api/board')) return {{ ok: true, status: 200, json: async () => ({{ player: 'player0006', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}], totals: {{}}, notices: [], sortable: [], notice_catalog: {{}} }}) }};
+  if (path.includes('/api/board')) return {{ ok: true, status: 200, json: async () => ({{ player: 'player0007', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}], totals: {{}}, notices: [], sortable: [], notice_catalog: {{}} }}) }};
   if (path.includes('/api/plots/D-1')) {{
     context.__worksiteDetailCalls += 1;
     if (context.__worksiteDetailCalls <= 3) return {{ ok: false, status: 503, json: async () => ({{}}) }};
@@ -78,9 +78,9 @@ def test_worksite_restore_retries_transient_read_with_success_toast_and_restores
     run_in_module_context(
         f"""
         (async () => {{
-        CURRENT_PLAYER = 'player0006';
-        BOARD = {{ player: 'player0006', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
-        localStorage.setItem('ceres:stage-plan:v1:player0006', JSON.stringify({{
+        CURRENT_PLAYER = 'player0007';
+        BOARD = {{ player: 'player0007', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
+        localStorage.setItem('ceres:stage-plan:v1:player0007', JSON.stringify({{
           version: 1, revision: 1, plans: {{}}, dropped: {{}},
           worksites: {{ 'D-1': {{ deed_uid: 'D-1', target: 'stone', targetLabel: 'Quarry', firstClear: false, timeCrystals: 0 }} }}
         }}));
@@ -104,9 +104,9 @@ def test_worksite_restore_keeps_failed_read_pending_then_rechecks_on_board_revea
     run_in_module_context(
         f"""
         (async () => {{
-        CURRENT_PLAYER = 'player0006';
-        BOARD = {{ player: 'player0006', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
-        localStorage.setItem('ceres:stage-plan:v1:player0006', JSON.stringify({{
+        CURRENT_PLAYER = 'player0007';
+        BOARD = {{ player: 'player0007', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
+        localStorage.setItem('ceres:stage-plan:v1:player0007', JSON.stringify({{
           version: 1, revision: 1, plans: {{}}, dropped: {{}},
           worksites: {{ 'D-1': {{ deed_uid: 'D-1', target: 'stone', targetLabel: 'Quarry', firstClear: false, timeCrystals: 0 }} }}
         }}));
@@ -133,9 +133,9 @@ def test_worksite_restore_drops_only_a_successful_contradiction() -> None:
     run_in_module_context(
         """
         (async () => {
-        CURRENT_PLAYER = 'player0006';
-        BOARD = { player: 'player0006', generated_at: 'capture-1', plots: [{ deed_uid: 'D-1' }] };
-        localStorage.setItem('ceres:stage-plan:v1:player0006', JSON.stringify({
+        CURRENT_PLAYER = 'player0007';
+        BOARD = { player: 'player0007', generated_at: 'capture-1', plots: [{ deed_uid: 'D-1' }] };
+        localStorage.setItem('ceres:stage-plan:v1:player0007', JSON.stringify({
           version: 1, revision: 1, plans: {}, dropped: {},
           worksites: { 'D-1': { deed_uid: 'D-1', target: 'stone', targetLabel: 'Quarry', firstClear: false, timeCrystals: 0 } }
         }));
@@ -159,9 +159,9 @@ def test_worksite_restore_rechecks_after_final_capture_settles() -> None:
     run_in_module_context(
         f"""
         (async () => {{
-        CURRENT_PLAYER = 'player0006';
-        BOARD = {{ player: 'player0006', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
-        localStorage.setItem('ceres:stage-plan:v1:player0006', JSON.stringify({{
+        CURRENT_PLAYER = 'player0007';
+        BOARD = {{ player: 'player0007', generated_at: 'capture-1', plots: [{{ deed_uid: 'D-1' }}] }};
+        localStorage.setItem('ceres:stage-plan:v1:player0007', JSON.stringify({{
           version: 1, revision: 1, plans: {{}}, dropped: {{}},
           worksites: {{ 'D-1': {{ deed_uid: 'D-1', target: 'stone', targetLabel: 'Quarry', firstClear: false, timeCrystals: 0 }} }}
         }}));
@@ -187,15 +187,16 @@ def test_board_emits_the_final_capture_signal_after_settle() -> None:
           for (const listener of (__ceresListeners[event.type] || [])) listener(event);
           return true;
         }};
-        CURRENT_PLAYER = 'player0006';
-        localStorage.setItem('ceres:stage-plan:v1:player0006', JSON.stringify({{
+        CURRENT_PLAYER = 'player0007';
+        localStorage.setItem('ceres:stage-plan:v1:player0007', JSON.stringify({{
           version: 1, revision: 1, plans: {{}}, dropped: {{}},
           worksites: {{ 'D-1': {{ deed_uid: 'D-1', target: 'stone', targetLabel: 'Quarry', firstClear: false, timeCrystals: 0 }} }}
         }}));
         await loadBoard();
         if (events.filter((type) => type === 'ceres:board-revealed').length !== 1) throw new Error('board reveal signal did not fire once');
         if (events.filter((type) => type === 'ceres:board-capture-settled').length !== 1) throw new Error('capture-settled signal did not fire once');
-        await new Promise((resolve) => setTimeout(resolve, 1200));
+        // The re-check runs at once, or on the next saved-check delay when a check was already running.
+        for (let i = 0; i < 80 && pendingWorksitePlanCount() !== 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
         if (__worksiteDetailCalls !== 4) throw new Error('capture-settled retry did not re-run the worksite detail read');
         if (pendingWorksitePlanCount() !== 0) throw new Error('capture-settled retry did not clear the pending worksite');
         if (CERES_STAGED_WORKSITES.get('D-1')?.target !== 'stone') throw new Error('capture-settled retry did not restore the worksite');

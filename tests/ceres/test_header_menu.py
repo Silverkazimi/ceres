@@ -25,10 +25,18 @@ MENU = STATIC / "header-menu.js"
 # comments and with whitespace runs collapsed (_code_lines): the public export rewrites comments (ticket ids, wording), and
 # this check must hold on the private tree and on the export alike; markup and rules are hashed byte for byte otherwise.
 PLAYER_SWITCH_SHA = {
-    "index.html": "9f73f629607796631698eaaa1ae4f1416fab9f05a0791078570d17a7c13006b5",
-    "cards.html": "b9055defc9a666b6c3759710aa40c6d4410a2d667286f6919eb693d0409d83b0",
+    # Re-pinned 2026-12-28: only the account button inside it changed, to "Log in" (one login, maintainer); the player field is the same.
+    "index.html": "17beaa0957dffa219ffa5500a829cf11008c73492e923513b5438eb092daa4d9",
+    "cards.html": "ced892177549a90544a8ccdb5c772818ac7caebcbf4fd9d0fa47a4be84d474e7",
 }
-PLAYER_CSS_SHA = "ff399efb288d475f2cf5251ab49fad6e09463bf6298dd0c4c624de7fecca79c1"
+# Re-pinned 2026-12-21 (speed review #1, maintainer decision): the one phone-tier `:has()` player rule moved verbatim from
+# ceres.css into ceres-phone.css, which is cascaded right after it. The 33 lines are the same as the 1.0.1 hash
+# ff399efb288d... covered (checked line for line); only their order changed, so the hash is taken in cascade order
+# ceres.css first, then ceres-phone.css.
+PLAYER_CSS_SHA = "faa36111795f7c71b58724eea48385cc808df679f1500f2537e435cab225c6cb"
+# Re-pinned 2026-12-24 after a line-by-line check: the 22 December polish moved the board's avatar to the right end of
+# the field and replaced the go button with Enter. Same avatar rules otherwise, refresh ring included.
+PHONE_CSS = STATIC / "ceres-phone.css"
 BLOCK_START = "header.board-header :is(.hdr-menu-btn, .hdr-place, .hdr-label) {"
 BLOCK_END = "#worksite-modal-overlay .worksite-modal-body {"
 DESKTOP = "html:not(.ceres-lw-le-1279)"
@@ -85,7 +93,8 @@ def test_player_field_with_avatar_ring_is_the_same_markup_on_both_pages():
 def test_player_field_css_is_unchanged_and_design_4_only_moves_it():
     css = CSS.read_text(encoding="utf-8")
     before_block = css[:css.index(BLOCK_START)]
-    lines = [line for line in _code_lines(before_block) if re.search(r"player-avatar|player-switch|player-input|player-go", line)]
+    lines = [line for line in _code_lines(before_block + "\n" + PHONE_CSS.read_text(encoding="utf-8"))
+             if re.search(r"player-avatar|player-switch|player-input|player-go", line)]
     assert hashlib.sha256("\n".join(lines).encode()).hexdigest() == PLAYER_CSS_SHA
     touching = [(sel, body) for sel, body in _rules(_block()) if re.search(r"player-(avatar|switch|input|go)", sel)]
     assert touching == [(f"{DESKTOP} header.board-header .player-switch", "order: 5;")]
@@ -103,7 +112,8 @@ def test_menu_button_and_page_name_markup_on_both_pages():
         assert 'id="page-switch-plots"' in row and 'id="page-switch-cards"' in row
     board_row = _header_row(INDEX.read_text(encoding="utf-8"))
     assert 'id="account-menu-btn"' in board_row and 'id="checkout-btn"' in board_row
-    assert re.search(r'id="harvest-btn"[^>]*>', board_row) and '<span class="hdr-label">Harvest</span>' in board_row
+    board_harvest = re.search(r'<button[^>]*id="harvest-btn"[^>]*>', board_row).group(0)  # icon only on the board since 22 December
+    assert 'data-control-mode="icon"' in board_harvest and 'aria-label="Harvest"' in board_harvest
     cards_row = _header_row(CARDS.read_text(encoding="utf-8"))
     assert all(f'id="{i}"' in cards_row for i in ("cb-mode-cards", "cb-mode-market", "cb-mode-purchases"))
     harvest = re.search(r'<button type="button" class="harvest-header-btn[^>]*id="cb-harvest-btn"[^>]*>', cards_row).group(0)
@@ -124,7 +134,7 @@ def test_desktop_rules_never_reach_the_phone_header():
             continue  # the panel only opens from the desktop-only Menu button
         assert all(part.startswith(DESKTOP) for part in _selector_parts(selector)), selector
     hides = {sel: body for sel, body in rules}
-    assert hides[f"{DESKTOP} header.board-header :is(.ceres-page-switch, .cb-mode, #account-menu-btn)"] == "display: none;"
+    assert hides[f"{DESKTOP} header.board-header :is(.ceres-page-switch, .cb-mode)"] == "display: none;"
     assert hides[f'{DESKTOP} header.board-header #checkout-btn.is-icon-only:not([aria-expanded="true"])'] == "display: none;"
     # Find combinables: hidden on desktop by the Cards page's own sheet (ceres.css carries no .card-browser rule, )
     cards_rules = dict(_rules((STATIC / "card-browser.css").read_text(encoding="utf-8")))
@@ -164,7 +174,7 @@ console.log(JSON.stringify({ html, groups: HDR_MENU_GROUPS, places }));
         ("Tools", "planning", "Planning", "Plan placements on this board"),  # IN-0267 Q1
         ("Tools", "combine", "Find combinables", "Cards you can combine"),
         ("Player", "refresh", "Refresh", "Reload this player’s data"),
-        ("Player", "account", "Account", "Sign in and your keys"),
+        ("Player", "account", "Account", "Log in, log out, saved data"),
     ]
     html = got["html"]
     assert html.count('data-menu-entry="') == 10 and html.count('aria-current="page"') == 1
@@ -215,7 +225,7 @@ def test_cards_entries_press_todays_controls():
     block = src[start:src.index("} });", start)]
     for key, target in (("myCards", "viewButton('cb-mode-cards')"), ("market", "viewButton('cb-mode-market')"),
                         ("purchases", "viewButton('cb-mode-purchases')"), ("refresh", "viewButton('player-avatar')"),
-                        ("harvest", "toBoard('harvest')"), ("changes", "toBoard('changes')"), ("account", "toBoard('account')"),
+                        ("harvest", "toBoard('harvest')"), ("changes", "toBoard('changes')"), ("account", "$('account-menu-btn')?.click()"),
                         ("planning", "toBoard('planning')")):
         assert re.search(rf"{key}: (\(\) => )?{re.escape(target)}", block), key
     assert "const pill = $('cb-mode-combine');" in block and "pill.click();" in block
@@ -225,7 +235,7 @@ def test_cards_entries_press_todays_controls():
     assert "if (fromUrl === 'combine') return 'cards';" in (STATIC / "card-market.js").read_text(encoding="utf-8")
 
 
-def test_account_panel_hangs_from_menu_when_its_button_is_hidden():
+def test_account_panel_hangs_from_the_account_button():
+    """Owner, 28 Dec 2026: the header always says who is logged in, so the button is shown on desktop too and carries its own panel."""
     src = (STATIC / "account-menu.js").read_text(encoding="utf-8")
-    assert "return (button?.getClientRects?.().length ? button : document.getElementById('hdr-menu-btn')) || button;" in src
-    assert "const box = anchor().getBoundingClientRect();" in src and "anchor()?.focus?.({ preventScroll: true });" in src
+    assert "const box = button.getBoundingClientRect();" in src and "button?.focus?.({ preventScroll: true });" in src

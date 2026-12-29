@@ -576,6 +576,48 @@
   "byte_size": 29712
  },
  {
+  "path": "resources/basalt_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/basalt_200.webp",
+  "sha256": "2c777b088a39bd08c783f0681746db47306cbfce61f81f952aa9f361a8e69f1b",
+  "byte_size": 5566
+ },
+ {
+  "path": "resources/bread_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/bread_200.webp",
+  "sha256": "e5aad58af58b98bf754eaf501e8ffc7f831434a74cb1a08ca92528da88013738",
+  "byte_size": 5306
+ },
+ {
+  "path": "resources/cbar_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/cbar_200.webp",
+  "sha256": "df9970118bfc4178148fbbda4a2494d24c44a12a8fbbd5d6eb349394bb7732fc",
+  "byte_size": 5868
+ },
+ {
+  "path": "resources/copper_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/copper_200.webp",
+  "sha256": "4967c12d7bf43dd2f521d182ff08a28117dde2a856873994caa5142728200b2e",
+  "byte_size": 7204
+ },
+ {
+  "path": "resources/dreidak_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/dreidak_200.webp",
+  "sha256": "28e2df0b267889453cb35cb9a994cd207b72c066102cd3caaba0ff43245c78ca",
+  "byte_size": 5984
+ },
+ {
+  "path": "resources/essence_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/essence_200.webp",
+  "sha256": "6759871abad20150afadcaec57053cecd311906a4824814dea37888ede2cd98f",
+  "byte_size": 11620
+ },
+ {
+  "path": "resources/froxmash_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/froxmash_200.webp",
+  "sha256": "dc2aeb4959b41b71a422555139b0b8705db8e2a4d45bf05fd83e0d91dcd475f4",
+  "byte_size": 6862
+ },
+ {
   "path": "resources/grain-cdn-original.png",
   "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/grain.png",
   "sha256": "56c5b3c7fb71b0ab147b5df0ad457a06ab066294d9cc0c9494e04c30892ac896",
@@ -586,6 +628,90 @@
   "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/grain.png",
   "sha256": "56c5b3c7fb71b0ab147b5df0ad457a06ab066294d9cc0c9494e04c30892ac896",
   "byte_size": 186048
+ },
+ {
+  "path": "resources/granite_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/granite_200.webp",
+  "sha256": "ae2dd69607e65ab41ca63f99d6d46f64b12b361ac7e70b8d9d42c43a5e39e3fe",
+  "byte_size": 6894
+ },
+ {
+  "path": "resources/helio_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/helio_200.webp",
+  "sha256": "ee86325d1ee04439d52239d897ac336693e981bde8c118c7edb88dad8908cdb5",
+  "byte_size": 10654
+ },
+ {
+  "path": "resources/hematite_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/hematite_200.webp",
+  "sha256": "f2cdcd7f9599cf34cb6ab98561e9e4ee7ab2a5872009719c9a61becff04af835",
+  "byte_size": 5270
+ },
+ {
+  "path": "resources/ibar_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/ibar_200.webp",
+  "sha256": "02723f7b024955075e5002f425fbeba891ecddd6c8411075a2b974beba7f43d8",
+  "byte_size": 5044
+ },
+ {
+  "path": "resources/icon_land-resource_time-crystal.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/icon_land-resource_time-crystal.png",
+  "sha256": "65039adc87f51c4e15f6c7eba497f3c29f6e8ef4bb4f7d88b0c1109b24ab5771",
+  "byte_size": 33332
+ },
+ {
+  "path": "resources/img_auction-marks_400.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/img_auction-marks_400.webp",
+  "sha256": "f215906e9e1c6816b66db54004523e6911f1c5b8f7b35b0aea92a1dddd202479",
+  "byte_size": 30848
+ },
+ {
+  "path": "resources/img_capacity-flux_400.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/img_capacity-flux_400.webp",
+  "sha256": "b859e5bee95f1a49db54cbfec98048f6c2919069cdd330835c40a98917252fb1",
+  "byte_size": 39534
+ },
+ {
+  "path": "resources/img_fortune-ticket_400.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/img_fortune-ticket_400.webp",
+  "sha256": "16f642e72ed39783b24c7853001d1b88fc69baf2f55d7c4e499b8d1b5f4d3cd9",
+  "byte_size": 34048
+ },
+ {
+  "path": "resources/img_lustrous-potion_400.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/img_lustrous-potion_400.webp",
+  "sha256": "a7950e8438f538ce75ec1594c79b3f527121953922a255650098e54ff7de6d36",
+  "byte_size": 30710
+ },
+ {
+  "path": "resources/img_midnight-potion_400.png",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/img_midnight-potion_400.png",
+  "sha256": "803921a3df1f1fe1279c58bfbf8feec6ce3a705f2d81248931ed3e890d77ee36",
+  "byte_size": 56693
+ },
+ {
+  "path": "resources/img_phoenix-ashes_400.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/img_phoenix-ashes_400.webp",
+  "sha256": "46defb4fb14fe62dda371d6257a0e2bb021ef43986c34083df719d7a416b0421",
+  "byte_size": 35584
+ },
+ {
+  "path": "resources/img_polymorph-potion_400.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/img_polymorph-potion_400.webp",
+  "sha256": "526198081544543d01f3404cfcb48e731cf4cf0662d2e238ececcf58d2da7caf",
+  "byte_size": 34294
+ },
+ {
+  "path": "resources/img_resource_cinder.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/img_resource_cinder.webp",
+  "sha256": "56267e95d463dea61d264452be0f1d04201d8f19dfe3b0f3e7e68f02f3c1283f",
+  "byte_size": 10540
+ },
+ {
+  "path": "resources/img_wagon-kit_400.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/img_wagon-kit_400.webp",
+  "sha256": "9f7aba19218b7eec3b0b33e703d4cebaaf78c2635ed1499289247c7af713a428",
+  "byte_size": 34380
  },
  {
   "path": "resources/iron_200.webp",
@@ -600,16 +726,106 @@
   "byte_size": 11126
  },
  {
+  "path": "resources/karnmix_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/karnmix_200.webp",
+  "sha256": "ef571e2d60d4d2fbde487aa2516e47162578090841ac87ab3fa983c23f136a57",
+  "byte_size": 6832
+ },
+ {
+  "path": "resources/lathemeal_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/lathemeal_200.webp",
+  "sha256": "2c86dd8cbab2743c9b51527eee3b0bc4ba4fe1497ed87144eadf470e9bf0dd03",
+  "byte_size": 6470
+ },
+ {
+  "path": "resources/limestone_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/limestone_200.webp",
+  "sha256": "ed9273173443f4b0f390d2f924812e03a95153416eb175c462567879814bee0f",
+  "byte_size": 6370
+ },
+ {
+  "path": "resources/obsidian_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/obsidian_200.webp",
+  "sha256": "67a8d8da8288e3be30f6f0e692d97d7da98c04ddf7ce88f3d2e9f0d2f0a62184",
+  "byte_size": 7016
+ },
+ {
+  "path": "resources/ore_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/ore_200.webp",
+  "sha256": "1caeed2a5cf4cf144e1194b7871872b8802674857539d8e869f937d3c3b86930",
+  "byte_size": 5036
+ },
+ {
+  "path": "resources/pie_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/pie_200.webp",
+  "sha256": "d8ac4acd86480d3176db24dc5e03b47056dd78e31b79db6149ed516d07d85821",
+  "byte_size": 7228
+ },
+ {
+  "path": "resources/plank_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/plank_200.webp",
+  "sha256": "1ce61025713c7caec14afb458a19c216ec4a9b7db4d6230d5b48e6e671e8697d",
+  "byte_size": 5732
+ },
+ {
+  "path": "resources/quartz_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/quartz_200.webp",
+  "sha256": "760128713343fb809aee441edf7a17a7a405890fd7344de128559d20eb088eb4",
+  "byte_size": 6160
+ },
+ {
+  "path": "resources/rbar_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/rbar_200.webp",
+  "sha256": "a2cd903e78faaba5f5ac4f13aa9bd16efeb08438bf72d4777412688cce9c4e75",
+  "byte_size": 4868
+ },
+ {
   "path": "resources/research.png",
   "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/research.png",
   "sha256": "8894a59f09f47337aacadf1060c77e31e18500ad0702299735f63c27ddfe9641",
   "byte_size": 40379
  },
  {
+  "path": "resources/rhodium_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/rhodium_200.webp",
+  "sha256": "883e7efb8aa195e26b0e89c0cc9cf980dcc6b430f59b1bfe3ea67490920b21e6",
+  "byte_size": 4856
+ },
+ {
+  "path": "resources/sandstone_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/sandstone_200.webp",
+  "sha256": "16787b605b3ee07685370724937c36afdad8091fe7abd32cab2e9a3fd1938c57",
+  "byte_size": 8080
+ },
+ {
+  "path": "resources/seed_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/seed_200.webp",
+  "sha256": "8549312d9ce74fbc07c8619dfa6cdd55bf7b4a105e3354d889cd61c1558b0eb3",
+  "byte_size": 8520
+ },
+ {
+  "path": "resources/soul_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/soul_200.webp",
+  "sha256": "d77018c1d80eefa94013fef45adf9d9dd9920ec68e110902b498d38e03bb3572",
+  "byte_size": 12408
+ },
+ {
+  "path": "resources/sparkstone_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/sparkstone_200.webp",
+  "sha256": "402d423c9f026e0b8d52686d34ff89bf2626af27e8f6c06d03a7d4b630224a22",
+  "byte_size": 7062
+ },
+ {
   "path": "resources/sps.png",
   "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/sps.png",
   "sha256": "b03802c56244d38696f12bb6db448e05e5bd60746252a7e7806d771164e64d6f",
   "byte_size": 43343
+ },
+ {
+  "path": "resources/stew_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/stew_200.webp",
+  "sha256": "d74b8406366e48359eab0a7ef874e7f5c06237e8c78873058a6ad22ff73fd2f3",
+  "byte_size": 6590
  },
  {
   "path": "resources/stone_200.webp",
@@ -622,6 +838,72 @@
   "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/stone_500.webp",
   "sha256": "f647c6b5e642bccaf3bb3c2a8d9f9921f53207eb1211873dd63e9445d92bad26",
   "byte_size": 7504
+ },
+ {
+  "path": "resources/storm_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/storm_200.webp",
+  "sha256": "aff7b6ee615b0a5439208d587f403ba41b5c1fb6bc552df2799a880f39005faa",
+  "byte_size": 5936
+ },
+ {
+  "path": "resources/tbar_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/tbar_200.webp",
+  "sha256": "4f85836357668d99ded7e8d62385b611e8d30ffd91b058c31a50e68b7326c51b",
+  "byte_size": 5658
+ },
+ {
+  "path": "resources/tin_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/tin_200.webp",
+  "sha256": "8ad4535d7b7f04ae96fba8667887dff4e530e5054afa7acf6401e1caa615f4ae",
+  "byte_size": 5766
+ },
+ {
+  "path": "resources/trifoil_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/trifoil_200.webp",
+  "sha256": "92a3c3455c4841a650ea094c9c43cbb744a66f4d4a4373ab6a10c56595d27bf2",
+  "byte_size": 5642
+ },
+ {
+  "path": "resources/unbind_common.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/unbind_common.webp",
+  "sha256": "cba2431d738ceb3bca614bd5245c34c2f86897bcfeda2681ee84916cecb2591c",
+  "byte_size": 7608
+ },
+ {
+  "path": "resources/unbind_epic.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/unbind_epic.webp",
+  "sha256": "14e6ffa0f0dfb0a2fb97f187d14d24211da48ceadff486c2a9590d4df5952e34",
+  "byte_size": 7622
+ },
+ {
+  "path": "resources/unbind_legendary.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/unbind_legendary.webp",
+  "sha256": "88819a2a4bd6cda9d3d1374692771721f8b2f9f6b02eea6d946d0ae592e7cca2",
+  "byte_size": 7718
+ },
+ {
+  "path": "resources/unbind_rare.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/icons/unbind_rare.webp",
+  "sha256": "c235f7e5e594a6ecc4efb0d376a598c9dd006f1ee041e71469dba4b273d54535",
+  "byte_size": 7650
+ },
+ {
+  "path": "resources/vanadium_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/vanadium_200.webp",
+  "sha256": "a88b0b58c68cdc0025f86d8233dda3fde888d74002f9fa463a25af9feecfb903",
+  "byte_size": 5934
+ },
+ {
+  "path": "resources/vbar_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/vbar_200.webp",
+  "sha256": "661ab155761829d8f884097a6f356a1796cd740b3698ff551898f0b43eeeadbb",
+  "byte_size": 5708
+ },
+ {
+  "path": "resources/virtulium_200.webp",
+  "source_url": "https://d36mxiodymuqjm.cloudfront.net/website/land/resources/virtulium_200.webp",
+  "sha256": "e1bb53714ab0ea9899b7f249bb9c6324939ea46e2d7cc03324d1fd7c38b79c35",
+  "byte_size": 13200
  },
  {
   "path": "resources/voucher.svg",

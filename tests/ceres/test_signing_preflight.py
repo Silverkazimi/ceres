@@ -19,26 +19,26 @@ from tests.ceres.test_building_ops import _building_report
 def test_timed_worksite_refuses_empty_or_zero_pp_and_efficiency():
     plot = worksite_plot(worker_count=0)
     with pytest.raises(LandOpError, match="no workers staked"):
-        build_worksite_change(worksite_report(plot), plot["deed_uid"], "research", account="player0006")
+        build_worksite_change(worksite_report(plot), plot["deed_uid"], "research", account="player0007")
     plot["staking_facts"].update(worker_count=1, total_construction_pp=0)
     with pytest.raises(LandOpError, match="no production power"):
-        build_worksite_change(worksite_report(plot), plot["deed_uid"], "research", account="player0006")
+        build_worksite_change(worksite_report(plot), plot["deed_uid"], "research", account="player0007")
     plot["staking_facts"].update(total_construction_pp=100, efficiency=0)
     with pytest.raises(LandOpError, match="Dark Energy efficiency"):
-        build_worksite_change(worksite_report(plot), plot["deed_uid"], "research", account="player0006")
+        build_worksite_change(worksite_report(plot), plot["deed_uid"], "research", account="player0007")
 
 
 def test_staged_workers_and_instant_worksite_bypass_live_zero_pp():
     plot = worksite_plot(worker_count=0)
     plot["staking_facts"].update(total_construction_pp=0, efficiency=1)
     op, _, _ = build_worksite_change(worksite_report(plot), plot["deed_uid"], "research",
-                                     account="player0006", staged_worker_count=1, staged_workers_changed=True)
+                                     account="player0007", staged_worker_count=1, staged_workers_changed=True)
     assert op
     # The captured client exempts a fully funded instant build from the PP check.
     plot["facts"]["time_crystal_value"] = 10000
     with patch("ceres.worksite_broadcast.land199.active", return_value=True), patch("ceres.worksite_swap.land199.active", return_value=True):
         op, _, _ = build_worksite_change(worksite_report(plot), plot["deed_uid"], "grain",
-                                         account="player0006", time_crystals=5)
+                                         account="player0007", time_crystals=5)
     assert op
 
 
@@ -49,8 +49,8 @@ def test_existing_worksite_worker_stake_and_build_share_one_transaction():
     report["workers"] = []
     moves = [{"deed_uid": "staffed", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0}]
     with patch("ceres.op_preview.land199_active", return_value=True), patch("ceres.worksite_swap.land199.active", return_value=True):
-        ready = build_preview(report, moves, account="player0006", staged_worksites=[{"deed_uid": "staffed", "target": "essence"}])
-        split = build_preview(report, moves, account="player0006", max_ops_per_tx=1,
+        ready = build_preview(report, moves, account="player0007", staged_worksites=[{"deed_uid": "staffed", "target": "essence"}])
+        split = build_preview(report, moves, account="player0007", max_ops_per_tx=1,
                               staged_worksites=[{"deed_uid": "staffed", "target": "essence"}])
     assert ready["chunk_count"] == 1 and ready["chunks"][0]["op_count"] == 2
     assert split["parked_worksites"] and split["chunks"][0]["op_count"] == 1
@@ -71,7 +71,7 @@ def test_cross_plot_last_worker_move_parks_source_build_in_both_orders(build_ord
               "asset_ref": "peer-ref", "slot_index": 1}]
     builds = [{"deed_uid": uid, "target": "essence"} for uid in build_order]
     with patch("ceres.op_preview.land199_active", return_value=True), patch("ceres.worksite_swap.land199.active", return_value=True), patch("ceres.op_preview._cooldown_refusal", return_value=None):
-        result = build_preview(report, moves, account="player0006", staged_worksites=builds)
+        result = build_preview(report, moves, account="player0007", staged_worksites=builds)
     assert {row["deed_uid"] for row in result["parked_worksites"]} == {"peer"}
     assert result["combined_worksite_deeds"] == ["deed-1"]
     ops = [json.loads(op[1]["json"]) for chunk in result["chunks"] for op in chunk["operations"]]
@@ -98,7 +98,7 @@ def test_cross_plot_move_groups_both_builds_in_both_orders(build_order, max_ops)
               "asset_ref": "peer-ref", "slot_index": 1}]
     builds = [{"deed_uid": uid, "target": "essence"} for uid in build_order]
     with patch("ceres.op_preview.land199_active", return_value=True), patch("ceres.worksite_swap.land199.active", return_value=True), patch("ceres.op_preview._cooldown_refusal", return_value=None):
-        result = build_preview(report, moves, account="player0006", staged_worksites=builds,
+        result = build_preview(report, moves, account="player0007", staged_worksites=builds,
                                max_ops_per_tx=max_ops)
     ops = [json.loads(op[1]["json"]) for chunk in result["chunks"] for op in chunk["operations"]]
     assert "unstake" in ops[0] and "stake" in ops[1]
@@ -125,7 +125,7 @@ def test_existing_worksite_linked_totem_pair_stays_ordered_or_parks(reverse_pair
                               "uid": "CARD-PEER", "stake_ref_uid": "peer"})
     report["bonus_assets"] = [{"asset_ref": "totem-ref", "uid": "ITEM-TOTEM",
                                "stake_type_uid": "STK-LND-TOT", "stake_ref_uid": "peer",
-                               "asset_kind": "totem", "player": "player0006"}]
+                               "asset_kind": "totem", "player": "player0007"}]
     pair = [{"deed_uid": "peer", "group_id": "totem", "action": "unstake", "asset_ref": "totem-ref"},
             {"deed_uid": "deed-1", "group_id": "totem", "action": "stake", "asset_ref": "totem-ref"}]
     moves = list(reversed(pair)) if reverse_pair else pair
@@ -133,10 +133,10 @@ def test_existing_worksite_linked_totem_pair_stays_ordered_or_parks(reverse_pair
     patches = (patch("ceres.op_preview.land199_active", return_value=True),
                patch("ceres.worksite_swap.land199.active", return_value=True))
     with patches[0], patches[1]:
-        fitted = build_preview(report, moves, account="player0006", staged_worksites=builds)
+        fitted = build_preview(report, moves, account="player0007", staged_worksites=builds)
         options = {"max_ops_per_tx": 3} if limit == "ops" else (
             {"max_bytes_per_tx": fitted["chunks"][0]["serialized_bytes"] - 1} if limit == "bytes" else {})
-        result = build_preview(report, moves, account="player0006", staged_worksites=builds, **options)
+        result = build_preview(report, moves, account="player0007", staged_worksites=builds, **options)
     ops = [json.loads(op[1]["json"]) for chunk in result["chunks"] for op in chunk["operations"]]
     assert "unstake" in json.dumps(ops[0]) and "stake" in json.dumps(ops[1])
     assert "ITEM-TOTEM" in json.dumps(ops[:2])
@@ -158,18 +158,18 @@ def test_existing_worksite_linked_totem_pair_stays_ordered_or_parks(reverse_pair
 def test_specific_per_operation_refusal_wins_over_generic_wrapper():
     operation = ["custom_json", {"id": "sm_land_operation", "json": '{"op":"worksite_helio_construction"}'}]
     tx = "a" * 40 + "-1"
-    info = {"id": tx, "player": "player0006", "type": "land_operation", "data": operation[1]["json"],
+    info = {"id": tx, "player": "player0007", "type": "land_operation", "data": operation[1]["json"],
             "success": False, "error": "The transaction failed",
             "result": '{"success":false,"result":{"success":false,"error":"No PP on selected plot"}}'}
-    assert game_op_verdict(info, "player0006", operation, tx)["error"] == "No PP on selected plot"
+    assert game_op_verdict(info, "player0007", operation, tx)["error"] == "No PP on selected plot"
 
 
 def test_timed_building_refuses_zero_workers_and_instant_build_is_exempt():
     report = _building_report()
     report["plots"][0]["staking_facts"] = {"worker_count": 0, "total_construction_pp": 0, "efficiency": 0}
     with pytest.raises(LandOpError, match="no workers staked"):
-        build_building_preview(report, "D-1", account="player0006", bldg_type="assembly", target_level=1)
-    instant = build_building_preview(report, "D-1", account="player0006", bldg_type="assembly",
+        build_building_preview(report, "D-1", account="player0007", bldg_type="assembly", target_level=1)
+    instant = build_building_preview(report, "D-1", account="player0007", bldg_type="assembly",
                                      target_level=1, time_crystals=1)
     assert instant["time_crystals"] > 0
 
@@ -178,5 +178,5 @@ def test_timed_building_with_workers_and_pp_allows_zero_regional_efficiency():
     report = _building_report()
     report["plots"][0]["staking_facts"] = {"worker_count": 2, "total_construction_pp": 100,
                                              "efficiency": 0, "is_runi_staked": False}
-    result = build_building_preview(report, "D-1", account="player0006", bldg_type="assembly", target_level=1)
+    result = build_building_preview(report, "D-1", account="player0007", bldg_type="assembly", target_level=1)
     assert result["kind"] == "building_construction"

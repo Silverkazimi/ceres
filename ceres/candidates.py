@@ -27,7 +27,9 @@ from praetoria.land_reallocate import (
 )
 
 from .board import RUNI_CARD_DETAIL_ID, card_splinters, load_details_by_id
+from .bcx_cap import resolve_bcx_max
 from . import land199
+from .land199_buildings import foreman_cap
 from .capacity import (
     _structure_identity,
     potential_worker_capacity,
@@ -688,7 +690,11 @@ def candidate_has_card_type(row: CandidateRow, card_types: frozenset[str] | None
     return str(card_type).strip().lower() in card_types
 
 
-def _matches(row: CandidateRow, q: str | None, rarity: str | None, splinter: str | None, edition: int | None, min_pp: float | None, bucket: str, max_pp: float | None = None) -> bool:
+def candidate_edition(row: CandidateRow) -> float:
+    return _number(row.facts.get("edition"), _number(row.details.get("edition"), -2))
+
+
+def _matches(row: CandidateRow, q: str | None, rarity: str | None, splinter: str | None, edition: int | frozenset[int] | None, min_pp: float | None, bucket: str, max_pp: float | None = None, *, primary_splinter_only: bool = False) -> bool:
     facts, detail, card = row.facts, row.details, row.card
     if bucket == "idle" and row.bucket not in IDLE_BUCKETS:
         return False
@@ -701,9 +707,16 @@ def _matches(row: CandidateRow, q: str | None, rarity: str | None, splinter: str
         return False
     # several splinters may be chosen at once, sent comma-separated ("fire,water").
     wanted = {SPLINTER_NAMES.get(part.strip(), part.strip()) for part in (splinter or "").lower().split(",") if part.strip()}
-    if wanted and not wanted.intersection(value.lower() for value in card_splinters(detail, facts)):
-        return False
-    if edition is not None and _number(facts.get("edition"), _number(detail.get("edition"))) != edition:
+    if wanted:
+        splinters = card_splinters(detail, facts)
+        if primary_splinter_only:
+            splinters = splinters[:1]
+        if not wanted.intersection(value.lower() for value in splinters):
+            return False
+    if isinstance(edition, frozenset):
+        if candidate_edition(row) not in edition:
+            return False
+    elif edition is not None and candidate_edition(row) != edition:
         return False
     if min_pp is not None and card.base < min_pp:
         return False
@@ -1628,15 +1641,16 @@ def stage_impact(
 
 def rank_candidates(
     report: dict[str, Any], deed_uid: str, group_id: str, *, player: str, now: datetime | None = None,
-    q: str | None = None, rarity: str | None = None, splinter: str | None = None, edition: int | None = None,
+    q: str | None = None, rarity: str | None = None, splinter: str | None = None, edition: int | frozenset[int] | None = None,
     min_pp: float | None = None, bucket: str = "all", sort: str = "construction_pp", preset: str | None = None,
-    max_pp: float | None = None,
+    max_pp: float | None = None, terrain_mode: str | None = None, primary_splinter_only: bool = False,
     include_cooling: bool = False, include_rented_in: bool = False, include_terrain_penalised: bool = False,
     limit: int = 25, offset: int = 0,
     details_by_id: dict[int, dict[str, Any]] | None = None, slot: int | None = None,
     reserved_asset_refs: set[str] | None = None,
     released_asset_refs: set[str] | None = None,
     bloodline_sub_types: set[str] | None = None,
+    excluded_bloodline: str | None = None,
     land_only: bool = False,
     card_types: frozenset[str] | None = None,
     ability_filter: frozenset[str] | None = None,
@@ -1697,6 +1711,11 @@ def rank_candidates(
     page_mode = source_kind == "cards" and sort != "net_gain"
     if source_kind == "cards":
         rows, excluded = _eligible_card_rows_cached(report, details_by_id, player, now, group_id, bucket, plots)
+        if terrain_mode:
+            rows = [row for row in rows
+                    if (plot.terrain(row.card.color or "Gray", row.card.secondary_color) > 0
+                        if terrain_mode == "boosted"
+                        else plot.terrain(row.card.color or "Gray", row.card.secondary_color) == 0)]
     else:
         rows, excluded = _item_rows(report, group_id, now, released_asset_refs)
     available_editions = sorted({int(row.facts["edition"]) for row in rows if str(row.facts.get("edition", "")).isdigit()}) if source_kind == "cards" else []
@@ -1716,9 +1735,9 @@ def rank_candidates(
     if source_kind == "cards":
         match_key = (
             _snapshot_identity(report), str(deed_uid), group_id, _resolve_real_slot(slot) if group_id == "worker" else None,
-            (q, rarity, splinter, edition, min_pp, max_pp, bucket, cooldown_free_only, include_cooling, include_rented_in,
-             include_terrain_penalised, land_only, card_types, ability_filter, include_on_land, None if bloodline_sub_types is None else frozenset(bloodline_sub_types),
-             frozenset(reserved_asset_refs), _staged_moves_signature(staged_moves), staged_worksite_type),
+            (q, rarity, splinter, primary_splinter_only, edition, min_pp, max_pp, bucket, cooldown_free_only, include_cooling, include_rented_in,
+             include_terrain_penalised, terrain_mode, land_only, card_types, ability_filter, include_on_land, None if bloodline_sub_types is None else frozenset(bloodline_sub_types),
+             excluded_bloodline, frozenset(reserved_asset_refs), _staged_moves_signature(staged_moves), staged_worksite_type),
             int(now.timestamp() // _MATCHING_WINDOW_SECONDS), id(_eligible_card_rows), id(evaluate_candidates_for_plot),
             (offset + limit) if page_mode else None, sort if page_mode else None,
         )
@@ -1745,12 +1764,16 @@ def rank_candidates(
             key = "survival_locked" if row.cooldown.get("state") == "survival_locked" else "cooling"
             excluded[key] = excluded.get(key, 0) + 1
             continue
-        if not candidate_has_card_type(row, card_types) or not _matches(row, q, rarity, splinter, edition, min_pp, bucket, max_pp):
+        if not candidate_has_card_type(row, card_types) or not _matches(
+            row, q, rarity, splinter, edition, min_pp, bucket, max_pp, primary_splinter_only=primary_splinter_only,
+        ):
             continue
         if bloodline_sub_types is not None:
             candidate_sub_type = row.details.get("sub_type")
             if not candidate_sub_type or str(candidate_sub_type) not in bloodline_sub_types:
                 continue
+        if excluded_bloodline is not None and row.details.get("sub_type") == excluded_bloodline:
+            continue
         # "Land Cards" -- any card whose details carry land abilities at its level.
         if land_only and not land_ability_row(row.card.card_detail_id, row.card.level, {row.card.card_detail_id: row.details}):
             continue
@@ -2047,7 +2070,8 @@ def rank_candidates(
 
 def serialize_candidate(row: CandidateRow, plot_number_by_deed: dict[str, str] | None = None) -> dict[str, Any]:
     detail, facts, card = row.details, row.facts, row.card
-    land_abilities = land_ability_row(card.card_detail_id, card.level, {card.card_detail_id: detail}) or []
+    ability_row = land_ability_row(card.card_detail_id, card.level, {card.card_detail_id: detail})
+    land_abilities = ability_row or []
     worker_like = row.stake_type_uid in {"STK-LND-WKR", "STK-LND-RUNI"}
     if row.construction_pp is not None:
         construction_pp = _validated_estimate(row.construction_pp)
@@ -2124,6 +2148,15 @@ def serialize_candidate(row: CandidateRow, plot_number_by_deed: dict[str, str] |
         result["item_detail_id"] = row.facts.get("item_detail_id", card.card_detail_id)
         result["boost"] = row.facts.get("boost", detail.get("boost"))
         result["effect"] = row.facts.get("description") or detail.get("description")
+    if row.stake_type_uid == "STK-LND-WKR":
+        bcx_max = resolve_bcx_max(card.card_detail_id, facts.get("edition"), _rarity(detail, facts),
+                                  facts.get("gold"), result["card_set"], result["foil"])
+        result["bcx"] = facts.get("bcx")
+        result["bcx_max"] = bcx_max
+        if ability_row is not None and not row.rental_kind:
+            record = {**facts, "bcx_max": bcx_max, "foil": result["foil"], "is_ability_holder": True}
+            cap, worker = foreman_cap([record])
+            result["foreman_cap"] = cap if worker is not None else None
     if row.rental_kind == "in":
         rental_notice = format_notice(
             "rental_expiry_warning",

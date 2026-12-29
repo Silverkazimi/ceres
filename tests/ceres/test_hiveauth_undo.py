@@ -62,6 +62,7 @@ def test_ambiguous_review_returns_sign_control_after_request_release() -> None:
     broadcastPending: true, pendingBroadcastIds: [identity],
   }};
   CERES_PREVIEWS.set('D-1', review);
+  CURRENT_PLAYER = 'alice';   // the login belongs to the player on the board
   window.hive_keychain = {{ requestBroadcast() {{}} }};
   let fetches = 0;
   fetch = async () => {{ fetches += 1; return {{ ok: true, json: async () => ({{ included: false, block_num: null }}) }}; }};

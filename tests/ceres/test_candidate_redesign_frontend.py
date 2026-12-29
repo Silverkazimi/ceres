@@ -97,7 +97,7 @@ def _open_worker_picker(page, base_url: str, row: dict, candidates: list[dict]):
     empty_slot = page.locator(".slot-editor .slot-group[data-group-id='worker'] .slot-tile[data-slot-action='add']").first
     empty_slot.wait_for(timeout=30_000)
     empty_slot.click()
-    page.locator(".candidate-row").first.wait_for(timeout=30_000)
+    page.locator(".candidate-row:not(.is-ghost)").first.wait_for(timeout=30_000)
 
 
 def test_missing_construction_metadata_never_falls_back_to_raw_base(live_browser: tuple[Browser, str]) -> None:

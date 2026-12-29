@@ -41,10 +41,26 @@ def pytest_collection_modifyitems(config, items):
 
 
 class _Shard:
+    # Speed review #2: how many tests each file has before any selection, so a per-file duration can be scaled to
+    # the share of the file a run actually keeps (a file with 6 core and 122 extended tests no longer charges all of
+    # its seconds to the 6 core ones).
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_collection_modifyitems(self, config, items):
+        counts: dict[str, int] = {}
+        for item in items:
+            path = item.nodeid.split("::")[0]
+            counts[path] = counts.get(path, 0) + 1
+        config.stash[_FILE_TEST_COUNTS] = counts
+
+
+class _ShardSplit:
     @pytest.hookimpl(trylast=True)  # after `-m` deselection, so shards split only the selected tests
     def pytest_collection_modifyitems(self, config, items):
         _browser_set(config, items)
         _shard_collection(config, items)
+
+
+_FILE_TEST_COUNTS = pytest.StashKey[dict]()
 
 
 _EXTENDED = os.path.join(os.path.dirname(__file__), "ceres", "browser_extended.txt")
@@ -74,7 +90,8 @@ def _browser_set(config, items):
 
 
 def pytest_configure(config):
-    config.pluginmanager.register(_Shard(), "ceres-shard")
+    config.pluginmanager.register(_Shard(), "ceres-shard-count")
+    config.pluginmanager.register(_ShardSplit(), "ceres-shard")
 
 
 _DURATIONS = os.path.join(os.path.dirname(__file__), "ceres", "browser_durations.json")
@@ -83,8 +100,9 @@ _DURATIONS = os.path.join(os.path.dirname(__file__), "ceres", "browser_durations
 def _shard_collection(config, items):
     """`CERES_TEST_SHARD=i/n` (1-based) keeps only shard i of n.
 
-    Files are weighted by their measured duration (tests/ceres/browser_durations.json, seconds per file;
-    a file not listed counts 8 s per test, about the measured average). A file heavier than the per-shard target is cut into
+    Files are weighted by their measured duration (tests/ceres/browser_durations.json). A key that is a test node id
+    gives that test's seconds; a key that is a file path gives the whole file's seconds, scaled to the share of the
+    file's tests this run selected; a test with neither counts 8 s, about the measured average (speed review #2). A file heavier than the per-shard target is cut into
     interleaved chunks (test k goes to chunk k mod pieces), so a run of slow parametrized cases is spread over every chunk
     instead of landing in one; the chunks and whole files are then placed longest first on the lightest shard. Every
     shard collects the same items, so the split is identical on every runner and each test runs exactly once."""
@@ -102,7 +120,18 @@ def _shard_collection(config, items):
     by_file: dict[str, list] = {}
     for item in items:
         by_file.setdefault(item.nodeid.split("::")[0], []).append(item)
-    weight = {path: float(durations.get(path, 8 * len(tests))) for path, tests in by_file.items()}
+    collected = config.stash.get(_FILE_TEST_COUNTS, {})
+
+    def _file_weight(path: str, tests: list) -> float:
+        per_test = [durations.get(item.nodeid) for item in tests]
+        if any(value is not None for value in per_test):
+            return sum(float(value) if value is not None else 8.0 for value in per_test)
+        if path in durations:
+            total = max(len(tests), int(collected.get(path, len(tests))))
+            return float(durations[path]) * len(tests) / total
+        return 8.0 * len(tests)
+
+    weight = {path: _file_weight(path, tests) for path, tests in by_file.items()}
     target = sum(weight.values()) / count
     chunks = []  # (weight, path, piece, pieces)
     for path, tests in by_file.items():
