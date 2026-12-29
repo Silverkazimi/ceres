@@ -19,6 +19,7 @@ from fides_land.render import allowlist_rules, evaluate_allowlist
 
 from . import aura_lab_state, land199
 from .card_browser import plot_label
+from .land199_buildings import building_identity
 from .notices import format_notice, notice_catalog
 from .transaction_identity import app_identity
 from .worksite_swap import ready_worksite_change, swap_control_available, swap_eligibility, legal_targets, worksite_tc_cost
@@ -88,6 +89,8 @@ def build_worksite_change(
         live_power = any(sf.get(key) is True for key in ("is_power_core_staked", "is_energized", "is_runi_staked"))
     effective_power = live_power if staged_power is None or (first_clear and not staged_power) else staged_power
     effective_workers = sf.get("worker_count") if staged_worker_count is None else staged_worker_count
+    if land199.active() and time_crystals and building_identity(facts)[1] is not None and float(effective_workers or 0) > 5:
+        raise LandOpError("Remove workers from slots 6 and up before an instant worksite replacement.")
     # A timed build cannot make progress without workers or regional efficiency.
     # The preview caller supplies the roster after staged moves, so an idle live
     # plot can still be built when its workers are included in this transaction.
@@ -196,6 +199,7 @@ def build_worksite_preview(
 def build_worksite_completion_preview(
     report: dict[str, Any], deed_uid: str, *, account: str, app: str | None = None,
     worksite_override: dict[str, Any] | None = None,
+    live_worker_slots: list[int] | None = None,
 ) -> dict[str, Any]:
     """Builds the Feed Worker op for a construction whose ready state is live.
 
@@ -219,6 +223,8 @@ def build_worksite_completion_preview(
     completion = ready_worksite_change(wf, sf.get("total_work_per_hour"))
     if completion is None:
         raise LandOpError(f"worksite completion is not ready on {deed_uid!r}")
+    if live_worker_slots is not None and any(slot > 5 for slot in live_worker_slots):
+        raise LandOpError("Remove workers from slots 6 and up before completing the worksite.")
     op = worksite_feed_op(
         deed_uid, facts.get("region"), completion["project_id"], account=account, app=app,
     )

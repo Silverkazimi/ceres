@@ -1,0 +1,23 @@
+/* Phone-tier :has() rules moved out of ceres.css (speed review #1, maintainer decision 2026-12-21).
+
+ Every rule here starts with the phone-tier root class (html.ceres-lw-le-1279), so none can match at desktop width,
+ but while they sat in ceres.css the browser still re-checked each :has() on every DOM change at every width (measured:
+ about 80% of the style recalc when staging a worker on a 400-plot board). This sheet is linked right after ceres.css and
+ switched by the tier class, not by a width query: media="all" while <html> has ceres-lw-le-1279, "not all"
+ otherwise (index.html / cards.html root-state script). The rules keep their original order; a cascade check
+ found no later rule in ceres.css with equal specificity that styles the same element and property, so the result is
+ unchanged. Add new phone-tier :has() rules here, not in ceres.css. */
+html.ceres-lw-le-1919.ceres-lw-le-1279 .board-header .player-switch:has(.player-avatar:not([hidden])) .player-input { padding-inline-end: 1.35rem; border-start-end-radius: 0; border-end-end-radius: 0; }
+html.ceres-lw-le-1279 #header.theme-picker-dock:has(+ .controls-row.is-mobile-open) { position: fixed; top: var(--mobile-filter-sheet-top, 3.5rem) !important; right: var(--mobile-filter-sheet-right, 0px); display: block; }
+html.ceres-lw-le-1279 .controls-row .board-clear-filters-row:has([hidden]) { display: none; }
+html.ceres-lw-le-1279 #header.theme-picker-dock:has(+ .controls-row.is-search-mode),
+html.ceres-lw-le-1279 .controls-row.is-search-mode > .board-filter-pill,
+html.ceres-lw-le-1279 .controls-row.is-search-mode > .board-filter-field:not(:has(#text-filter)) { display: none; }
+html.ceres-lw-le-1279 .controls-row.is-search-mode .board-filter-field:has(#text-filter) { flex-basis: 100%; }
+html.ceres-lw-le-1919.ceres-lw-le-1279:has(#changes-overlay:not([hidden])), html.ceres-lw-le-1919.ceres-lw-le-1279:has(#changes-overlay:not([hidden])) body { overflow: hidden; overscroll-behavior: none; }
+html.ceres-lw-le-1279:has(.mobile-plot-sheet.is-picker-docked) {
+  overflow-y: hidden;
+  overflow-anchor: none;
+  overscroll-behavior-y: none;
+}
+html.ceres-lw-le-1279 #worksite-modal-overlay .worksite-modal-sign:has([data-building-preview], [data-order-preview], [data-claim-orders]) > button { flex-basis: 8rem; }

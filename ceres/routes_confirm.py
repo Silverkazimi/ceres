@@ -55,6 +55,8 @@ CLOCK_MARGIN_S = 120
 # deliberate, bounded reads of the signer's own latest operations).
 NORMAL_OFFSETS_S = (0, 2, 4, 8, 12, 18, 26, 36, 50, 70)
 RECHECK_S = 15
+FAST_READS_PER_HOUR = 360       # per account, used and reserved together
+FAST_RESERVE_S = 120            # quick reads end 70 s after the wallet answered; later their reservation is free again
 NORMAL_UNTIL_S = 3900           # the window of normal reads ends where the expiry read begins
 WINDOW_S = 600
 EXPIRY_RETRY_S = 60
@@ -573,20 +575,14 @@ def ledger_update(request: Request, account: str, operations: list, change, *, c
             rec = _attempts(row).get(attempt)
             if rec is not None and rec.get("read_mode") == "fast":
                 epoch = f"{row['action_id']}:{attempt}"
-                # The first anchor's unused opportunities are released; ten were
-                # reserved at begin for an answer at any later instant.
-                budget["fast_remaining"][epoch] = 10
+                # The first anchor's unused opportunities are released; ten were reserved at begin for a later answer.
+                # An answer after that reservation ended gets ten only when the hour still has room.
+                _reserve_fast(budget, epoch, 10, time.time(), answered=True)
         if register_attempt is not None:
             epoch = f"{row['action_id']}:{register_attempt}"
             rec = _attempts(row).get(register_attempt)
             if rec is not None and "read_mode" not in rec:
-                _trim_account_budget(budget, time.time())
-                reserved = sum(budget["fast_remaining"].values())
-                if len(budget["fast_calls"]) + reserved + 20 <= 360:
-                    rec["read_mode"] = "fast"
-                    budget["fast_remaining"][epoch] = 20
-                else:
-                    rec["read_mode"] = "overflow"
+                rec["read_mode"] = "fast" if _reserve_fast(budget, epoch, 20, time.time(), answered=False) else "overflow"
                 rec["fast_anchor"] = rec.get("begin_at", time.time())
                 rec["fast_index"] = 0
             if isinstance(value, dict) and rec is not None:
@@ -600,10 +596,30 @@ def ledger_update(request: Request, account: str, operations: list, change, *, c
         return value
 
 
+def _reserve_fast(budget: dict, epoch: str, reads: int, now: float, *, answered: bool) -> bool:
+    """Reserve quick reads for one attempt, for as long as they can be used: until its wallet request ends, or shortly
+    after the wallet answered. False, and nothing changes, when the account's hour has no room for them."""
+    _trim_account_budget(budget, now)
+    others = sum(count for other, count in budget["fast_remaining"].items() if other != epoch)
+    if len(budget["fast_calls"]) + others + reads > FAST_READS_PER_HOUR:
+        return False
+    budget["fast_remaining"][epoch] = reads
+    budget["fast_expires"][epoch] = now + (FAST_RESERVE_S if answered else EXPIRY_AFTER_S)
+    return True
+
+
 def _trim_account_budget(budget: dict, now: float) -> None:
+    # Unused reads are given back. Kept for ever, about 36 signings used up an account's whole allowance. A reservation
+    # from before this rule has no end time yet and gets one here.
+    reserved, expires = budget.setdefault("fast_remaining", {}), budget.setdefault("fast_expires", {})
+    for epoch in list(reserved):
+        if reserved[epoch] <= 0 or expires.setdefault(epoch, now + FAST_RESERVE_S) <= now:
+            del reserved[epoch]
+    for epoch in [epoch for epoch in expires if epoch not in reserved]:
+        del expires[epoch]
     for name in ("fast_calls", "tail_calls", "coverage_calls"):
         budget[name] = [stamp for stamp in budget.get(name, []) if stamp > now - 3600]
-    for token, lease in list(budget.get("inflight", {}).items()):
+    for token, lease in list(budget.setdefault("inflight", {}).items()):
         if lease["at"] + CALL_WALL_S <= now:
             del budget["inflight"][token]
 
@@ -640,15 +656,14 @@ def _account_read_plan(row: dict, budget: dict, attempt: str, now: float) -> dic
     mode = rec.get("read_mode", "overflow")
     anchor = rec.get("fast_anchor", rec.get("begin_at", rec["first_at"]))
     index = rec.get("fast_index", 0)
-    fast = mode == "fast" and index < len(NORMAL_OFFSETS_S)
+    # Without a reservation the attempt goes on with the shared slow reads; it never waits for quick ones.
+    fast = mode == "fast" and index < len(NORMAL_OFFSETS_S) and bool(budget["fast_remaining"].get(epoch))
     if fast:
         due = anchor + NORMAL_OFFSETS_S[index]
         if now < due:
             return {"wait": due - now}
         if len(budget["inflight"]) >= 3:
             return {"wait": 1.0}
-        if not budget["fast_remaining"].get(epoch):
-            return {"wait": RECHECK_S, "reason": "budget"}
         budget["fast_remaining"][epoch] -= 1
         budget["fast_calls"].append(now)
         next_index = index + 1
@@ -827,11 +842,9 @@ def _find_row(request: Request, account: str, predicate):
         return next((row for key, row in data.items() if key.startswith(f"{account}:") and isinstance(row, dict) and predicate(row)), None)
 
 
-def _history_candidates(rows: list, account: str, revisions: list[dict], first_begin: float,
-                        floor: float | None = None) -> list[dict]:
-    """Keep every covered candidate and its index, time, and comparison provenance. `floor` lowers the
-    eligibility boundary below `first_begin - CLOCK_MARGIN_S` (never raises it)."""
-    boundary = first_begin - CLOCK_MARGIN_S if floor is None else min(first_begin - CLOCK_MARGIN_S, floor)
+def _page_transactions(rows: list, account: str) -> list[dict]:
+    """One history page as transactions with their fingerprints. The expensive part of a comparison: it needs no
+    ledger, so callers do it once per page and before they take the lock every account shares."""
     grouped: dict[str, dict] = {}
     for index, entry in rows if isinstance(rows, list) else []:
         if not isinstance(entry, dict) or not isinstance(index, int):
@@ -840,28 +853,33 @@ def _history_candidates(rows: list, account: str, revisions: list[dict], first_b
         stamp = _row_time([index, entry])
         if not isinstance(tx, str) or not TX_ID.fullmatch(tx) or stamp is None:
             continue
-        item = grouped.setdefault(tx.lower(), {"tx_id": tx.lower(), "indexes": [], "times": [],
-                                               "exact": [], "semantic": []})
+        item = grouped.setdefault(tx.lower(), {"tx_id": tx.lower(), "indexes": [], "times": [], "ops": []})
         item["indexes"].append(index)
         item["times"].append(stamp)
-        item.setdefault("ops", []).append(entry.get("op"))
-    for item in grouped.values():
-        item["time"] = min(item.pop("times"))
-        ops = item.pop("ops")
-        item["signed_operations"] = ops
-        item["operation_fingerprints"] = [_canonical(op, account) for op in ops]
-        for rev in revisions:
-            for expected in rev.get("payloads") or ([rev["operations"]] if rev.get("operations") else []):
-                if len(expected) != len(ops):
-                    continue
-                exact = [_canonical(op, account) for op in ops] == [_canonical(op, account) for op in expected]
-                semantic = [_semantic(op, account) for op in ops] == [_semantic(op, account) for op in expected]
-                if exact and rev["revision"] not in item["exact"]:
-                    item["exact"].append(rev["revision"])
-                if semantic and rev["revision"] not in item["semantic"]:
-                    item["semantic"].append(rev["revision"])
-        item["eligible"] = item["time"] >= boundary
-    return [item for item in grouped.values() if item["exact"] or item["semantic"]]
+        item["ops"].append(entry.get("op"))
+    return [{"tx_id": item["tx_id"], "indexes": item["indexes"], "time": min(item["times"]), "signed_operations": item["ops"],
+             "canonical": [_canonical(op, account) for op in item["ops"]],
+             "semantic": [_semantic(op, account) for op in item["ops"]]} for item in grouped.values()]
+
+
+def _history_candidates(rows: list, account: str, revisions: list[dict], first_begin: float,
+                        floor: float | None = None, *, page: list[dict] | None = None) -> list[dict]:
+    """Keep every covered candidate and its index, time, and comparison provenance. `floor` lowers the
+    eligibility boundary below `first_begin - CLOCK_MARGIN_S` (never raises it). `page`: the same rows, already
+    read by _page_transactions."""
+    boundary = first_begin - CLOCK_MARGIN_S if floor is None else min(first_begin - CLOCK_MARGIN_S, floor)
+    wanted = [(rev["revision"], [_canonical(op, account) for op in expected], [_semantic(op, account) for op in expected])
+              for rev in revisions
+              for expected in rev.get("payloads") or ([rev["operations"]] if rev.get("operations") else [])]
+    found = []
+    for item in _page_transactions(rows, account) if page is None else page:
+        exact = list(dict.fromkeys(revision for revision, canonical, _ in wanted if canonical == item["canonical"]))
+        semantic = list(dict.fromkeys(revision for revision, _, plain in wanted if plain == item["semantic"]))
+        if exact or semantic:
+            found.append({"tx_id": item["tx_id"], "indexes": list(item["indexes"]), "exact": exact, "semantic": semantic,
+                          "time": item["time"], "signed_operations": item["signed_operations"],
+                          "operation_fingerprints": item["canonical"], "eligible": item["time"] >= boundary})
+    return found
 
 
 def _final_other_owner(request: Request, account: str, action_id: str, tx_id: str) -> bool:
@@ -877,12 +895,90 @@ def _final_other_owner(request: Request, account: str, action_id: str, tx_id: st
             for row in data.values())
 
 
+def _signed_actions(data: dict, account: str) -> list[tuple[dict, list]]:
+    """Every signed attempt of the account with its action. Read once per history page: the ledger lock is shared by all players."""
+    return [(other, [_canonical(op, account) for op in rec["operations"]])
+            for key, other in data.items() if key.startswith(f"{account}:action:") and isinstance(other, dict)
+            for rec in _attempts(other).values() if rec.get("operations")]
+
+
+def _retain_matches(data: dict, account: str, row: dict, page: list, floor: float | None = None,
+                    signed_actions: list[tuple[dict, list]] | None = None) -> dict:
+    """Compare one history page (from _page_transactions) with every revision of one action and keep the matches (ledger already loaded).
+    A transaction that differs only in its nonce is not this action's when another action signed exactly it (a second
+    equal work order, a repeated harvest): two equal orders are two orders."""
+    first_begin = min((r.get("begin_at", r.get("first_at", row["first_seen"]))
+                       for r in _attempts(row).values()), default=row["first_seen"])
+    candidates = _history_candidates([], account, row.get("revisions", []), first_begin, floor, page=page)
+    signed = {attempt_id: [_canonical(op, account) for op in rec["operations"]]
+              for attempt_id, rec in _attempts(row).items() if rec.get("operations")} if candidates else {}
+    if candidates and signed_actions is None:
+        signed_actions = _signed_actions(data, account)
+    owners = data.setdefault("__tx_owners__", {})
+    matches = row.setdefault("matches", {})
+    for candidate in candidates:
+        tx = candidate["tx_id"]
+        owner_key = f"{account}:{tx}"
+        owner = owners.get(owner_key)
+        callback_owner = data.get("__wallet_tx_owners__", {}).get(owner_key)
+        if not candidate["exact"] and (callback_owner and callback_owner[0] != row["action_id"]
+                                       or any(other is not row and operations == candidate["operation_fingerprints"]
+                                              for other, operations in signed_actions)):
+            matches.pop(tx, None)
+            continue
+        eligible_attempts = [attempt_id for attempt_id, canonical in signed.items()
+                             if canonical == candidate["operation_fingerprints"]]
+        candidate["attempt_id"] = eligible_attempts[0] if len(eligible_attempts) == 1 else None
+        if callback_owner and callback_owner != [row["action_id"], candidate["attempt_id"]]:
+            row["disputed"] = True
+            row["final"] = False
+            data.get("__final_actions__", {}).pop(row["action_id"], None)
+            for other in data.values():
+                if isinstance(other, dict) and other.get("action_id") == callback_owner[0]:
+                    other["disputed"] = True
+                    other["final"] = False
+                    data.get("__final_actions__", {}).pop(other["action_id"], None)
+        if owner is None and candidate["exact"] and candidate["eligible"] and candidate["attempt_id"] and not row.get("disputed"):
+            owners[owner_key] = row["action_id"]
+            owner = row["action_id"]
+        elif owner and owner != row["action_id"] and candidate["exact"]:
+            row["disputed"] = True
+            row["final"] = False
+            data.get("__final_actions__", {}).pop(row["action_id"], None)
+            for other in data.values():
+                if isinstance(other, dict) and other.get("action_id") == owner:
+                    other["disputed"] = True
+                    other["final"] = False
+                    data.get("__final_actions__", {}).pop(other["action_id"], None)
+        candidate["owner"] = owner
+        candidate["excluded_final_owner"] = bool(owner and owner != row["action_id"]
+                                                 and (owner in data.get("__final_actions__", {})
+                                                      or any(other.get("action_id") == owner and other.get("final") is True
+                                                             for other in data.values() if isinstance(other, dict))))
+        previous = matches.get(tx, {})
+        candidate["indexes"] = sorted(set(previous.get("indexes", []) + candidate["indexes"]))
+        candidate["time"] = min(candidate["time"], previous.get("time", candidate["time"]))
+        candidate["verdicts"] = previous.get("verdicts") or data.get("__pending_verdicts__", {}).get(f"{account}:{tx}")
+        matches[tx] = candidate
+    active_match = next((tx for tx, item in matches.items()
+                         if item.get("eligible") and not item.get("excluded_final_owner")), None)
+    if active_match:
+        row["final"] = False
+        row["found"] = active_match
+        for rec in _attempts(row).values():
+            if (rec.get("expiry") or {}).get("status") == "absent":
+                rec["expiry"] = {"status": "retracted", "reason": "retained-match"}
+    elif not row.get("legacy_unsafe"):
+        row.pop("found", None)
+    return matches
+
+
 def retain_candidates(request: Request, account: str, operations: list, attempt: str,
                       rows: list, *, action_id: str | None = None, fence: tuple | None = None,
                       floor: float | None = None) -> dict:
     """Atomically retain candidate provenance and one conclusive tx maintainer per account. `floor` is the
     expiry scan's discovery floor for an attempt without a confirmed pre-sign begin (see find)."""
-    path = _ledger_path(request)
+    path, page = _ledger_path(request), _page_transactions(rows, account)
     with _timed_lock():
         data = _load(path)
         _migrate_actions(data)
@@ -895,62 +991,7 @@ def retain_candidates(request: Request, account: str, operations: list, attempt:
             if (time.time() > deadline or rec.get("gen", 0) != gen
                     or (rec.get("expiry") or {}).get("run") != run):
                 return {"matches": [], "action_id": row["action_id"], "stale": True}
-        first_begin = min((r.get("begin_at", r.get("first_at", row["first_seen"]))
-                           for r in _attempts(row).values()), default=row["first_seen"])
-        candidates = _history_candidates(rows, account, row.get("revisions", []), first_begin, floor)
-        owners = data.setdefault("__tx_owners__", {})
-        matches = row.setdefault("matches", {})
-        for candidate in candidates:
-            tx = candidate["tx_id"]
-            owner_key = f"{account}:{tx}"
-            owner = owners.get(owner_key)
-            callback_owner = data.get("__wallet_tx_owners__", {}).get(owner_key)
-            eligible_attempts = [attempt_id for attempt_id, rec in _attempts(row).items()
-                                 if rec.get("operations") and
-                                 [_canonical(op, account) for op in rec["operations"]]
-                                 == candidate["operation_fingerprints"]]
-            candidate["attempt_id"] = eligible_attempts[0] if len(eligible_attempts) == 1 else None
-            if callback_owner and callback_owner != [row["action_id"], candidate["attempt_id"]]:
-                row["disputed"] = True
-                row["final"] = False
-                data.get("__final_actions__", {}).pop(row["action_id"], None)
-                for other in data.values():
-                    if isinstance(other, dict) and other.get("action_id") == callback_owner[0]:
-                        other["disputed"] = True
-                        other["final"] = False
-                        data.get("__final_actions__", {}).pop(other["action_id"], None)
-            if owner is None and candidate["exact"] and candidate["eligible"] and candidate["attempt_id"] and not row.get("disputed"):
-                owners[owner_key] = row["action_id"]
-                owner = row["action_id"]
-            elif owner and owner != row["action_id"] and candidate["exact"]:
-                row["disputed"] = True
-                row["final"] = False
-                data.get("__final_actions__", {}).pop(row["action_id"], None)
-                for other in data.values():
-                    if isinstance(other, dict) and other.get("action_id") == owner:
-                        other["disputed"] = True
-                        other["final"] = False
-                        data.get("__final_actions__", {}).pop(other["action_id"], None)
-            candidate["owner"] = owner
-            candidate["excluded_final_owner"] = bool(owner and owner != row["action_id"]
-                                                     and (owner in data.get("__final_actions__", {})
-                                                          or any(other.get("action_id") == owner and other.get("final") is True
-                                                                 for other in data.values() if isinstance(other, dict))))
-            previous = matches.get(tx, {})
-            candidate["indexes"] = sorted(set(previous.get("indexes", []) + candidate["indexes"]))
-            candidate["time"] = min(candidate["time"], previous.get("time", candidate["time"]))
-            candidate["verdicts"] = previous.get("verdicts") or data.get("__pending_verdicts__", {}).get(f"{account}:{tx}")
-            matches[tx] = candidate
-        active_match = next((tx for tx, item in matches.items()
-                             if item.get("eligible") and not item.get("excluded_final_owner")), None)
-        if active_match:
-            row["final"] = False
-            row["found"] = active_match
-            for rec in _attempts(row).values():
-                if (rec.get("expiry") or {}).get("status") == "absent":
-                    rec["expiry"] = {"status": "retracted", "reason": "retained-match"}
-        elif not row.get("legacy_unsafe"):
-            row.pop("found", None)
+        matches = _retain_matches(data, account, row, page, floor)
         _store(path, data)
         return {"matches": list(matches.values()), "action_id": row["action_id"],
                 "found": row.get("found")}
@@ -999,15 +1040,18 @@ def _refresh_action_finality(row: dict) -> bool:
 
 def retain_account_page(request: Request, account: str, rows: list) -> None:
     """One shared tail response is checked against every open action of the account."""
-    path = _ledger_path(request)
+    # Each action is compared as a whole. Asking for it through one attempt fails as soon as an action was signed twice
+    # with different content: one such action used to end every search of the account with a 409.
+    path, page = _ledger_path(request), _page_transactions(rows, account)
     with _timed_lock():
         data = _load(path)
-        targets = [(row["action_id"], rev["operations"], next(iter(_attempts(row)), None))
-                   for key, row in data.items() if key.startswith(f"{account}:action:")
-                   and isinstance(row, dict) and not row.get("final")
-                   for rev in row.get("revisions", []) if rev.get("operations") and _attempts(row)]
-    for action_id, operations, attempt in targets:
-        retain_candidates(request, account, operations, attempt, rows, action_id=action_id)
+        _migrate_actions(data)
+        signed_actions = _signed_actions(data, account)
+        for row in [row for key, row in data.items() if key.startswith(f"{account}:action:")
+                    and isinstance(row, dict) and not row.get("final") and _attempts(row)
+                    and any(rev.get("operations") for rev in row.get("revisions", []))]:
+            _retain_matches(data, account, row, page, signed_actions=signed_actions)
+        _store(path, data)
 
 
 def ledger_attempt(request: Request, account: str, attempt, begin_token=None) -> dict | None:
@@ -1616,17 +1660,13 @@ async def find(request: Request, player: str | None = None):
                 and verified_expiry > record["begin_at"]):
             record["verified_envelope_expiry"] = verified_expiry
         if "read_mode" not in record:
-            _trim_account_budget(budget, now)
             epoch = f"{row['action_id']}:{attempt}"
-            if len(budget["fast_calls"]) + sum(budget["fast_remaining"].values()) + 20 <= 360:
-                record["read_mode"] = "fast"
-                budget["fast_remaining"][epoch] = 20
-            else:
-                record["read_mode"] = "overflow"
+            record["read_mode"] = "fast" if _reserve_fast(budget, epoch, 20, now,
+                                                          answered=body.get("answered") is True) else "overflow"
             record["fast_anchor"] = record.get("first_at", now)
             record["fast_index"] = 0
         if event_result.get("_reanchor_fast"):
-            budget["fast_remaining"][f"{row['action_id']}:{attempt}"] = 10
+            _reserve_fast(budget, f"{row['action_id']}:{attempt}", 10, now, answered=True)
         unanswered = _unanswered_for(record, now)
         silent = {"unanswered_for_s": unanswered} if unanswered is not None else {}
         common = {"action_id": row["action_id"], "overflow": record.get("read_mode") == "overflow",
@@ -1728,8 +1768,8 @@ async def find(request: Request, player: str | None = None):
                                              for item in retained.get("matches", [])
                                              if item.get("eligible") and not item.get("excluded_final_owner")],
                     "next_in_s": RECHECK_S}
-        nxt = await _ledger_off_loop("find_next", ledger_update, request, account, operations, lambda row: _next_in(row, attempt, time.time()),
-                            attempt=attempt)
+        nxt = await _ledger_off_loop("find_next", ledger_update, request, account, operations, lambda row, budget: _next_in(row, attempt, time.time(), budget),
+                            attempt=attempt, with_account=True)
         return {"status": "wait", "next_in_s": max(0.5, min(RECHECK_S, nxt)),
                 "covered": history_covers(rows, body.get("since")), "server_now": server_now, **silent, **identity}
     try:
@@ -1862,9 +1902,10 @@ def expiry_settle(proof: dict, attempt: str, run: str, gen: int, *, widen: bool 
     return apply
 
 
-def _next_in(row: dict, attempt: str, now: float) -> float:
+def _next_in(row: dict, attempt: str, now: float, budget: dict) -> float:
     record = _attempts(row).get(attempt)
-    if record and record.get("read_mode") == "fast" and record.get("fast_index", 0) < len(NORMAL_OFFSETS_S):
+    reserved = (budget.get("fast_remaining") or {}).get(f"{row['action_id']}:{attempt}")
+    if record and reserved and record.get("read_mode") == "fast" and record.get("fast_index", 0) < len(NORMAL_OFFSETS_S):
         return round(max(0.0, record.get("fast_anchor", record["first_at"])
                          + NORMAL_OFFSETS_S[record["fast_index"]] - now), 3)
     reads = row.get("reads", 0)

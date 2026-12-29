@@ -10,6 +10,7 @@ import { updateMountedRow } from './rows.js';
 import { renderCheckoutSurface, removeCheckoutStage } from './checkout.js';
 import { settleCombineRefresh } from './combine.js';
 import { confirmCombineWarning } from './hazard.js';
+import { stepChangesItem } from './changes-run-state.js';
 
 const PLAN_VERIFYING = new Set();
 const PLAN_SIGNING = new Set();
@@ -93,17 +94,20 @@ export async function signPlanCombine(review) {
     if (stored?.state !== 'combine_signed' || stored.combine?.nonce !== pending.nonce
         || chainPlans()[id]?.combine?.nonce !== pending.nonce) throw new Error('The pending combine could not be saved. Nothing was sent.');
     dispatched = true;
+    stepChangesItem(`combine:${id}`, 'wallet', '', { operations: [operation] });
     const receipt = await beginSharedOperation({ account: fresh.preview.account, operations: [operation], family: 'combine', context: `Combine ${plan.card.name}`,
       onResponse: response => {
         const txId = response?.result?.id || response?.result?.tx_id || response?.tx_id;
         if (response?.success && txId) completeChainAttempt(player, id, pending.nonce, txId).catch(() => {});
       } });
+    stepChangesItem(`combine:${id}`, 'sent', '', { txId: receipt.txId });
     await completeChainAttempt(player, id, pending.nonce, receipt.txId);
     if (CURRENT_PLAYER !== player) return false;
     receipt.pollVerify = next => verifyPlanCombine(id, next);
     await verifyPlanCombine(id, receipt);
     return true;
   } catch (error) {
+    stepChangesItem(`combine:${id}`, dispatched && (error.broadcasted !== false || error.ambiguousBroadcast || error.inclusionUnobserved) ? 'unknown' : 'failed', error.message || CHANGED_PLAN, error.txId ? { txId: error.txId } : {});
     if (pending && error.txId) await completeChainAttempt(player, id, pending.nonce, error.txId);
     if (CURRENT_PLAYER !== player) return false;
     if (dispatched && error.broadcasted === false && !error.ambiguousBroadcast && !error.inclusionUnobserved) saveChain(id, { ...plan, cleared_combine_nonce: pending.nonce });
@@ -128,6 +132,7 @@ function followPlanHandOff(player, id, pending, error) {
     await verifyPlanCombine(id, receipt);
     renderCheckoutSurface();
   }, (proof) => {
+    if (proof?.neverSent) stepChangesItem(`combine:${id}`, 'failed', proof.message || 'Nothing was sent.');
     if (!proof?.neverSent || CURRENT_PLAYER !== player || chainPlans()[id]?.combine?.nonce !== pending.nonce) return;
     // Same end as a game refusal (state ready, combine cleared): the plan offers "Review and combine" again.
     saveChain(id, { ...chainPlans()[id], state: 'ready', combine: null, cleared_combine_nonce: pending.nonce,
@@ -170,11 +175,13 @@ export async function verifyPlanCombine(id, receipt = null) {
         observed_at: verdict.combine_observed_at || new Date().toISOString(), survivor_differs: actual.uid !== plan.expected.survivor_uid };
       const problem = verdict.state === 'domain-confirmed' && chainResultMatches(plan, result) ? null : { code: 'combine_mismatch' };
       saveChain(id, { ...plan, state: 'combined', result, problem });
+      stepChangesItem(`combine:${id}`, 'confirmed', problem ? 'The combined card differs from the plan. Review the upgrade plan.' : '');
       rebindPlanPlacement(id);
       if (receipt) { stopOperationPoll(receipt.entryId); publishOperationReceipt({ ...receipt, phase: 'confirmed', result: verdict }); }
       // The server requested one quick capture. Adopt that capture without starting another.
       await settleCombineRefresh(verdict.combine_refresh, { player, after: () => { rebindPlanPlacement(id); renderCheckoutSurface(); } });
     } else if (verdict.state === 'game-refused') {
+      stepChangesItem(`combine:${id}`, 'failed', 'The game refused the combine. Review the plan before trying again.');
       saveChain(id, { ...plan, state: 'ready', combine: null, cleared_combine_nonce: plan.combine.nonce, problem: { code: 'combine_refused', detail: 'The game refused the combine. Review the plan before trying again.' } });
       if (receipt) { stopOperationPoll(receipt.entryId); publishOperationReceipt({ ...receipt, phase: 'failed', result: verdict }); }
     } else {

@@ -1,3 +1,4 @@
+import { bindHorizontalDrag } from './horizontal-drag.js';
 // the multi-resource views of the wallet drawer. Pure rendering over
 // api/wallet data; the DEC tab keeps regional-dec.js's own staking content. Unknown is drawn as
 // "unavailable", never as 0.
@@ -13,17 +14,16 @@ const land199Enabled = typeof document !== 'undefined' && document.documentEleme
 const LAND199_REGISTRY_TABS = REGISTRY_WALLET_TABS.slice(9);
 export const WALLET_TABS = land199Enabled ? [...REGISTRY_WALLET_TABS] : REGISTRY_WALLET_TABS.slice(0, 9);
 const LAND199_TABS = LAND199_REGISTRY_TABS;
+const NOT_A_BALANCE = ['RESEARCHP'];   // the game's research points, not something a player holds (maintainer, 26 Dec 2026)
 export function syncWalletTabs(wallet) {
   const registered = REGISTRY_WALLET_TABS.slice(0, 9).concat(land199Enabled ? LAND199_TABS : []);
   // Keep the registry's zero-balance tiles, and add upstream symbols with an actual
   // holding. Land may publish resources before this client has a registry entry.
   const held = land199Enabled ? Array.from(new Set((wallet?.regions || []).flatMap(region =>
     Object.entries(region?.balances || {}).filter(([, amount]) => Number(amount) > 0).map(([symbol]) => symbol.toUpperCase()))))
-    .filter(symbol => !registered.includes(symbol)) : [];
+    .filter(symbol => !registered.includes(symbol) && !NOT_A_BALANCE.includes(symbol)) : [];
   WALLET_TABS.splice(0, WALLET_TABS.length, ...registered, ...held);
 }
-// Preserve the original icon order; all additional resources continue in the same row.
-export const walletTabsGrouped = () => WALLET_TABS;
 const territories = { PNW: 'Pristine Northwest', BRL: 'Broken Lands', LOP: 'Land of Prosperity', CEF: 'Central Fire', WNE: 'Wild Northeast', GLL: 'Great Lowlands', SHC: 'Shimmering Coasts' };
 const fmt = value => Number(value).toLocaleString(undefined, { maximumFractionDigits: 3 });
 const icon = (symbol, cls = 'wallet-token-icon') => tokenIcon(symbol) ? `<img src="${esc(tokenIcon(symbol))}" alt="" class="${cls}">` : '';
@@ -44,7 +44,7 @@ export function walletTabsHtml(active, busy, allowed) {
 }
 
 // (read side): claimable SPS by reward type; the game pays every type in one claim.
-function rewardsHtml(wallet) {
+export function rewardsHtml(wallet) {
   const rewards = wallet.rewards;
   if (!rewards) return `<section class="wallet-card"><h3>Claimable SPS rewards</h3><p class="wallet-unavailable">${wallet.rewardsBusy ? 'Reading rewards…' : 'Reward figures unavailable.'}</p></section>`;
   const rows = rewards.rows.filter(r => Number(r.balance) > 0);
@@ -62,62 +62,14 @@ function rewardsHtml(wallet) {
 // default. An opened fold stays open across wallet re-renders for this page only (page memory, ).
 const OPEN_ZERO_FOLDS = new Set();
 if (typeof document !== 'undefined') {
-  // desktop mouse users can drag the existing resource strip. Keep the
-  // click path intact unless movement crossed the drag threshold.
-  let resourceDrag = null;
-  const suppressResourceClick = new WeakSet();
-  // The desktop picker renders edge-opt buttons, not walletTabsHtml's tabs.
-  // Delegate from document so replacing its tiles after a wallet refresh is safe.
-  const resourceRow = target => target?.closest?.('#wallet-picker .edge-tray, .wallet-tabs--icons');
-  document.addEventListener('pointerdown', event => {
-    const row = resourceRow(event.target);
-    if (!row || event.pointerType !== 'mouse' || !event.isPrimary || event.button !== 0) return;
-    resourceDrag = { row, id: event.pointerId, x: event.clientX, scroll: row.scrollLeft, dragging: false };
-  }, true);
-  document.addEventListener('pointermove', event => {
-    const drag = resourceDrag;
-    if (!drag || drag.id !== event.pointerId) return;
-    const dx = event.clientX - drag.x;
-    if (!drag.dragging && Math.abs(dx) > 5) {
-      drag.dragging = true;
-      drag.row.classList.add('is-dragging');
-      drag.row.setPointerCapture?.(event.pointerId);
-    }
-    if (drag.dragging) {
-      drag.row.scrollLeft = drag.scroll - dx;
-      event.preventDefault();
-    }
-  }, true);
-  const endResourceDrag = event => {
-    if (!resourceDrag || resourceDrag.id !== event.pointerId) return;
-    if (resourceDrag.dragging) {
-      resourceDrag.row.classList.remove('is-dragging');
-      const row = resourceDrag.row;
-      suppressResourceClick.add(row);
-      setTimeout(() => suppressResourceClick.delete(row), 0);
-    }
-    resourceDrag = null;
-  };
-  document.addEventListener('pointerup', endResourceDrag, true);
-  document.addEventListener('pointercancel', endResourceDrag, true);
-  document.addEventListener('click', event => {
-    const row = resourceRow(event.target);
-    if (row && suppressResourceClick.has(row)) {
-      suppressResourceClick.delete(row);
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-  }, true);
-  document.addEventListener('dragstart', event => {
-    if (resourceRow(event.target)) event.preventDefault();
-  }, true);
+  bindHorizontalDrag('.wallet-tabs--icons');
   document.addEventListener('toggle', (event) => {
     const fold = event.target;
     if (!fold?.matches?.('details.wallet-zero-regions')) return;
     if (fold.open) OPEN_ZERO_FOLDS.add(fold.dataset.symbol); else OPEN_ZERO_FOLDS.delete(fold.dataset.symbol);
   }, true);
 }
-const regionRow = (r, symbol) => `<li${Number(r.balances[symbol]) === 0 ? ' class="is-zero"' : ''}>${plaque(r.region_uid)}<span class="wallet-region-plots">${r.plots_owned != null ? `${r.plots_owned} plots` : ''}</span>${figure(r.balances[symbol], symbol)}</li>`;
+const regionRow = (r, symbol) => `<li${Number(r.balances[symbol]) === 0 ? ' class="is-zero"' : ''}>${plaque(r.region_uid)}<span></span>${figure(r.balances[symbol], symbol)}</li>`;
 function regionsHtml(symbol, wallet) {
   if (!wallet.regions) return `<section class="wallet-card"><h3>By region</h3><p class="wallet-unavailable">Regional balances unavailable.</p></section>`;
   // every region with land or a balance, highest holding first.

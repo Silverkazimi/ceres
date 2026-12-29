@@ -508,10 +508,11 @@ def claim(folder: Path, record: dict, bundle_id: str, enabled: set[str], signing
         return status["claim"]
     if status["state"] != "planned":
         raise routing.RoutingError("This bundle has already been handed to the wallet")
-    if excluded_route_ids is None:
-        excluded_route_ids = []
     bundle_members = [member for op in bundle["operations"] for member in op["members"]]
     by_route = {member["route_id"]: member for member in bundle_members}
+    if excluded_route_ids is None:   # the run's own stored choice (set_excluded), never a browser-local list
+        excluded_route_ids = [route_id for route_id in record.get("excluded_route_ids", [])
+                              if route_id in by_route and by_route[route_id]["kind"] == "sale_dec"]
     if (not isinstance(excluded_route_ids, list)
             or any(not isinstance(route_id, str) for route_id in excluded_route_ids)
             or len(set(excluded_route_ids)) != len(excluded_route_ids)
@@ -604,6 +605,33 @@ def claim(folder: Path, record: dict, bundle_id: str, enabled: set[str], signing
             operation_state["members"][member["nonce"]]["state"] = "outcome_unknown"
     write(folder, record)
     return handoff
+
+
+def set_excluded(folder: Path, record: dict, bundle_id: str, route_id: Any, excluded: Any) -> dict:
+    """: tick or untick one sale share of the bundle about to be approved. Kept in the run record (the server), so the claim reads the same
+    choice whichever tab asks; only a planned bundle's own sale members can be left out. Zero calls."""
+    bundle = _bundle(record, bundle_id)
+    if record["bundles"][bundle_id]["state"] != "planned":
+        raise routing.RoutingError("This approval was already claimed; its shares can no longer change")
+    sales = {member["route_id"] for op in bundle["operations"] for member in op["members"] if member["kind"] == "sale_dec"}
+    if not isinstance(route_id, str) or route_id not in sales or not isinstance(excluded, bool):
+        raise routing.RoutingError("Only sale members in this bundle can be excluded")
+    chosen = [item for item in record.get("excluded_route_ids", []) if item != route_id]
+    record["excluded_route_ids"] = chosen + ([route_id] if excluded else [])
+    write(folder, record)
+    return record
+
+
+def hand_off(folder: Path, record: dict, bundle_id: str) -> dict:
+    """: the one-time mark that a claimed bundle's shares go to the wallet now (it replaces the browser-local member journal). A second
+    hand-off of the same claim -- a second tab, a replayed click -- is refused, so no share is ever signed twice. A released claim starts fresh."""
+    _bundle(record, bundle_id)
+    status = record["bundles"][bundle_id]
+    if status["state"] != "claimed" or status.get("tx_id") or status.get("handed_at"):
+        raise routing.RoutingError("A route share already has a wallet claim; Ceres is confirming it. No second signature is allowed.")
+    status["handed_at"] = time.time()
+    write(folder, record)
+    return {"bundle_id": bundle_id, "member_nonces": list(status["claim"]["member_nonces"])}
 
 
 def attach(folder: Path, record: dict, bundle_id: str, tx_id: str) -> dict:

@@ -107,7 +107,7 @@ def _report(generated_at: str) -> dict:
         }],
         "cards": [{
             "asset_ref": "new-ref", "uid": "CARD-NEW",
-            "facts": {"uid": "CARD-NEW", "player": "player0006", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
+            "facts": {"uid": "CARD-NEW", "player": "sample01", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
         }],
         "bonus_assets": [],
         "unassigned_items": {},
@@ -141,7 +141,7 @@ def test_stake_after_combine_refuses_a_capture_older_than_the_combine(tmp_path, 
     combine exists (the internal rules's standing restake rule: 'a restake must refuse until a
     capture newer than the combine exists') -- backed by
     `ceres.capture_freshness.capture_is_newer_than`."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
+    config = CeresConfig(root=tmp_path / ".ceres", player="sample01")
     report = _report(generated_at="2026-08-29T00:59:59Z")  # captured BEFORE the combine
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, object()))
     with pytest.raises(HTTPException) as raised:
@@ -153,7 +153,7 @@ def test_stake_after_combine_refuses_a_capture_older_than_the_combine(tmp_path, 
 def test_stake_after_combine_accepts_a_capture_newer_than_the_combine(tmp_path, monkeypatch):
     """Counterpart to the refusal above: a capture taken AFTER the combine must not
     be blocked by the same gate -- otherwise the feature could never actually stake."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
+    config = CeresConfig(root=tmp_path / ".ceres", player="sample01")
     report = _report(generated_at="2026-08-29T01:00:01Z")  # captured AFTER the combine
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, object()))
     assert _status_for(config, _stake_survivor_body(capture_generated_at=report["generated_at"])) == 200
@@ -163,7 +163,7 @@ def test_stake_freshness_gate_mutation_is_red(tmp_path, monkeypatch):
     """Injected defect: monkeypatch capture_freshness.capture_is_newer_than() to always
     report fresh, as if routes_op_preview.py's gate were bypassed entirely -- the
     refusal proven above must then fail to fire."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
+    config = CeresConfig(root=tmp_path / ".ceres", player="sample01")
     report = _report(generated_at="2026-08-29T00:59:59Z")  # still stale
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, object()))
     # First call is the provenance gate (snapshot newer than board read? no)
@@ -180,7 +180,7 @@ def test_stake_freshness_gate_mutation_is_red(tmp_path, monkeypatch):
 
 # the ordinary picker route (no combine stamp) is gated on board provenance too.
 def test_picker_route_requires_capture_provenance(tmp_path, monkeypatch):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
+    config = CeresConfig(root=tmp_path / ".ceres", player="sample01")
     report = _report(generated_at="2026-08-29T01:00:00Z")
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, object()))
     body = _stake_survivor_body()
@@ -193,7 +193,7 @@ def test_picker_route_requires_capture_provenance(tmp_path, monkeypatch):
 
 
 def test_picker_route_accepts_fresh_capture_provenance(tmp_path, monkeypatch):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
+    config = CeresConfig(root=tmp_path / ".ceres", player="sample01")
     report = _report(generated_at="2026-08-29T01:00:00Z")
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, object()))
     body = _stake_survivor_body()
@@ -205,7 +205,7 @@ def test_picker_route_accepts_fresh_capture_provenance(tmp_path, monkeypatch):
 
 
 def test_picker_route_refuses_stale_capture_provenance(tmp_path, monkeypatch):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0006")
+    config = CeresConfig(root=tmp_path / ".ceres", player="sample01")
     report = _report(generated_at="2026-08-29T01:00:00Z")
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, object()))
     body = _stake_survivor_body(capture_generated_at="2026-08-29T00:59:59Z")
@@ -217,7 +217,7 @@ def test_picker_route_refuses_stale_capture_provenance(tmp_path, monkeypatch):
 
 
 _PICKER_PREVIEW_PROVENANCE_BODY = r"""
-BOARD = {player: 'player0006', generated_at: '2026-08-29T01:00:00Z', plots: [], totals: {}, notices: []};
+BOARD = {player: 'player0007', generated_at: '2026-08-29T01:00:00Z', plots: [], totals: {}, notices: []};
 CERES_STAGE.length = 0;
 CERES_STAGE.push({deed_uid: 'deed-1', group_id: 'worker', slot_index: 0, action: 'replace', asset_ref: 'new-ref', evict_asset_ref: 'old-ref'});
 const previewRequests = [];
@@ -284,21 +284,29 @@ def _install_idle_cards_mock(page: Page, copies: list[dict]) -> None:
     serve_idle_cards(page, copies)
 
 
-def _mock_combine_review(page: Page, *, survivor_uid: str, destroyed_uids: list[str]) -> None:
+def _mock_combine_preview(page: Page, *, buildable: bool, survivor_uid: str, destroyed_uids: list[str]) -> dict:
     preview = {
-        "account": LIVE_PLAYER, "buildable": True,
+        "account": "sample01", "buildable": buildable,
         "predicted_survivor_uid": survivor_uid,
-        "resulting_bcx": 4,
         "hazard": {"destroyed_uids": destroyed_uids},
     }
-    operation = ["custom_json", {
-        "id": "sm_combine_cards",
-        "json": json.dumps({"cards": [survivor_uid, *destroyed_uids], "n": "c0b1c0b1c0b1c0b1"}),
-        "required_auths": [],
-        "required_posting_auths": [LIVE_PLAYER],
-    }]
-    page.route("**/api/combine/preview*", lambda route: route.fulfill(json=preview))
-    page.route("**/api/combine/build*", lambda route: route.fulfill(json={"preview": preview, "operation": operation}))
+    body = json.dumps(preview)
+    page.route(
+        "**/api/combine/preview*",
+        lambda route: route.fulfill(status=200, content_type="application/json", body=body),
+    )
+    return preview
+
+
+def _mock_combine_build(page: Page, preview: dict) -> None:
+    # the page signs only when the build's fresh preview still matches the reviewed one
+    body = json.dumps({"operation": ["custom_json", {
+        "id": "sm_combine_cards", "json": "{}", "required_auths": [], "required_posting_auths": ["sample01"],
+    }], "preview": preview})
+    page.route(
+        "**/api/combine/build*",
+        lambda route: route.fulfill(status=200, content_type="application/json", body=body),
+    )
 
 
 def _install_keychain_stub(page: Page, *, tx_id: str = "FAKE-COMBINE-TX", delay_ms: int = 10) -> None:
@@ -320,6 +328,11 @@ def _mock_op_verify(page: Page, responses: list[dict]) -> None:
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
     page.route("**/api/op-verify*", _handle)
+    # signing asks the server for a start token first; without one the wallet is never opened
+    page.route("**/api/confirm/intent*", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"begin_token": "c0b1" * 8, "action_id": "a" * 32,
+                         "revision": 1, "server_now": int(time.time() * 1000)})))
 
 
 # The worker group once the plot's own editor rendered: while the plot opens, the loading
@@ -368,9 +381,8 @@ def _assert_no_stake_prompt_and_nothing_staged(page: Page) -> None:
     assert overlay.count() == 0 or overlay.first.is_hidden(), \
         "stake prompt appeared although the address door sets no tileContext"
     assert page.locator('[data-combine-stake-action]:visible').count() == 0
-    assert page.evaluate("async () => (await import('/static/staging.js')).CERES_STAGE.length") == 0, (
-        "a staged move exists without any stake choice"
-    )
+    # The Changes button also shows for finished constructions waiting for a review; its count is staged changes only.
+    assert page.locator("#checkout-count:visible").count() == 0, "a staged move exists without any stake choice"
 
 
 # Door 1 -- the plot-level worker-table Combine button. OVERTURNED (ruling a
@@ -464,7 +476,8 @@ def test_door2_verify_never_autostakes_via_real_browser() -> None:
         page = browser.new_page(viewport={"width": 1400, "height": 900})
         try:
             _install_idle_cards_mock(page, [survivor, consumed])
-            _mock_combine_review(page, survivor_uid=survivor["uid"], destroyed_uids=[consumed["uid"]])
+            preview = _mock_combine_preview(page, buildable=True, survivor_uid=survivor["uid"], destroyed_uids=[consumed["uid"]])
+            _mock_combine_build(page, preview)
             _install_keychain_stub(page)
             _mock_op_verify(page, [{"state": "domain-confirmed", "combine_refresh": None}])
             _open_dialog_via_tile_chip(page, base_url, row, worker)
@@ -491,12 +504,14 @@ def test_door2_prompt_choice_is_exclusive_via_real_browser() -> None:
         page = browser.new_page(viewport={"width": 1400, "height": 900})
         try:
             _install_idle_cards_mock(page, [survivor, consumed])
-            _mock_combine_review(page, survivor_uid=survivor["uid"], destroyed_uids=[consumed["uid"]])
+            preview = _mock_combine_preview(page, buildable=True, survivor_uid=survivor["uid"], destroyed_uids=[consumed["uid"]])
+            _mock_combine_build(page, preview)
             _install_keychain_stub(page)
             _mock_op_verify(page, [{"state": "domain-confirmed", "combine_refresh": None}])
             _open_dialog_via_tile_chip(page, base_url, row, worker)
             _sign_and_wait_verified(page)
             _assert_no_stake_prompt_and_nothing_staged(page)
+            assert page.locator("#checkout-count:visible").count() == 0
         finally:
             page.close()
 

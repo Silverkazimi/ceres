@@ -27,12 +27,12 @@ def _thead():
     return match.group(0)
 
 
-def test_seventeen_headings_in_order_after_food():
+def test_headings_in_order_after_food():
     thead = _thead()
     # <th>-scoped, not a raw data-key search: an explanatory HTML comment above the Total PP
     # header also contains the literal string `data-key="harvest_pp"`.
     ths = re.findall(r'<th\b[^>]*>.*?</th>', thead, re.S)
-    assert len(ths) == 20   # + the listed-plot counter ()
+    assert len(ths) == 20
     keys = re.findall(r'data-key="([^"]+)"', thead)
     i = keys.index("food_per_hour")
     assert keys[i + 1:i + 4] == ["wood_cost_per_hour", "stone_cost_per_hour", "iron_cost_per_hour"]
@@ -50,7 +50,7 @@ def test_material_headers_are_sortable_and_labelled():
         assert '<span class="sort-chevron" aria-hidden="true"></span>' in th_match.group(0)
 
 
-def test_colgroup_has_seventeen_cols_with_width_tier_classes():
+def test_colgroup_has_twenty_columns_with_width_tier_classes():
     colgroup_match = re.search(r'<table class="plot-table" id="plot-table">\s*<colgroup>(.*?)</colgroup>', HTML, re.S)
     assert colgroup_match
     body = colgroup_match.group(1)
@@ -64,6 +64,7 @@ def test_row_cells_render_seventeen_td_with_material_cells():
     assert fn_match, "could not find plotRowCellsHtml()"
     body = fn_match.group(0)
     assert len(re.findall(r"<td\b", body)) == 20
+    assert body.index('class="resource-cell"') < body.index('boardWorkOrderCellHtml(row, !planned)') < body.index('totalPpTipAttrs(row)')
     assert "materialCostCell(row, 'WOOD')" in body
     assert "materialCostCell(row, 'STONE')" in body
     assert "materialCostCell(row, 'IRON')" in body
@@ -83,7 +84,7 @@ def test_material_columns_are_numeric_sortable_with_null_last():
         assert f"S.SORT_KEY === '{key}'" in BOARD
 
 
-def test_width_tier_hides_material_columns_below_1760_only():
+def test_width_tier_hides_material_columns_below_1900_only():
     # Owner decision / plan §"1280px could either cut them out or remeasure"
     # MEASURED (maintainer review): the frozen sizes overflow the clipping scroller
     # with the three columns visible from 1440 up to ~1650 -- hidden through 1679
@@ -91,11 +92,11 @@ def test_width_tier_hides_material_columns_below_1760_only():
     # ceres-lw-le-1659 tier.
     # review fix: the inline sort chevron's extra header width pushed this
     # reveal point out from 1680 to 1760 -- MEASURED headless with the chevron change
-    # live. Tier renamed ceres-lw-le-1679 -> ceres-lw-le-1759 to match.
-    rule = re.search(r"html\.ceres-lw-le-1759 \.col-w-wood,\s*\n\s*html\.ceres-lw-le-1759 \.col-w-stone,\s*\n\s*html\.ceres-lw-le-1759 \.col-w-iron \{ display: none; \}", CSS)
-    assert rule, "expected a ceres-lw-le-1759 hide rule for .col-w-wood/.col-w-stone/.col-w-iron"
+    # live. The Production column moved it again, to 1900 (tier ceres-lw-le-1899).
+    rule = re.search(r"html\.ceres-lw-le-1899 \.col-w-wood,\s*\n\s*html\.ceres-lw-le-1899 \.col-w-stone,\s*\n\s*html\.ceres-lw-le-1899 \.col-w-iron \{ display: none; \}", CSS)
+    assert rule, "expected a ceres-lw-le-1899 hide rule for .col-w-wood/.col-w-stone/.col-w-iron"
     HTML_SRC = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert "root.classList.toggle('ceres-lw-le-1759',e<=1759);" in HTML_SRC
+    assert "root.classList.toggle('ceres-lw-le-1899',e<=1899);" in HTML_SRC
     # No width rule was added on the identity-hook classes themselves ( guard).
     assert re.search(r"\.col-w-(wood|stone|iron)\s*\{[^}]*width\s*:", CSS) is None
 

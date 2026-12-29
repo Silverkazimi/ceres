@@ -65,7 +65,7 @@ def test_route_ok_when_upstream_rejects_over_20_ids(tmp_path, monkeypatch):
     monkeypatch.setattr(card_market, "_default_get", strict)
     monkeypatch.setattr(card_market, "CACHE", MarketCache())
     monkeypatch.setattr(routes_market, "load_details_by_id", lambda: details)
-    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0006")))
-    response = client.get("/api/market?player=player0006")
+    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0007")))
+    response = client.get("/api/market?player=player0007")
     assert response.status_code == 200 and response.json()["count"] > 0
     assert seen and max(seen) <= UPSTREAM_MAX_IDS and sum(seen) > UPSTREAM_MAX_IDS
