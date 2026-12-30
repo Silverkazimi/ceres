@@ -45,10 +45,11 @@ def test_a_fresh_signature_for_this_deletion_erases_the_saved_space_and_its_vers
     client = build(tmp_path, {"alice": {"posting": authority(1, [(alice_pub, 1)]), "delegates": {}}})
     token = login(client, "alice", alice)
     h = {"Authorization": "Bearer " + token}
-    reply = client.put("/api/me/routing", json={"payload": {"rules": [{"id": "a"}]}}, headers={**h, "If-None-Match": "*"})
+    reply = client.put("/api/me/staged", json={"payload": {"plans": [{"id": "a"}]}}, headers={**h, "If-None-Match": "*"})
     for n in range(3):
-        reply = client.put("/api/me/routing", json={"payload": {"rules": [{"id": "a"}, {"id": str(n)}]}}, headers={**h, "If-Match": reply.headers["etag"]})
-    assert client.get("/api/me/routing", headers=h).json()["revision"] == 4
+        reply = client.put("/api/me/staged", json={"payload": {"plans": [{"id": "a"}, {"id": str(n)}]}}, headers={**h, "If-Match": reply.headers["etag"]})
+    assert client.get("/api/me/staged", headers=h).json()["revision"] == 4
+    assert client.patch("/api/me/routing", json={"ops": [{"op_id": "op-1", "type": "floor", "value": "5"}]}, headers=h).status_code == 200
     body, message = proof(client, "alice", alice, "delete-all", "space")
     assert "delete all my saved data" in message and "routing setup, staged changes" in message   # the wallet shows what is deleted
     done = client.post("/api/me/delete", json={**body, "scope": "space"})
@@ -56,20 +57,22 @@ def test_a_fresh_signature_for_this_deletion_erases_the_saved_space_and_its_vers
     assert client.get("/api/me/routing", headers=h).status_code == 401                              # its sessions ended with it
     assert list((tmp_path / "player-space" / "alice").rglob("*.json")) == []
     assert client.post("/api/me/delete", json={**body, "scope": "space"}).status_code == 401       # a proof is good once
+    history = client.app.state.auth_sessions._db.execute("SELECT COUNT(*) FROM login_history WHERE account = 'alice'").fetchone()[0]
+    assert history == 0                                                                             # the login history went with it
 
 
 def test_a_login_signature_another_scope_or_another_account_cannot_delete(tmp_path):
     alice, alice_pub = make_key(211)
-    player0010, _ = make_key(212)
+    player0011, _ = make_key(212)
     client = build(tmp_path, {"alice": {"posting": authority(1, [(alice_pub, 1)]), "delegates": {}}})
     token = login(client, "alice", alice)
     h = {"Authorization": "Bearer " + token}
-    client.put("/api/me/routing", json={"payload": {"rules": []}}, headers={**h, "If-None-Match": "*"})
+    client.patch("/api/me/routing", json={"ops": [{"op_id": "op-1", "type": "floor", "value": "0"}]}, headers=h)
     login_body, _ = proof(client, "alice", alice, "login")
     assert client.post("/api/me/delete", json={**login_body, "scope": "space"}).status_code == 401           # a login text is not a deletion
     cache_body, _ = proof(client, "alice", alice, "delete-all", "cache")
     assert client.post("/api/me/delete", json={**cache_body, "scope": "space"}).status_code == 401           # signed for the cache, asked for the space
-    forged, _ = proof(client, "alice", player0010, "delete-all", "space")
+    forged, _ = proof(client, "alice", player0011, "delete-all", "space")
     assert client.post("/api/me/delete", json={**forged, "scope": "space"}).status_code == 401               # not alice's key
     assert client.post("/api/me/delete", json={"scope": "everything"}).status_code == 422
     assert client.post("/api/me/delete", headers=h, json={"scope": "space"}).status_code in (401, 422)       # a session alone is not enough
@@ -95,3 +98,15 @@ def test_cache_deletion_leaves_the_saved_setup_and_stale_caches_expire_after_sev
     assert player_space.read(tmp_path, "bob", "routing") is not None                                         # a saved setup never expires
     removed = retention.delete_cache(tmp_path, "alice")
     assert removed["files"] == 4 and player_space.read(tmp_path, "alice", "routing") is not None
+
+
+def test_a_login_file_error_during_the_deletion_deletes_nothing(tmp_path):
+    """Security review 28 Dec 2026, M1: the logins end first, so an error never leaves deleted data behind devices that would upload it again."""
+    alice, alice_pub = make_key(201)
+    client = build(tmp_path, {"alice": {"posting": authority(1, [(alice_pub, 1)]), "delegates": {}}})
+    h = {"Authorization": "Bearer " + login(client, "alice", alice), "If-None-Match": "*"}
+    assert client.put("/api/me/staged", json={"payload": {"plans": [{"id": "a"}]}}, headers=h).status_code == 200
+    body, _ = proof(client, "alice", alice, "delete-all", "space")
+    client.app.state.auth_sessions._db.execute("DROP TABLE sessions")
+    assert client.post("/api/me/delete", json={**body, "scope": "space"}).status_code == 503
+    assert list((tmp_path / "player-space" / "alice").rglob("*.json"))

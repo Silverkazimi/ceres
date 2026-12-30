@@ -86,7 +86,7 @@ if(cfg.kind==='choice'){
  const action={dataset:{pickerAction:'choose',candidateIndex:'0'}};
  await handleSlotEditorClick({target:{closest:s=>s==='[data-picker-action]'?action:null},preventDefault:()=>{},stopPropagation:()=>{}});
  if(CERES_STAGE.length!==1||CERES_STAGE[0].asset_ref!=='review-worker'||CERES_STAGE[0].slot_index!==0)throw Error('real Choose did not stage correct UID');
-}else if(!closeMobilePickerSelection('plot'))throw Error('Back did not close');
+}else if(!closePlotPickerSelection('plot'))throw Error('Back did not close');
 if(original.isConnected)throw Error('redraw must replace the original node');
 let callsAtInterrupt=0,focusAtInterrupt=0;
 for(frame=1;frame<=45;frame++){
@@ -106,7 +106,7 @@ for(frame=1;frame<=45;frame++){
   if(cfg.interrupt==='wheel')for(const cb of __listeners.wheel||[])cb({});
   else if(cfg.interrupt==='focus'){const other={isConnected:true};document.activeElement=other;for(const cb of focusListeners)cb({target:other});}
   else if(cfg.interrupt==='teardown'){
-   closeMobilePickerSelection('plot',{render:false});sheet.hidden=true;tile.isConnected=false;cancelPlotViewportLease();
+   closePlotPickerSelection('plot',{render:false});sheet.hidden=true;tile.isConnected=false;cancelPlotViewportLease();
   }else if(cfg.interrupt==='reopen'){
    PICKER_RESTORE_EPOCH++;cancelPlotViewportLease();S.CERES_PICKER={...picker};syncBuildingPickerChrome();
   }

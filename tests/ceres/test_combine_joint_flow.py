@@ -237,7 +237,8 @@ def test_settle_and_arrive_run_together_end_to_end(live_browser: tuple[Browser, 
     page.wait_for_function("window.__jointKeychain.callback === true", timeout=30_000)
 
     # Arrive: the confirmed verdict renders the arrival state in the SAME modal.
-    page.locator(".combine-arrival").wait_for(timeout=30_000)
+    # The provisional arrival (.is-optimistic) shows first, until the game answers.
+    page.locator(".combine-arrival:not(.is-optimistic)").wait_for(timeout=30_000)
     assert "Combine confirmed" in page.locator("#combine-dialog-title").inner_text()
     page.screenshot(path=str(tmp_path / "02-arrival-state.png"))
 

@@ -81,7 +81,13 @@ def test_sparse_nested_balances_keep_valid_region_and_reject_malformed():
     parsed = harvest.parse_region_balances({"status": "success", "data": [funded]})
     assert parsed["PR-BRL-41"]["balances"]["GRAIN"] == 11582759.336
     assert harvest.affordability({"GRAIN": 36734.88}, parsed["PR-BRL-41"]["balances"])["status"] == "covered"
-    for bad in (sparse, {"uid": "PR-PNW-1"}, {"uid": "PR-PNW-1", "resource_balances": []},
+    empty = {"uid": "PR-BRL-42", "resource_balances": []}
+    partial = harvest.parse_region_balances({"status": "success", "data": [sparse, empty]})
+    assert partial["PR-PNW-1"]["balances"]["RESEARCH"] == 2.623
+    assert partial["PR-PNW-1"]["balances"]["GRAIN"] is None
+    assert partial["PR-BRL-42"]["balances"]["GRAIN"] is None
+    for bad in ({"uid": "PR-PNW-1"},
+                {"uid": "PR-PNW-1", "grain": "invalid", "resource_balances": []},
                 {"uid": "PR-PNW-1", "resource_balances": [{"symbol": "GRAIN", "amount": "NaN"}]},
                 {"uid": "PR-PNW-1", "resource_balances": "bad"},
                 {"uid": "PR-PNW-1", "resource_balances": [{"symbol": " ", "amount": 10}]},
@@ -104,9 +110,9 @@ def test_empty_nested_explicit_balances_and_other_regions_survive(monkeypatch):
     assert issue is None and balances["PR-BRL-41"]["balances"]["GRAIN"] == 100
     payload["data"][0] = {"uid": "PR-PNW-1", "resource_balances": []}
     balances, issue = routes_harvest._balances("player")
-    assert "1 regional balance row" in issue
+    assert issue is None
     assert balances["PR-BRL-41"]["balances"]["GRAIN"] == 100
-    assert "PR-PNW-1" not in balances
+    assert balances["PR-PNW-1"]["balances"]["GRAIN"] is None
 
     # The harvest read must see the upstream shape before LandClient inserts
     # zero defaults into every omitted nested symbol.
@@ -120,8 +126,7 @@ def test_empty_nested_explicit_balances_and_other_regions_survive(monkeypatch):
     assert adapter.regional_balances("player").data["data"][0]["grain"] == 0
     raw = routes_harvest._raw_region_balances(adapter, "player").data
     assert "grain" not in raw["data"][0]
-    with pytest.raises(ValueError):
-        harvest.parse_region_balances(raw)
+    assert harvest.parse_region_balances(raw)["PR-PNW-1"]["balances"]["GRAIN"] is None
 
 
 def test_duplicate_region_balance_is_unknown_in_either_row_order(monkeypatch):
@@ -179,7 +184,7 @@ if (!loading.includes('data-resource="IRON"') || !loading.includes('data-resourc
 const future = new Date(Date.now() + 1800000).toISOString();
 M.preview = {regions:[
  {region_uid:'PR-BRL-41',region_number:'041',status:'included',net_by_token:{IRON:100,HELIO:8,ESSENCE:3},cost_now:{GRAIN:10}},
- {region_uid:'PR-BRL-42',region_number:'042',status:'nothing',net_by_token:{},cost_now:{},
+ {region_uid:'PR-BRL-42',region_number:'042',status:'nothing',net_by_token:{},cost_now:{},next_op_at:future,
   waiting_entries:[{plot:'042-01-001',token:'HELIO',net:2,next_op_at:future,captured_at:new Date().toISOString()}]},
  {region_uid:'PR-BRL-43',region_number:'043',status:'included',net_by_token:{WOOD:4},cost_now:{}},
  {region_uid:'PR-BRL-44',region_number:'044',status:'included',net_by_token:{AURA:5},cost_now:{}}
@@ -194,43 +199,34 @@ const region = (html, uid) => {
   const next = rest.search(/<div class="hm-batch-region(?: is-picking)?" data-region=/);
   return next < 0 ? rest : rest.slice(0, next);
 };
-const waitingBadge = (html, plot, symbol, label, amount) => {
-  const row = [...html.matchAll(/<div class="hm-batch-waiting-row">([^<]|<(?!\/div>))*<\/div>/g)]
-    .map(hit => hit[0]).find(line => line.includes(plot));
-  if (!row || !row.includes(`class="hm-batch-badge is-waiting" data-resource="${symbol}"`) ||
-      !row.includes(`>${label}</span>`) || !row.includes(`>${amount}</span>`)) throw Error('missing visible waiting badge ' + plot);
-  return row;
-};
 for (const key of ['IRON','GRAIN','HELIO','ESSENCE','WOOD','AURA']) if (!loaded.includes(`data-resource="${key}"`)) throw Error('lost key ' + key);
 for (const key of ['HELIO','ESSENCE']) if (!total.includes(`data-resource="${key}"`)) throw Error('missing total ' + key);
-if (!total.includes('+8.00') || !total.includes('+3.00') || !total.includes('+4.00')) throw Error('fresh amounts missing from total');
-for (const scope of ['all', 'regions']) {
-  M.scopeKind = scope; M.selectedRegions = new Set(['PR-BRL-41']);
-  const region41 = region(batchBodyHtml(), 'PR-BRL-41');
-  for (const [symbol, amount] of [['HELIO','+8.00'],['ESSENCE','+3.00']])
-    if (!region41.includes(`class="hm-batch-badge is-net" data-resource="${symbol}"`) || !region41.includes(amount)) throw Error('fresh regional badge missing ' + symbol);
-}
-M.scopeKind = 'all';
-if (!loaded.includes('data-region="PR-BRL-43"') || !loaded.includes('+4.00')) throw Error('fresh region missing');
-if (!loaded.includes('data-region="PR-BRL-44"') || !total.includes('+5.00')) throw Error('zero PP retained claimable output hidden');
-if (!loaded.includes('data-region="PR-BRL-42"') || !loaded.includes('Estimated accrued as of') || !loaded.includes('available at')) throw Error('zero PP retained output hidden');
-waitingBadge(region(loaded, 'PR-BRL-42'), '042-01-001', 'HELIO', 'Heliostones', '+2.00');
-if (total.includes('+2.00')) throw Error('waiting amount added to claimable total');
+if (!total.includes('>+8</span>') || !total.includes('>+3</span>') || !total.includes('>+4</span>')) throw Error('fresh amounts missing from total');
+if (!loaded.includes('Included: 041, 043, 044 · Cooling down: 042') || loaded.includes('hm-region-breakdown')
+    || loaded.includes('hm-batch-region-line')) throw Error('All regions must show summary only');
+if (!total.includes('>+5</span>')) throw Error('zero PP retained claimable output hidden');
+M.scopeKind = 'regions';
+const regionSelection = batchBodyHtml();
+if (!regionSelection.includes('Select the regions you want to harvest.') || regionSelection.includes('hm-batch-total')) throw Error('regions should only show their selection list');
+M.selectedRegions = new Set(['PR-BRL-41']);
+const regional = batchBodyHtml();
+const region41 = region(regional, 'PR-BRL-41');
+for (const [symbol, amount] of [['HELIO','+8'],['ESSENCE','+3']])
+  if (!region41.includes(`class="hm-batch-badge is-net" data-resource="${symbol}"`) || !region41.includes(amount)) throw Error('fresh regional badge missing ' + symbol);
+if (!region(regional, 'PR-BRL-42').includes('Cooldown')) throw Error('missing region cooldown');
+if (regional.includes('Estimated accrued as of') || regional.includes('042-01-001')) throw Error('plot-level details leaked into Regions');
+if (total.includes('>+2</span>')) throw Error('waiting amount added to claimable total');
 M.preview.regions[0].net_by_token = {IRON:100};
 M.preview.regions[0].waiting_entries = [
  {plot:'041-01-081',token:'HELIO',net:8,next_op_at:future,captured_at:new Date().toISOString()},
  {plot:'041-01-067',token:'ESSENCE',net:3,next_op_at:future,captured_at:new Date().toISOString()}];
 M.preview.regions[0].waiting_entries[1].next_op_at = new Date(Date.parse(future) + 6000).toISOString();
 const mixed = batchBodyHtml();
-for (const [plot, symbol, label, amount, deadline] of [
-  ['041-01-081','HELIO','Heliostones','+8.00',future],
-  ['041-01-067','ESSENCE','Essence','+3.00',M.preview.regions[0].waiting_entries[1].next_op_at]
-]) {
-  const badge = waitingBadge(region(mixed, 'PR-BRL-41'), plot, symbol, label, amount);
-  if (!badge.includes(new Date(deadline).toLocaleString())) throw Error('waiting deadline lost ' + plot);
-}
-const mixedTotal = mixed.slice(mixed.indexOf('<section class="hm-batch-total"'), mixed.indexOf('</section>', mixed.indexOf('<section class="hm-batch-total"')));
-if (mixedTotal.includes('+8.00') || mixedTotal.includes('+3.00')) throw Error('cooldown inflated claimable total');
+if (mixed.includes('041-01-081') || mixed.includes('041-01-067')) throw Error('waiting plots appeared beside ready amounts');
+M.scopeKind = 'all';
+const mixedTotal = batchBodyHtml();
+if (mixedTotal.includes('>+8</span>') || mixedTotal.includes('>+3</span>')) throw Error('cooldown inflated claimable total');
+M.scopeKind = 'regions';
 const mixedPreview = M.preview;
 M.regionLayout = {resources:['IRON','GRAIN','HELIO','ESSENCE'], rows:[
  {region_uid:'PR-BRL-41',region_number:'041',plots:3,resources:['IRON','GRAIN','HELIO','ESSENCE']} ]};
@@ -239,34 +235,48 @@ const specialLoading = batchBodyHtml();
 if (!specialLoading.includes('data-resource="HELIO"') || !specialLoading.includes('data-resource="ESSENCE"')) throw Error('loading special keys missing');
 M.preview = {regions:[mixedPreview.regions[0]], issues:[]};
 const specialLoaded = batchBodyHtml();
-waitingBadge(region(specialLoaded, 'PR-BRL-41'), '041-01-081', 'HELIO', 'Heliostones', '+8.00');
-waitingBadge(region(specialLoaded, 'PR-BRL-41'), '041-01-067', 'ESSENCE', 'Essence', '+3.00');
+if (!region(specialLoaded, 'PR-BRL-41').includes('>+100</span>')) throw Error('missing ready production');
 """
     source = _source_with_mutable_modal_bindings()
     run_in_module_context(body, entry=ROOT / "ceres/static/harvest-modal.js", source=source)
-    mutant = source.replace("${batchBadgeHtml(entry.token, amount, 'waiting')}", "", 1)
-    assert mutant != source
-    failed = run_in_module_context(body, entry=ROOT / "ceres/static/harvest-modal.js", source=mutant, check=False)
-    assert failed.returncode != 0 and "missing visible waiting badge" in failed.stderr
 
 
-def test_nonpositive_net_region_keeps_received_cost_and_net_in_both_scopes():
+def test_nonpositive_net_and_region_cost_disclosure():
     run_in_module_context(r"""
 M.open = true; M.mode = 'batch'; M.scopeKind = 'all'; M.selectedRegions = new Set(['PR-BRL-41']);
 M.regionLayout = {resources:['GRAIN'],rows:[{region_uid:'PR-BRL-41',region_number:'041',plots:1,resources:['GRAIN']}]};
-M.costsOpen = new Set(['PR-BRL-41']);
-for (const cost of [10, 15]) for (const scope of ['all', 'regions']) {
+M.costsOpen = new Set(['total', 'PR-BRL-41']);
+for (const cost of [0, 10, 15]) for (const scope of ['all', 'regions']) {
   M.scopeKind = scope;
   M.preview = {regions:[{region_uid:'PR-BRL-41',region_number:'041',status:'included',net_by_token:{GRAIN:10},cost_now:{GRAIN:cost}}],issues:[]};
   const html = batchBodyHtml();
-  const region = html.slice(html.indexOf('<div class="hm-batch-region'));
-  if (!region.includes('aria-expanded="true"')) throw Error('cost toggle collapsed');
-  for (const [kind, value] of [['received','+10.00'],['cost',`−${cost.toFixed(2)}`],['net',cost === 10 ? '+0.00' : '−5.00']]) {
-    if (!region.includes(`class="hm-batch-badge is-${kind}`) || !region.includes(value)) throw Error(`missing ${kind} ${value}`);
+  const region = scope === 'all' ? html : html.slice(html.indexOf('<div class="hm-batch-region is-picking'));
+  if (!cost) {
+    if (region.includes('data-hm="show-costs"')) throw Error('zero cost should have no disclosure');
+    continue;
   }
-  if ((region.match(/hm-batch-region-line/g) || []).length < 3) throw Error('ledger lines missing');
+  if (!region.includes('aria-expanded="true"')) throw Error('cost toggle collapsed');
+  const expected = [['cost',`−${cost}`],['net',cost === 10 ? '+0' : '−5'],['received','+10']];
+  for (const [kind, value] of expected) {
+    if (!region.includes(`class="hm-batch-badge is-${kind}`) || !region.includes(`>${value}</span>`)) throw Error(`missing ${kind} ${value}`);
+  }
+  for (const label of ['After tax', 'Harvest costs', 'Net after costs'])
+    if (!region.includes(`>${label}</span>`)) throw Error('missing row label ' + label);
+  if (scope === 'regions' && (!region.includes('Hide costs</button>') || region.includes('hm-batch-row-toggle')))
+    throw Error('region should use the named disclosure');
+}
+M.scopeKind = 'all';
+M.costsOpen = new Set(['total', 'PR-BRL-41']);
+M.preview.regions[0].net_by_token = {};
+const alreadyVisible = batchBodyHtml();
+if (!alreadyVisible.includes('data-hm="show-costs"') || !alreadyVisible.includes('>−15</span>')) {
+  throw Error('a cost-only input must be visible in the disclosure and net');
 }
 """, entry=ROOT / "ceres/static/harvest-modal.js", source=_source_with_mutable_modal_bindings())
+    run_in_module_context(
+        "if (!batchBadgeHtml('TIN', {min:8,max:10}, 'net').includes('+8.00 to +10.00')) throw Error('ore ranges must say to');",
+        entry=ROOT / "ceres/static/harvest-ledger.js",
+    )
 
 
 def test_server_clock_refresh_coalesces_retries_and_stops_outside_preview():

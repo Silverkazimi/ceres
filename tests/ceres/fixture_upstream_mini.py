@@ -12,7 +12,7 @@ from typing import Any
 
 LAND = Path(__file__).resolve().parents[1] / "fixtures" / "land"
 SAMPLE = "sample01"
-_SOURCE_ACCOUNT = "player0006"  # the synthetic fixtures' account name, replaced below
+_SOURCE_ACCOUNT = "player0007"  # the synthetic fixtures' account name, replaced below
 
 
 def _land(name: str) -> Any:
