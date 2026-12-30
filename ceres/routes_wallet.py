@@ -12,19 +12,22 @@ import math
 import re
 import secrets
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from concurrent.futures import TimeoutError as FutureTimeout
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from praetoria.api import SplinterlandsClient
 from praetoria.land_analysis import LandClient
-from praetoria.singleflight import singleflight
+from praetoria.singleflight import recent, singleflight
+from praetoria.errors import UpstreamError
 from praetoria.transport import API_ORIGIN, FixedGetTransport
 
 from .routes_board import _require_same_origin
 from .routes_harvest_routing import _pools
-from . import client_limits
+from . import claim_history, client_limits
+from . import pool_regions
 from . import resources as _res
 from .security import player_for_request
 from .transaction_identity import app_identity
@@ -100,10 +103,16 @@ def _text(value: Decimal) -> str:
     return format(value.quantize(Decimal("0.001")), "f")
 
 
+# Speed review #14: seconds a display read is shared between the wallet drawer and the DEC panel (see
+# praetoria.singleflight.recent: cleared on every transaction lookup and every write request).
+WALLET_READ_TTL_SECONDS = 10.0
+
+
 def _balances(player: str) -> list[dict]:
-    rows = singleflight(
+    rows = recent(
         ("GET", "/players/balances", ("username", player)),
         lambda: SplinterlandsClient(timeout=10, retries=1).balances(player),
+        WALLET_READ_TTL_SECONDS,
     ).data
     return [row for row in rows if isinstance(row, dict) and row.get("player") == player]
 
@@ -309,15 +318,17 @@ def wallet(request: Request, player: str | None = None):
     land = LandClient(timeout=10, retries=1)
     try:
         return build_wallet(player, _balances,
-                            lambda p: land.regional_balances(p).data, _pools,
+                            lambda p: land.regional_balances(p).data,
+                            lambda: recent(("wallet", "/land/liquidity/pools"), _pools, WALLET_READ_TTL_SECONDS),
                             lambda p: land.stake_dec_overall(p).data,
-                            lambda p: land.stake_dec_staked(p).data,
+                            lambda p: recent(("GET", "/land/stake/decstaked", ("player", p)),
+                                             lambda: land.stake_dec_staked(p).data, WALLET_READ_TTL_SECONDS),
                             bool(request.app.state.ceres_config.wallet_lp_signing_enabled))
     except Exception as exc:
         raise HTTPException(502, "The wallet could not be loaded. Please retry.") from exc
 
 
-# (read side): claimable SPS rewards by type. Evidence 2026-09-19 (player0006)
+# (read side): claimable SPS rewards by type. Evidence 2026-09-19 (player0007)
 # `/players/unclaimed_balances?username=&token_type=SPS` lists one row per reward type
 # (land_mining, wild, modern, brawl, focus, season, land, tax_collection, ...) with a string
 # balance and last_claim_date; the game's own client claims ALL of them with one Posting
@@ -365,12 +376,51 @@ def unclaimed_sps(player: str) -> dict:
     return reward_rows(payload, player)
 
 
+_CLAIM_TIMER = ThreadPoolExecutor(max_workers=4, thread_name_prefix="claim-timer")   # a trickling Hive answer must not hold the page
+
+
+def shown_sps(player: str) -> dict | None:
+    """The claimable SPS, or None when the game does not show it: it wants its own login (HTTP 401 since autumn 2026). Any other failure is raised:
+    an outage is not "not shown"."""
+    try:
+        return unclaimed_sps(player)
+    except UpstreamError as exc:
+        if not str(exc).startswith("HTTP 401 "):
+            raise
+        return None
+
+
+def hidden_sps(player: str, settings) -> dict:
+    """The answer without amounts (`total` None). The last claim comes from the player's public Hive history. Raises `claim_history.StillOpen`."""
+    return {"rows": [], "total": None, "last_claim_date": last_public_claim(player, settings)}
+
+
+def last_public_claim(player: str, settings) -> str | None:
+    """The last accepted claim inside the game's waiting time, or None (none, or it cannot be told: then the game decides)."""
+    from .game_lookup import lookup_trx_info
+    pools = settings.get("reward_pools") if isinstance(settings, dict) else None
+    window = pools.get("claim_limit_time") if isinstance(pools, dict) else None
+    if isinstance(window, bool) or not isinstance(window, (int, float)) or not 0 < window <= 7 * 86_400_000:
+        return None
+
+    def lookup(tx):   # `settled`: display only, it must not empty the short read cache of every player
+        return lookup_trx_info(lambda url: FixedGetTransport(timeout=3, retries=0).get_json(url, settled=True), tx)
+
+    try:
+        found = claim_history.last_claim(player, datetime.now(timezone.utc) - timedelta(milliseconds=window), lookup)
+    except claim_history.StillOpen:
+        raise
+    except Exception:  # noqa: BLE001 -- only the timer is missing
+        return None
+    return found.isoformat().replace("+00:00", "Z") if found else None
+
+
 def next_claim_at(last_claim_date, settings) -> str | None:
     """: the game allows `reward_pools.claim_limit` (1) claim per `claim_limit_time` ms (82,800,000 = 23 h on 2026-10-14)
     after `last_claim_date`. The instant the next claim is allowed, or None when it is allowed now or the rule is unreadable."""
     pools = settings.get("reward_pools") if isinstance(settings, dict) else None
     window = pools.get("claim_limit_time") if isinstance(pools, dict) else None
-    if pools is None or pools.get("claim_limit") != 1 or isinstance(window, bool) or not isinstance(window, (int, float)) or window <= 0 or not last_claim_date:
+    if not isinstance(pools, dict) or pools.get("claim_limit") != 1 or isinstance(window, bool) or not isinstance(window, (int, float)) or window <= 0 or not last_claim_date:
         return None
     try:
         last = datetime.fromisoformat(str(last_claim_date).replace("Z", "+00:00")).astimezone(timezone.utc)
@@ -382,19 +432,45 @@ def next_claim_at(last_claim_date, settings) -> str | None:
     return datetime.fromtimestamp(ready, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+@router.get("/api/wallet/pool-regions")
+def pool_by_region(request: Request, player: str | None = None):
+    """Each region's part of the player's pool positions, from the regions named in the deposits; asked again until `done`."""
+    player = player_for_request(request, player)
+    client_limits.limit(request, "pool_regions")
+    try:
+        pools = recent(("wallet", "/land/liquidity/pools"), _pools, WALLET_READ_TTL_SECONDS)
+        positions = pool_section(_balances(player), pools)["positions"] or {}
+        land = {symbol: row for symbol, row in positions.items() if symbol not in ACCOUNT_SWAP_SYMBOLS}
+        found = pool_regions.shares_by_region(request.app.state.ceres_config.snapshots_dir, player, land)
+    except Exception as exc:
+        raise HTTPException(502, "The regions of your pool positions could not be read.") from exc
+    return {"player": player, **found}
+
+
 @router.get("/api/wallet/rewards")
 def rewards(request: Request, player: str | None = None):
     player = player_for_request(request, player)
     client_limits.limit(request, "preview")  # C3: per-client limit before any upstream read
-    try:
-        current = unclaimed_sps(player)
-    except Exception as exc:
-        raise HTTPException(502, "Claimable SPS rewards are unavailable. Please retry.") from exc
-    try:
-        ready_at = next_claim_at(current.get("last_claim_date"), _settings()) if current.get("last_claim_date") else None
-    except Exception:
-        ready_at = None  # the claim itself re-checks with the game; an unreadable rule shows no timer
-    return {"player": player, "observed_at": datetime.now(timezone.utc).isoformat(), **current, "next_claim_at": ready_at}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        rule = pool.submit(lambda: recent(("wallet", "/settings", "claim rule"), _settings, WALLET_READ_TTL_SECONDS))
+        try:
+            current = shown_sps(player)
+        except Exception as exc:
+            raise HTTPException(502, "Claimable SPS rewards are unavailable. Please retry.") from exc
+        try:
+            settings = rule.result()
+        except Exception:
+            settings = None  # an unreadable rule shows no timer; the claim itself reads it again
+    if current is None:
+        try:
+            job = _CLAIM_TIMER.submit(lambda: recent(("wallet", "claim history", player), lambda: hidden_sps(player, settings), WALLET_READ_TTL_SECONDS))
+            current = job.result(timeout=claim_history.BUDGET_SECONDS + 2)
+        # Still open or too slow: no timer yet. The claim itself reads the history again and is refused until the game has answered.
+        except (claim_history.StillOpen, FutureTimeout):
+            current = {"rows": [], "total": None, "last_claim_date": None}
+    ready_at = next_claim_at(current.get("last_claim_date"), settings)
+    return {"player": player, "observed_at": datetime.now(timezone.utc).isoformat(), **current, "next_claim_at": ready_at,
+            "signing_enabled": bool(request.app.state.ceres_config.harvest_signing_enabled)}
 
 
 # (sign side): the Ceres Claim button. Contract per library/ceres-wallet.md — one Posting
@@ -463,14 +539,21 @@ async def claim_preview(request: Request, player: str | None = None):
     player = player_for_request(request, player)
     import asyncio
     try:
-        current, settings = await asyncio.gather(asyncio.to_thread(unclaimed_sps, player), asyncio.to_thread(_settings))
+        settings, current = await asyncio.gather(asyncio.to_thread(_settings), asyncio.to_thread(shown_sps, player))
         require_posting_claim(settings)
+        if current is None:
+            current = await asyncio.to_thread(hidden_sps, player, settings)
+    except claim_history.StillOpen as exc:
+        raise HTTPException(409, "Your last claim is still being checked. Please try again in a few minutes.") from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(502, "Fresh reward figures unavailable; nothing was signed") from exc
-    if Decimal(current["total"]) <= 0:
+    if current["total"] is not None and Decimal(current["total"]) <= 0:
         raise HTTPException(409, "There are no SPS rewards to claim right now")
+    ready_at = next_claim_at(current.get("last_claim_date"), settings)
+    if ready_at:   # known before signing: the game would refuse it
+        raise HTTPException(409, f"The game allows the next claim on {ready_at[:10]} at {ready_at[11:16]} UTC.")
     operation, nonce = claim_operation(player)
     return {"player": player, **current, "operations": [operation], "nonce": nonce,
             "signing_enabled": bool(request.app.state.ceres_config.harvest_signing_enabled)}

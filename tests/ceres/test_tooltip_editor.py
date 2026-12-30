@@ -158,14 +158,14 @@ def test_sole_holder_flag_explains_plot_scope(editor_page):
 
     The separate "Sole ability holder" flag was retired with the land-ability rename
     (`sole_ability_holder` -> `land_ability_card`); the holder's plot-wide ability icon
-    (Toil and Kin, from the shared bloodlineAbilityTip() decoder) now carries the scope.
-    INJECTION: dropping the plot-wide sentence from bloodlineAbilityTip().
+    (Toil and Kin, the labelled badge on the tile) now carries the scope.
+    INJECTION: dropping the plot from the badge's sentence in bloodlineTileBadgesHtml().
     """
     page, base_url = editor_page
     _open_editor(page, base_url, PLOT_WITH_RUNI)
-    flag = page.locator(".slot-editor").locator(".ability-icon[data-tip=\"Toil and Kin\"]").first
-    assert flag.get_attribute("data-tip") == "Toil and Kin"
-    assert (flag.get_attribute("data-tip-body") or "").endswith("Affects every worker on this plot.")
+    flag = page.locator(".slot-editor").locator(".slot-kin-badge[data-tip^='Toil and Kin']").first
+    assert re.fullmatch(r"Toil and Kin · \S.*", flag.get_attribute("data-tip") or "")
+    assert re.search(r"\b(to|on) this plot\b", flag.get_attribute("data-tip-body") or "")
 
 
 def test_slot_editor_tooltips_have_no_banned_jargon(editor_page):
@@ -306,6 +306,8 @@ def test_worksite_tile_art_has_rendered_pixel_coverage(editor_page):
     """
     page, base_url = editor_page
     modal = _open_worksite_modal(page, base_url)
+    # A built plot opens on its current building; the tiles come with "Switch structure".
+    modal.get_by_role("button", name="Switch structure").click()
     art = modal.locator(".worksite-tile-option .worksite-tile-art").first
     image = Image.open(io.BytesIO(art.screenshot())).convert("RGB")
     background = Counter(image.getdata()).most_common(1)[0][0]
@@ -333,8 +335,15 @@ def test_worksite_modal_keyboard_focus_still_opens_tooltip(editor_page):
     is intentionally not used because it inherits the prior modality.
     """
     page, base_url = editor_page
-    _open_worksite_modal(page, base_url)
-    page.keyboard.press("Tab")
+    modal = _open_worksite_modal(page, base_url)
+    # A built plot opens on its current building; the tiles come with "Switch structure".
+    modal.get_by_role("button", name="Switch structure").click()
+    modal.locator(".worksite-tile-option").first.wait_for(timeout=10_000)
+    for _ in range(12):
+        page.keyboard.press("Tab")
+        assert modal.evaluate("el => el.contains(document.activeElement)"), "Tab left the open window"
+        if page.evaluate("document.activeElement.matches('.worksite-tile-option')"):
+            break
     page.locator("#ceres-tooltip.is-visible").wait_for(timeout=5_000)
 
 
@@ -343,10 +352,15 @@ def test_worker_tile_tooltip_lists_the_pp_chain(editor_page):
 
     The worker tooltip's Production list carries the chain in order: "Base PP" (after the
     plot cap, "(capped from <raw>)" when the cap took some), then "Boostable" (terrain
-    applied), then "Total" (every boost applied)."""
+    applied), then "Total" (every boost applied). A step equal to the one before it is left
+    out, so the test reads a card that has all three."""
     page, base_url = editor_page
-    tile = _open_editor_with_worker(page, base_url)
-    items = json.loads(tile.get_attribute("data-tip-items") or "[]")
+    _open_editor(page, base_url, PLOT_WITH_RUNI)
+    tiles = page.locator('.slot-editor .slot-group[data-group-id="worker"] .slot-tile[data-occupied="1"]')
+    chains = [json.loads(tiles.nth(i).get_attribute("data-tip-items") or "[]") for i in range(tiles.count())]
+    index = next((i for i, chain in enumerate(chains) if "Boostable" in [item["name"] for item in chain]), None)
+    assert index is not None, chains
+    tile, items = tiles.nth(index), chains[index]
     names = [item["name"] for item in items]
     assert names[:3] == ["Base PP", "Boostable", "Total"], names
     assert all(re.match(r"[\d,]+", item["effect"]) for item in items[:3]), items[:3]

@@ -48,7 +48,9 @@ def _serve(record):
 
     def handle(route):
         url = urlparse(route.request.url)
-        record.append((route.request.method, url.path + (f"?{url.query}" if url.query else ""), route.request.post_data))
+        early = route.request.resource_type == "fetch" and url.path.endswith(".js")   # cards-login.js: into the browser's cache, nothing runs
+        if not early:
+            record.append((route.request.method, url.path + (f"?{url.query}" if url.query else ""), route.request.post_data))
         path = url.path
         if path == "/cards":
             return route.fulfill(status=200, content_type="text/html", body=page_html)
@@ -154,7 +156,7 @@ def test_combine_opens_in_place_on_cards(width, height):
     assert "/static/wallet.js" in loaded and "/static/combine-dialog.js" in loaded and "/static/board.js" in loaded
     assert loaded.index("/static/wallet.js") < loaded.index("/static/combine-dialog.js")   # wallet.js first
     assert "/static/app.js" not in loaded                                                  # the board's entry never runs
-    api = [(m, p.split("?")[0], body) for m, p, body in got["after"] if p.startswith("/api/")]
+    api = [(m, p.split("?")[0], body) for m, p, body in got["after"] if p.startswith("/api/") and p != "/api/auth/session"]   # the login check runs on every page
     assert [a[1] for a in api] == ["/api/combine/preview"]                                 # no /api/board, no /api/idle-cards
     assert json.loads(api[0][2])["uids"] == UIDS[:2]                                       # the proposed set
     assert got["url_same"] is True                                                         # no navigation

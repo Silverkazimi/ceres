@@ -1,4 +1,7 @@
-""" live reload guards for the durable in-flight sign marker."""
+"""The marker of a signed change: it blocks a second signature while the page is open, and a page reload drops it.
+
+Owner, 28 Dec 2026: "a refresh must cancel 100% of all transactions hanging and fully ignore them". Until 1.16.1 the marker
+survived a reload. It is still restored where the page is not refreshed: in a second tab, and after a visit to another player."""
 
 from __future__ import annotations
 
@@ -33,11 +36,9 @@ def _pending(route) -> None:
     route.fulfill(status=200, content_type="application/json", body='{"state":"domain-pending","notices":[]}')
 
 
-def _open(live_browser: tuple[Browser, str], *, schedule: bool = False) -> Page:
+def _open(live_browser: tuple[Browser, str]) -> Page:
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1400, "height": 900})
-    if schedule:
-        page.add_init_script("if (sessionStorage.getItem('__ir1882ShrinkPoll') === '1') window.__ceresOperationPollSchedule = [100, 200, 300];")
     page.add_init_script(STUB)
     page.route("**/api/op-verify*", _pending)
     hide_running_constructions(page)
@@ -103,10 +104,26 @@ def _test_url(base_url: str) -> str:
     return f"{base_url}?player=sample01&ir1882-guard=1"
 
 
-def _dismiss_banner(page: Page) -> None:
-    dismiss = page.locator("#ceres-confirmation-banner .worksite-banner-dismiss")
-    if dismiss.count():
-        dismiss.dispatch_event("click")
+def _leave_signing_screen(page: Page) -> None:
+    """The signing screen stays up while the game confirms; its Close leads back to the staged changes."""
+    close = page.locator("#checkout-panel [data-order-run-close]")
+    close.wait_for(timeout=30_000)
+    close.click()
+    page.wait_for_function("!document.querySelector('#checkout-panel .sr-run')", timeout=30_000)
+
+
+def _close_changes(page: Page) -> None:
+    page.keyboard.press("Escape")
+    page.locator("#checkout-panel").wait_for(state="hidden", timeout=30_000)
+
+
+def _open_changes(page: Page) -> None:
+    if not page.locator("#checkout-panel").is_visible():
+        page.locator("#checkout-btn").dispatch_event("click")
+
+
+def _records(page: Page) -> int:
+    return page.evaluate("Object.keys(JSON.parse(localStorage.getItem(inFlightStoreKey()) || '{}').records || {}).length")
 
 
 def test_notice_catalogue_for_reload_marker() -> None:
@@ -121,20 +138,25 @@ def test_notice_catalogue_for_reload_marker() -> None:
     assert all(word not in NOTICE_REGISTRY[code]["message"].lower() for code in codes for word in ("served", "raw"))
 
 
-def test_g1_reload_does_not_allow_second_signature(live_browser: tuple[Browser, str]) -> None:
-    """G1. Mutation evidence: delete ``restoreInFlightRecords()`` from ``loadBoard``; expected red: reload signs twice."""
+def test_g1_no_second_signature_and_a_reload_forgets_the_first(live_browser: tuple[Browser, str]) -> None:
+    """G1. Mutation evidence: drop ``markBroadcastedChunk``; expected red: the forced attempt signs twice. Take
+    'ceres:in-flight:v1:' out of refresh-reset.js; expected red: the reload restores the change and asks about it again."""
     page = _open(live_browser)
     _stage_first_available(page)
     _sign(page)
+    page.evaluate("async () => { await requestOperationPreview({scope: 'portfolio'}); await confirmOperationBroadcast({scope: 'portfolio'}); }")
+    settle(page)
+    assert _count(page) == 1 and _records(page) == 1
+    asked = []
+    page.on("request", lambda request: asked.append(request.url) if "/api/op-verify" in request.url else None)
+    page.on("request", lambda request: asked.clear() if request.is_navigation_request() else None)   # the page before the reload may ask once more
     page.reload()
     wait_for_board(page)
-    page.locator("#checkout-btn").dispatch_event("click")
-    _in_flight_moves(page).first.wait_for(timeout=30_000)
-    assert page.locator("#checkout-panel .hm-foot .hm-btn.is-primary").is_disabled()
-    page.evaluate("async () => { await requestOperationPreview({scope: 'portfolio'}); await confirmOperationBroadcast({scope: 'portfolio'}); }")
     wait_ready(page)
     settle(page)
-    assert _count(page) == 1
+    assert page.evaluate("CERES_STAGE.length") == 0 and _records(page) == 0
+    assert not page.locator("#checkout-btn").is_visible()
+    assert asked == [] and _count(page) == 1
     page.close()
 
 
@@ -163,6 +185,33 @@ window.hive_keychain = {requestBroadcast: (account, operations, key, callback) =
     page.close()
 
 
+def test_g2b_a_second_tab_locks_the_signed_change_and_goes_on_checking(live_browser: tuple[Browser, str]) -> None:
+    """Mutation evidence: drop ``restoreInFlightRecords`` from loadBoard; expected red: the second tab knows nothing of the signed change."""
+    browser, base_url = live_browser
+    context = browser.new_context(viewport={"width": 1400, "height": 900})
+    context.add_init_script(STUB)
+    context.route("**/api/op-verify*", _pending)
+    try:
+        page = context.new_page()
+        hide_running_constructions(page)
+        page.goto(_test_url(base_url))
+        wait_for_board(page)
+        _stage_first_available(page)
+        _sign(page)
+        second = context.new_page()
+        hide_running_constructions(second)
+        with second.expect_request("**/api/op-verify*", timeout=60_000):   # its check goes on here too
+            second.goto(_test_url(base_url))
+        wait_for_board(second)
+        assert second.evaluate("CERES_STAGE.map((entry) => entry.txId)") == ["FAKE-IR1882-TX-1"]
+        second.evaluate("async () => { await requestOperationPreview({scope: 'portfolio'}); await confirmOperationBroadcast({scope: 'portfolio'}); }")
+        settle(second)
+        assert _count(second) == 0 and _count(page) == 1
+        assert _records(second) == 1
+    finally:
+        context.close()
+
+
 def test_g3_marker_uses_operation_identity(live_browser: tuple[Browser, str]) -> None:
     """G3. Mutation evidence: key records by ``deed_uid`` only; expected red: another slot is stamped by the first record."""
     page = _open(live_browser)
@@ -177,185 +226,71 @@ def test_g3_marker_uses_operation_identity(live_browser: tuple[Browser, str]) ->
       };
     }""")
     assert identity == {"record": "FAKE-IR1882-TX-1", "otherSlot": None, "otherAsset": None}
-    page.reload()
-    wait_for_board(page)
+    _leave_signing_screen(page)
+    _close_changes(page)
     _stage_worker(page, first_index, first_name)
-    page.locator("#checkout-btn").dispatch_event("click")
+    _open_changes(page)
     _moves(page).first.wait_for()
     assert _moves(page).count() == 2
     assert _in_flight_moves(page).count() == 1
-    assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem(inFlightStoreKey())).records).length") == 1
+    assert _records(page) == 1
     page.close()
 
 
-def test_g4_expired_marker_is_swept_and_announced(live_browser: tuple[Browser, str]) -> None:
-    """G4. Mutation evidence: remove the age check in ``readInFlightRecords``; expected red: a 25-hour-old entry is restored."""
-    page = _open(live_browser)
-    _stage_first_available(page)
-    _sign(page)
-    page.evaluate("""() => {
-      const key = inFlightStoreKey();
-      const data = JSON.parse(localStorage.getItem(key));
-      Object.values(data.records).forEach(record => { record.broadcast_at = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(); });
-      localStorage.setItem(key, JSON.stringify(data));
-    }""")
-    page.reload()
-    wait_for_board(page)
-    assert not page.locator("#checkout-btn").is_visible()
-    assert page.evaluate("CERES_STAGE.length") == 0
-    banner = page.locator("#ceres-confirmation-banner")
-    banner.wait_for()
-    assert "A signed change waited a full day" in banner.inner_text()
-    assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem(inFlightStoreKey())).records).length") == 0
-    page.close()
-
-
-def test_g5_restored_marker_is_visible_on_checkout_and_tile(live_browser: tuple[Browser, str]) -> None:
-    """G5. Mutation evidence: skip restore or set the TTL to zero; expected red: the checkout and pending-add marker disappear."""
+def test_g5_marker_is_visible_on_checkout_and_tile(live_browser: tuple[Browser, str]) -> None:
+    """G5. Mutation evidence: drop ``markBroadcastedChunk``; expected red: the checkout and locked tile disappear."""
     page = _open(live_browser)
     first_index, _, _ = _stage_first_available(page)
     _sign(page)
     slot = page.evaluate("String(CERES_STAGE.find((entry) => entry.txId).slot_index)")
-    # Since the restored check's pending report replaces the restore banner text with
-    # "Awaiting confirmation"; hold op-verify open for the reload so the restore banner (the
-    # subject of this test) is the one on screen when it is asserted.
-    page.unroute("**/api/op-verify*")
-    page.route("**/api/op-verify*", lambda route: None)
-    page.reload()
-    wait_for_board(page)
-    assert page.locator("#checkout-btn").is_visible()
-    page.locator("#checkout-btn").dispatch_event("click")
-    restored = _in_flight_moves(page)
-    restored.wait_for(timeout=30_000)
-    assert restored.get_attribute("data-slot-index") == slot
-    assert restored.get_attribute("data-tip-body") == IN_FLIGHT_COPY
-    banner = page.locator("#ceres-confirmation-banner.is-sent")
-    banner.wait_for()
-    assert IN_FLIGHT_COPY in banner.inner_text()
-    _dismiss_banner(page)
-    _expand(page, first_index)
-    tile = page.locator("tr.expand-row").nth(first_index).locator(
-        f".slot-group[data-group-id='worker'] .slot-tile.is-pending-add"
-    )
+    _leave_signing_screen(page)
+    _open_changes(page)
+    signed = _in_flight_moves(page)
+    signed.wait_for(timeout=30_000)
+    assert signed.get_attribute("data-slot-index") == slot
+    assert signed.get_attribute("data-tip-body") == IN_FLIGHT_COPY
+    tile = page.locator("tr.expand-row").nth(first_index).locator(".slot-group[data-group-id='worker'] .slot-tile.is-staged.is-view-only")
     assert tile.count() == 1
-    assert tile.get_attribute("data-slot-action") is None
-    assert tile.is_disabled()
-    assert tile.get_attribute("data-tip") == IN_FLIGHT_COPY.removesuffix(".")
-    assert page.locator(f".slot-tile.is-pending-add[data-slot-index='{slot}']").is_visible()
-    page.close()
-
-
-def test_g6_restored_poll_resumes_and_clears_confirmed_marker(live_browser: tuple[Browser, str]) -> None:
-    """G6. Mutation evidence: remove the ``verifyBroadcast`` call from restore; expected red: no restored op-verify request arrives."""
-    state = {"value": "domain-pending"}
-
-    def route(route) -> None:
-        route.fulfill(status=200, content_type="application/json", body=json.dumps({"state": state["value"], "notices": []}))
-
-    browser, base_url = live_browser
-    page = browser.new_page(viewport={"width": 1400, "height": 900})
-    page.add_init_script(STUB)
-    page.route("**/api/op-verify*", route)
-    hide_running_constructions(page)
-    page.goto(_test_url(base_url))
-    wait_for_board(page)
-    _stage_first_available(page)
-    _sign(page)
-    with page.expect_request("**/api/op-verify*", timeout=30_000) as request_info:
-        page.reload()
-    wait_for_board(page)
-    payload = json.loads(request_info.value.post_data or "{}")
-    assert payload["tx_id"] == "FAKE-IR1882-TX-1"
-    state["value"] = "domain-confirmed"
-    with page.expect_request("**/api/op-verify*", timeout=10_000):
-        wait_ready(page)
-        settle(page)
-    page.wait_for_function("CERES_STAGE.length === 0", timeout=10_000)
-    assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem(inFlightStoreKey())).records).length") == 0
-    assert "Confirmed in game" in page.locator("#ceres-confirmation-banner").inner_text()
-    page.close()
-
-
-def test_g6b_restored_poll_is_bounded(live_browser: tuple[Browser, str]) -> None:
-    """Revision 6 §4: restored verification uses one shared waiter and does not rebroadcast."""
-    page = _open(live_browser, schedule=True)
-    _stage_first_available(page)
-    _sign(page)
-    page.evaluate("sessionStorage.setItem('__ir1882ShrinkPoll', '1')")
-    requests = []
-    page.on("request", lambda request: requests.append(request) if "/api/op-verify" in request.url else None)
-    page.reload()
-    wait_for_board(page)
-    page.wait_for_function("OPERATION_POLLERS.size === 1", timeout=30_000)
-    page.wait_for_function("OPERATION_POLLERS.values().next().value?.handle?.done != null", timeout=30_000)
-    page.wait_for_function("OPERATION_POLL_SCHEDULE_MS.length === 10", timeout=30_000)
-    page.wait_for_event("request", predicate=lambda request: "/api/op-verify" in request.url,
-                        timeout=30_000)
+    # A click on the locked tile neither undoes nor replaces the signed change.
+    tile.dispatch_event("click")
     settle(page)
-    assert 1 <= len(requests) <= 3
-    poller = page.evaluate("""() => {
-      const values = [...OPERATION_POLLERS.values()];
-      return {size: OPERATION_POLLERS.size, hasHandle: !!values[0]?.handle, length: OPERATION_POLL_SCHEDULE_MS.length,
-        broadcasts: Number(sessionStorage.getItem('__ir1882BroadcastCount') || '0')};
-    }""")
-    assert poller == {"size": 1, "hasHandle": True, "length": 10, "broadcasts": 1}
+    assert page.evaluate("CERES_STAGE.filter((entry) => entry.txId).length") == 1
+    assert tile.get_attribute("data-slot-index") == slot
     page.close()
 
 
-def test_g7_confirmed_and_mismatched_verdicts_clear_store(live_browser: tuple[Browser, str]) -> None:
+@pytest.mark.parametrize("verdict, staged", [("domain-confirmed", 0), ("domain-mismatch", 1)])
+def test_g7_confirmed_and_mismatched_verdicts_clear_store(live_browser: tuple[Browser, str], verdict: str, staged: int) -> None:
     """G7. Mutation evidence: drop either ``forgetInFlightRecord`` clear call; expected red: the corresponding record remains in localStorage."""
     state = {"value": "domain-pending"}
-
-    def route(route) -> None:
-        route.fulfill(status=200, content_type="application/json", body=json.dumps({"state": state["value"], "notices": []}))
-
-    browser, base_url = live_browser
-    page = browser.new_page(viewport={"width": 1400, "height": 900})
-    page.add_init_script(STUB)
-    page.route("**/api/op-verify*", route)
-    hide_running_constructions(page)
-    page.goto(_test_url(base_url))
-    wait_for_board(page)
+    page = _open(live_browser)
+    page.route("**/api/op-verify*", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps({"state": state["value"], "notices": []})))
     _stage_first_available(page)
     _sign(page)
-    page.reload()
-    wait_for_board(page)
-    state["value"] = "domain-confirmed"
-    wait_ready(page)
-    settle(page)
-    page.wait_for_function("CERES_STAGE.length === 0", timeout=10_000)
-    assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem(inFlightStoreKey())).records).length") == 0
-    state["value"] = "domain-pending"
-    _dismiss_banner(page)
-    _stage_first_available(page)
-    _sign(page)
-    assert _count(page) == 2
-    page.reload()
-    wait_for_board(page)
-    state["value"] = "domain-mismatch"
-    wait_ready(page)
-    settle(page)
-    page.wait_for_function("CERES_STAGE.length === 1 && !CERES_STAGE[0].txId", timeout=10_000)
-    assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem(inFlightStoreKey())).records).length") == 0
-    assert page.locator("#ceres-confirmation-banner.tone-danger").is_visible()
+    assert _records(page) == 1
+    state["value"] = verdict
+    page.wait_for_function("staged => CERES_STAGE.length === staged && !CERES_STAGE.some(entry => entry.txId)", arg=staged, timeout=45_000)
+    assert _records(page) == 0
     page.close()
 
 
-def test_g8_undo_all_preserves_restored_in_flight_entry(live_browser: tuple[Browser, str]) -> None:
-    """G8. Mutation evidence: remove the tx-id filter in ``undoAllCheckoutStage``; expected red: Undo all discards the restored signed entry."""
+def test_g8_undo_all_preserves_the_signed_entry(live_browser: tuple[Browser, str]) -> None:
+    """G8. Mutation evidence: remove the tx-id filter in ``undoAllCheckoutStage``; expected red: Undo all discards the signed entry."""
     page = _open(live_browser)
-    first_index, first_name, _ = _stage_first_available(page)
-    _sign(page)
-    page.reload()
-    wait_for_board(page)
-    page.locator("#checkout-btn").dispatch_event("click")
-    assert page.locator("button[data-checkout-action='undo-all']").is_disabled()
-    _dismiss_banner(page)
     _stage_first_available(page)
-    page.locator("#checkout-btn").dispatch_event("click")
-    assert page.locator("button[data-checkout-action='undo-all']").is_enabled()
+    _sign(page)
+    _leave_signing_screen(page)
+    _open_changes(page)
+    undo = page.locator("button[data-checkout-action='undo-all']")
+    undo.wait_for(timeout=30_000)
+    assert undo.is_disabled()
+    _close_changes(page)
+    _stage_first_available(page)
+    _open_changes(page)
+    assert undo.is_enabled()
     page.once("dialog", lambda dialog: dialog.accept())
-    page.locator("button[data-checkout-action='undo-all']").click()
+    undo.click()
     assert page.evaluate("CERES_STAGE.length") == 1
     assert page.evaluate("CERES_STAGE[0].txId") == "FAKE-IR1882-TX-1"
     page.close()

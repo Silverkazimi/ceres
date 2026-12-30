@@ -73,7 +73,7 @@ fetch = async (url) => {
     return {ok: true, json: async () => ({state: 'running', board_ready: true, phase: 'gaps'})};
   }
   if (path === '/api/board') return {ok: true, status: 200, json: async () => ({
-    player: 'player0006', sortable: ['harvest_pp', 'base_pp'], notices: [], notice_catalog: {},
+    player: 'player0007', sortable: ['harvest_pp', 'base_pp'], notices: [], notice_catalog: {},
     plots: [
       {deed_uid: 'A', harvest_pp: 20, base_pp: 1, badges: []},
       {deed_uid: 'B', harvest_pp: 10, base_pp: 2, badges: []},
@@ -103,7 +103,7 @@ const watchdog = setTimeout(() => { throw new Error('early-sort guard did not fi
   await init();
   assert(headers.every((header) => header.listeners.click?.length === 1),
     'expected exactly one click listener per header after repeated init');
-})().then(() => clearTimeout(watchdog), (error) => {
+})().then(() => { clearTimeout(watchdog); process.exit(0); }, (error) => {
   clearTimeout(watchdog);
   setTimeout(() => { throw error; }, 0);
 });
@@ -123,8 +123,9 @@ def _early_sort_body() -> str:
 # guard exercises. The sandbox's default location.search is '', so every run here needs a
 # player in it.
 _WITH_PLAYER_IN_URL = (
-    "window.location.search = '?player=player0006';"
+    "window.location.search = '?player=player0007';"
     " context.history = {replaceState() {}};"  # syncPlayerInUrl() calls history.replaceState (/)
+    " document.documentElement.dataset = {};"
     " document.documentElement.classList = {add() {}, remove() {}, toggle() {}, contains() { return false; }};"
 )
 

@@ -21,7 +21,7 @@ def test_refused_existing_worksite_is_parked_while_other_plot_prepares():
     report["plots"].append(_existing_plot("powerless", powered=False))
     moves = [{"deed_uid": "deed-1", "group_id": "worker", "action": "unstake", "asset_ref": "old-ref"}]
     with patch("ceres.op_preview.land199_active", return_value=True), patch("ceres.worksite_swap.land199.active", return_value=True):
-        result = build_preview(report, moves, account="player0006", staged_worksites=[{"deed_uid": "powerless", "target": "essence"}])
+        result = build_preview(report, moves, account="player0007", staged_worksites=[{"deed_uid": "powerless", "target": "essence"}])
     assert result["chunk_count"] == 1
     assert result["combined_worksite_deeds"] == []
     assert result["parked_worksites"][0]["deed_uid"] == "powerless"
@@ -35,7 +35,7 @@ def test_staged_power_makes_existing_worksite_signable_in_same_batch():
     report["unassigned_items"]["power_core"] = {"uids": ["staged-core"]}
     moves = [{"deed_uid": "powerless", "group_id": "power_core", "action": "stake", "asset_ref": "staged-core"}]
     with patch("ceres.op_preview.land199_active", return_value=True), patch("ceres.worksite_swap.land199.active", return_value=True):
-        result = build_preview(report, moves, account="player0006", staged_worksites=[{"deed_uid": "powerless", "target": "essence"}])
+        result = build_preview(report, moves, account="player0007", staged_worksites=[{"deed_uid": "powerless", "target": "essence"}])
     assert result["parked_worksites"] == []
     assert result["combined_worksite_deeds"] == ["powerless"]
     assert result["chunk_count"] == 1
@@ -59,7 +59,7 @@ def test_oversized_first_clear_parks_its_plot_and_keeps_other_plot():
         {"deed_uid": "first", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0},
         {"deed_uid": "deed-1", "group_id": "worker", "action": "unstake", "asset_ref": "old-ref"},
     ]
-    result = build_preview(report, moves, account="player0006", max_ops_per_tx=2,
+    result = build_preview(report, moves, account="player0007", max_ops_per_tx=2,
                            staged_worksites=[{"deed_uid": "first", "target": "grain"}])
     assert result["chunk_count"] == 1
     assert result["parked_worksites"][0]["deed_uid"] == "first"
@@ -73,7 +73,7 @@ def test_oversized_first_clear_parks_its_plot_and_keeps_other_plot():
 def test_http_400_settles_preview_without_repeat_and_shows_reason():
     result = run_in_module_context(r"""
 (async () => {
-  BOARD = { player: 'player0006', generated_at: '2026-12-16T00:00:00Z', plots: [] };
+  BOARD = { player: 'player0007', generated_at: '2026-12-16T00:00:00Z', plots: [] };
   S.CERES_CHECKOUT_OPEN = true;
   CERES_STAGE.push({ deed_uid: 'deed-1', group_id: 'worker', action: 'unstake', asset_ref: 'old-ref' });
   CERES_STAGED_WORKSITES.set('powerless', { target: 'essence', timeCrystals: 10 });
@@ -111,7 +111,7 @@ def test_pending_worker_detail_parks_only_its_plot_and_retries_with_a_fresh_live
     fresh["plots"].append(_plot("ready", workers=0))
     reads = iter((report, fresh))
     touched_reads = []
-    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda request, player: "player0006")
+    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda request, player: "player0007")
     monkeypatch.setattr(routes_op_preview, "_snapshot", lambda request, account: (object(), report))
     monkeypatch.setattr(routes_op_preview.capture_mod, "load_card_pool", lambda value: value)
     def live(config, account, touched, stored):
@@ -153,7 +153,7 @@ def test_cross_plot_move_into_parked_first_clear_excludes_both_intents():
         {"deed_uid": "first", "group_id": "power_core", "action": "stake", "asset_ref": "staged-core"},
         {"deed_uid": "deed-1", "group_id": "power_core", "action": "stake", "asset_ref": "other-core"},
     ]
-    result = build_preview(report, moves, account="player0006", max_ops_per_tx=2,
+    result = build_preview(report, moves, account="player0007", max_ops_per_tx=2,
                            staged_worksites=[{"deed_uid": "first", "target": "grain"}])
     assert [entry["index"] for entry in result["excluded_moves"]] == [0, 1]
     assert result["chunk_count"] == 1
@@ -168,8 +168,8 @@ def test_existing_worksite_power_dependency_is_atomic_or_parked():
     report["unassigned_items"]["power_core"] = {"uids": ["staged-core"]}
     moves = [{"deed_uid": "powerless", "group_id": "power_core", "action": "stake", "asset_ref": "staged-core"}]
     with patch("ceres.op_preview.land199_active", return_value=True), patch("ceres.worksite_swap.land199.active", return_value=True):
-        joined = build_preview(report, moves, account="player0006", staged_worksites=[{"deed_uid": "powerless", "target": "essence"}])
-        parked = build_preview(report, moves, account="player0006", max_ops_per_tx=1,
+        joined = build_preview(report, moves, account="player0007", staged_worksites=[{"deed_uid": "powerless", "target": "essence"}])
+        parked = build_preview(report, moves, account="player0007", max_ops_per_tx=1,
                                staged_worksites=[{"deed_uid": "powerless", "target": "essence"}])
     assert joined["chunk_count"] == 1 and joined["chunks"][0]["op_count"] == 2
     assert parked["combined_worksite_deeds"] == []
@@ -184,7 +184,7 @@ def test_removing_staged_power_parks_existing_worksite_without_uid_in_reason():
                                 "stake_ref_uid": "deed-1", "asset_kind": "power_core"}]
     with patch("ceres.op_preview.land199_active", return_value=True), patch("ceres.worksite_swap.land199.active", return_value=True):
         result = build_preview(report, [{"deed_uid": "deed-1", "group_id": "power_core", "action": "unstake",
-                                         "asset_ref": "core-ref"}], account="player0006",
+                                         "asset_ref": "core-ref"}], account="player0007",
                                staged_worksites=[{"deed_uid": "deed-1", "target": "essence"}])
     assert result["combined_worksite_deeds"] == []
     assert "no power source" in result["parked_worksites"][0]["reason"]
@@ -207,17 +207,17 @@ console.log('ok');
 def test_client_pending_plot_reasks_only_waiting_move_while_ready_move_stays_signable():
     result = run_in_module_context(r"""
 (async () => {
-  BOARD = { player: 'player0006', generated_at: 'capture-a', plots: [] };
+  BOARD = { player: 'player0007', generated_at: 'capture-a', plots: [] };
   S.CERES_CHECKOUT_OPEN = true;
   CERES_STAGE.push(
     { deed_uid: 'waiting', group_id: 'power_core', action: 'stake', asset_ref: 'wait-core' },
     { deed_uid: 'ready', group_id: 'power_core', action: 'stake', asset_ref: 'ready-core' },
   );
   CERES_STAGED_WORKSITES.set('waiting', { target: 'grain', timeCrystals: 0 });
-  const pending = { account: 'player0006', chunks: [], excluded_moves: [
+  const pending = { account: 'player0007', chunks: [], excluded_moves: [
     { index: 0, deed_uid: 'waiting', action: 'stake', asset_ref: 'wait-core', reason: "Waiting for this plot's worker details. Ceres will check again." }
   ], parked_worksites: [{ deed_uid: 'waiting', reason: 'Waiting for worker details on this plot.' }], waiting_plot_deeds: ['waiting'] };
-  const complete = { account: 'player0006', chunks: [], excluded_moves: [], parked_worksites: [], waiting_plot_deeds: [] };
+  const complete = { account: 'player0007', chunks: [], excluded_moves: [], parked_worksites: [], waiting_plot_deeds: [] };
   const calls = [], timers = [];
   setTimeout = fn => { timers.push(fn); return timers.length; };
   fetch = async (_url, options) => {
@@ -260,7 +260,7 @@ console.log('ok');
 
 def test_excluded_synthetic_unstake_marks_its_source_move_waiting():
     result = run_in_module_context(r"""
-BOARD = { player: 'player0006', plots: [] };
+BOARD = { player: 'player0007', plots: [] };
 const move = { deed_uid: 'target', _source_deed_uid: 'source', group_id: 'worker',
   action: 'stake', asset_ref: 'moved-card' };
 CERES_STAGE.push(move);
@@ -277,7 +277,7 @@ console.log('ok');
 def test_parked_asset_does_not_stop_combine_and_deed_lock_run():
     result = run_in_module_context(r"""
 (async () => {
-  BOARD = { player: 'player0006', plots: [] };
+  BOARD = { player: 'player0007', plots: [] };
   CERES_STAGE.push({ deed_uid: 'waiting', group_id: 'worker', action: 'stake',
     asset_ref: 'wait-card', _worksite_parked_reason: 'Waiting for worker details' });
   STAGED_PLOT_LOCKS.set('lock-plot', { deed_uid: 'lock-plot', action: 'lock' });

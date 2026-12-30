@@ -24,6 +24,7 @@ from typing import Any
 
 from . import resources as _res
 from . import land199
+from .land199_buildings import food_discount
 from praetoria.ore_split import ORES, ore_split_expectation
 
 _LOG = logging.getLogger(__name__)
@@ -292,7 +293,7 @@ def project_harvest_plot(plot: dict[str, Any], worksite_override: dict[str, Any]
             out["issues"].append("unsupported_recipe")
             continue
         costs.append({"symbol": symbol, "accrued": _num(worksite.get(f"{symbol.lower()}_required")), "per_hour": per_hour})
-    discount = (_num(staking.get("grain_food_discount")) or 0.0) + (_num(staking.get("lite_food_discount")) or 0.0)
+    discount = food_discount(staking)
     kind = str(out["worksite_type"] or "").lower()
     frag_elig = "eligible" if "research" in kind else "ineligible"
     ll_flag = staking.get("has_labors_luck")
@@ -530,8 +531,12 @@ def parse_region_balances(payload: Any) -> dict[str, dict[str, Any]]:
                     balances[symbol] = value
         elif nested is not None:
             raise ValueError("regional balance row has a malformed resource inventory")
-        if any(balances[symbol] is None or balances[symbol] < 0 for symbol in COST_SYMBOLS):
-            raise ValueError("regional balance row lacks grain/wood/stone/iron")
+        for symbol in COST_SYMBOLS:
+            value = balances[symbol]
+            if value is not None and value < 0:
+                raise ValueError("regional balance row has a negative resource balance")
+            if value is None and (not isinstance(nested, list) or symbol.lower() in row):
+                raise ValueError("regional balance row lacks grain/wood/stone/iron")
         name = str(row.get("name") or "")
         if " - " in name:
             name = name.split(" - ", 1)[1]
@@ -589,10 +594,12 @@ def affordability(cost_now: dict[str, float], balances: dict[str, float] | None,
         if need <= 0:
             continue
         have = balances.get(symbol)
-        if have is None:
-            return {"status": "unknown", "rows": rows, "short": short, "margin_hours": margin_hours}
         credit = max(0.0, float(credits.get(symbol) or 0.0))
-        available = have + credit
+        if have is None and credit < need:
+            return {"status": "unknown", "rows": rows, "short": short, "margin_hours": margin_hours}
+        # A same-harvest credit can cover the entire cost (including the margin)
+        # without assuming a value for an omitted stored balance.
+        available = credit if have is None else have + credit
         gap = max(0.0, need - available)
         if gap > 0:
             short[symbol] = gap

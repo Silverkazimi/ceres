@@ -19,7 +19,7 @@ TEST_APP = "ceres/0.0.0"
 
 DEED = "I-298-2dd53d9ac60331"
 REGION = "PR-BRL-41"
-ACCOUNT = "player0006"
+ACCOUNT = "player0007"
 
 
 def _build(target, *, terrain="mountain", current_resource=None, eligible=True, time_crystals=0, plot_status=None, magic_type=None, land199=False):
