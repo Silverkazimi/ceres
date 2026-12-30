@@ -82,7 +82,7 @@ def _install_idle_cards_mock(page: Page, copies: list[dict]) -> None:
 
 def _mock_combine_preview(page: Page, *, buildable: bool, survivor_uid: str, destroyed_uids: list[str]) -> dict:
     preview = {
-        "account": "player0006", "buildable": buildable,
+        "account": "sample01", "buildable": buildable,
         "predicted_survivor_uid": survivor_uid,
         "hazard": {"destroyed_uids": destroyed_uids},
     }
@@ -99,7 +99,7 @@ def _mock_combine_build(page: Page, preview: dict) -> None:
     the page signs only when that preview still names the reviewed survivor, result and destroyed
     copies (`combineReviewMatches`, static/combine-dialog.js), so the reviewed preview is echoed."""
     body = json.dumps({"operation": ["custom_json", {
-        "id": "sm_combine_cards", "json": "{}", "required_auths": [], "required_posting_auths": ["player0006"],
+        "id": "sm_combine_cards", "json": "{}", "required_auths": [], "required_posting_auths": ["sample01"],
     }], "preview": preview})
     page.route(
         "**/api/combine/build*",

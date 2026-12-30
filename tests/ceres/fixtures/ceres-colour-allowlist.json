@@ -2,5 +2,46 @@
   "schema_version": 1,
   "rule": "",
   "reviewed_on": "2026-09-15",
-  "legacy_allowlist": []
+  "legacy_allowlist": [
+    {
+      "file": "ceres/static/ceres.css",
+      "match_key": "background: linear-gradient(145deg, #916023, #543212)",
+      "value": "#543212",
+      "reason": "maintainer-approved 2026-12-24",
+      "expiry_phase": null,
+      "expiry_date": null
+    },
+    {
+      "file": "ceres/static/ceres.css",
+      "match_key": "background: linear-gradient(145deg, #916023, #543212)",
+      "value": "#916023",
+      "reason": "maintainer-approved 2026-12-24",
+      "expiry_phase": null,
+      "expiry_date": null
+    },
+    {
+      "file": "ceres/static/ceres.css",
+      "match_key": "border: 1px solid #e8b969",
+      "value": "#e8b969",
+      "reason": "maintainer-approved 2026-12-24",
+      "expiry_phase": null,
+      "expiry_date": null
+    },
+    {
+      "file": "ceres/static/ceres.css",
+      "match_key": "color: #141414",
+      "value": "#141414",
+      "reason": "maintainer-approved 2026-12-24",
+      "expiry_phase": null,
+      "expiry_date": null
+    },
+    {
+      "file": "ceres/static/ceres.css",
+      "match_key": "color: #fff1c8",
+      "value": "#fff1c8",
+      "reason": "maintainer-approved 2026-12-24",
+      "expiry_phase": null,
+      "expiry_date": null
+    }
+  ]
 }

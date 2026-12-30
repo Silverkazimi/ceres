@@ -25,7 +25,7 @@ from .notices import format_notice
 
 logger = logging.getLogger("ceres.board_artifact")
 ARTIFACT_SCHEMA = "ceres.board-artifact.v1"
-REPRESENTATION = "lean-v2"  # 1.5.3 projector: future rate and completed tower recognition
+REPRESENTATION = "lean-v3"  # 1.12.15 projector: terrain food affinity and native outputs
 _PLAYER_RE = re.compile(r"^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$")
 _TOKEN_RE = re.compile(r"^[0-9a-f]+-[0-9]+$")
 _identity_locks: dict[tuple[str, str], threading.RLock] = {}

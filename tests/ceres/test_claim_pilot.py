@@ -5,7 +5,7 @@ from .vm_context import STATIC, run_in_module_context
 def test_claim_states_stay_in_rewards_card_without_manual_recovery_controls():
     body = """
 const rewards = {total:'5.000',rows:[{label:'Land',source:'land',balance:'5.000'}]};
-const base = {player:'player0006',busy:false,signing:false,rewards,claim:{busy:false,review:null,pending:null,checking:false}};
+const base = {player:'player0007',busy:false,signing:false,rewards,claim:{busy:false,review:null,pending:null,checking:false}};
 const row = {nonce:'a'.repeat(16),tx_id:'b'.repeat(40),total:'5.000',status:'pending'};
 for (const phase of ['asked','sent','checking','retried']) {
   const html = claimHtml({...base,signing:phase==='asked',claim:{...base.claim,pending:{...row,phase}}});
@@ -25,7 +25,7 @@ if (!failed.includes('wallet-claim-flow is-failed')) throw Error('failed state m
 def test_confirmed_claim_emits_balance_change_without_done_and_retries_same_id():
     body = """
 __setConfirmerClock(Object.fromEntries([['sleep', async () => undefined]]));  // the shared schedule, frozen (was a setTimeout stub of the deleted 4-try loop)
-const D={player:'player0006',generation:0,error:'',signing:false,busy:false,
+const D={player:'player0007',generation:0,error:'',signing:false,busy:false,
   claim:{busy:false,review:null,pending:{nonce:'a'.repeat(16),tx_id:'b'.repeat(40),total:'5.000',status:'pending'},checking:false}};
 let reloads=0, balanceEvents=0;
 window.dispatchEvent = event => { if (event.type === 'ceres:balances-changed' && event.detail.assets.includes('SPS')) balanceEvents++; return true; };

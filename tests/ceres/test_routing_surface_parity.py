@@ -8,6 +8,7 @@ import json
 import re
 from pathlib import Path
 
+from tests.ceres.routing_atlas_seed import routing_session_seed
 from tests.ceres.vm_context import run_in_module_context
 
 STATIC = Path(__file__).parents[2] / "ceres" / "static"
@@ -34,14 +35,15 @@ const __seed1 = { rules: [
   { id: 'r1', kind: 'sell', destination_symbol: 'DEC', source_region: 'PR-BRL-41', symbol: 'WOOD', quantity_mode: 'percent', quantity: '25', slippage: '2.5' },
   { id: 'r2', kind: 'liquidity', dec_source: 'wallet', source_region: 'PR-BRL-41', symbol: 'STONE', quantity_mode: 'percent', quantity: '25', slippage: '2.5' }] };
 navigator.locks = { request: async (_name, fn) => fn() };
-const setup = createRoutingSetup({ initialRules: __seed1.rules, player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-BRL-41' }], receipts: [],
+__atlasRouting(__seed1.rules);   // the setup reads its routes from the production server only
+const setup = createRoutingSetup({ player: 'alice', scope: { kind: 'all' }, regions: [{ region_uid: 'PR-BRL-41' }], receipts: [],
   enabledKinds: ['sale_dec', 'lp_wallet'], signingEnabled: true, onRender: () => {}, isCurrent: () => true });
-console.log('__LIST__' + JSON.stringify(setup.html()));
+setup.load().then(() => { console.log('__LIST__' + JSON.stringify(setup.html())); process.exit(0); }, error => { console.error(error); process.exit(1); });
 """
 
 
 def _list_markup(script, entry):
-    result = run_in_module_context(script, entry=STATIC / entry)
+    result = run_in_module_context(script, entry=STATIC / entry, extra_context_js=routing_session_seed('alice'))
     html = json.loads(result.stdout.split("__LIST__", 1)[1].splitlines()[0])
     start = html.index('<div class="r3-route-index">')
     return html[start:html.index('<div class="r3-flow-stage"', start)]
@@ -94,7 +96,7 @@ def test_the_flow_boxes_are_shared_too():
 def test_both_summaries_carry_the_scroll_cue():
     """: the cue lives in the summary row of BOTH screens (built once in routing-route-list.js)."""
     def summary(script, entry):
-        result = run_in_module_context(script, entry=STATIC / entry)
+        result = run_in_module_context(script, entry=STATIC / entry, extra_context_js=routing_session_seed('alice'))
         html = json.loads(result.stdout.split("__LIST__", 1)[1].splitlines()[0])
         return _classes(html[html.index('<div class="r3-summary">'):html.index('<div class="r3-flow-layout">')])
     for classes in (summary(WINDOW, "routing-window.js"), summary(SETUP, "routing-setup.js")):
