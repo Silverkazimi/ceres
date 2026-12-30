@@ -94,6 +94,11 @@ MAX_LAND_DEEDS_MERGED_BYTES = 256 * 1024 * 1024
 # the concurrent fan-out block itself, restoring the original min_delay immediately
 # after for every other call the same capture makes.
 CONCURRENT_DISPATCH_INTERVAL_SECONDS = 0.10
+# Speed review #5 (2026-12-21): set only by `ceres.fixture_upstream.install` (a recorded fixture set answers every
+# read in-process, so there is no shared API to protect). Zeroes the whole dispatch wait in `_request` -- the
+# `min_delay` pacing, which also carries the 0.10 s concurrent-dispatch interval above. The request budget, the
+# adaptive throttle cooldown and every reported value stay as they are. Never set on a live path.
+FIXTURE_SKIP_DISPATCH_GAP = False
 # Quick capture shares one third-party API across independent reads, so keep its
 # fan-out bounded while `_request` continues to pace dispatches globally.
 # Six top-level reads are scheduled by quick capture, and two of them (prior project
@@ -562,24 +567,62 @@ class LandClient:
             raise SchemaError("Land single-deed response names a different plot")
         return result
 
-    def building_work_orders(self, player: str, plot_id: int) -> list[dict[str, Any]]:
-        """Return the game's live queue for one plot and the viewing player."""
-        _require_player(player)
-        if type(plot_id) is not int or plot_id < 1:
+    def building_work_orders(self, player: str | None, plot_id: int | None = None) -> list[dict[str, Any]]:
+        """Return live orders for a player, a plot, or both."""
+        if player is not None:
+            _require_player(player)
+        elif plot_id is None:
+            raise ValueError("A player or plot id is required")
+        if plot_id is not None and (type(plot_id) is not int or plot_id < 1):
             raise ValueError("A numeric plot id is required")
         orders: list[dict[str, Any]] = []
         limit = 50
-        for offset in range(0, 250, limit):
-            query = urllib.parse.urlencode({"player": player, "plot_id": plot_id, "limit": limit, "offset": offset})
+        for offset in range(0, 10_000 if plot_id is None else 250, limit):
+            params = {"limit": limit, "offset": offset}
+            if player is not None:
+                params["player"] = player
+            if plot_id is not None:
+                params["plot_id"] = plot_id
+            query = urllib.parse.urlencode(params)
             result = self.transport.get_json(f"{LAND_ORIGIN}/land/buildings/wo/live?{query}").data
             data = result.get("data") if isinstance(result, dict) and result.get("status") == "success" else None
             rows = data.get("orders") if isinstance(data, dict) else None
-            if not isinstance(rows, list) or any(not isinstance(row, dict) or row.get("plot_id") != plot_id for row in rows):
+            if not isinstance(rows, list) or any(not isinstance(row, dict) or (plot_id is not None and row.get("plot_id") != plot_id) for row in rows):
                 raise SchemaError("Invalid live work order response")
             orders.extend(rows)
             if len(rows) < limit or (type(data.get("total_count")) is int and len(orders) >= data["total_count"]):
                 return orders
         raise SchemaError("Live work order queue exceeds the read limit")
+
+    def plot_place(self, plot_id: int) -> dict[str, Any]:
+        """Where any player's plot lies: its region-tract-plot label, region and territory."""
+        if type(plot_id) is not int or plot_id < 1:
+            raise ValueError("A numeric plot id is required")
+        payload = self.transport.get_json(f"{LAND_ORIGIN}/land/deeds/{plot_id}").data
+        data = payload.get("data") if isinstance(payload, dict) and payload.get("status") == "success" else None
+        numbers = [data.get(f"{name}_number") for name in ("region", "tract", "plot")] if isinstance(data, dict) else []
+        if not numbers or data.get("plot_id") != plot_id or any(type(number) is not int for number in numbers):
+            raise SchemaError("Invalid plot response")
+        return {"plot": "-".join(map(str, numbers)), "region": data.get("region_uid"), "territory": data.get("territory")}
+
+    def building(self, plot_id: int) -> dict[str, Any] | None:
+        """The finished building on a plot with its rent settings and queue, or None."""
+        if type(plot_id) is not int or plot_id < 1:
+            raise ValueError("A numeric plot id is required")
+        payload = self.transport.get_json(f"{LAND_ORIGIN}/land/buildings/plot/{plot_id}").data
+        data = payload.get("data") if isinstance(payload, dict) and payload.get("status") == "success" else None
+        building = data.get("current_building") if isinstance(data, dict) else False
+        if building is not None and not isinstance(building, dict):
+            raise SchemaError("Invalid building response")
+        return building
+
+    def building_candidates(self, player: str, symbol: str, quantity: int | float) -> ResponseData:
+        """The game's list of buildings for one order: the player's own first, then rentable ones, including those whose
+        limits it exceeds."""
+        _require_player(player)
+        query = urllib.parse.urlencode({"player": player, "item_symbol": symbol, "quantity": quantity,
+                                        "is_include_invalid": 1})
+        return self.transport.get_json(f"{LAND_ORIGIN}/land/buildings/candidate?{query}")
 
     def deed_staking(self, deed_uid: str) -> ResponseData:
         encoded = urllib.parse.quote(deed_uid, safe="")
@@ -603,7 +646,7 @@ class LandClient:
         ~150 bytes regardless of account size, vs. ~500KB+ (and ~10MB+ for a
         6,000-plot whale) for the full `bundle()` fetch to learn the same total.
         Verified live 2026-08-21: sum(counts) matches the known deed count exactly
-        for both player0006 (130) and player0001 (470). `player` is a PATH segment --
+        for both player0007 (130) and player0001 (470). `player` is a PATH segment --
         `?player=` on this endpoint returns `data: null`, not a 4xx, so the
         malformed-response check below is load-bearing, not defensive boilerplate."""
         encoded = urllib.parse.quote(player, safe="")
@@ -1099,7 +1142,7 @@ def analyze_bundle(
             card = raw  # the parsed payload is not kept or mutated; a second copy per card was a whale's biggest cost
             classification = classify_card(card, as_of, player, assigned.get(str(card["uid"])), str(card.get("stake_ref_uid")) in assets_by_deed)
             # built at final size. Popping keys from a full copy left every dict at its
-            # original ~70-key table -- 125,097 of them held ~270 MB on player0022.
+            # original ~70-key table -- 125,097 of them held ~270 MB on player0026.
             if DROPPED_COLLECTION_FIELDS.isdisjoint(card):
                 # a stream-parsed row is already at its final key set; one plain copy
                 # keeps the report's facts independent of the ETag memo's rows.
@@ -1391,6 +1434,8 @@ class LandCapture:
             # request model, so concurrent workers can overlap their I/O wait while
             # the rate NEW requests are fired at the shared API stays bounded.
             wait = (self.min_delay - (now - self._last_request)) if self._last_request else 0.0
+            if FIXTURE_SKIP_DISPATCH_GAP:
+                wait = 0.0
             # Adaptive backoff: a burst of consecutive failures (very likely
             # FixedGetTransport exhausting its own 429/5xx retries) widens the
             # dispatch ceiling for a cooldown window instead of retrying at full
@@ -1504,7 +1549,7 @@ class LandCapture:
     ) -> dict[str, str | None]:
         # (2026-09-14): the per-deed project-history fetch ( the assistant task
         # 2026-08-26) filled pending_change.from/from_label, which no page script or server
-        # module reads; on player0007 (4357 plots, 3146 flagged is_construction because
+        # module reads; on player0008 (4357 plots, 3146 flagged is_construction because
         # undeveloped land carries the flag) it cost ~3150 requests and five minutes on first
         # load, and 4147 of 4194 histories on a production server were empty. Returns {} so
         # facts.prior_resource stays None and the report shape is unchanged.
@@ -1523,7 +1568,7 @@ class LandCapture:
         on every click, including every time the user reads the estimate and does NOT
         proceed, which was paying the full bundle cost for a number alone. Now uses
         `LandClient.owned_deed_counts()` (~150 bytes) instead -- verified live 2026-08-21
-        to match the bundle-derived count exactly for both player0006 and player0001. This
+        to match the bundle-derived count exactly for both player0007 and player0001. This
         does mean an eventual `capture()` no longer gets a pre-warmed bundle cache from
         preflight (the old "preflight-then-capture costs exactly one bundle request"
         property) -- but that was never guaranteed anyway (preflight is not always
@@ -2435,7 +2480,7 @@ def _plot_table_rows(report: dict[str, Any], limit: int | None = None) -> tuple[
             # "5/5+R" (not the old "5+R/5"): Runi is counted inside worker_count but does not
             # consume a monster-card slot -- max_workers_allowed IS the five-slot capacity, and
             # Runi genuinely occupies a real sixth slot beyond it (worker_count=6 over
-            # max_workers_allowed=5 on player0006's live Runi plots). "5/5+R" reads as five monsters
+            # max_workers_allowed=5 on player0007's live Runi plots). "5/5+R" reads as five monsters
             # in five slots plus a Runi; the "+R" therefore belongs on the capacity side, not
             # inflating the occupancy count. Aligned to Ceres's board display convention
             # (see ceres/board.py's `_plot_row`).

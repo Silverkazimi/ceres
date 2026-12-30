@@ -82,7 +82,7 @@ def _claim(root, quantity):
 
 def _begin(client, operations, attempt=ATTEMPT):
     return client.post(f"/api/confirm/intent?player={PLAYER}",
-                       json={"operations": operations, "attempt": attempt, "event": "begin"})
+                       json={"operations": operations, "attempt": attempt, "event": "begin", "staged": "none"})
 
 
 def _timed(call, bound=BEGIN_BOUND_S):
@@ -117,7 +117,7 @@ def _released_claim(env, client, monkeypatch, quantity=12):
     """A claim whose begin was refused (nothing recorded), Stopped, then freed by the server's own proof (sweep)."""
     case = _claim(env.root, quantity)
     assert client.post(f"/api/confirm/intent?player={PLAYER}",
-                       json={"operations": case.operations, "attempt": "not-an-attempt", "event": "begin"}).status_code == 422
+                       json={"operations": case.operations, "attempt": "not-an-attempt", "event": "begin", "staged": "none"}).status_code == 422
     with runs.locked(env.root, PLAYER) as folder:
         runs.stop(folder, runs.read(folder, PLAYER, case.run_id))
     env.clock.now = T0 + HIVE_LIFETIME + 60

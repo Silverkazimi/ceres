@@ -231,13 +231,11 @@ const s = SCENARIO; __world.scenario = s;
 CURRENT_PLAYER = 'alice';
 const op = ['custom_json', { id: 'sm_combine_cards', required_auths: [], required_posting_auths: ['alice'], json: JSON.stringify({ cards: ['C1', 'C2'], n: 'plan000001' }) }];
 const plans = { P1: { id: 'P1', state: 'ready', card: { name: 'Card' }, inputs: [], expected: {} } };
-const key = 'ceres:stage-plan:v1:alice';
-const persist = () => localStorage.setItem(key, JSON.stringify({ chains: plans }));
-persist();
+const persist = () => {};
+__atlas.put('c:P1', { id: 'P1', state: 'ready', card: { name: 'Card' }, inputs: [], expected: {} });
 chainPlans = () => plans;
 saveChain = (id, plan) => { plans[id] = plan; persist(); };
 chainCanCombine = () => true; chainSignWitness = () => ({ w: 1 }); activeChainInputs = () => [];
-withStagedAccountLock = async (_p, fn) => fn(true);
 const build = { preview: { buildable: true, account: 'alice' }, operation: op };
 buildPlanCombine = async () => build; combineReviewMatches = () => true; planBuildFacts = () => 'same';
 completeChainAttempt = async (_p, id, nonce, txId) => { if (plans[id]?.combine?.nonce === nonce) { plans[id] = { ...plans[id], combine: { ...plans[id].combine, tx_id: txId } }; persist(); } };
@@ -258,7 +256,7 @@ def test_high1_the_plan_combine_follows_the_confirmers_proof(case):
     scenario = {"wallet": "expired", "lag": 5} if case == "found" else {"wallet": "lost", "neverSent": True}  # round 2: a CLOSED request (P0-1)
     limit = 200000 if case == "found" else 4200000
     entry, source = _exposed("combine-chain-sign.js", ["chainPlans", "saveChain", "chainCanCombine", "chainSignWitness", "activeChainInputs",
-                                                       "withStagedAccountLock", "buildPlanCombine", "combineReviewMatches", "planBuildFacts",
+                                                       "buildPlanCombine", "combineReviewMatches", "planBuildFacts",
                                                        "completeChainAttempt", "verifyPlanCombine", "renderCheckoutSurface"])
     out = run_source(PLAN_COMBINE.replace("SCENARIO", json.dumps(scenario)).replace("LIMIT", str(limit)), entry, source)
     if case == "found":
@@ -539,7 +537,7 @@ __mark({ state: result });
 # F1, F7, F10: the swap card
 SETTLE = r"""
 const s = SCENARIO; __world.scenario = s;
-const fundOp = ['custom_json', { id: 'sm_sps', required_auths: ['alice'], required_posting_auths: [], json: JSON.stringify({ action: 'token_transfer', params: { to: 'player0021', qty: 5, token: 'SPS', memo: 'lpsid:7', n: 'fd'.repeat(8) } }) }];
+const fundOp = ['custom_json', { id: 'sm_sps', required_auths: ['alice'], required_posting_auths: [], json: JSON.stringify({ action: 'token_transfer', params: { to: 'player0025', qty: 5, token: 'SPS', memo: 'lpsid:7', n: 'fd'.repeat(8) } }) }];
 const st = swapState('alice', 'SPS');
 const signedAt = new Date(__now()).toISOString();
 Object.assign(st, { stage: 'settling', receipt: { nonce: 'ab'.repeat(8), tx_id: 'ab'.repeat(20), kind: 'swap_sell', symbol: 'SPS', twoStep: true, payload: {}, signed_at: signedAt,
@@ -614,10 +612,12 @@ def test_f7_a_lost_ack_swap_never_reads_its_own_history_outside_the_shared_budge
 CHANGES = r"""
 const s = SCENARIO; __world.scenario = s;
 CURRENT_PLAYER = 'alice'; BOARD = { player: 'alice', plots: [] };
-const op = ['custom_json', { id: 'sm_stake_change', required_auths: [], required_posting_auths: ['alice'], json: JSON.stringify({ items: [], n: 'chg0000001' }) }];
+const op = ['custom_json', { id: 'sm_stake_change', required_auths: [], required_posting_auths: ['alice'], json: JSON.stringify({ deed_uid: '', unstake: { cards: ['C-1'] }, n: 'chg0000001' }) }];
 const target = { scope: 'portfolio' };
+__atlas.put('m:|worker|0', { action: 'unstake', asset_ref: 'C-1' });
 const chunk = { operations: [op] };
-const review = { payload: { account: 'alice', chunks: [chunk] }, stagedSnapshot: [] };
+const review = { payload: { account: 'alice', chunks: [chunk] }, stagedSnapshot: [{ deed_uid: '', group_id: 'worker', slot_index: 0, action: 'unstake', asset_ref: 'C-1' }],
+  reviewedChanges: reviewed(['m:|worker|0']) };
 CERES_PREVIEWS.set(previewKey(target), review);
 const button = { disabled: false, hidden: false, setAttribute() {} };
 const stateEl = { dataset: {} };

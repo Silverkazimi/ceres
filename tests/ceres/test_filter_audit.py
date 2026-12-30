@@ -104,9 +104,9 @@ def _truth(filters: dict, sort: str, maxed: bool) -> list[tuple]:
     for p in items:
         rows = LISTINGS[(p["card_detail_id"], p["foil"], p["edition"])]
         if maxed:
-            mine = [o for o in maxed_offers(p, rows, 0.0005, "player0006") if pp_in_range(o["land_base_pp"], f)]
+            mine = [o for o in maxed_offers(p, rows, 0.0005, "player0007") if pp_in_range(o["land_base_pp"], f)]
         else:
-            mine = print_offers(p, rows, sort, f, 0.0005, "player0006")
+            mine = print_offers(p, rows, sort, f, 0.0005, "player0007")
         out.extend((offer_key(o, sort, seq), _id(o)) for seq, o in enumerate(mine) if offer_key(o, sort, seq) is not None)
     return sorted(out)
 
@@ -118,7 +118,7 @@ def _id(o: dict) -> tuple:
 def _pages(filters: dict, sort: str, maxed: bool, cache: MarketCache, limit: int = 40):
     pages, start = [], None
     for page in range(1, limit):
-        body = read_market(DETAILS, filters, sort=sort, player="player0006", getter=_getter([]), cache=cache, maxed=maxed, page=page, start=start)
+        body = read_market(DETAILS, filters, sort=sort, player="player0007", getter=_getter([]), cache=cache, maxed=maxed, page=page, start=start)
         pages.append(body)
         if not body["has_more"]:
             return pages
@@ -216,7 +216,7 @@ eq(cmSort([r('A', 100, 1), r('B', 300, 1)], 'price').map((x) => x.name), ['B', '
 eq(cmSort([r('A', 200, 2), r('B', 100, 1)], 'cost_per_pp').map((x) => x.name), ['B', 'A'], 'equal rate: cheaper first');
 eq(cmPpBounds({ min_pp: '0', max_pp: '-5' }), { min: null, max: null }, 'Min PP 0 and a negative Max PP are no bound (the server rule)');
 eq(cmView([r('No PP', null, 1)], { min_pp: '0' }).tiles.length, 1, 'Min PP 0 keeps a listing without PP');
-eq(cmQuery('player0006', { min_pp: '0', max_pp: '-1' }, 'price'), '/api/market?player=player0006&sort=price', 'no bound sent');
+eq(cmQuery('player0007', { min_pp: '0', max_pp: '-1' }, 'price'), '/api/market?player=player0007&sort=price', 'no bound sent');
 eq(CM_SORTS.pp, 'PP', ': the Market sort says PP, as My cards does');
 """, entry=STATIC / "card-market-model.js")
     js = (STATIC / "card-market.js").read_text(encoding="utf-8")

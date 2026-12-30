@@ -6,7 +6,7 @@ STATIC = Path(__file__).parents[2] / 'ceres' / 'static'
 SETUP = r"""
 navigator.locks={request:async(_name,fn)=>fn()}; // exercise the locked wallet path.
 CURRENT_PLAYER='alice'; BOARD={player:'alice',generated_at:'2026-10-05T00:00:00Z',plots:[]};
-PLANS.open=true;PLANS.ready=true;PLANS.account='alice';
+PLANS.open=true;PLANS.restored=true;PLANS.ready=true;PLANS.account='alice';
 renderCheckoutSurface=()=>{};refreshStageImpactForRow=()=>{};updateMountedRow=()=>{};applyStageToRow=()=>{};
 const makePlan=()=>createChain({id:'cc-r4',origin:{kind:'picker'},card:{name:'Worker',card_detail_id:7,edition:4,level:1,bcx:2},
  copies:[{uid:'C-input-a',bcx:2,kind:'free'},{uid:'C-input-b',bcx:1,kind:'free'}],expected:{survivor_uid:'C-input-a',bcx:3,level:2,base_pp:300}});

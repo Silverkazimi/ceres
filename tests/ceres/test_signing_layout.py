@@ -33,7 +33,7 @@ def test_changes_signing_regions_stay_inside_the_panel_without_overflow() -> Non
     assert all(rule.get("box-sizing") == "border-box" for rule in status)
     assert any(rule.get("min-inline-size") == "0" for rule in status)
     assert any(rule.get("overflow-wrap") == "anywhere" for rule in status)
-    assert not _fixed_block_size(status) and not _fixed_block_size(_rules("#changes-overlay .ch-signing-status"))
+    assert not _fixed_block_size(status)
     compact = _rules(".changes-panel .ch-signing-status>.op-preview-review.is-compact")
     assert all(rule.get("box-sizing") == "border-box" and rule.get("margin-block-end") == "0" for rule in compact)
     assert all(rule.get("min-block-size", "0") == "0" for rule in compact) and not _fixed_block_size(compact)
@@ -41,9 +41,6 @@ def test_changes_signing_regions_stay_inside_the_panel_without_overflow() -> Non
     note = _rules(".changes-panel .hm-foot .ch-signing-note")
     assert any(rule.get("box-sizing") == "border-box" for rule in note)
     assert any(rule.get("overflow-y") == "auto" for rule in note)
-    # every folded operation stays inside the focus column, and its exact JSON scrolls inside a bounded box.
-    assert any(rule.get("min-inline-size") == "0" for rule in _rules(".ch-signing-focus"))
-    assert any(rule.get("min-inline-size") == "0" for rule in _rules(".ch-signing-operation li"))
     for selector in (".ch-signing-op-text strong", ".ch-signing-op-text small"):
         assert any(rule.get("overflow-wrap") == "anywhere" for rule in _rules(selector)), selector
     pre = _rules(".ch-signing-op pre")
@@ -52,14 +49,14 @@ def test_changes_signing_regions_stay_inside_the_panel_without_overflow() -> Non
     assert any(rule.get("max-block-size") for rule in pre) and not _fixed_block_size(pre)
 
 
-def test_changes_signing_focus_shows_exact_current_operations_and_hides_plan_context() -> None:
-    assert "export function signingFocusHtml(review)" in OPERATIONS
-    assert "JSON.stringify(operation.body, null, 2)" in OPERATIONS
+def test_changes_shows_every_batched_signature_on_the_shared_screen() -> None:
+    run = (Path(__file__).parents[2] / "ceres/static/changes-run.js").read_text(encoding="utf-8")
+    assert "signingFocusHtml" not in OPERATIONS + CHECKOUT, "the old list is gone"
+    assert "signingRunHtml({" in run and "orderRunView() || changesRunView(" in CHECKOUT
+    for item in ("cardsItem", "combineItem", "buildingItem", "worksiteItem", "lockItem"):
+        assert f"export function {item}(" in run
     # every operation is one readable line; its exact JSON is folded inside it.
-    assert '<li><details class="ch-signing-op"><summary>' in OPERATIONS
-    assert "<details open" not in OPERATIONS.split("export function signingFocusHtml", 1)[1].split("\nfunction ", 1)[0]
-    assert "review.signingStates[index] = 'current'" in OPERATIONS
-    assert "review.signingStates[index] = result?.state === 'domain-confirmed' ? 'confirmed' : 'signed'" in OPERATIONS
-    assert "if (review?.broadcasting)" in CHECKOUT
-    assert "signingFocusHtml(review)" in CHECKOUT
-    assert "Only this signing run is shown until every request is handled." in OPERATIONS
+    assert "JSON.stringify(operation.body, null, 2)" in OPERATIONS
+    assert '<details class="sr-exact"><summary>' in OPERATIONS and '<li><details class="ch-signing-op"><summary>' in OPERATIONS
+    assert "<details open" not in OPERATIONS
+    assert "stepCard(chunk, 'wallet')" in OPERATIONS

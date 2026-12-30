@@ -19,7 +19,7 @@ WORKSITE = r"""
 const s = SCENARIO; __world.scenario = s;
 const op = ['custom_json', { id: 'sm_land_operation', required_auths: [], required_posting_auths: ['alice'], json: JSON.stringify({ op: 'start_worksite', n: 'wsit000001' }) }];
 CURRENT_PLAYER = 'alice'; BOARD = { player: 'alice', plots: [{ deed_uid: '', plot: '1-1-1', worksite_type: 'Grain Farm' }] };
-S.WORKSITE_MODAL_PREVIEW = { payload: { account: 'alice', kind: 'worksite', chunks: [{ operations: [op] }] } };
+S.WORKSITE_MODAL_PREVIEW = { terms: { 'b:': null }, payload: { account: 'alice', kind: 'worksite', chunks: [{ operations: [op] }] } };
 keychainReady = () => true; worksiteWhatText = () => 'worksite'; worksiteModalStillOpenFor = () => true;
 renderWorksiteVerdict = () => {}; closeWorksiteModal = () => {};
 const overlay = { hidden: false, dataset: { deedUid: '' } };
@@ -107,13 +107,13 @@ __world.gameFetch = async (path, body) => {
 const op = nonce => ['custom_json', { id: 'sm_land_operation', required_auths: [], required_posting_auths: ['alice'],
   json: JSON.stringify({ op: 'start_worksite', target: nonce.endsWith('b2') ? 'wood' : 'grain', n: nonce }) }];
 const preview = nonce => ({ account: 'alice', kind: 'worksite', target: nonce.endsWith('b2') ? 'wood' : 'grain', chunks: [{ operations: [op(nonce)] }] });
-S.WORKSITE_MODAL_PREVIEW = { payload: preview('worksitea1') };
+S.WORKSITE_MODAL_PREVIEW = { terms: { 'b:': null }, payload: preview('worksitea1') };
 confirmWorksiteBroadcast({ deed_uid: '', plot: '1-1-1' }, null);
 for (let i = 0; i < 10 && __world.walletCalls < 1; i++) await __advance(2000);
 if (__world.walletCalls !== 1) throw Error('first wallet not reached');
 await __advance(10000);
 // Restore a persisted preview with an old nonce. The real handoff fetches the new server preview.
-S.WORKSITE_MODAL_PREVIEW = JSON.parse(JSON.stringify({ payload: preview('worksitea1') }));
+S.WORKSITE_MODAL_PREVIEW = JSON.parse(JSON.stringify({ terms: { 'b:': null }, payload: preview('worksitea1') }));
 const originalFetch = __world.gameFetch;
 __world.gameFetch = async (path, body) => path === '/api/plots//worksite-preview'
   ? __world.reply(preview('worksiteb2')) : originalFetch(path, body);
@@ -142,7 +142,8 @@ PLOT_LOCK = r"""
 (async () => {
 const s = SCENARIO; __world.scenario = s;
 const op = ['custom_json', { id: 'sm_lock_assets', required_auths: ['alice'], required_posting_auths: [], json: JSON.stringify({ type: 'item', lock_days: 3, asset_ids: ['I-1-aaaaaaaa'], app: 'ceres/1.2.0', n: '0f0e0d0c-0b0a-4908-8706-050403020100' }) }];
-localStorage.setItem('ceres:plot-lock-plan:v1:alice', JSON.stringify([{ deed_uid: 'I-1-aaaaaaaa', action: 'lock', baselineDays: null, baselineUnlockDate: null, lockDays: 3, txId: __world.txId, operations: [op], signedAt: __now() }]));
+reconcilePlotLockPlans({ player: 'alice', plots: [] });
+STAGED_PLOT_LOCKS.set('I-1-aaaaaaaa', { deed_uid: 'I-1-aaaaaaaa', action: 'lock', baselineDays: null, baselineUnlockDate: null, lockDays: 3, txId: __world.txId, operations: [op], signedAt: __now() });
 __world.sent = s.neverSent ? null : __now();
 if (s.preFinal) { trackSigning('alice', [op]); attachTransaction('alice', [op], __world.txId); markConfirmation('alice', [op], 'confirmed', {}); }
 // Fix round 3 (N1/N3): the signing (queue branch of the gate) recorded its begin before the wallet and the wallet closed

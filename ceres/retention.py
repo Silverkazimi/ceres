@@ -3,7 +3,8 @@
 Three classes, never mixed:
 - CACHE: public game data Ceres fetched for a board (snapshots, deed lists, collection tags). Expires seven days after the player's last board read and can be deleted
   on request. It is rebuilt from the game on the next visit.
-- SPACE: the player's own saved routing setup, staged changes and their ten older versions (`player_space`). Never expires; deleted only by the player, with a fresh
+- SPACE: the player's own saved routing setup with its ten older versions, and the staged changes with who is signing them (`player_space`, `changes_store`,
+  `signing_rights`). Never expires; deleted only by the player, with a fresh
   Posting signature.
 - SAFETY: the tiny records of a routing transaction whose outcome is unknown (`routing_safety`) and the harvest receipts. They stop a second signature of the same spend;
   they are deleted when the chain settles them, not on request, and the deletion report says so.
@@ -12,16 +13,17 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any
 
-from . import player_space, routing_safety
+from . import auth, changes_store, player_space, routing_safety
 from .security import validate_player
 
 log = logging.getLogger("ceres.retention")
 CACHE_DAYS = 7
-SNAPSHOT_PATTERNS = ("board-{p}-*", "land-{p}-latest.json", "land-{p}-cards-latest.json", "sps-rate-{p}.json")
+SNAPSHOT_PATTERNS = ("board-{p}-*", "land-{p}-latest.json", "land-{p}-cards-latest.json", "sps-rate-{p}.json", "pool-regions-{p}.json")
 PRAETORIA_PATTERNS = ("land_deeds_{p}.json", "land_available_*_{p}_*.json", "collection_unbinding_v2_{p}.etag", "collection_unbinding_v2_{p}.etag.json")
 
 
@@ -73,6 +75,8 @@ def purge_stale_caches(root: Path, *, now: float | None = None, days: int = CACH
     snapshots = Path(root) / "snapshots"
     for path in snapshots.glob("board-*-counter.json"):
         players.add(path.name[len("board-"):-len("-counter.json")])
+    for path in snapshots.glob("pool-regions-*.json"):   # written without a board read
+        players.add(path.name[len("pool-regions-"):-len(".json")])
     purged: list[str] = []
     for player in sorted(players):
         try:
@@ -84,6 +88,20 @@ def purge_stale_caches(root: Path, *, now: float | None = None, days: int = CACH
             delete_cache(root, player)
             purged.append(player)
     return {"players": len(purged)}
+
+
+def purge_login_history(root: Path, *, now: float | None = None) -> int:
+    """Forget logins and logouts after 90 days, also on a server where nobody logs in any more."""
+    path = Path(root) / "auth" / "sessions.sqlite3"
+    if not path.exists():
+        return 0
+    db = sqlite3.connect(str(path), timeout=5, isolation_level=None)
+    try:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'login_history'").fetchone():
+            return 0
+        return db.execute("DELETE FROM login_history WHERE at < ?", ((time.time() if now is None else now) - auth.HISTORY_SECONDS,)).rowcount
+    finally:
+        db.close()
 
 
 def delete_space(root: Path, player: str) -> dict[str, Any]:
@@ -108,5 +126,13 @@ def start_in_background(root: Path) -> None:
                     log.info("expired caches removed for %d player(s)", summary["players"])
             except Exception:  # noqa: BLE001 -- a sweep failure never touches serving
                 log.exception("cache retention sweep failed")
+            try:
+                purge_login_history(root)
+            except Exception:  # noqa: BLE001
+                log.exception("login history sweep failed")
+            try:
+                changes_store.forget_old(root)
+            except Exception:  # noqa: BLE001
+                log.exception("staged changes sweep failed")
             time.sleep(86400)
     threading.Thread(target=loop, name="cache-retention", daemon=True).start()

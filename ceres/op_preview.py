@@ -425,6 +425,45 @@ def _normalise_staged_worksites(raw: Any) -> dict[str, str]:
     return result
 
 
+def _moves_per_chunk(chunks: list[list[Any]], intents: list[StakeIntent], move_indexes: dict[int, int], moves: list[Any]) -> list[list[dict[str, Any]]]:
+    """Which staged moves each transaction carries: [{index, done}] per chunk. `done` is False where only a first part of the move is in it (its unstake, while
+    the stake follows in a later transaction). The page may sign a transaction only for the changes named here, so an operation without a move is an error."""
+    where: dict[tuple[str, str, str], int] = {}      # (direction, deed, uid) -> chunk
+    for number, chunk in enumerate(chunks):
+        for op in chunk:
+            for direction in ("unstake", "stake"):
+                side = op.json_payload.get(direction)
+                for entry in [*side.get("cards", []), *side.get("items", [])] if isinstance(side, dict) else ():
+                    where[direction, str(op.json_payload["deed_uid"]), str(entry.get("card_uid") or entry.get("item_uid"))] = number
+    own: dict[int, set[tuple[str, str, str]]] = {}
+    by_ref: dict[tuple[str, str], set[tuple[str, str, str]]] = {}
+    for intent in intents:
+        key = (intent.direction, intent.deed_uid, str(intent.asset_uid))
+        if key in where:
+            own.setdefault(move_indexes[id(intent)], set()).add(key)
+            by_ref.setdefault((intent.direction, str(intent.asset_ref)), set()).add(key)
+    out: list[dict[int, bool]] = [{} for _ in chunks]
+    named = set()
+    for index, move in enumerate(moves):
+        if not isinstance(move, dict):
+            continue
+        # One unstake can serve two moves: the removal on the old plot and the stake on the new one. It is recorded for only one of them.
+        parts, coming, leaving = set(own.get(index, ())), str(move.get("asset_ref") or ""), str(move.get("evict_asset_ref") or "")
+        if move.get("action") == "unstake":
+            parts |= by_ref.get(("unstake", leaving or coming), set())
+        elif any(key[0] == "stake" for key in parts):   # else it was left out of this preview
+            parts |= by_ref.get(("unstake", coming), set()) | (by_ref.get(("unstake", leaving), set()) if move.get("action") == "replace" else set())
+        else:
+            continue
+        named |= parts
+        last = max((where[part] for part in parts), default=None)
+        for part in parts:
+            out[where[part]][index] = where[part] == last
+    if where.keys() - named:
+        raise LandOpError("a card operation belongs to no staged move")
+    return [[{"index": index, "done": done} for index, done in sorted(chunk.items())] for chunk in out]
+
+
 def build_preview(
     report: dict[str, Any],
     moves: list[dict[str, Any]],
@@ -1403,6 +1442,8 @@ def build_preview(
     })
     if ops and not allowlist_check["ok"]:
         raise LandOpError("allowlist refused: " + "; ".join(allowlist_check["violations"]))
+    for chunk, named in zip(chunks, _moves_per_chunk([ops_ for ops_, _metadata in packed_chunks], intents, intent_move_indexes, moves)):
+        chunk["moves"] = named
     notices = []
     for hazard in hazards:
         code = hazard.get("type") if hazard.get("type") in ("sole_power_source_removed", "energized_source_removed") else "workers_staged_without_power"

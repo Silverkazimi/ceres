@@ -237,27 +237,28 @@ def test_settle_and_arrive_run_together_end_to_end(live_browser: tuple[Browser, 
     page.wait_for_function("window.__jointKeychain.callback === true", timeout=30_000)
 
     # Arrive: the confirmed verdict renders the arrival state in the SAME modal.
-    page.locator(".combine-arrival").wait_for(timeout=30_000)
+    # The provisional arrival (.is-optimistic) shows first, until the game answers.
+    page.locator(".combine-arrival:not(.is-optimistic)").wait_for(timeout=30_000)
     assert "Combine confirmed" in page.locator("#combine-dialog-title").inner_text()
     page.screenshot(path=str(tmp_path / "02-arrival-state.png"))
 
-    # Settle: the "Updating board..." toast from the FIRST /api/capture/status
+    # Settle: the avatar's refresh circle from the FIRST /api/capture/status
     # tick ('running') must appear -- this is the real poll loop firing, not a
     # stubbed instantaneous success.
     page.wait_for_function(
-        "document.querySelector('#ceres-stage-toast')?.textContent?.includes('Updating board after combine')",
+        "document.querySelector('#player-avatar')?.dataset.refreshState === 'loading'",
         timeout=30_000,
     )
-    page.screenshot(path=str(tmp_path / "03-settle-updating-toast.png"))
+    page.screenshot(path=str(tmp_path / "03-settle-avatar-loading.png"))
 
     # Settle completes: board reloads (loadBoard() picks up the mocked
-    # post-combine /api/board), toast confirms, and the confirmation surface
+    # post-combine /api/board), the avatar shows its tick, and the confirmation surface
     # never needed a manual Refresh click.
     page.wait_for_function(
-        "document.querySelector('#ceres-stage-toast')?.textContent?.includes('Board updated with the combined card')",
+        "document.querySelector('#player-avatar')?.dataset.refreshState === 'success'",
         timeout=30_000,
     )
-    page.screenshot(path=str(tmp_path / "04-settle-done-toast.png"))
+    page.screenshot(path=str(tmp_path / "04-settle-done.png"))
 
     # The combined card's new value is visible on re-opening a combine
     # door, with no manual refresh anywhere: loadBoard() (triggered by settle
@@ -266,6 +267,8 @@ def test_settle_and_arrive_run_together_end_to_end(live_browser: tuple[Browser, 
     # the survivor's bumped CC -- this is the row a real combine actually
     # changes (a Staked card can never be a combine input, the internal rules), read
     # through the real render path, not a raw JSON diff.
+    toast = page.locator("#ceres-stage-toast")
+    assert not toast.count() or not toast.is_visible(), "the window and the avatar show the result, no pop-up repeats it"
     page.locator("#combine-dialog-body button[data-combine-action='close-dialog']").click()
     overlay.wait_for(state="hidden", timeout=30_000)
     # The picker lists the survivor (served as the open slot's one candidate, a real candidate

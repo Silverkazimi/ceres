@@ -14,7 +14,7 @@ from ceres.config import CeresConfig
 from ceres.routes_board import get_board
 
 
-PLAYER = "player0006"
+PLAYER = "player0007"
 
 
 def _request(config, headers=None):

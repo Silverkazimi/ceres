@@ -1,6 +1,7 @@
 import { requestWalletBroadcast, walletCanSignTransaction } from './wallet.js';
 import { prepareQueueBatch, signQueuedTransaction, withQueueSigningLock, hasSignedQueueClaim, reviewedActiveLockOperation, isActiveWorkOrder, SIGNED_QUEUE_EXPIRY_MS } from './transaction-queue.js';
-import { afterWalletSilence, allConfirmations, attachTransaction, beginAttempt, beginRefusal, confirmationState, findSignedTransaction, linkAdmission, markAnswered, markConfirmation, markSilent, markWalletNeverAsked, startBegin, subscribeAll, subscribeConfirmation, WALLET_SILENCE_MS } from './shared-confirmer.js';
+import { afterWalletSilence, allConfirmations, attachTransaction, beginAttempt, beginRefusal, confirmationState, findSignedTransaction, linkAdmission, markAnswered, markConfirmation, markSilent, markWalletFailed, markWalletNeverAsked, startBegin, subscribeAll, subscribeConfirmation, WALLET_SILENCE_MS } from './shared-confirmer.js';
+import { askRight, endRight } from './changes-store.js';
 
 export const KEYCHAIN_RESPONSE_TIMEOUT_MS = WALLET_SILENCE_MS;  // the deadline itself lives in shared-confirmer.js
 
@@ -11,10 +12,10 @@ function lockName(account) {
   return `ceres:broadcast:${String(account || '').toLowerCase()}`;
 }
 
-function withAccountLock(account, callback) {
+function withAccountLock(account, callback, signal) {
   const name = lockName(account);
   if (globalThis.navigator?.locks?.request) {
-    return globalThis.navigator.locks.request(name, { mode: 'exclusive' }, callback);
+    return globalThis.navigator.locks.request(name, { mode: 'exclusive', ...(signal ? { signal } : {}) }, callback);
   }
   const error = new Error('This browser cannot safely coordinate account broadcasts across tabs. Use a browser with Web Locks support.');
   error.gateUnavailable = true;
@@ -408,8 +409,9 @@ function retireFromBudget(account, row) {
 // slow node still never counts as "never sent" and nothing is ever broadcast twice.
 const BUDGET_WAIT_ATTEMPTS = 30;
 const BUDGET_WAIT_STEP_MS = 1000;
-async function waitForCustomOpBudget(account, count) {
+async function waitForCustomOpBudget(account, count, preparationSignal) {
   for (let attempt = 0; attempt < BUDGET_WAIT_ATTEMPTS; attempt += 1) {
+    preparationSignal?.throwIfAborted();
     const rows = activeAdmissions(account);
     if (rows.reduce((sum, row) => sum + row.count, count) <= CUSTOM_OP_LIMIT) return;
     const first = rows[0];
@@ -447,6 +449,11 @@ function walletFailure(response) {
     error.broadcasted = true;
     error.ambiguousBroadcast = true;
     error.stillChecking = true;
+    return error;
+  }
+  if (response?.walletError) {   // the phone or the relay reported an error; the confirmer reads Hive before it says "not sent"
+    const error = new Error(`The wallet reported: ${response.walletError}`);
+    Object.assign(error, { walletError: response.walletError, retryable: false, broadcasted: true, ambiguousBroadcast: true });
     return error;
   }
   if (response?.notSent) {
@@ -497,7 +504,23 @@ function pendingAttemptRefusal() {
   return error;
 }
 
+// Staged changes are signed by one page of one device (changes-store.js): the right comes before the attempt, and the proven outcome ends it.
+// `metadata.staged` = { ids, stays, final } names them. Without it this transaction belongs to no staged change, and its attempt starts at once: a screen
+// that begins to follow it in the same moment must find this attempt, not the one before.
+function followStagedRight(right, account, operations, attempt) {
+  const stop = subscribeConfirmation(account, operations, row => {
+    if (!row || (row.attempt || 1) !== attempt || row.state === 'pending') return;
+    // "Never sent" can still turn out to be on Hive later; then the change is taken out after all.
+    if (row.state === 'confirmed') { stopSoon(); endRight(right, 'placed', row.txId); }
+    else if (row.state === 'refused') endRight(right, 'refused', row.txId);
+    // A phone that never answered is not a phone that said no: its request can still be approved. Only Hive ends that one.
+    else endRight(right, right.wallet === 'sends' && row.neverSentBy === 'wallet-expired' ? 'left' : 'not_sent');
+  });
+  const stopSoon = () => queueMicrotask(() => stop());
+}
+
 async function requestBroadcastPromise(account, operations, onResponse, authority, metadata = {}) {
+  metadata.preparationSignal?.throwIfAborted();
   const requestIdentities = claimBroadcastRequest(account, operations);
   const count = customOpCount(operations);
   const admissionId = requestIdentities[0];
@@ -506,9 +529,13 @@ async function requestBroadcastPromise(account, operations, onResponse, authorit
   // (F1): never re-begin an attempt that is still pending (its begin token was issued once); leave its row alone.
   if (confirmationState(account, operations)?.state === 'pending') { releaseBroadcastRequest(account, requestIdentities); throw pendingAttemptRefusal(); }
   // Round 4 (aletheia-verdict-r4 3): routing's claim is released only by the server's own proof (`holdsServerClaim`).
-  try { attemptRow = beginAttempt(account, operations, { holdsServerClaim: metadata?.holdsServerClaim === true,
-    actionId: metadata?.actionId || null }); }
-  catch (error) { releaseBroadcastRequest(account, requestIdentities); throw error; }
+  let right = null;
+  try {
+    if (metadata?.staged) right = await askRight(account, metadata.staged, operations, 'sends');
+    attemptRow = beginAttempt(account, operations, { holdsServerClaim: metadata?.holdsServerClaim === true,
+      actionId: metadata?.actionId || null, staged: right?.id || null });
+    if (right) followStagedRight(right, account, operations, attemptRow.attempt);
+  } catch (error) { if (right) endRight(right, 'not_sent'); releaseBroadcastRequest(account, requestIdentities); throw error; }
   // Round 4 (aletheia-verdict-r4 6): the begin starts now, while the admission is written; it is awaited below, before
   // the wallet opens.
   const begun = startBegin(account, operations);
@@ -518,7 +545,11 @@ async function requestBroadcastPromise(account, operations, onResponse, authorit
       count, txId: null, budgetActive: true, createdAt: new Date().toISOString(),
       confirmId: attemptRow.id, attempt: attemptRow.attempt,
     }]); }
-    catch (error) { releaseBroadcastRequest(account, requestIdentities); throw error; }
+    catch (error) {
+      releaseBroadcastRequest(account, requestIdentities);
+      if (right) endRight(right, 'not_sent');   // the wallet was never asked
+      throw error;
+    }
     try { linkAdmission(account, operations, admissionInstanceId); } catch (_) { /* the conservative budget stays */ }
   }
   const updateAdmission = (txId, remove = false) => {
@@ -548,6 +579,13 @@ async function requestBroadcastPromise(account, operations, onResponse, authorit
     error.beginFailed = true;   // IN-1264: a flow that cannot retry (routing holds its claim) shows its own text
     if (refused) error.beginRefused = refused;
     throw error;
+  }
+  if (metadata.preparationSignal?.aborted) {
+    updateAdmission(null, true);
+    releaseBroadcastRequest(account, requestIdentities);
+    const error = new Error('The claim check was cancelled before opening the wallet.');
+    markConfirmation(account, operations, 'never-sent', { by: 'preparation-cancelled', error: error.message });
+    throw requestError(Object.assign(error, { broadcasted: false }));
   }
   return new Promise((resolve, reject) => {
     let timedOut = false;
@@ -625,11 +663,13 @@ async function requestBroadcastPromise(account, operations, onResponse, authorit
       recover({ keychainTimedOut: true });
     });
     try {
+      metadata.onWalletRequested?.();
       requestWalletBroadcast(account, operations, (response) => {
         cancelSilence();
         // IN-0888: Ceres' own watchdog firing is not a wallet answer (the request stays silent); HiveAuth's report that its
         // own request expired unsigned ends this attempt as "never asked" (the confirmer; a later chain hit still wins).
         if (response?.walletNoAnswer || response?.walletExpired) { try { markSilent(account, operations, { attempt: attemptRow.attempt }); } catch (_) {} }
+        else if (response?.walletError) { try { markWalletFailed(account, operations, response.walletError, { attempt: attemptRow.attempt, openForMs: response.openForMs || 0 }); } catch (_) {} }
         else { try { markAnswered(account, operations, { attempt: attemptRow.attempt, closed: walletClosed(response) }); } catch (_) {} }
         const answeredId = response?.success ? (response.result?.id || response.result?.tx_id || response.tx_id || null) : null;
         // After the hand-off a repeated id (the finder's) or a late failure is not rendered again (F3: no regression).
@@ -649,7 +689,7 @@ async function requestBroadcastPromise(account, operations, onResponse, authorit
             try { updateAdmission(null, true); } catch (_) { /* Retain conservative budget on storage failure. */ }
           }
           if (error.ambiguousBroadcast) {
-            recover({ message: error.message, stillChecking: error.stillChecking, keychainTimedOut: error.keychainTimedOut });
+            recover({ message: error.message, walletError: error.walletError, stillChecking: error.stillChecking, keychainTimedOut: error.keychainTimedOut });
             if (response?.walletExpired && response?.relayConfirmed === true) { try { markWalletNeverAsked(account, operations, { attempt: attemptRow.attempt }); } catch (_) {} }
             return;
           }
@@ -718,7 +758,7 @@ export const BroadcastGate = {
       return Promise.reject(new Error('Review registration is required to sign this work order.'));
     }
     if (authority === 'Active') {
-      const valid = reviewedActiveLockOperation(account, operations, metadata?.reviewedActiveLock) || reviewedMarketPurchase(account, operations) || isActiveWorkOrder(account, operations) || (operations?.length === 1 && operations.every(([type, body]) => {
+      const valid = reviewedActiveLockOperation(account, operations, metadata?.reviewedActiveLock) || reviewedMarketPurchase(account, operations) || isActiveWorkOrder(account, operations, metadata?.reviewedWorkOrderApp) || (operations?.length === 1 && operations.every(([type, body]) => {
         let payload;
         try { payload = JSON.parse(body.json); } catch (_) { return false; }
         return type === 'custom_json' && body.id === 'sm_sps' && payload.action === 'token_transfer'
@@ -730,7 +770,9 @@ export const BroadcastGate = {
       }));
       if (!valid) return Promise.reject(new Error('Active authority is unavailable for this operation.'));
     }
+    const signal = metadata.preparationSignal;
     return withQueueSigningLock(account, () => withAccountLock(account, async () => {
+      signal?.throwIfAborted();
       // the inclusion check runs only when it can change the outcome -- an unresolved earlier request holds
       // one of THESE operations' identities, or this request would exceed the custom-op budget ( recovery).
       // Otherwise the next wallet opens at once, with no validation read in between ().
@@ -746,11 +788,11 @@ export const BroadcastGate = {
         throw error;
       }
       if (count && activeAdmissions(account).reduce((sum, row) => sum + row.count, count) > CUSTOM_OP_LIMIT) {
-        await waitForCustomOpBudget(account, count);
+        await waitForCustomOpBudget(account, count, signal);
       }
       const txId = await requestBroadcastPromise(account, operations, onResponse, authority, metadata);
       return { txId, blockNum: null };
-    }));
+    }, signal), signal);
   },
 };
 
@@ -759,6 +801,8 @@ export async function prepareSigningBatch(account, operationGroups, authority = 
 }
 
 export async function requestSignatureThroughGate(account, operations, onResponse, authority = 'Posting', prepared = null, metadata = {}) {
+  const signal = metadata.preparationSignal;
+  signal?.throwIfAborted();
   if (missingWorkOrderReview(operations, authority, metadata)) {
     throw new Error('Review registration is required to sign this work order.');
   }
@@ -769,6 +813,9 @@ export async function requestSignatureThroughGate(account, operations, onRespons
     return { ...broadcast, queued: false, submitted: Promise.resolve(broadcast) };
   }
   const holdsServerClaim = metadata?.holdsServerClaim === true;
+  let startedAttempt = false;
+  let right = null, followed = null, asked = false;
+  const follow = row => { if (right && followed !== row.attempt) { followed = row.attempt; followStagedRight(right, account, operations, row.attempt); } };
   try {
     // Round 4 (aletheia-verdict-r4 6): without a prepared envelope the attempt and its begin start BEFORE the envelope
     // is built (head read), so the begin round trip overlaps it; it is still awaited before the wallet is asked.
@@ -776,14 +823,22 @@ export async function requestSignatureThroughGate(account, operations, onRespons
     // while the earlier attempt is still pending would fail its begin and then wrongly mark that attempt never-sent. A
     // pending attempt is refused here, before any begin, mark or wallet request; its row is left exactly as it is.
     if (confirmationState(account, operations)?.state === 'pending') throw pendingAttemptRefusal();
+    if (metadata?.staged) right = await askRight(account, metadata.staged, operations, 'signs');
+    const staged = right?.id || null;
     let begun = null;
-    if (!prepared) { beginAttempt(account, operations, { holdsServerClaim, actionId: metadata?.actionId || null }); begun = startBegin(account, operations); }
+    if (!prepared) {
+      follow(beginAttempt(account, operations, { holdsServerClaim, actionId: metadata?.actionId || null, staged }));
+      startedAttempt = true;
+      begun = startBegin(account, operations);
+    }
     const envelope = prepared || (await prepareQueueBatch(account, [operations], authority, metadata))[0];
+    signal?.throwIfAborted();
     if (envelope.account !== String(account).toLowerCase() || envelope.authority !== authority
       || JSON.stringify(envelope.transaction.operations) !== JSON.stringify(operations)) throw new Error('Prepared transaction does not match this review.');
     // A fresh attempt (F3), anchored to the signed envelope's own expiration (F7) when it is known.
-    beginAttempt(account, operations, { holdsServerClaim, actionId: metadata?.actionId || null,
-      expiration: envelope.transaction?.expiration ? `${String(envelope.transaction.expiration).replace(/Z?$/, 'Z')}` : null });
+    follow(beginAttempt(account, operations, { holdsServerClaim, actionId: metadata?.actionId || null, staged,
+      expiration: envelope.transaction?.expiration ? `${String(envelope.transaction.expiration).replace(/Z?$/, 'Z')}` : null }));
+    startedAttempt = true;
     // Fix round 3 (N1): the server records the begin before the wallet signs (bounded; see requestBroadcastPromise).
     if (!(await (begun || startBegin(account, operations)))) {
       const refused = beginRefusal(account, operations);   // IN-1264 round 5: the server's 409 reason, when it gave one
@@ -792,17 +847,19 @@ export async function requestSignatureThroughGate(account, operations, onRespons
       throw Object.assign(new Error('Could not record the signing attempt. Nothing was sent. Please try again.'),
         { broadcasted: false, beginFailed: true, ...(refused ? { beginRefused: refused } : {}) });
     }
-    const queued = await signQueuedTransaction(envelope);
+    const queued = await signQueuedTransaction(right ? { ...envelope, right: { id: right.id, page: right.page } } : envelope,
+      { preparationSignal: signal, onWalletRequested: () => { asked = true; metadata.onWalletRequested?.(); } });
     try { markAnswered(account, operations, { closed: true }); } catch (_) {}   // signed: the request is over
     try { attachTransaction(account, operations, queued.txId, { walletCallback: true }); } catch (_) { /* the queue row keeps the id */ }
     queued.submitted.then(result => {
       try { onResponse?.({ success: true, result: { id: result.txId }, data: { key: authority } }); } catch (_) {}
       announceSigned(account, result.txId);
-    }).catch(() => {});
+    }).catch(error => { if (right && error?.broadcasted === false) endRight(right, 'not_sent'); });   // it never left this computer
     return queued;
   } catch (error) {
+    if (right && (!asked || error.broadcasted !== true)) endRight(right, 'not_sent');
     if (error.broadcasted === undefined) { error.broadcasted = false; error.retryable = false; }
-    if (error.broadcasted === false && !error.attemptStillPending) {
+    if (error.broadcasted === false && !error.attemptStillPending && (startedAttempt || !signal?.aborted)) {
       if (holdsServerClaim) markSilent(account, operations);
       else markConfirmation(account, operations, 'never-sent', { error: error.message });
     }

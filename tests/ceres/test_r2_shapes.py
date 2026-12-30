@@ -25,16 +25,16 @@ const real=createChain({id:'cc-shape',origin:{kind:'picker',slot_index:null},car
 if(envelope) real.combine={nonce:envelope.payload.nonce,operation:makeBuild(real).operation,recovery:envelope};
 if(!validChainPlan(real)) throw Error('created model invalid');
 await saveChain(real.id,real);
-console.log('CREATED '+localStorage.getItem('ceres:stage-plan:v1:alice'));
+await __saved();const stored=()=>JSON.stringify({chains:{[real.id]:__atlas.changes.get('c:'+real.id).data}});
+console.log('CREATED '+stored());
 // Legacy saved display strings migrate on restore; the seal payload stays unchanged.
-const key='ceres:stage-plan:v1:alice';const doc=JSON.parse(localStorage.getItem(key));
 const legacyPP=copies[0].asset.land_base_pp;
-doc.chains[real.id].inputs[0].asset.land_base_pp=legacyPP==null?null:String(legacyPP);localStorage.setItem(key,JSON.stringify(doc));
+const legacy=JSON.parse(JSON.stringify(real));legacy.inputs[0].asset.land_base_pp=legacyPP==null?null:String(legacyPP);__atlas.put('c:'+real.id,legacy);
 CERES_STAGE.length=0; PLANS.chains={}; await restoreStagePlans();await persistStagePlans();
 if(!PLANS.open||!PLANS.ready||!validChainPlan(chainPlans()[real.id]))throw Error('restore held');
 if(chainPlans()[real.id].inputs[0].asset.land_base_pp!==(legacyPP==null?null:Number(legacyPP)))throw Error('migration failed');
 if(envelope&&JSON.stringify(chainPlans()[real.id].combine.recovery)!==JSON.stringify(envelope))throw Error('authenticated bytes altered');
-console.log('DOCUMENT '+localStorage.getItem(key));
+await __saved();console.log('DOCUMENT '+stored());
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     result = run_in_module_context(script, entry=STATIC/'checkout.js')

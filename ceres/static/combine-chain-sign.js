@@ -1,6 +1,5 @@
 import { rebuildCombineForSigning, combineReviewMatches } from './combine-dialog.js';
 // explicit plan combines use the shared wallet and known-transaction verifier.
-import { withStagedAccountLock } from './account-space.js';
 import { BOARD, CURRENT_PLAYER, playerQueryAppend } from './board.js';
 import { activeChainPlans, chainPlans, saveChain, completeChainAttempt, persistStagePlans, stagePlansReady } from './stage-plans.js';
 import { chainCompleteResult, chainNumber, activeChainInputs, chainCanCombine, chainSignWitness, chainPlacementReady, chainResultMatches } from './combine-chain.js';
@@ -10,6 +9,8 @@ import { updateMountedRow } from './rows.js';
 import { renderCheckoutSurface, removeCheckoutStage } from './checkout.js';
 import { settleCombineRefresh } from './combine.js';
 import { confirmCombineWarning } from './hazard.js';
+import { stepChangesItem } from './changes-run-state.js';
+import { reviewed, settleRight } from './changes-store.js';
 
 const PLAN_VERIFYING = new Set();
 const PLAN_SIGNING = new Set();
@@ -72,38 +73,31 @@ export async function signPlanCombine(review) {
   let pending = null;
   try {
     // Same fresh rebuild/refusal guard as confirmCombineBroadcast, with per-copy equality.
+    const terms = reviewed([`c:${id}`]);
     const fresh = await buildPlanCombine(plan);
     if (CURRENT_PLAYER !== player || !chainCanCombine(chainPlans()[id])
         || review.witness !== JSON.stringify(chainSignWitness(chainPlans()[id])) || !combineReviewMatches(review.build.preview, fresh.preview) || planBuildFacts(fresh) !== planBuildFacts(review.build)) throw new Error(CHANGED_PLAN);
     const operation = fresh.operation;
     pending = { tx_id: null, nonce: JSON.parse(operation[1].json).n, signed_at: new Date().toISOString(), operation, recovery: fresh.recovery || null };
-    // Persist before invoking the wallet: a reload must never offer the same cards twice.
-    await withStagedAccountLock(player, locked => {
-      const durable = JSON.parse(localStorage.getItem(`ceres:stage-plan:v1:${player}`) || 'null');
-      const wanted = new Set(activeChainInputs(plan).map(input => input.uid));
-      // A01: read ALL durable plans, including a different id using these cards.
-      if (!durable || Object.values(durable.chains || {}).some(other => other.combine && !['done', 'cancelled'].includes(other.state)
-          && other.inputs?.some(input => wanted.has(input.uid)))) throw new Error('A combine is already in progress or unresolved.');
-      if (!locked) throw new Error('Safe combine locking is unavailable. These copies remain held.');
-      const storedPlan = durable.chains?.[id];
-      if (!storedPlan || !chainCanCombine(storedPlan) || review.witness !== JSON.stringify(chainSignWitness(storedPlan))) throw new Error(CHANGED_PLAN);
-      saveChain(id, { ...plan, state: 'combine_signed', combine: pending, problem: null }, { locked: true });
-    });
-    const stored = JSON.parse(localStorage.getItem(`ceres:stage-plan:v1:${player || BOARD?.player}`) || 'null')?.chains?.[id];
-    if (stored?.state !== 'combine_signed' || stored.combine?.nonce !== pending.nonce
-        || chainPlans()[id]?.combine?.nonce !== pending.nonce) throw new Error('The pending combine could not be saved. Nothing was sent.');
+    // The right to sign (changes-store.js) keeps every other page and device away from this plan. On this page no second plan may use the same cards.
+    const wanted = new Set(activeChainInputs(plan).map(input => input.uid));
+    if (Object.values(chainPlans()).some(other => other.state === 'combine_signed' && other.inputs?.some(input => wanted.has(input.uid)))) throw new Error('A combine with these cards is still being checked. Nothing was sent.');
+    saveChain(id, { ...plan, state: 'combine_signed', combine: pending, problem: null });
     dispatched = true;
-    const receipt = await beginSharedOperation({ account: fresh.preview.account, operations: [operation], family: 'combine', context: `Combine ${plan.card.name}`,
+    stepChangesItem(`combine:${id}`, 'wallet', '', { operations: [operation] });
+    const receipt = await beginSharedOperation({ account: fresh.preview.account, operations: [operation], family: 'combine', context: `Combine ${plan.card.name}`, staged: { ids: [`c:${id}`], final: false, reviewed: terms },
       onResponse: response => {
         const txId = response?.result?.id || response?.result?.tx_id || response?.tx_id;
         if (response?.success && txId) completeChainAttempt(player, id, pending.nonce, txId).catch(() => {});
       } });
+    stepChangesItem(`combine:${id}`, 'sent', '', { txId: receipt.txId });
     await completeChainAttempt(player, id, pending.nonce, receipt.txId);
     if (CURRENT_PLAYER !== player) return false;
     receipt.pollVerify = next => verifyPlanCombine(id, next);
     await verifyPlanCombine(id, receipt);
     return true;
   } catch (error) {
+    stepChangesItem(`combine:${id}`, dispatched && (error.broadcasted !== false || error.ambiguousBroadcast || error.inclusionUnobserved) ? 'unknown' : 'failed', error.message || CHANGED_PLAN, error.txId ? { txId: error.txId } : {});
     if (pending && error.txId) await completeChainAttempt(player, id, pending.nonce, error.txId);
     if (CURRENT_PLAYER !== player) return false;
     if (dispatched && error.broadcasted === false && !error.ambiguousBroadcast && !error.inclusionUnobserved) saveChain(id, { ...plan, cleared_combine_nonce: pending.nonce });
@@ -128,6 +122,7 @@ function followPlanHandOff(player, id, pending, error) {
     await verifyPlanCombine(id, receipt);
     renderCheckoutSurface();
   }, (proof) => {
+    if (proof?.neverSent) stepChangesItem(`combine:${id}`, 'failed', proof.message || 'Nothing was sent.');
     if (!proof?.neverSent || CURRENT_PLAYER !== player || chainPlans()[id]?.combine?.nonce !== pending.nonce) return;
     // Same end as a game refusal (state ready, combine cleared): the plan offers "Review and combine" again.
     saveChain(id, { ...chainPlans()[id], state: 'ready', combine: null, cleared_combine_nonce: pending.nonce,
@@ -166,15 +161,19 @@ export async function verifyPlanCombine(id, receipt = null) {
     if (CURRENT_PLAYER !== player || chainPlans()[id]?.combine?.tx_id !== plan.combine.tx_id) return;
     const actual = verdict.combine_result;
     if (actual && activeChainInputs(plan).some(input => input.uid === actual.uid)) {
+      settleRight([plan.combine.operation], 'placed', plan.combine.tx_id);
       const result = { uid: actual.uid, bcx: chainNumber(actual.bcx), level: chainNumber(actual.level), base_pp: chainNumber(actual.land_base_pp ?? actual.base_pp),
         observed_at: verdict.combine_observed_at || new Date().toISOString(), survivor_differs: actual.uid !== plan.expected.survivor_uid };
       const problem = verdict.state === 'domain-confirmed' && chainResultMatches(plan, result) ? null : { code: 'combine_mismatch' };
       saveChain(id, { ...plan, state: 'combined', result, problem });
+      stepChangesItem(`combine:${id}`, 'confirmed', problem ? 'The combined card differs from the plan. Review the upgrade plan.' : '');
       rebindPlanPlacement(id);
       if (receipt) { stopOperationPoll(receipt.entryId); publishOperationReceipt({ ...receipt, phase: 'confirmed', result: verdict }); }
       // The server requested one quick capture. Adopt that capture without starting another.
       await settleCombineRefresh(verdict.combine_refresh, { player, after: () => { rebindPlanPlacement(id); renderCheckoutSurface(); } });
     } else if (verdict.state === 'game-refused') {
+      settleRight([plan.combine.operation], 'refused', plan.combine.tx_id);
+      stepChangesItem(`combine:${id}`, 'failed', 'The game refused the combine. Review the plan before trying again.');
       saveChain(id, { ...plan, state: 'ready', combine: null, cleared_combine_nonce: plan.combine.nonce, problem: { code: 'combine_refused', detail: 'The game refused the combine. Review the plan before trying again.' } });
       if (receipt) { stopOperationPoll(receipt.entryId); publishOperationReceipt({ ...receipt, phase: 'failed', result: verdict }); }
     } else {

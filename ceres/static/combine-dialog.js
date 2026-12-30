@@ -280,7 +280,7 @@ export function closeCombineDialog() {
     : COMBINE_SIGN_STEP || COMBINE_ARRIVAL?.provisional || COMBINE_PREVIEW?.broadcastStalled ? 'unknown' : 'none';
   const wasOpen = !!COMBINE_DIALOG && COMBINE_DIALOG.mode !== 'plan';
   const overlay = document.getElementById('combine-dialog-overlay');
-  if (overlay) { overlay.hidden = true; overlay.classList.remove('is-plan-mode'); }
+  if (overlay) { overlay.hidden = true; overlay.classList.remove('is-plan-mode', 'is-confirmed'); }
   const entryId = COMBINE_ARRIVAL?.operationReceipt?.entryId;
   if (entryId) {
     stopOperationPoll(entryId);
@@ -381,7 +381,7 @@ export async function handleCombineStakePromptAction(action) {
   // `base`/`delta` here are display estimates only). `delta` is 0 -- unlike the picker
   // this move never went through /api/plots/{deed}/candidates, so no client-side
   // estimate exists yet; the checkout preview supplies the real number before signing.
-  stageForSlot(row.deed_uid, group.id, prompt.slotIndex, 'replace', prompt.survivorUid, 0, outgoing?.asset_ref || null, 'Combine survivor', null, null, null, prompt.survivorCopy);
+  if (stageForSlot(row.deed_uid, group.id, prompt.slotIndex, 'replace', prompt.survivorUid, 0, outgoing?.asset_ref || null, 'Combine survivor', null, null, null, prompt.survivorCopy) === false) return;
   const entry = CERES_STAGE.find((item) => item.deed_uid === row.deed_uid && item.group_id === group.id && item.slot_index === prompt.slotIndex);
   // Rides on the stage entry (excluded from stageMovePayload's move body, same as
   // `base`/`cooldown`) so requestOperationPreview can surface it at the REQUEST BODY
@@ -391,7 +391,6 @@ export async function handleCombineStakePromptAction(action) {
   if (prompt.survivorCopy) mutateEditorSlot(row, group, prompt.slotIndex, editorOccupant(prompt.survivorCopy, group.id));
   updateMountedRow(row.deed_uid);
   if (typeof scrollPlotAfterSlotAdd === 'function') scrollPlotAfterSlotAdd(row.deed_uid);
-  stageToast('Staged: the combined survivor will replace the outgoing card here once you sign it in Changes.');
 }
 
 // Parses `_known_block()`'s "cannot combine selected Card IDs: <uid> <reason>; ..."
@@ -425,6 +424,8 @@ function renderCombineDialog() {
   const body = document.getElementById('combine-dialog-body');
   const title = document.getElementById('combine-dialog-title');
   if (!body || !title || !COMBINE_DIALOG) return;
+  // The board reload after a confirmed combine must not hide its result (see `.is-confirmed` in ceres.css).
+  document.getElementById('combine-dialog-overlay')?.classList.toggle('is-confirmed', Boolean(COMBINE_ARRIVAL) && COMBINE_ARRIVAL.provisional !== true);
   if (COMBINE_ARRIVAL) { renderCombineArrival(body, title); return; }
   renderCombineDialogEditor(body, title);
 }
@@ -758,7 +759,8 @@ async function verifyCombineBroadcast(operation, txId, operationReceipt = null) 
       // 2026-08-30) was the deletion itself; the player reads the result and
       // closes it themselves.
       renderCombineDialog();
-      stageToast(combineNoticeText('combine_confirmed'));
+      // The window shows the result itself; the pop-up is for a player who closed it meanwhile.
+      if (document.getElementById('combine-dialog-overlay')?.hidden !== false) stageToast(combineNoticeText('combine_confirmed'));
       // The confirmed combine changed the account's card collection (bcx/level/uid)
       // GET /api/board and GET /api/idle-cards both read only the on-disk
       // snapshot, which still shows pre-combine values until the server's own
@@ -1003,6 +1005,7 @@ export function openCombinePlanDialog(title, html) {
   ensureCombineDialogOverlay();
   COMBINE_DIALOG_RETURN_FOCUS = document.activeElement;
   document.getElementById('combine-dialog-overlay').classList.add('is-plan-mode');
+  document.getElementById('combine-dialog-overlay').classList.remove('is-confirmed');
   COMBINE_DIALOG = { mode: 'plan' };
   COMBINE_ARRIVAL = null;
   COMBINE_PREVIEW = null;

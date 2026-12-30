@@ -1,17 +1,18 @@
 // harvest -- shared client state: live accrual math, one 1-second ticker, formatting
 // and the plot harvest bar (approved v3, variant V3-2, plan §22). No network I/O inside the tick.
 import { ART_REV } from './art.js';
+import { blueprintIconSrc, WORK_ORDERS_SVG } from './button-icons.js';
 import { CURRENT_PLAYER, playerQueryAppend } from './board.js';
 import { esc, humanizeInstant } from './format.js';
 import { plotPoweredAfterStage } from './hazard.js';
-import { POWER_CORE_IMAGE, resourceIconHtml, tooltipIconPath } from './icons.js';
+import { POWER_CORE_IMAGE, producedResource, resourceIconHtml, tooltipIconPath } from './icons.js';
 import { netAfterCosts } from './harvest-net.js';
 import { ASSET_BASE } from './state.js';
 import { tipAttrs } from './tooltip.js';
 import { formatCountdown } from './countdown.js';
 import { resourceFieldMap } from './resources.js';
-import { stagedWorksiteForecast } from './staged-worksite-view.js';
-import { buildingItemLabel } from './building-preview.js';
+import { stagedWorksiteForecast, stagedWorksitePresentation } from './staged-worksite-view.js';
+import { BLUEPRINT_SYMBOL, buildingItemLabel } from './building-preview.js';
 import { refreshWorkOrderQueue, workOrderProgress, workOrderQueue } from './work-order-queue.js';
 
 const RESOURCE_LABELS = resourceFieldMap('label');
@@ -57,21 +58,94 @@ export function tokenLabel(token) {
   return known[key] || raw;
 }
 
+// The game's own images for the items that buildings make.
+const ITEM_ICON = {
+  MIDNIGHTPOT: 'resources/img_midnight-potion_400.png',
+  LUSTROUS: 'resources/img_lustrous-potion_400.webp',
+  POLYMORPH: 'resources/img_polymorph-potion_400.webp',
+  UNBIND_CA_C: 'resources/unbind_common.webp',
+  UNBIND_CA_R: 'resources/unbind_rare.webp',
+  UNBIND_CA_E: 'resources/unbind_epic.webp',
+  UNBIND_CA_L: 'resources/unbind_legendary.webp',
+  TC: 'resources/icon_land-resource_time-crystal.png',
+  PASH: 'resources/img_phoenix-ashes_400.webp',
+  FLUX: 'resources/img_capacity-flux_400.webp',
+  FT: 'resources/img_fortune-ticket_400.webp',
+  AM: 'resources/img_auction-marks_400.webp',
+  CINDER: 'resources/img_resource_cinder.webp',
+  WAGONKIT: 'resources/img_wagon-kit_400.webp',
+};
+
 export function tokenIcon(token) {
-  const path = tooltipIconPath('resource', String(token || '').toLowerCase());
+  const path = tooltipIconPath('resource', String(token || '').toLowerCase()) || ITEM_ICON[token];
   return path ? `${ASSET_BASE}/${path}` : '';
 }
 
-export function workOrderIconHtml(symbol, className = 'l199-ing-icon') {
-  if (symbol === 'TC') return `<svg class="${className}" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path fill="#8153bd" stroke="#dac6ff" d="M12 1 21 9 12 23 3 9Z"/><path fill="#a5ecff" d="M12 2 8 9h8ZM4 9l8 13-4-13Z"/><path stroke="white" fill="none" stroke-width="1.6" d="M12 9v4l3 2"/></svg>`;
+export function workOrderIconHtml(symbol, className = 'l199-ing-icon', fitHarvestFrame = false) {
+  const blueprintLevel = symbol === 'BLUEPRINT' ? 1 : symbol === 'PERMIT.AL' ? 3 : BLUEPRINT_SYMBOL.exec(symbol)?.[2];
+  if (blueprintLevel) {
+    return `<img class="${className}" width="22" height="22" src="${blueprintIconSrc(blueprintLevel)}" alt="">`;
+  }
   const path = tokenIcon(symbol);
-  return path ? `<img class="${className}" src="${esc(path)}" alt="">` : '';
+  if (!path) return '';
+  const fit = fitHarvestFrame && HARVEST_ART_FIT.get(path.slice(ASSET_BASE.length + 1));
+  const style = fit ? ` style="transform:translate(${fit[0]}%,${fit[1]}%) scale(${fit[2]})"` : '';
+  return `<img class="${className}" src="${esc(path)}" alt=""${style}>`;
 }
 
-// centre the harvest box by what is visible, not by boxes -- resource icons carry uneven transparent
-// padding (grain.png: 66/470 on the left), which widened the left gap by up to 4.5px. Each icon's empty left
-// edge is measured once from its alpha and the icon is pulled left by exactly that much.
-const INK_LEFT = new Map(); // icon url -> transparent left fraction
+// Bundled artwork bounds at alpha > 40: center the visible pixels and fit the longest
+// visible side to 90% of the frame. Apply these offsets before the image can paint.
+const HARVEST_ART_FIT = new Map([
+  ['land/token-dec.png', [1.43, 0.24, 0.9524]],
+  ['resources/aura_200.webp', [-0.52, -1.82, 1.0405]],
+  ['resources/basalt_200.webp', [-1.29, 1.29, 1.0286]],
+  ['resources/bread_200.webp', [-0.25, 0.75, 1.0056]],
+  ['resources/cbar_200.webp', [-0.77, 1.03, 1.0286]],
+  ['resources/copper_200.webp', [-0.45, 0.00, 0.9000]],
+  ['resources/dreidak_200.webp', [-0.23, -4.66, 0.9326]],
+  ['resources/essence_200.webp', [0.49, -0.49, 0.9890]],
+  ['resources/froxmash_200.webp', [-0.52, 0.26, 1.0345]],
+  ['resources/grain.png', [-3.74, 2.31, 1.0342]],
+  ['resources/granite_200.webp', [1.06, -0.53, 1.0588]],
+  ['resources/helio_200.webp', [0.52, 4.71, 1.0465]],
+  ['resources/hematite_200.webp', [-2.49, -0.75, 0.9945]],
+  ['resources/ibar_200.webp', [0.00, -3.58, 1.0227]],
+  ['resources/iron_200.webp', [0.74, 4.18, 0.9836]],
+  ['resources/ore_200.webp', [0, -1.38, 0.9184]],
+  ['resources/karnmix_200.webp', [-0.26, -1.04, 1.0405]],
+  ['resources/lathemeal_200.webp', [4.65, 0.98, 0.9783]],
+  ['resources/limestone_200.webp', [-2.16, -1.89, 1.0778]],
+  ['resources/obsidian_200.webp', [-2.25, 1.00, 1.0000]],
+  ['resources/pie_200.webp', [-0.75, -5.72, 0.9945]],
+  ['resources/plank_200.webp', [-0.25, -2.46, 0.9836]],
+  ['resources/quartz_200.webp', [1.68, -0.24, 0.9626]],
+  ['resources/rbar_200.webp', [1.59, -1.59, 1.0588]],
+  ['resources/research.png', [-1.52, 0.51, 1.0112]],
+  ['resources/rhodium_200.webp', [-1.48, 1.73, 0.9890]],
+  ['resources/sandstone_200.webp', [1.06, 1.85, 1.0588]],
+  ['resources/seed_200.webp', [-2.15, 0.00, 0.9574]],
+  ['resources/soul_200.webp', [-1.46, -3.16, 0.9730]],
+  ['resources/sparkstone_200.webp', [-0.50, 0.25, 0.9945]],
+  ['resources/sps.png', [0.00, 0.00, 0.9000]],
+  ['resources/stew_200.webp', [2.81, -1.69, 1.1250]],
+  ['resources/stone_200.webp', [0.00, 0.00, 0.9000]],
+  ['resources/storm_200.webp', [-0.24, 0.24, 0.9626]],
+  ['resources/tbar_200.webp', [0.51, -1.02, 1.0227]],
+  ['resources/tin_200.webp', [0.24, 0.00, 0.9474]],
+  ['resources/trifoil_200.webp', [-0.47, 1.88, 0.9375]],
+  ['resources/vanadium_200.webp', [-3.63, 0.00, 0.9677]],
+  ['resources/vbar_200.webp', [-0.53, 1.84, 1.0526]],
+  ['resources/virtulium_200.webp', [-0.54, -3.21, 1.0714]],
+  ['resources/wood_200.webp', [0.00, -0.23, 0.9000]],
+]);
+
+function harvestIconHtml(symbol) {
+  return workOrderIconHtml(symbol, 'harvest-bar-res', true);
+}
+
+// Keep the existing left-edge adjustment for the tax building art.
+const INK_LEFT = new Map();
+
 function inkShiftStyle(url) {
   const frac = INK_LEFT.get(url);
   return frac ? ` style="margin-left:calc(${(-frac).toFixed(4)} * 2rem)"` : '';
@@ -91,10 +165,14 @@ function measureInkLeft(image) {
   } catch (_) { INK_LEFT.set(url, 0); }
   const shift = inkShiftStyle(url);
   if (!shift) return;
-  document.querySelectorAll(`.harvest-bar-res[src="${CSS.escape(url)}"]`).forEach((img) => { img.style.marginLeft = `calc(${(-INK_LEFT.get(url)).toFixed(4)} * 2rem)`; });
+  document.querySelectorAll(`.harvest-bar.is-tax .harvest-bar-res[src="${CSS.escape(url)}"]`).forEach((img) => { img.style.marginLeft = `calc(${(-INK_LEFT.get(url)).toFixed(4)} * 2rem)`; });
 }
 if (typeof document !== 'undefined') {
-  document.addEventListener('load', (event) => { if (event.target?.classList?.contains('harvest-bar-res')) measureInkLeft(event.target); }, true);
+  document.addEventListener('load', (event) => {
+    const image = event.target;
+    if (!image?.classList?.contains('harvest-bar-res')) return;
+    if (image.closest('.harvest-bar.is-tax')) measureInkLeft(image);
+  }, true);
 }
 
 export function noteServerNow(iso) {
@@ -278,6 +356,7 @@ function redrawTaxBars(deedUid, attempt = 0) {
   if (!bars.length && attempt < 3) setTimeout(() => redrawTaxBars(deedUid, attempt + 1), [300, 1000, 2500][attempt]);
 }
 
+
 function taxBarHtml(row, cogHtml, { noFetch = false } = {}) {
   TAX_ROWS.set(row.deed_uid, { row, cog: cogHtml });
   const entry = TAXES.get(key(row.deed_uid)) || {};
@@ -308,7 +387,7 @@ function taxBarHtml(row, cogHtml, { noFetch = false } = {}) {
   const label = total !== null && !shown.length ? 'Nothing collected yet' : 'Tax storage';
   const icons = shown.map((item) => { const src = tokenIcon(item.token); return src ? `<img class="harvest-bar-tax-ic" src="${src}" alt="${esc(tokenLabel(item.token))}">` : ''; }).join('');
   const amtCh = Math.max(6, (amount || '').length + 0.5, label.length * 0.62);
-  return `<div class="harvest-bar is-tax${total === null && !entry.error ? ' is-pending' : ''}" data-tax-deed-uid="${esc(row.deed_uid)}" data-level="ok" data-reveal-group="controls" style="--pct:${pct.toFixed(2)}%">${cogHtml}<span class="harvest-bar-mid" style="--amt-ch:${amtCh.toFixed(1)}ch"${tip ? tipAttrs(tip) : ''}>${building}<span class="harvest-bar-stack"><span class="harvest-bar-lbl">${esc(label)}</span><span class="harvest-bar-amt">${esc(amount)}${icons ? `<span class="harvest-bar-tax-icons">${icons}</span>` : ''}</span></span></span><button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-go" data-harvest-action="open-plot" data-deed-uid="${esc(row.deed_uid)}" aria-label="Collect taxes"${tipAttrs({ title: 'Collect taxes' })}>${SICKLE_SVG}</button><span class="harvest-bar-edge" role="meter" aria-label="Tax storage ${fmt2(pct)}% full" aria-valuenow="${pct.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
+  return `<div class="harvest-bar is-tax${total === null && !entry.error ? ' is-pending' : ''}" data-tax-deed-uid="${esc(row.deed_uid)}" data-level="ok" style="--pct:${pct.toFixed(2)}%">${cogHtml}<span class="harvest-bar-mid" style="--amt-ch:${amtCh.toFixed(1)}ch"${tip ? tipAttrs(tip) : ''}>${building}<span class="harvest-bar-stack"><span class="harvest-bar-lbl">${esc(label)}</span><span class="harvest-bar-amt">${esc(amount)}${icons ? `<span class="harvest-bar-tax-icons">${icons}</span>` : ''}</span></span></span><button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-go" data-harvest-action="open-plot" data-deed-uid="${esc(row.deed_uid)}" aria-label="Collect taxes"${tipAttrs({ title: 'Collect taxes' })}>${SICKLE_SVG}</button><span class="harvest-bar-edge" role="meter" aria-label="Tax storage ${fmt2(pct)}% full" aria-valuenow="${pct.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
 }
 
 export function subscribeTick(fn) {
@@ -344,33 +423,58 @@ function tick() {
   if (!chips.length && !SUBSCRIBERS.size && !document.querySelector('.harvest-bar.is-tax')) { clearInterval(TIMER); TIMER = null; }
 }
 
+function buildingOrderSummary(deedUid, buildingLabel, buildingRate, now) {
+  const accountOrders = workOrderQueue(deedUid);
+  const plotOrders = workOrderQueue(deedUid, { wholePlot: true });
+  const ready = accountOrders?.find(order => order.status === 1);
+  const active = accountOrders?.find(order => order.status === 2)
+    || plotOrders?.find(order => order.status === 2);
+  const order = ready || active;
+  return {
+    ready,
+    title: order ? buildingItemLabel(order.item_symbol || '') : buildingLabel,
+    value: order ? `${Number(order.total_quantity).toLocaleString()}${ready ? ' ready' : ''}`
+      : buildingRate || (plotOrders ? 'No active work order' : 'Loading production…'),
+    symbol: order?.item_symbol || '',
+    progress: order ? workOrderProgress(order, now) : null,
+  };
+}
+
 function patchWorkOrderBar(bar, now) {
   if (bar.getClientRects().length && now >= Number(bar.dataset.nextQueueRead || 0)) {
     bar.dataset.nextQueueRead = String(now + 60_000);
     setTimeout(() => refreshWorkOrderQueue(bar.dataset.deedUid).catch(() => {}), 0);
   }
-  const orders = workOrderQueue(bar.dataset.deedUid);
-  const order = orders?.find(item => item.status === 2) || orders?.find(item => item.status === 1);
+  const { ready, title, value, symbol, progress } = buildingOrderSummary(
+    bar.dataset.deedUid, bar.dataset.buildingLabel, bar.dataset.buildingRate, now,
+  );
+  const button = bar.querySelector('.harvest-bar-orders');
+  if (button && !button.disabled) {
+    const actionLabel = ready ? 'Claim ready work orders' : 'Work orders';
+    if (button.getAttribute('aria-label') !== actionLabel) {
+      button.setAttribute('aria-label', actionLabel);
+      button.dataset.tip = actionLabel;
+    }
+    button.classList.toggle('is-ready', Boolean(ready));
+    if (ready) button.dataset.harvestAction = 'claim-orders';
+    else delete button.dataset.harvestAction;
+  }
   const label = bar.querySelector('.harvest-bar-lbl');
   const amount = bar.querySelector('.harvest-bar-amt');
   const icon = bar.querySelector('[data-work-order-icon]');
   const edge = bar.querySelector('.harvest-bar-edge');
-  const title = order ? buildingItemLabel(order.item_symbol || '') : bar.dataset.buildingLabel;
-  const value = order ? `${Number(order.total_quantity).toLocaleString()} ${order.status === 1 ? 'ready' : 'producing'}` : bar.dataset.buildingRate;
   if (label.textContent !== title) label.textContent = title;
   if (amount.textContent !== value) amount.textContent = value;
-  const symbol = order?.item_symbol || '';
   if (icon.dataset.symbol !== symbol) {
     icon.dataset.symbol = symbol;
-    icon.innerHTML = symbol ? workOrderIconHtml(symbol, 'harvest-bar-res') : '';
+    icon.innerHTML = symbol ? harvestIconHtml(symbol) : '';
     icon.hidden = !icon.firstElementChild;
   }
-  const pct = order ? workOrderProgress(order, now) : null;
-  edge.hidden = pct === null;
-  bar.classList.toggle('has-work-order', !!order);
-  if (pct !== null) {
-    bar.style.setProperty('--pct', `${pct}%`);
-    edge.setAttribute('aria-valuenow', pct.toFixed(0));
+  edge.hidden = progress === null;
+  bar.classList.toggle('has-work-order', Boolean(symbol));
+  if (progress !== null) {
+    bar.style.setProperty('--pct', `${progress}%`);
+    edge.setAttribute('aria-valuenow', progress.toFixed(0));
   }
 }
 
@@ -383,7 +487,7 @@ function markUnavailable(bar) {
   if (!bar.classList.contains('is-pending')) return;
   const amt = bar.querySelector('[data-hb-amt]');
   if (amt) amt.textContent = '—';
-  bar.querySelector('.harvest-bar-mid')?.setAttribute('data-tip', 'Live harvest read unavailable — retrying');
+  bar.querySelector('.harvest-bar-resource-content')?.setAttribute('data-tip', 'Live harvest read unavailable — retrying');
 }
 
 function patchSlot(bar, now) {
@@ -417,7 +521,7 @@ function patchSlot(bar, now) {
   bar.dataset.shown = String(shown);
   bar.classList.remove('is-pending');
   if (a.ore_ranges) {
-    const mid = bar.querySelector('.harvest-bar-mid');
+    const mid = bar.querySelector('.harvest-bar-resource-content');
     mid?.setAttribute('data-tip', orePreviewText(a));
     mid?.setAttribute('aria-label', orePreviewText(a));
   }
@@ -440,6 +544,10 @@ export const SICKLE_SVG = '<svg class="hdr-ic" viewBox="0 0 24 24" aria-hidden="
 
 const STATE_TEXT = { tax_collection: 'Tax collection is separate', construction: 'Under construction', no_project: 'No worksite yet — Build one now', /* fits the harvest box */ unavailable: 'Harvest data unavailable' };
 const BAR_ROWS = new Map(); // deed -> {row, cog} (: a state change redraws the box from the row it was drawn from)
+
+function harvestResourceContent({ icon, label, amount, iconAttrs = '', amountAttrs = '', contentAttrs = '' }) {
+  return `<span class="harvest-bar-resource-content"${contentAttrs}><span class="harvest-bar-resource-icon"${iconAttrs}${icon ? '' : ' hidden'}>${icon}</span><span class="harvest-bar-stack"><span class="harvest-bar-amt"${amountAttrs}>${esc(amount)}</span><span class="harvest-bar-lbl">${esc(label)}</span></span></span>`;
+}
 // a finished build is completed by feeding the workers Grain (the existing worksite modal's
 // completion state), never by reloading the board.
 const BUILD_DONE_TEXT = 'Build finished — feed the workers';
@@ -503,7 +611,7 @@ function buildBarHtml(row, cogHtml, info) {
     const grainKnown = completion.grain_cost != null;
     const grainText = grainKnown ? `${fmt2(completion.grain_cost)} Grain` : 'Grain';
     const title = `Feed the workers${grainKnown ? ` ${grainText}` : ''} to finish ${info.toLabel}`;
-    return `<div class="harvest-bar is-building is-build-ready" data-deed-uid="${esc(row.deed_uid)}" data-level="ok" data-reveal-group="controls" data-build-until="${esc(info.readyAt || '')}">${cogHtml}<span class="harvest-bar-mid"${tipAttrs({ title })}><span class="harvest-bar-build-ic" aria-hidden="true"><span class="spinner"></span></span><span class="harvest-bar-stack"><span class="harvest-bar-lbl">Build finished</span><span class="harvest-bar-amt harvest-bar-build-eta is-done">Feed the workers</span></span></span>${actionButton}</div>`;
+    return `<div class="harvest-bar is-building is-build-ready" data-deed-uid="${esc(row.deed_uid)}" data-level="ok" data-build-until="${esc(info.readyAt || '')}">${cogHtml}<span class="harvest-bar-mid"${tipAttrs({ title })}><span class="harvest-bar-build-ic" aria-hidden="true"><span class="spinner"></span></span><span class="harvest-bar-stack"><span class="harvest-bar-lbl">Build finished</span><span class="harvest-bar-amt harvest-bar-build-eta is-done">Feed the workers</span></span></span>${actionButton}</div>`;
   }
   const when = info.readyAt ? humanizeInstant(info.readyAt) : null;
   const title = when?.absolute ? `Nothing to harvest until the build finishes (ready ${when.absolute})` : 'Nothing to harvest until the build finishes';
@@ -518,8 +626,8 @@ function buildBarHtml(row, cogHtml, info) {
     : Number.isFinite(elapsed) ? elapsed
       : Number.isFinite(required) && required > 0 && Number.isFinite(spent) ? spent / required : 0;
   const progress = Math.max(0, Math.min(100, ratio * 100));
-  const icon = info.to ? resourceIconHtml(info.to, info.toLabel) : '';
-  return `<div class="harvest-bar is-building" data-deed-uid="${esc(row.deed_uid)}" data-level="ok" data-reveal-group="controls" data-build-until="${esc(info.readyAt || '')}" style="--pct:${progress.toFixed(2)}%">${cogHtml}<span class="harvest-bar-mid"${tipAttrs({ title })}><span class="harvest-bar-build-ic" aria-hidden="true"><span class="spinner"></span></span><span class="harvest-bar-stack"><span class="harvest-bar-lbl harvest-bar-build-name">Under construction — ${esc(info.toLabel)}${icon}</span>${buildLineHtml(info)}</span></span>${actionButton}<span class="harvest-bar-edge" role="meter" aria-label="Construction progress ${progress.toFixed(2)}%" aria-valuenow="${progress.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
+  const icon = info.to ? resourceIconHtml(producedResource(info.to), info.toLabel) : '';
+  return `<div class="harvest-bar is-building" data-deed-uid="${esc(row.deed_uid)}" data-level="ok" data-build-until="${esc(info.readyAt || '')}" style="--pct:${progress.toFixed(2)}%">${cogHtml}<span class="harvest-bar-mid"${tipAttrs({ title })}><span class="harvest-bar-build-ic" aria-hidden="true"><span class="spinner"></span></span><span class="harvest-bar-stack"><span class="harvest-bar-lbl harvest-bar-build-name">Under construction — ${esc(info.toLabel)}${icon}</span>${buildLineHtml(info)}</span></span>${actionButton}<span class="harvest-bar-edge" role="meter" aria-label="Construction progress ${progress.toFixed(2)}%" aria-valuenow="${progress.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
 }
 
 // Live countdown on a build box; at zero the line turns into the feed-the-workers hint, and the
@@ -554,33 +662,53 @@ function tickBuildBar(bar, now) {
 // old "Change worksite" button), resource icon + "You receive" + two-decimal net in the middle
 // sickle Harvest RIGHT; only as wide as its content, centred under the worksite. The bottom
 // edge is capacity (ok < 70%, warn 70-99%, danger at 100%); a red dot on the sickle when short.
-export function harvestBarHtml(row, { cog = false, planning = false, workOrders = false } = {}) {
+export function harvestBarHtml(row, { cog = false, planning = false, workOrders = false, detailsPending = false } = {}) {
   const worksiteName = String(row.worksite_type || '').trim();
-  const cogLabel = worksiteName ? `Change ${worksiteName}` : 'Choose worksite';
-  const cogHtml = cog ? `<button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-cog" data-slot-action="open-worksite-modal" data-deed-uid="${esc(row.deed_uid)}" aria-label="${esc(cogLabel)}"${tipAttrs({ title: cogLabel })}>${COG_SVG}</button>` : '';
+  const conversion = row.pending_change?.kind === 'worksite_change' && row.pending_change.to;
+  const cogLabel = conversion ? 'Manage worksite construction' : row.building ? 'Manage building' : worksiteName ? `Change ${worksiteName}` : 'Choose worksite';
+  const cogHtml = (cog || conversion) && !detailsPending ? `<button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-cog" data-slot-action="open-worksite-modal" data-deed-uid="${esc(row.deed_uid)}" aria-label="${esc(cogLabel)}"${tipAttrs({ title: cogLabel })}>${COG_SVG}</button>` : '';
   // round 3: a plan has no accrued harvest -- the existing quiet bar with the board's "—", no live amount
   // no build countdown, no Harvest button, and not registered for the live ticker or the per-plot game read.
-  if (planning) return `<div class="harvest-bar is-quiet" data-level="ok" data-reveal-group="controls">${cogHtml}<span class="harvest-bar-state">—</span></div>`;
-  const stage = stagedWorksiteForecast(row);
+  if (planning) return `<div class="harvest-bar is-quiet" data-level="ok">${cogHtml}<span class="harvest-bar-state">—</span></div>`;
+  const stagedBuilding = stagedWorksitePresentation(row)?.building;
+  const stage = stagedBuilding ? null : stagedWorksiteForecast(row);
   if (stage) {
     const ore = stage.resource === 'iron';
     const name = ore ? 'Ores' : tokenLabel(stage.resource);
-    const icon = tokenIcon(stage.resource);
     const rate = fmt2(stage.value);
     const title = `Expected ${name} production: ${rate}/hr. Staged, unsigned${stage.blocked ? '; blocked' : ''}. Nothing is ready to harvest.`;
-    return `<div class="harvest-bar is-quiet is-staged-build${stage.blocked ? ' is-stage-blocked' : ''}" data-level="ok" data-reveal-group="controls">${cogHtml}<span class="harvest-bar-mid"${tipAttrs({ title })}>${icon ? `<img class="harvest-bar-res" src="${icon}" alt="${esc(name)}"${inkShiftStyle(icon)}>` : ''}<span class="harvest-bar-stack"><span class="harvest-bar-lbl">Expected ${esc(name)}</span><span class="harvest-bar-amt">${rate}/hr</span></span></span></div>`;
+    const content = harvestResourceContent({
+      icon: harvestIconHtml(producedResource(stage.resource)),
+      label: name, amount: `${rate}/hr`, contentAttrs: tipAttrs({ title }),
+    });
+    return `<div class="harvest-bar is-quiet is-staged-build is-resource-summary${stage.blocked ? ' is-stage-blocked' : ''}" data-level="ok">${cogHtml}${content}</div>`;
   }
   // a building has no harvest; it works through paid work orders. The bar keeps the structure cog.
-  const building = row.planned_building || row.building;
-  if (building && !row.is_construction) {
-    const cog2 = cogHtml || `<button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-cog" data-slot-action="open-worksite-modal" data-deed-uid="${esc(row.deed_uid)}" aria-label="${esc(`Change ${building.name}`)}"${tipAttrs({ title: `Change ${building.name}` })}>${COG_SVG}</button>`;
-    const pp = building.pp_per_hour == null ? 'PP loading' : `${Math.round(building.pp_per_hour).toLocaleString()} PP/hr`;
-    const orders = workOrders ? `<button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-slot-action="open-building-orders" data-deed-uid="${esc(row.deed_uid)}">Work orders</button>` : '';
+  const building = stagedBuilding || row.planned_building || row.building;
+  if (building && !row.is_construction && !conversion) {
+    const buildingCogAttrs = detailsPending ? 'disabled'
+      : `data-slot-action="open-worksite-modal" data-deed-uid="${esc(row.deed_uid)}"`;
+    const cog2 = cogHtml || `<button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-cog" ${buildingCogAttrs} aria-label="${esc(`Change ${building.name}`)}"${tipAttrs({ title: `Change ${building.name}` })}>${COG_SVG}</button>`;
+    const pp = stagedBuilding ? 'Staged' : building.pp_per_hour == null ? '' : `${Math.round(building.pp_per_hour).toLocaleString()} PP/hr`;
+    const showLiveOrders = workOrders && !stagedBuilding;
+    const ordersAttrs = showLiveOrders && !detailsPending ? `data-slot-action="open-building-orders" data-deed-uid="${esc(row.deed_uid)}"`
+      : 'disabled';
     const label = `${building.name} · L${building.level}`;
-    if (workOrders && row.building && !row.planned_building) {
-      ensureTicker();
-    }
-    return `<div class="harvest-bar is-quiet is-building" data-level="ok" data-reveal-group="controls"${workOrders && row.building && !row.planned_building ? ` data-work-order-bar data-deed-uid="${esc(row.deed_uid)}" data-building-label="${esc(label)}" data-building-rate="${esc(pp)}"` : ''}>${cog2}<span data-work-order-icon hidden></span><span class="harvest-bar-stack"><span class="harvest-bar-lbl">${esc(label)}</span><span class="harvest-bar-amt">${esc(pp)}</span></span>${orders}<span class="harvest-bar-edge" hidden role="meter" aria-label="Work order progress" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
+    const liveQueue = showLiveOrders && row.building && !row.planned_building;
+    const { ready, title, value, symbol, progress } = liveQueue
+      ? buildingOrderSummary(row.deed_uid, label, pp, serverNowMs())
+      : { title: label, value: pp || 'Loading production…', symbol: '', progress: null };
+    const claimReady = ready && !detailsPending;
+    const actionLabel = claimReady ? 'Claim ready work orders' : 'Work orders';
+    const orders = showLiveOrders || stagedBuilding
+      ? `<button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-orders${claimReady ? ' is-ready' : ''}" ${ordersAttrs}${claimReady ? ' data-harvest-action="claim-orders"' : ''} aria-label="${actionLabel}"${tipAttrs({ title: actionLabel, body: detailsPending ? 'Loading plot details' : showLiveOrders ? '' : 'Available after construction' })}>${WORK_ORDERS_SVG}</button>` : '';
+    if (liveQueue) ensureTicker();
+    const queueAttrs = liveQueue ? ` data-work-order-bar data-deed-uid="${esc(row.deed_uid)}" data-building-label="${esc(label)}" data-building-rate="${esc(pp)}"` : '';
+    const icon = symbol ? harvestIconHtml(symbol) : '';
+    const edgeAttrs = progress === null ? 'hidden' : `aria-valuenow="${progress.toFixed(0)}"`;
+    const content = harvestResourceContent({ icon, label: title, amount: value,
+      iconAttrs: ` data-work-order-icon data-symbol="${esc(symbol)}"` });
+    return `<div class="harvest-bar is-quiet is-building is-building-summary is-resource-summary${symbol ? ' has-work-order' : ''}" data-level="ok"${queueAttrs}${progress === null ? '' : ` style="--pct:${progress}%"`}>${cog2}${content}${orders}<span class="harvest-bar-edge" ${edgeAttrs} role="meter" aria-label="Work order progress" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
   }
   // A confirmed row may introduce a new game-sourced build while this plot's minute cache
   // still holds its prior harvest. Drop only that deed's cache when the build identity changes.
@@ -629,20 +757,21 @@ export function harvestBarHtml(row, { cog = false, planning = false, workOrders 
     if (!cogHtml && !powerBtnHtml && !text) return '';
     // the
     // mid-height spot () is only for a plot with nothing staged; a staged build keeps the normal spot under it.
-    return `<div class="harvest-bar is-quiet${p?.state === 'no_project' && !stagedBuild ? ' is-no-worksite' : ''}${stagedBuild ? ' is-staged-build' : ''}" data-level="ok" data-reveal-group="controls">${cogHtml}${powerBtnHtml}${text ? `<span class="harvest-bar-state">${esc(text)}</span>` : ''}</div>`;
+    return `<div class="harvest-bar is-quiet${p?.state === 'no_project' && !stagedBuild ? ' is-no-worksite' : ''}${stagedBuild ? ' is-staged-build' : ''}" data-level="ok">${cogHtml}${powerBtnHtml}${text ? `<span class="harvest-bar-state">${esc(text)}</span>` : ''}</div>`;
   }
   ensureTicker();
   const token = p.ore_split ? 'Ores' : tokenLabel(p.token);
-  const icon = tokenIcon(p.token);
   const gain = p.ore_split ? a.net : netAfterCosts({ token: p.token, net: a.net, costs: a.costs })[0]?.amount;
   const level = pending ? 'ok' : capacityLevel(a.pct);
   const short = !pending && fresh?.affordability?.status === 'short';
   const shownPct = pending ? 0 : a.pct;
-  // the amount box is as wide as the plot's largest value (a full week at the current
-  // rate), fixed for the life of the render, so ticking or the fresh read never resize the bar.
-  const capOf = (q) => (q ? Number(q.gross_per_hour || 0) * (1 - Number(q.tax_rate ?? 0.1)) * CAP_HOURS : 0);
-  const capNet = Math.max(capOf(p), capOf(row.harvest), pending ? 0 : a.net);
-  const amtCh = Math.max(4, fmt2(capNet).length + 0.5, 'You receive'.length * 0.62);
   const stateAttrs = pending ? '' : ` data-anchor="${esc(p.last_action_time || '')}" data-shown="${gain}"`;
-  return `<div class="harvest-bar${pending ? ' is-pending' : ''}${shownPct > 0 ? ' has-cap' : ''}" data-deed-uid="${esc(row.deed_uid)}" data-level="${level}" data-reveal-group="controls"${stateAttrs} style="--pct:${shownPct.toFixed(2)}%">${cogHtml}<span class="harvest-bar-mid" style="--amt-ch:${amtCh.toFixed(1)}ch"${tipAttrs({ title: pending ? 'Reading this plot…' : a.ore_ranges ? orePreviewText(a) : `You receive ${fmt2(gain)} ${token.toLowerCase()} after tax and same-resource costs` })}>${icon ? `<img class="harvest-bar-res" src="${icon}" alt="${esc(token)}"${inkShiftStyle(icon)}>` : ''}<span class="harvest-bar-stack"><span class="harvest-bar-lbl">${p.ore_split ? 'Expected ores' : 'You receive'}</span><span class="harvest-bar-amt" data-hb-amt>${pending ? '' : fmt2(gain)}</span></span></span><button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-go${short ? ' is-short' : ''}" data-harvest-action="open-plot" data-deed-uid="${esc(row.deed_uid)}" aria-label="Harvest"${tipAttrs({ title: 'Harvest' })}>${SICKLE_SVG}</button><span class="harvest-bar-edge" role="meter" aria-label="Worksite capacity ${pending ? 'loading' : `${fmt2(a.pct)}% full`}" aria-valuenow="${shownPct.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
+  const tip = pending ? 'Reading this plot…' : a.ore_ranges ? orePreviewText(a)
+    : `You receive ${fmt2(gain)} ${token.toLowerCase()} after tax and same-resource costs`;
+  const content = harvestResourceContent({
+    icon: harvestIconHtml(p.ore_split ? 'ore' : p.token),
+    label: token, amount: pending ? '' : fmt2(gain), amountAttrs: ' data-hb-amt',
+    contentAttrs: tipAttrs({ title: tip }),
+  });
+  return `<div class="harvest-bar is-resource-summary${pending ? ' is-pending' : ''}${shownPct > 0 ? ' has-cap' : ''}" data-deed-uid="${esc(row.deed_uid)}" data-level="${level}"${stateAttrs} style="--pct:${shownPct.toFixed(2)}%">${cogHtml}${content}<button type="button" data-control-density="header" data-control-mode="icon" class="ceres-btn ceres-btn--primary harvest-bar-btn harvest-bar-go${short ? ' is-short' : ''}" data-harvest-action="open-plot" data-deed-uid="${esc(row.deed_uid)}" aria-label="Harvest"${tipAttrs({ title: 'Harvest' })}>${SICKLE_SVG}</button><span class="harvest-bar-edge" role="meter" aria-label="Worksite capacity ${pending ? 'loading' : `${fmt2(a.pct)}% full`}" aria-valuenow="${shownPct.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
 }

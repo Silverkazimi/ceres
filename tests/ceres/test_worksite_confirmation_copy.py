@@ -36,10 +36,10 @@ def _worksite_api_route(
             status=200,
             content_type="application/json",
             body=json.dumps({
-                "account": "player0006",
+                "account": "sample01",
                 "target": (request.post_data_json or {}).get("target"),
                 "key_tier": "Posting",
-                "chunks": [{"operations": [["custom_json", {"id": "sm_land_operation", "json": json.dumps({"op": "update_worksite", "deed_uid": deed_uid["value"], "n": "c0ffee00c0ffee00"}), "required_auths": [], "required_posting_auths": ["player0006"]}]]}],
+                "chunks": [{"operations": [["custom_json", {"id": "sm_land_operation", "json": json.dumps({"op": "update_worksite", "deed_uid": deed_uid["value"], "n": "c0ffee00c0ffee00"}), "required_auths": [], "required_posting_auths": ["sample01"]}]]}],
                 "notices": [],
                 "time_crystals": False,
             }),
@@ -106,6 +106,9 @@ def _confirmed_worksite(live_browser: tuple[Browser, str]) -> tuple[Page, object
             continue
         button.click()
         modal.wait_for(state="visible", timeout=5_000)
+        switch = modal.locator("button[data-structure-view='switch']")
+        if switch.count():
+            switch.click()  # a plot with a worksite opens on it; the others are one step further
         options = modal.locator(".worksite-tile-option")
         if options.count() == 0:
             modal.locator("[data-worksite-action='close']").first.click()

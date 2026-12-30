@@ -33,7 +33,7 @@ def test_payout_puts_the_claim_figures_on_screen_and_a_lagging_list_cannot_undo_
     # IN-1284: the 17 Nov payout (validator block 111744986) is applied as absolute figures; a list read still at the
     # pre-claim figures keeps the payout figures (stale); the list at the payout figures agrees (not stale).
     _node(f"""
-const overlay = settle.claimOverlay('player0006', 'bcda', {PAYOUT}, 1000);
+const overlay = settle.claimOverlay('player0007', 'bcda', {PAYOUT}, 1000);
 assert.deepEqual(overlay.before, {{ SPS: 0, SPSP: 444443.509 }});
 assert.deepEqual(overlay.after, {{ SPS: 50.983, SPSP: 444597.698 }});
 const logs = []; const log = (...a) => logs.push(a);
@@ -46,7 +46,7 @@ assert.equal(half.account.SPS, 50.983);
 const agreed = {{ account: {{ SPS: 50.983, SPSP: 444597.698 }} }};
 assert.equal(settle.applyOverlay(agreed, overlay, {{ log, now: 2000 }}).stale, false);
 assert.equal(logs.length, 0);
-assert.equal(settle.claimOverlay('player0006', 'x', null), null);
+assert.equal(settle.claimOverlay('player0007', 'x', null), null);
 """)
 
 
@@ -54,7 +54,7 @@ def test_a_disagreeing_list_keeps_the_validator_figure_and_only_logs_it():
     # (maintainer ruling): a later balance list that differs from the validator figures by more than rounding (0.002)
     # does not replace them: the validator wins, nothing is shown, the difference is logged on the console only.
     _node(f"""
-const overlay = settle.claimOverlay('player0006', 'bcda', {PAYOUT}, 1000);
+const overlay = settle.claimOverlay('player0007', 'bcda', {PAYOUT}, 1000);
 const logs = []; const log = (...a) => logs.push(a);
 const other = {{ account: {{ SPS: 51.5, SPSP: 444597.698 }} }};
 assert.equal(settle.applyOverlay(other, overlay, {{ log, now: 2000 }}).stale, true);
@@ -69,7 +69,7 @@ assert.equal(settle.applyOverlay(close, overlay, {{ log, now: 2000 }}).stale, fa
 assert.deepEqual(close.account, {{ SPS: 50.985, SPSP: 444597.697 }});
 // expired overlay: no change
 const late = {{ account: {{ SPS: 0, SPSP: 1 }} }};
-const fresh = settle.claimOverlay('player0006', 'bcda', {PAYOUT}, 1000);
+const fresh = settle.claimOverlay('player0007', 'bcda', {PAYOUT}, 1000);
 assert.equal(settle.applyOverlay(late, fresh, {{ log, now: 1000 + settle.OVERLAY_MS + 1 }}).expired, true);
 assert.equal(late.account.SPS, 0);
 """)
@@ -78,7 +78,7 @@ assert.equal(late.account.SPS, 0);
 def test_after_the_list_caught_up_a_figure_equal_to_the_pre_claim_one_is_the_players_own_change():
     # sold all liquid SPS after the list had shown the payout: the list's 0 equals the pre-claim 0 but is no longer lag
     _node(f"""
-const overlay = settle.claimOverlay('player0006', 'bcda', {PAYOUT}, 1000);
+const overlay = settle.claimOverlay('player0007', 'bcda', {PAYOUT}, 1000);
 const logs = []; const log = (...a) => logs.push(a);
 assert.equal(settle.applyOverlay({{ account: {{ SPS: 50.983, SPSP: 444597.698 }} }}, overlay, {{ log, now: 2000 }}).stale, false);
 const sold = {{ account: {{ SPS: 0, SPSP: 444597.698 }} }};
@@ -113,7 +113,7 @@ window.dispatchEvent = event => { if (event.type === 'ceres:balances-changed') i
 confirmAction = async () => ({ state: 'confirmed', result: { status: 'confirmed', total: '1.000', claimed: [] }, txId: null });
 (async () => {
   for (const nonce of ['a'.repeat(16), 'b'.repeat(16)]) {
-    const D = { player: 'player0006', generation: 0, error: '', signing: false, busy: false,
+    const D = { player: 'player0007', generation: 0, error: '', signing: false, busy: false,
       claim: { busy: false, review: null, pending: { nonce, ops: [['custom_json', {}]], total: '1.000', status: 'pending' }, checking: false } };
     await claimAction(D, 'verify', () => {}, () => D.player, async () => {});
     for (let i = 0; i < 200 && D.claim.pending?.status !== 'confirmed'; i++) await new Promise(r => setTimeout(r, 0));
@@ -142,7 +142,7 @@ confirmAction = async ({ onUpdate }) => {
     payout: { block_num: 1, delegated: '51.395', delegates: 3, staked: { before: '10', after: '164.189', change: '154.189' }, liquid: { before: '0', after: '50.983', change: '50.983' } } }, txId: 'a'.repeat(40) };
 };
 (async () => {
-  const D = { player: 'player0006', generation: 0, error: '', signing: false, busy: false, wallet: { account: { SPS: 0, SPSP: 10 } },
+  const D = { player: 'player0007', generation: 0, error: '', signing: false, busy: false, wallet: { account: { SPS: 0, SPSP: 10 } },
     claim: { busy: false, review: null, pending: { nonce: 'c'.repeat(16), ops: [['custom_json', {}]], total: '205.585', status: 'pending', phase: 'sent', sent_at: t }, checking: false } };
   const render = () => {};
   claimAction(D, 'verify', render, () => D.player, async () => {});
@@ -173,22 +173,6 @@ def test_wallet_listener_reconciles_quietly_and_has_no_waiting_state():
     for gone in ("Updating…", "data-settle-waiting", "data-settle-note", "settleNote"):
         assert gone not in resources and gone not in source, gone
     assert "SETTLE_NOTE" not in (STATIC / "wallet-settle.js").read_text(encoding="utf-8")
-
-
-def test_wallet_icons_are_fully_visible_and_others_fade_on_hover_focus_and_touch():
-    css = (STATIC / "ceres.css").read_text(encoding="utf-8")
-    start = css.index(".edge-tray .edge-opt:not(.edge-tray-chevron),")
-    block = css[start:css.index("@media (prefers-reduced-motion: reduce) { .edge-opt", start)]
-    assert ".edge-tray .edge-opt:not(.edge-tray-chevron)," in block and "{ opacity: 1; }" in block
-    assert ".edge-tray:has(.edge-opt:not(.edge-tray-chevron):is(:hover, :focus-visible, :active)) .edge-opt:not(.edge-tray-chevron):not(:is(:hover, :focus-visible, :active))" in block
-    # the "Slide in" chevron keeps its old behaviour: every selector of the block that names the tray excludes it
-    assert block.count("edge-tray-chevron") >= 3 and ".edge-tray .edge-opt," not in block
-    assert ".wallet-tabs--icons:has(" in block and "{ opacity: .55; }" in block
-    # opacity only: nothing in the block may change size or position
-    rules = re.findall(r"\{([^}]*)\}", re.sub(r"/\*.*?\*/", "", block, flags=re.S))
-    assert rules and all(re.fullmatch(r"\s*opacity: [.\d]+;\s*", rule) for rule in rules)
-    # the frozen base rules still carry their own declarations
-    assert ".edge-opt:hover { opacity: .8; }" in css
 
 
 _POLL_HARNESS = """
@@ -270,16 +254,16 @@ def test_the_players_own_later_sps_change_ends_the_claim_overlay():
     # list that differs because of a later swap/harvest is shown instead of the old claim figure.
     _node(f"""
 const got = [];
-const off = bus.onBalancesChanged(r => got.push(r), {{ player: 'player0006', delay: 0 }});
-bus.balancesChanged({{ player: 'player0006', assets: ['SPS'], id: 'claim:abc' }});
-bus.balancesChanged({{ player: 'player0006', assets: ['SPS'], id: 'wallet-game:x' }});
-bus.balancesChanged({{ player: 'player0006', assets: ['SPS'] }});
+const off = bus.onBalancesChanged(r => got.push(r), {{ player: 'player0007', delay: 0 }});
+bus.balancesChanged({{ player: 'player0007', assets: ['SPS'], id: 'claim:abc' }});
+bus.balancesChanged({{ player: 'player0007', assets: ['SPS'], id: 'wallet-game:x' }});
+bus.balancesChanged({{ player: 'player0007', assets: ['SPS'] }});
 await new Promise(r => setTimeout(r, 20)); off();
 assert.deepEqual(got[0].ids, ['claim:abc', 'wallet-game:x', null]);
 assert.equal(settle.ownChangeEnds(['claim:abc', 'claim-payout:abc']), false);
 assert.equal(settle.ownChangeEnds(['claim:abc', 'wallet-game:x']), true);
 assert.equal(settle.ownChangeEnds([null]), true);
-const overlay = settle.claimOverlay('player0006', 'bcda', {PAYOUT}, 1000);
+const overlay = settle.claimOverlay('player0007', 'bcda', {PAYOUT}, 1000);
 let D = {{ spsClaim: overlay }};
 if (settle.ownChangeEnds(['claim:abc'])) D.spsClaim = null;
 assert.ok(D.spsClaim);

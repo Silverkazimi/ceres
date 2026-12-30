@@ -1,13 +1,15 @@
 // phase 2 (maintainer-accepted stage planner, staged
-// changes are the maintainer's plans -- kept per account in this browser (K1) until undone or signed, and re-checked against
+// changes are the maintainer's plans -- kept per account on the production server (changes-store.js; maintainer, 28 Dec 2026) until undone or signed, and re-checked against
 // the page load's own live capture before they are drawn (: game facts never come from the store).
-import { BOARD, CURRENT_PLAYER, adoptLatestCapture, catalogNotice, noticeMessage, playerQueryAppend } from './board.js';
-import { isRuniWorker } from './format.js';
-import { mergeStaged, compactChains, withStagedAccountLock } from './account-space.js';
-import { batchCheckoutRenders, renderCheckoutSurface } from './checkout.js';
+import { BOARD, CURRENT_PLAYER, adoptLatestCapture, catalogNotice, loadBoard, noticeMessage, playerQueryAppend } from './board.js';
+import { buildingLevelLabel, isRuniWorker } from './format.js';
+import { changesOf, changesReady, editChanges, canonical, onChanges } from './changes-store.js';
+import { batchCheckoutRenders, CERES_WORKSITE_SIGNING, renderCheckoutSurface } from './checkout.js';
+import { CERES_BROADCAST_ACTIVE, CERES_PREVIEWS } from './operations.js';
 import { EXPANDED_DATA_LOADED, updateMountedRow } from './rows.js';
-import { CERES_STAGE, CERES_STAGED_WORKSITES, applyRemovalImpactToStage, applyStageToRow, cloneStageAsset, refreshStageImpactForRow, removalImpact, restoreStagedMove, stageForSlot, stageToast } from './staging.js';
+import { CERES_PORTFOLIO_KEY, CERES_STAGE, CERES_STAGED_WORKSITES, applyRemovalImpactToStage, applyStageToRow, cloneStageAsset, refreshStageImpactForRow, removalImpact, restoreStagedMove, stageForSlot, stageToast } from './staging.js';
 
+import { whileRestoring } from './staging-login.js';
 import { deriveChain, migrateChainNumbers, validChainPlan } from './combine-chain.js';
 
 const LISTENERS = new Set();
@@ -33,10 +35,10 @@ export function dropReasonText(reason, detail = null) {
   }
   return DROP_TEXT[reason] || 'this change cannot be applied to the live board now';
 }
-export function clearDroppedPlans() { if (PLANS.dropped.length) { PLANS.dropped = []; PLANS.lastSig = null; } } // closing the modal clears the list
-export function dismissDroppedPlan(index) { if (index >= 0 && index < PLANS.dropped.length) { PLANS.dropped.splice(index, 1); PLANS.lastSig = null; persistStagePlans(); } }
+export function clearDroppedPlans() { if (PLANS.dropped.length) { PLANS.dropped = []; } } // closing the modal clears the list
+export function dismissDroppedPlan(index) { if (index >= 0 && index < PLANS.dropped.length) { PLANS.dropped.splice(index, 1); persistStagePlans(); } }
 
-const PLANS = { open: false, ready: false, account: null, restoreId: null, revision: 0, pending: new Map(), pendingWorksites: new Map(), chains: {}, dropped: [], lastSig: null, warned: new Set(), removed: {}, known: new Set() };
+const PLANS = { open: false, ready: false, account: null, restoreId: null, pending: new Map(), pendingWorksites: new Map(), chains: {}, dropped: [], known: new Map() };
 const DROP_TEXT = {
   card_gone: 'this card or item is no longer in your collection and is not on this plot',
   card_unavailable: 'this card cannot be used now (listed, delegated, rented, or locked)',
@@ -50,57 +52,93 @@ const DROP_TEXT = {
 };
 
 const WORKSITE_RETRY_DELAYS_MS = [250, 750];
-let boardRevealRetryQueued = false;
+const SAVED_CHECK_DELAYS_MS = [1500, 4000, 10000, 30000];
+let savedCheckTimer = null;
+let savedCheckAttempts = 0;
+let savedCheckRunning = false;
+let savedCheckNeedsCollection = false;
+let savedCheckRefreshedCollection = false;
 
-function schedulePendingWorksiteRetry() {
-  if (!PLANS.pendingWorksites.size) return;
-  if (!PLANS.ready) {
-    boardRevealRetryQueued = true;
-    return;
-  }
-  boardRevealRetryQueued = false;
-  queueMicrotask(() => {
-    if (PLANS.pendingWorksites.size && PLANS.ready) restoreStagePlans();
-  });
+function currentPlanAccount() { return String(CURRENT_PLAYER || BOARD?.player || '').toLowerCase(); }
+
+function hasValidationBoard(account) {
+  return account && BOARD?.generated_at && !BOARD.partial && Array.isArray(BOARD.plots)
+    && String(BOARD.player || '').toLowerCase() === account;
 }
 
-window.addEventListener('ceres:board-revealed', schedulePendingWorksiteRetry);
-window.addEventListener('ceres:board-capture-settled', schedulePendingWorksiteRetry);
+function clearSavedCheckTimer() {
+  clearTimeout(savedCheckTimer);
+  savedCheckTimer = null;
+}
+
+function scheduleSavedCheck(immediate = false) {
+  const account = PLANS.account;
+  const id = PLANS.restoreId;
+  const isCurrent = () => id === restoreSerial && account === currentPlanAccount();
+  if (!PLANS.ready || !isCurrent() || !hasValidationBoard(account) || !pendingStagePlanCount() || savedCheckRunning || document.hidden) return;
+  if (savedCheckTimer !== null && !immediate) return;
+  clearSavedCheckTimer();
+  const delay = immediate ? 0 : SAVED_CHECK_DELAYS_MS[Math.min(savedCheckAttempts, SAVED_CHECK_DELAYS_MS.length - 1)];
+  savedCheckTimer = setTimeout(() => {
+    savedCheckTimer = null;
+    if (!isCurrent() || !hasValidationBoard(account) || !pendingStagePlanCount() || document.hidden) return;
+    if (CERES_WORKSITE_SIGNING || CERES_BROADCAST_ACTIVE) { scheduleSavedCheck(); return; }
+    savedCheckAttempts += 1;
+    return verifyPendingStagePlans(isCurrent);
+  }, delay);
+}
+
+window.addEventListener('ceres:board-revealed', () => scheduleSavedCheck(true));
+window.addEventListener('ceres:board-capture-settled', () => scheduleSavedCheck(true));
+window.addEventListener('online', () => scheduleSavedCheck(true));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSavedCheck(true); });
 
 export function planKey(entry) { return `${entry.deed_uid}|${entry.group_id}|${entry.slot_index}`; }
-function storeKey(account) { return account ? `ceres:stage-plan:v1:${account}` : null; }
-function warnOnce(code) {
-  if (PLANS.warned.has(code)) return;
-  PLANS.warned.add(code);
-  stageToast(noticeMessage(catalogNotice(code, {})), true);
-}
 
-function readStore(account) {
-  const key = storeKey(account);
-  const empty = { version: 1, revision: 0, plans: {}, worksites: {}, chains: {}, dropped: [] };
-  if (!key) return empty;
-  let raw = null;
-  try { raw = localStorage.getItem(key); } catch (error) { warnOnce('stage_plans_store_unavailable'); return empty; }
-  if (!raw) return empty;
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.plans !== 'object') throw new Error('malformed');
-    return { ...empty, ...parsed };
-  } catch (error) {
-    // B03: retain corrupt bytes; an unlocked reader must never delete a newer reservation.
-    try { localStorage.setItem(`${key}:corrupt:${new Date().toISOString()}`, raw); } catch (_) { /* keep going */ }
-    warnOnce('stage_plans_corrupt');
-    return empty;
+// What the player meant by a saved change, without the figures that every page works out for itself (estimates, card pictures, notes). Two devices that
+// show the same intent never write to each other because of those.
+function intentOf(id, data) {
+  if (id[0] === 'm') {
+    return canonical([data.action, data.asset_ref || null, data.evict_asset_ref || null, data.chain_id || null, data.chain_input_uid || null,
+      data.refused_at || null, data.unstake_tx || null, data.combine_verified_at || null]);
   }
+  if (id[0] === 'b') return canonical([data.kind || null, data.target, data.level ?? null, Number(data.timeCrystals) || 0, data.firstClear === true, data.construction || null]);
+  const { updated_at, problem, ...plan } = data;
+  return canonical(plan);
+}
+const STORE_KINDS = ['m', 'b', 'c'];
+function storedChanges(account) {
+  return new Map(STORE_KINDS.flatMap(kind => changesOf(kind, account)).map(item => [item.id, item.data]));
 }
 
 // Guard 1 (plan §F.1): closed from the start of a board load or player switch until the new account's plans are
 // loaded, so the load's own stage wipe is never written over the kept plans.
 let restoreSerial = 0;
-export function closePlanStore() { restoreSerial += 1; PLANS.open = false; PLANS.ready = false; }
+export function closePlanStore() {
+  restoreSerial += 1;
+  clearSavedCheckTimer();
+  savedCheckRunning = false;
+  savedCheckAttempts = 0;
+  savedCheckNeedsCollection = false;
+  savedCheckRefreshedCollection = false;
+  PLANS.open = false;
+  PLANS.ready = false;
+}
 export function stagePlansReady() { return PLANS.ready; }
 export function pendingWorksitePlanCount(deedUid = null) { return deedUid ? Number(PLANS.pendingWorksites.has(deedUid)) : PLANS.pendingWorksites.size; }
-export function pendingStagePlanCount() { return PLANS.pending.size + PLANS.pendingWorksites.size; }
+export function pendingStagePlanCount(deedUid = null) {
+  if (deedUid == null) return PLANS.pending.size + PLANS.pendingWorksites.size;
+  if (PLANS.account !== currentPlanAccount()) return 0;
+  return Number(PLANS.pendingWorksites.has(deedUid)) + [...PLANS.pending.values()].filter(plan => plan.deed_uid === deedUid).length;
+}
+
+export function savedChangeCheckText(deedUid = null) {
+  const count = pendingStagePlanCount(deedUid);
+  if (!count) return '';
+  const label = `${count} saved change${count === 1 ? '' : 's'}`;
+  return savedCheckRunning || !PLANS.ready ? `Checking ${label} against the live board…`
+    : `${label} waiting for live data. Ceres will check again automatically.`;
+}
 export function pendingIncomingRefElsewhere(ref, deedUid, groupId, slotIndex) {
   if (!ref) return false;
   return [...PLANS.pending.values()].some((plan) => plan.action !== 'unstake' && String(plan.asset_ref) === String(ref)
@@ -111,6 +149,9 @@ export function discardPendingStagePlans() {
   if (!account || PLANS.account !== account || PLANS.restoreId !== restoreSerial) return false;
   restoreSerial += 1;
   PLANS.restoreId = restoreSerial;
+  clearSavedCheckTimer();
+  savedCheckRunning = false;
+  savedCheckAttempts = 0;
   PLANS.pending.clear();
   PLANS.pendingWorksites.clear();
   PLANS.open = true;
@@ -137,73 +178,123 @@ function planFromEntry(entry) {
 // One snapshot write at the choke point every stage, undo and refusal passes through (renderCheckoutSurface).
 // B03: every ordinary writer joins the reservation lock. Capture the account
 // before waiting; the locked writer has no await and cannot re-enter this coordinator.
+// Only what this page itself changed is sent. A signed change stays saved until its transaction is proven; then the production server takes it out itself.
 export function persistStagePlans() {
-  const account = PLANS.account;
-  return withStagedAccountLock(account, locked => {
-    if (!locked) throw new Error('Safe staged-plan locking is unavailable.');
-    if (account !== PLANS.account) return;
-    persistStagePlansLocked();
-  }).catch(() => { warnOnce('stage_plans_store_unavailable'); });
-}
-function persistStagePlansLocked() {
   LISTENERS.forEach((fn) => { try { fn(); } catch (error) { /* a listener never blocks a write */ } }); // phase 5: the Planner follows
-  if (!PLANS.open || !PLANS.account) return;
-  const key = storeKey(PLANS.account);
-  const plans = {};
-  PLANS.pending.forEach((plan, planId) => { plans[planId] = plan; });
+  const account = PLANS.account;
+  if (!PLANS.open || !account || account !== currentPlanAccount() || !changesReady(account)) return Promise.resolve(false);
+  const wanted = new Map(), untouched = new Set();
+  PLANS.pending.forEach((plan, planId) => wanted.set(`m:${planId}`, plan));
   CERES_STAGE.forEach((entry) => {
-    if (entry.txId || entry._synthetic || !entry.deed_uid) return; // signed moves live in the in-flight store
-    plans[planKey(entry)] = planFromEntry(entry);
+    if (entry._synthetic || !entry.deed_uid) return;
+    if (entry.txId) untouched.add(`m:${planKey(entry)}`); else wanted.set(`m:${planKey(entry)}`, planFromEntry(entry));
   });
-  const worksites = Object.fromEntries(PLANS.pendingWorksites);
+  PLANS.pendingWorksites.forEach((plan, deedUid) => wanted.set(`b:${deedUid}`, plan));
   CERES_STAGED_WORKSITES.forEach((entry, deedUid) => {
-    delete worksites[deedUid];
-    if (!entry?.target || entry.txId) return;
-    worksites[deedUid] = {
-      deed_uid: deedUid, target: entry.target, targetLabel: entry.targetLabel || entry.target,
-      timeCrystals: entry.timeCrystals === 50 ? 50 : 0, firstClear: entry.firstClear === true,
-      created_at: entry.created_at || new Date(entry.stagedAt || Date.now()).toISOString(),
-    };
-  });
-  const dropped = []; // dropped plans are not kept (they were sticky across reloads until dismissed)
-  // A plan that leaves the store (undone, signed, done on the chain) is remembered as removed, so another device's copy of it is not brought back when staged changes are synced.
-  const now = new Date().toISOString();
-  const present = new Set([...Object.keys(plans), ...Object.keys(worksites).map((id) => `w:${id}`)]);
-  const removed = { ...PLANS.removed };
-  PLANS.known.forEach((id) => { if (!present.has(id)) removed[id] = now; });
-  present.forEach((id) => { const plan = id.startsWith('w:') ? worksites[id.slice(2)] : plans[id]; if (removed[id] && !(Date.parse(plan?.created_at) > Date.parse(removed[id]))) return; delete removed[id]; });
-  PLANS.chains = compactChains(PLANS.chains);
-  const sig = JSON.stringify([plans, worksites, PLANS.chains, dropped, Object.keys(removed).sort()]);
-  if (sig === PLANS.lastSig) return;
-  try {
-    const stored = JSON.parse(localStorage.getItem(key) || 'null');
-    if (stored && (Number(stored.revision) > PLANS.revision || Object.entries(stored.chains || {}).some(([id, plan]) =>
-      (plan.combine && plan.combine.nonce !== PLANS.chains[id]?.combine?.nonce && plan.combine.nonce !== PLANS.chains[id]?.cleared_combine_nonce)
-      || (plan.state === 'cancelled' && PLANS.chains[id]?.state !== 'cancelled')))) {
-      // (audit A12): another tab wrote meanwhile. This tab's edits are MERGED with what that tab saved (never skipped, never over-written), and the page then
-      // adopts what the other tab staged.
-      const merged = mergeStaged({ plans, worksites, chains: PLANS.chains, removed }, stored);
-      const mergedRevision = Number(stored.revision) + 1;
-      localStorage.setItem(key, JSON.stringify({ ...merged, version: 1, revision: mergedRevision, account: PLANS.account, dropped }));
-      PLANS.revision = mergedRevision;
-      PLANS.removed = merged.removed;
-      PLANS.chains = merged.chains;
-      PLANS.known = new Set([...Object.keys(merged.plans), ...Object.keys(merged.worksites).map((id) => `w:${id}`)]);
-      PLANS.lastSig = null;
-      if (Object.keys(merged.plans).length !== Object.keys(plans).length || Object.keys(merged.worksites).length !== Object.keys(worksites).length) queueMicrotask(() => restoreStagePlans());
-      return;
+    const id = `b:${deedUid}`;
+    wanted.delete(id);
+    // A build that is being signed, or is on Hive already, is never saved again: another device would offer to sign it once more.
+    if (!entry?.target || entry.txId || entry.confirmed || entry.pendingOperations) { untouched.add(id); return; }
+    const created_at = entry.created_at || new Date(entry.stagedAt || Date.now()).toISOString();
+    if (entry.kind === 'building') {
+      const { target, targetLabel, level, building, construction } = entry;
+      wanted.set(id, { deed_uid: deedUid, kind: 'building', target, targetLabel, level, building, construction, created_at });
+    } else {
+      wanted.set(id, { deed_uid: deedUid, target: entry.target, targetLabel: entry.targetLabel || entry.target,
+        timeCrystals: entry.timeCrystals === 50 ? 50 : 0, firstClear: entry.firstClear === true, created_at });
     }
-    const revision = PLANS.revision + 1;
-    localStorage.setItem(key, JSON.stringify({ version: 1, revision, account: PLANS.account, plans, worksites, chains: PLANS.chains, dropped, removed }));
-    PLANS.revision = revision;
-    PLANS.removed = removed;
-    PLANS.known = present;
-    PLANS.lastSig = sig;
-    if (PLANS.migrateKey) { localStorage.removeItem(PLANS.migrateKey); PLANS.migrateKey = null; }
-  } catch (error) {
-    warnOnce('stage_plans_store_unavailable');
+  });
+  for (const [id, plan] of Object.entries(PLANS.chains)) {
+    if (['done', 'cancelled'].includes(plan.state) && !plan.inputs?.some(input => input.left_out_choice === 'put_back' && !input.return_staged_at)) continue;
+    // The combine that is being signed belongs to this page and its right to sign; on the production server the plan is still ready to combine.
+    wanted.set(`c:${id}`, plan.state === 'combine_signed' ? { ...plan, state: 'ready', combine: null, problem: null } : plan);
   }
+  const edits = [];
+  for (const [id, data] of wanted) {
+    const intent = intentOf(id, data);
+    if (PLANS.known.get(id) === intent) continue;
+    PLANS.known.set(id, intent);
+    edits.push({ id, data });
+  }
+  for (const id of [...PLANS.known.keys()]) {
+    if (wanted.has(id) || untouched.has(id)) continue;
+    PLANS.known.delete(id);
+    edits.push({ id, data: null });
+  }
+  return edits.length ? editChanges(account, edits) : Promise.resolve(true);
 }
+
+// Another device changed something, or the production server did not take an edit of this page: the page follows what is saved.
+function takeOff(id) {
+  const key = id.slice(2);
+  if (id[0] === 'c') { delete PLANS.chains[key]; return null; }
+  if (id[0] === 'b') { PLANS.pendingWorksites.delete(key); CERES_STAGED_WORKSITES.delete(key); return key; }
+  PLANS.pending.delete(key);
+  const entry = CERES_STAGE.find((item) => planKey(item) === key && !item.txId);
+  if (!entry) return key.split('|')[0];
+  restoreStagedMove(entry);
+  CERES_STAGE.splice(CERES_STAGE.indexOf(entry), 1);
+  return entry.deed_uid;
+}
+const isSigning = id => (id[0] === 'm' ? CERES_STAGE.some((entry) => entry.txId && planKey(entry) === id.slice(2))
+  : id[0] === 'b' ? Boolean(CERES_STAGED_WORKSITES.get(id.slice(2))?.pendingOperations || CERES_STAGED_WORKSITES.get(id.slice(2))?.txId || CERES_STAGED_WORKSITES.get(id.slice(2))?.confirmed)
+    : PLANS.chains[id.slice(2)]?.state === 'combine_signed');
+export function followStoredChanges() {
+  const account = currentPlanAccount();
+  if (!account) return;
+  if (!changesReady(account)) {
+    if (PLANS.account !== account || !PLANS.restored) return;
+    clearStagedHere();   // logged out: nothing staged is shown without the login
+    return;
+  }
+  if (PLANS.account !== account || !PLANS.restored) { if (hasValidationBoard(account)) restoreStagePlans(); return; }
+  if (!PLANS.open) return;   // the running check compares again at its end
+  const stored = storedChanges(account);
+  const changed = [];
+  for (const id of new Set([...PLANS.known.keys(), ...stored.keys()])) {
+    const data = stored.get(id), intent = data === undefined ? undefined : intentOf(id, data);
+    if (PLANS.known.get(id) === intent) continue;
+    if (isSigning(id)) { if (data === undefined) PLANS.known.delete(id); continue; }
+    changed.push([id, data, intent]);
+  }
+  if (!changed.length) return;
+  const deeds = new Set();
+  batchCheckoutRenders(() => {
+    for (const [id] of changed) { const deed = takeOff(id); if (deed) deeds.add(deed); }
+    for (const [id, data, intent] of changed) {
+      if (data === undefined) { PLANS.known.delete(id); continue; }
+      PLANS.known.set(id, intent);
+      const key = id.slice(2);
+      if (id[0] === 'c') { migrateChainNumbers(data); if (validChainPlan(data)) PLANS.chains[key] = data; }
+      else if (id[0] === 'b') PLANS.pendingWorksites.set(key, data);
+      else PLANS.pending.set(key, data);
+    }
+    for (const deedUid of deeds) {
+      CERES_PREVIEWS.delete(deedUid);
+      refreshStageImpactForRow(deedUid);
+      const row = BOARD?.plots?.find((plot) => plot.deed_uid === deedUid);
+      if (row && EXPANDED_DATA_LOADED.has(deedUid)) applyStageToRow(row, { force: true });
+      updateMountedRow(deedUid);
+    }
+    CERES_PREVIEWS.delete(CERES_PORTFOLIO_KEY);
+  });
+  const id = restoreSerial;
+  if (pendingStagePlanCount()) verifyPendingStagePlans(() => id === restoreSerial && account === currentPlanAccount());
+  else renderCheckoutSurface();
+}
+function clearStagedHere() {
+  restoreSerial += 1;
+  clearSavedCheckTimer();
+  const deeds = new Set();
+  batchCheckoutRenders(() => {
+    for (const id of [...PLANS.known.keys()]) { const deed = isSigning(id) ? null : takeOff(id); if (deed) deeds.add(deed); }
+    deeds.forEach((deedUid) => { CERES_PREVIEWS.delete(deedUid); refreshStageImpactForRow(deedUid); updateMountedRow(deedUid); });
+    CERES_PREVIEWS.delete(CERES_PORTFOLIO_KEY);
+  });
+  Object.assign(PLANS, { open: false, ready: true, restored: false, known: new Map(), pending: new Map(), pendingWorksites: new Map(), chains: {}, restoreId: restoreSerial });
+  renderCheckoutSurface();
+}
+onChanges(() => followStoredChanges());
 
 export function droppedStagePlans() { return PLANS.dropped.slice(); }
 
@@ -240,9 +331,13 @@ function stageFromPlan(plan, verdict) {
   const asset = plan.asset
     ? { ...plan.asset, cooldown }
     : plan.action === 'unstake' ? null : { asset_ref: plan.asset_ref, uid: plan.asset_ref, name: fallbackName, cooldown };
+  if (asset && verdict.live && Object.hasOwn(verdict.live, 'foreman_cap')) {
+    const { level, bcx, bcx_max, foreman_cap } = verdict.live;
+    Object.assign(asset, { level, bcx, bcx_max, foreman_cap });
+  }
   const liveSource = verdict.location?.deed_uid && verdict.location.deed_uid !== plan.deed_uid ? verdict.location.deed_uid : null;
-  if (stageForSlot(plan.deed_uid, plan.group_id, plan.slot_index, plan.action, plan.asset_ref, null, plan.evict_asset_ref || null,
-    fallbackName, liveSource, plan.base || null, cooldown, asset) === false) return null; // base restored
+  if (whileRestoring(() => stageForSlot(plan.deed_uid, plan.group_id, plan.slot_index, plan.action, plan.asset_ref, null, plan.evict_asset_ref || null,
+    fallbackName, liveSource, plan.base || null, cooldown, asset)) === false) return null; // base restored
   const entry = CERES_STAGE.find((item) => planKey(item) === planKey(plan) && !item.txId);
   if (!entry) return;
   entry.chain_id = plan.chain_id || null;
@@ -257,36 +352,50 @@ function stageFromPlan(plan, verdict) {
     entry._plan_invalid_detail = verdict.detail || null;
   }
   if (!entry._previous_asset) entry._previous_asset = cloneStageAsset(plan.action === 'unstake' ? (plan.previous_asset || plan.asset) : plan.previous_asset);
+  return entry;
 }
 
 async function checkPlans(plans) {
   const account = CURRENT_PLAYER || BOARD?.player;
   const current = () => account === (CURRENT_PLAYER || BOARD?.player);
+  let latestVerdicts = [];
+  let lastTransientCode = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (!current()) throw new Error('the account changed');
     const response = await fetch(playerQueryAppend('/api/stage-plans/check'), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000),
       body: JSON.stringify({ plans, capture_generated_at: BOARD?.generated_at || null }),
     });
     const payload = await response.json().catch(() => ({}));
     if (!current()) throw new Error('the account changed');
-    if (response.status === 409 && payload?.detail?.code === 'capture_superseded') { await adoptLatestCapture(); continue; } // idiom
+    // The first board can paint while the capture is still filling in the collection.
+    if (response.status === 409 && ['capture_superseded', 'capture_unknown', 'collection_incomplete'].includes(payload?.detail?.code)) {
+      lastTransientCode = payload.detail.code;
+      await adoptLatestCapture();
+      continue;
+    }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    lastTransientCode = null;
     const verdicts = payload.verdicts || [];
+    latestVerdicts = verdicts;
     const missingDeeds = [...new Set(verdicts.filter((v) => v.verdict === 'needs_assets').map((v) => v.deed_uid))];
     if (!missingDeeds.length) return verdicts;
     // plots missing details are read three at a time instead of one after another.
     for (let index = 0; index < missingDeeds.length; index += 3) {
       if (!current()) throw new Error('the account changed');
-      const reads = await Promise.all(missingDeeds.slice(index, index + 3).map((deedUid) =>
-        fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}/expand`), { method: 'POST' })));
-      const failed = reads.find((expanded) => !expanded.ok);
-      if (failed) throw new Error(`Plot details HTTP ${failed.status}`);
+      const reads = await Promise.allSettled(missingDeeds.slice(index, index + 3).map((deedUid) =>
+        fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}/expand`), { method: 'POST', signal: AbortSignal.timeout(20000) })));
+      if (!current()) throw new Error('the account changed');
+      if (reads.every(read => read.status === 'rejected' || !read.value.ok)) {
+        if (verdicts.some(verdict => verdict.verdict !== 'needs_assets')) return verdicts;
+        throw new Error('Plot details remain unavailable');
+      }
     }
     if (!current()) throw new Error('the account changed');
     await adoptLatestCapture();
   }
-  throw new Error('the board kept changing or plot details remain unavailable');
+  if (latestVerdicts.some(verdict => verdict.verdict !== 'needs_assets')) return latestVerdicts;
+  throw Object.assign(new Error('the board kept changing or plot details remain unavailable'), { code: lastTransientCode });
 }
 
 // phase 4: the route checks at most 200 plans per request; larger sets go in serial chunks, and the verdicts
@@ -295,7 +404,14 @@ async function checkAllPlans(request) {
   for (let pass = 0; pass < 3; pass += 1) {
     const stamp = BOARD?.generated_at;
     const verdicts = [];
-    for (let index = 0; index < request.length; index += 200) verdicts.push(...await checkPlans(request.slice(index, index + 200)));
+    for (let index = 0; index < request.length; index += 200) {
+      try { verdicts.push(...await checkPlans(request.slice(index, index + 200))); }
+      catch (error) {
+        if (BOARD?.generated_at !== stamp) break;
+        if (verdicts.length) return verdicts;
+        throw error;
+      }
+    }
     if (BOARD?.generated_at === stamp) return verdicts;
   }
   throw new Error('the board kept changing');
@@ -338,6 +454,7 @@ async function restoreWorksitePlans(stored, isCurrent) {
   let fulfilled = 0;
   for (const [deedUid, plan] of Object.entries(stored || {})) {
     if (!isCurrent()) return null;
+    if (PLANS.pendingWorksites.get(deedUid) !== plan) continue;   // removed or changed on another device meanwhile
     if (CERES_STAGED_WORKSITES.has(deedUid)) { PLANS.pendingWorksites.delete(deedUid); continue; }
     const row = BOARD?.plots?.find((plot) => String(plot.deed_uid) === String(deedUid));
     if (!plan || typeof plan.target !== 'string') {
@@ -352,9 +469,24 @@ async function restoreWorksitePlans(stored, isCurrent) {
       PLANS.dropped.push({ ...plan, deed_uid: deedUid, name: plan.targetLabel || plan.target, reason: 'plot_gone' });
       continue;
     }
+    if (plan.kind === 'building') {
+      if (!plan.building || !plan.construction || !Number.isInteger(plan.level) || plan.level < 1 || plan.level > 5
+          || !Number.isInteger(plan.building.slots_total) || plan.building.slots_total < 1 || plan.building.slots_total > 50
+          || plan.construction.bldg_type !== plan.target || plan.construction.target_level !== plan.level) {
+        PLANS.pendingWorksites.delete(deedUid);
+        archiveWorksitePlan(deedUid, plan, 'invalid_plan');
+        PLANS.dropped.push({ ...plan, deed_uid: deedUid, name: plan.targetLabel || plan.target, reason: 'invalid_plan' });
+        continue;
+      }
+      CERES_STAGED_WORKSITES.set(deedUid, { ...plan, targetLabel: buildingLevelLabel(plan.building.name || plan.target, plan.level), stagedAt: Date.parse(plan.created_at) || Date.now() });
+      PLANS.pendingWorksites.delete(deedUid);
+      restored += 1;
+      continue;
+    }
     // Lean board rows omit swap targets; only a successful full read can invalidate a saved build.
     const detail = await fetchWorksiteDetailWithRetry(deedUid, isCurrent);
     if (!isCurrent()) return null;
+    if (PLANS.pendingWorksites.get(deedUid) !== plan) continue;
     if (CERES_STAGED_WORKSITES.has(deedUid)) { PLANS.pendingWorksites.delete(deedUid); continue; }
     if (!detail || String(detail.deed_uid) !== String(deedUid)) continue;
     const projectType = String(detail.worksite_facts?.project_type || '');
@@ -390,80 +522,62 @@ async function restoreWorksitePlans(stored, isCurrent) {
 
 // Plan §F.3: runs after the table is revealed, so it never delays first paint.
 export async function restoreStagePlans() {
-  const account = String(CURRENT_PLAYER || BOARD?.player || '').toLowerCase();
-  if (!account) return;
-  PLANS.ready = false;
-  PLANS.open = false;
-  const restoreId = ++restoreSerial;
+  const account = currentPlanAccount();
+  // Account sync can finish before the board loads. Only a complete capture can prove a plot is gone.
+  if (!hasValidationBoard(account)) return;
+  closePlanStore();
+  const restoreId = restoreSerial;
   // Quiet board refreshes preserve this account's plan session; explicit reload/switch closes it.
-  const isCurrent = () => restoreId === restoreSerial
-    && String(CURRENT_PLAYER || BOARD?.player || '').toLowerCase() === account;
-  const rawStore = readStore(account);
-  const rawChains = rawStore?.chains && typeof rawStore.chains === 'object' && !Array.isArray(rawStore.chains) ? rawStore.chains : {};
-  const malformedStored = new Set(Object.entries(rawChains)
-    .filter(([, plan]) => !validChainPlan(migrateChainNumbers(JSON.parse(JSON.stringify(plan ?? null)))))
-    .map(([id]) => id));
-  const store = mergeStaged(rawStore, {}); // collapse duplicate refs even in a single device's old store
-  PLANS.account = account;
-  PLANS.restoreId = restoreId;
-  PLANS.migrateKey = null; // (audit A14): a migration of another account never carries over
-  PLANS.revision = Number(store.revision) || 0;
-  PLANS.removed = store.removed && typeof store.removed === 'object' ? { ...store.removed } : {};
-  PLANS.chains = store.chains && typeof store.chains === 'object' && !Array.isArray(store.chains) ? { ...store.chains } : {};
-  // A03: never render malformed records, or overwrite their unresolved evidence.
-  Object.values(PLANS.chains).forEach(migrateChainNumbers); // B01: migrate display facts only.
-  const malformedChains = malformedStored.size > 0 || Object.values(PLANS.chains).some(plan => !validChainPlan(plan));
-  PLANS.chains = Object.fromEntries(Object.entries(PLANS.chains).filter(([id, plan]) => !malformedStored.has(id) && validChainPlan(plan)));
-  if (malformedChains) { PLANS.open = false; PLANS.ready = false; stageToast('A saved upgrade plan is malformed. Signing is held until it can be recovered.', true); return; }
-  PLANS.known = new Set([...Object.keys(store.plans || {}), ...Object.keys(store.worksites || {}).map((id) => `w:${id}`)]);
-  PLANS.pending = new Map();
-  PLANS.pendingWorksites = new Map(Object.entries(store.worksites || {}));
-  PLANS.dropped = []; // a dropped plan is told once, on the load that dropped it -- never carried over
-  PLANS.lastSig = null;
-  PLANS.warned = new Set();
+  const isCurrent = () => restoreId === restoreSerial && currentPlanAccount() === account;
+  Object.assign(PLANS, { account, restoreId, dropped: [], known: new Map(), pending: new Map(), pendingWorksites: new Map(), chains: {}, restored: false });
+  // Without the login, or before the production server has answered, there is nothing to show: `followStoredChanges` calls again when there is.
+  if (!changesReady(account)) { PLANS.ready = true; renderCheckoutSurface(); return; }
+  PLANS.restored = true;
+  const stored = storedChanges(account);
   const inStage = new Set(CERES_STAGE.map(planKey)); // the in-flight store wins (restoreInFlightRecords ran first)
-  Object.entries(store.plans || {}).forEach(([planId, plan]) => { if (plan && !inStage.has(planId)) PLANS.pending.set(planId, plan); });
-  // phase 4: planned restakes saved by become plans; the old key goes after the first successful write.
-  const restakeKey = `ceres:planned-restake:v1:${account}`;
+  for (const [id, data] of stored) {
+    PLANS.known.set(id, intentOf(id, data));
+    const key = id.slice(2);
+    if (id[0] === 'c') PLANS.chains[key] = migrateChainNumbers(data);
+    else if (id[0] === 'b') PLANS.pendingWorksites.set(key, data);
+    else if (!inStage.has(key)) PLANS.pending.set(key, data);
+  }
+  // A03: never render malformed records, or overwrite their unresolved evidence.
+  if (Object.values(PLANS.chains).some((plan) => !validChainPlan(plan))) {
+    PLANS.chains = Object.fromEntries(Object.entries(PLANS.chains).filter(([, plan]) => validChainPlan(plan)));
+    PLANS.open = false; PLANS.ready = false; stageToast('A saved upgrade plan is malformed. Signing is held until it can be recovered.', true); return;
+  }
+  await verifyPendingStagePlans(isCurrent);
+}
+
+async function verifyPendingStagePlans(isCurrent) {
+  if (!isCurrent() || savedCheckRunning) return;
+  const pendingDeeds = new Set([...PLANS.pendingWorksites.keys(), ...[...PLANS.pending.values()].map(plan => plan.deed_uid)]);
+  const wasReady = PLANS.ready;
+  const pendingBefore = pendingStagePlanCount();
+  savedCheckRunning = true;
   try {
-    const restakes = JSON.parse(localStorage.getItem(restakeKey) || '{}') || {};
-    let skipped = 0; // (audit A13): the old record is only removed when EVERY entry of it was carried over
-    Object.values(restakes).forEach((item) => {
-      if (!item?.target_deed_uid || !item.asset_ref) { skipped += 1; return; }
-      const plan = { deed_uid: item.target_deed_uid, group_id: item.group_id || 'worker', slot_index: item.slot_index, action: 'stake',
-        asset_ref: item.asset_ref, evict_asset_ref: null, source_deed_uid: item.source_deed_uid || null, name: item.name || null, asset: null, previous_asset: null,
-        origin: 'restake', unstake_tx: item.unstake_tx || null, created_at: item.saved_at || new Date().toISOString() };
-      if (!inStage.has(planKey(plan)) && !PLANS.pending.has(planKey(plan))) PLANS.pending.set(planKey(plan), plan);
-      else if (PLANS.pending.get(planKey(plan))?.asset_ref !== plan.asset_ref) skipped += 1; // the slot already holds another plan: the old entry stays where it is
-    });
-    if (Object.keys(restakes).length && !skipped) PLANS.migrateKey = restakeKey;
-  } catch (error) { /* an unreadable old record stays where it is */ }
-  const uniquePending = mergeStaged({ plans: Object.fromEntries(PLANS.pending), removed: PLANS.removed }, {});
-  if (PLANS.migrateKey && uniquePending.plans && Object.keys(uniquePending.plans).length !== PLANS.pending.size) PLANS.migrateKey = null;
-  PLANS.pending = new Map(Object.entries(uniquePending.plans));
-  PLANS.removed = uniquePending.removed;
-  // In-flight entries were restored first. A saved copy of their ref in another
-  // slot is not another reservation; keep the newer intent and tombstone the other.
-  for (const [planId, plan] of PLANS.pending) {
-    if (plan.action === 'unstake' || !plan.asset_ref) continue;
-    const earlier = CERES_STAGE.find((entry) => entry.action !== 'unstake' && String(entry.asset_ref) === String(plan.asset_ref));
-    if (!earlier) continue;
-    const at = Date.parse(plan.created_at) || 0;
-    const inFlightAt = Date.parse(earlier._plan_created_at) || 0;
-    if (at <= inFlightAt || earlier.txId) {
-      PLANS.pending.delete(planId);
-      PLANS.removed[planId] = new Date().toISOString();
-      if (plan.origin === 'restake') PLANS.migrateKey = null;
-    } else {
-      restoreStagedMove(earlier);
-      CERES_STAGE.splice(CERES_STAGE.indexOf(earlier), 1);
-      PLANS.removed[planKey(earlier)] = new Date().toISOString();
-      refreshStageImpactForRow(earlier.deed_uid);
-      updateMountedRow(earlier.deed_uid);
+    renderCheckoutSurface();
+    pendingDeeds.forEach(deedUid => updateMountedRow(deedUid));
+    if (savedCheckNeedsCollection && !savedCheckRefreshedCollection && savedCheckAttempts >= 2) {
+      savedCheckRefreshedCollection = true;
+      try { await loadBoard({ quiet: true }); } catch (error) { /* the next check still keeps the saved intent */ }
+    }
+    if (isCurrent() && hasValidationBoard(PLANS.account)) await applyPendingStageChecks(isCurrent, wasReady);
+  } finally {
+    if (isCurrent()) {
+      savedCheckRunning = false;
+      if (pendingStagePlanCount() < pendingBefore) savedCheckAttempts = 0;
+      scheduleSavedCheck();
+      pendingDeeds.forEach(deedUid => updateMountedRow(deedUid));
+      renderCheckoutSurface();
+      queueMicrotask(followStoredChanges);
     }
   }
-  renderCheckoutSurface(); // every saved change counts from the first frame, marked as being checked
-  const worksiteResult = await restoreWorksitePlans(store.worksites, isCurrent);
+}
+
+async function applyPendingStageChecks(isCurrent, wasReady) {
+  const worksiteResult = await restoreWorksitePlans(Object.fromEntries(PLANS.pendingWorksites), isCurrent);
   if (!worksiteResult || !isCurrent()) return;
   const restoredWorksites = worksiteResult.restored;
   let fulfilled = worksiteResult.fulfilled;
@@ -471,13 +585,11 @@ export async function restoreStagePlans() {
   PLANS.open = true; // the next write equals the store plus anything staged since, so nothing is lost
   if (!PLANS.pending.size) {
     PLANS.ready = true;
-    window.dispatchEvent(new CustomEvent('ceres:chain-plans-restored'));
+    if (!wasReady || restoredWorksites) window.dispatchEvent(new CustomEvent('ceres:chain-plans-restored'));
     persistStagePlans();
     renderCheckoutSurface();
     if (PLANS.dropped.length) stageToast(PLANS.dropped.map((item) => noticeMessage(catalogNotice('stage_plan_dropped', { name: item.name || 'A plan', reason: dropReasonText(item.reason) }))).join(' '), true);
-    else if (restoredWorksites) stageToast(noticeMessage(catalogNotice('stage_plans_restored', { count: restoredWorksites })));
     else if (fulfilled) stageToast(`${fulfilled} staged change${fulfilled === 1 ? ' was' : 's were'} already done — removed`);
-    if (boardRevealRetryQueued) schedulePendingWorksiteRetry();
     return;
   }
   // the expected card does not exist in the collection yet. Restore its kept
@@ -501,6 +613,7 @@ export async function restoreStagePlans() {
       if (row) { applyStageToRow(row, { force: true }); updateMountedRow(deedUid); }
     }
   }
+  const asked = new Map(PLANS.pending);
   const request = [...PLANS.pending.entries()].map(([planId, plan]) => ({
     key: planId, deed_uid: plan.deed_uid, group_id: plan.group_id, slot_index: plan.slot_index,
     action: plan.action, asset_ref: plan.asset_ref, evict_asset_ref: plan.evict_asset_ref || null,
@@ -508,48 +621,44 @@ export async function restoreStagePlans() {
   let verdicts;
   try {
     verdicts = await checkAllPlans(request);
+    if (isCurrent()) savedCheckNeedsCollection = false;
   } catch (error) {
-    if (isCurrent() && PLANS.account === account) {
-      PLANS.ready = true;
-      renderCheckoutSurface();
-      if (PLANS.pending.size) stageToast(noticeMessage(catalogNotice('stage_plans_unchecked', { count: PLANS.pending.size })), true);
-    }
-    return; // kept, not shown; checked again on the next load
+    if (isCurrent()) savedCheckNeedsCollection = error.code === 'collection_incomplete';
+    verdicts = []; // The saved intents stay in the store and the background check retries them.
   }
-  if (!isCurrent() || PLANS.account !== account || !PLANS.open) return; // the player changed meanwhile
+  if (!isCurrent() || !PLANS.open) return; // the player changed meanwhile
   let restored = restoredWorksites;
   const invalid = [];
   const touched = new Set();
   // every verdict is applied first, in one batch; the Changes surface renders once afterwards (below).
   batchCheckoutRenders(() => verdicts.forEach((liveVerdict) => {
     const plan = PLANS.pending.get(liveVerdict.key);
-    if (!plan) return;
-    PLANS.pending.delete(liveVerdict.key);
+    if (!plan || plan !== asked.get(liveVerdict.key)) return;   // removed or changed on another device meanwhile
     const verdict = keptPlanVerdict(plan, liveVerdict);
-    if (keptPlanIsFulfilled(plan, verdict)) { fulfilled += 1; return; }
+    if (!['ok', 'done', 'drop'].includes(verdict.verdict)) return;
+    if (CERES_STAGE.some(entry => planKey(entry) === liveVerdict.key)) {
+      PLANS.pending.delete(liveVerdict.key);
+      return;
+    }
+    if (keptPlanIsFulfilled(plan, verdict)) { PLANS.pending.delete(liveVerdict.key); fulfilled += 1; return; }
     if (verdict.verdict === 'ok') {
       if (verdict.action === 'stake' && plan.action === 'replace') { plan.action = 'stake'; plan.evict_asset_ref = null; } // healed
-      stageFromPlan(plan, verdict); restored += 1; touched.add(plan.deed_uid); return;
     }
-    if (verdict.verdict === 'drop') {
-      stageFromPlan(plan, verdict);
-      invalid.push(plan);
-      restored += 1;
-      touched.add(plan.deed_uid);
-    }
+    if (!stageFromPlan(plan, verdict)) return;
+    PLANS.pending.delete(liveVerdict.key);
+    if (verdict.verdict === 'drop') invalid.push(plan);
+    restored += 1;
+    touched.add(plan.deed_uid);
   }));
   PLANS.ready = true;
-  window.dispatchEvent(new CustomEvent('ceres:chain-plans-restored'));
+  if (!wasReady || restored) window.dispatchEvent(new CustomEvent('ceres:chain-plans-restored'));
   persistStagePlans();
   renderCheckoutSurface();
   if (invalid.length) {
     stageToast(`${invalid.length} kept plan ${invalid.length === 1 ? 'is' : 'are'} no longer valid. Open Changes to review and Undo ${invalid.length === 1 ? 'it' : 'them'}.`, true);
   } else if (fulfilled) {
     stageToast(`${fulfilled} staged change${fulfilled === 1 ? ' was' : 's were'} already done — removed`);
-  } else if (restored) {
-    stageToast(noticeMessage(catalogNotice('stage_plans_restored', { count: restored })));
   }
-  if (boardRevealRetryQueued) schedulePendingWorksiteRetry();
   // the changes are ready and listed first
   // each removal's live price fills in afterwards, so the button never drops its count while prices load.
   // each touched plot is refreshed once. The Changes surface re-renders when a price lands (prices fill in
@@ -580,29 +689,15 @@ export function activeChainPlans() {
 }
 // A16: wallet evidence belongs to the captured account and nonce, not the UI.
 export async function completeChainAttempt(account, id, nonce, txId) {
-  if (!txId) return;
-  return withStagedAccountLock(account, locked => {
-    if (!locked) throw new Error('Safe staged-plan locking is unavailable.');
-    const key = storeKey(account);
-    const stored = JSON.parse(localStorage.getItem(key) || 'null');
-    const plan = stored?.chains?.[id];
-    if (!plan?.combine || plan.combine.nonce !== nonce) return;
-    plan.combine = { ...plan.combine, tx_id: txId };
-    stored.revision = Number(stored.revision || 0) + 1;
-    localStorage.setItem(key, JSON.stringify(stored));
-    if (PLANS.account === account && CURRENT_PLAYER === account) {
-      PLANS.chains[id] = plan;
-      PLANS.revision = stored.revision;
-      PLANS.lastSig = null;
-    }
-  });
+  const plan = PLANS.account === account && PLANS.chains[id];
+  if (txId && plan?.combine?.nonce === nonce) plan.combine = { ...plan.combine, tx_id: txId };
 }
 
-export function saveChain(id, plan, { refresh = false, locked = false } = {}) {
-  if (!PLANS.open || !PLANS.ready || PLANS.account !== String(CURRENT_PLAYER || BOARD?.player || '').toLowerCase()) throw new Error('Wait for the saved plans to finish loading.');
+export function saveChain(id, plan, { refresh = false } = {}) {
+  if (!PLANS.open || !PLANS.ready || PLANS.account !== currentPlanAccount()) throw new Error('Wait for the saved plans to finish loading.');
   if (!PLANS.chains[id] && activeChainPlans().length >= 50) throw new Error('Keep at most 50 active upgrade plans.');
   PLANS.chains[id] = { ...plan, ...deriveChain(plan), updated_at: refresh ? plan.updated_at : new Date().toISOString() };
-  return locked ? persistStagePlansLocked() : persistStagePlans();
+  return persistStagePlans();
 }
 export function recordChainUnstake(entry, phase, txId, at = new Date().toISOString()) {
   const plan = PLANS.chains[entry.chain_id];

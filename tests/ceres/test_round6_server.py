@@ -204,7 +204,8 @@ def test_claimed_routing_run_replays_after_process_memory_loss(tmp_path):
         assert replayed["bundles"][bundle_id]["state"] == "claimed"
 
 
-def test_finalized_owner_excludes_old_tx_but_open_owner_blocks_repeat(tmp_path):
+def test_a_transaction_another_action_signed_is_never_offered_to_its_repeat(tmp_path):
+    """Since 1.16.2 the exact signature decides at once: the repeat used to be offered the other one's transaction until that one was final."""
     from datetime import datetime, timezone
     request = _request(tmp_path)
     a_ops = _ops("abcdefghij")
@@ -222,13 +223,34 @@ def test_finalized_owner_excludes_old_tx_but_open_owner_blocks_repeat(tmp_path):
                  "trx_id": tx, "op": a_ops[0]}]]
     confirm.retain_candidates(request, "alice", a_ops, a, page, action_id=a_id)
     open_b = confirm.retain_candidates(request, "alice", b_ops, b, page, action_id=b_id)
-    assert open_b["found"] == tx
+    assert open_b["found"] is None and all(item["tx_id"] != tx for item in open_b["matches"])
     def final(row):
         row["final"] = True
     ledger_update(request, "alice", a_ops, final, action_id=a_id, attempt=a)
     separated = confirm.retain_candidates(request, "alice", b_ops, b, page, action_id=b_id)
-    candidate = next(item for item in separated["matches"] if item["tx_id"] == tx)
-    assert candidate["excluded_final_owner"] is True
+    assert separated["found"] is None and all(item["tx_id"] != tx for item in separated["matches"])
+
+
+def test_a_deleted_final_action_still_keeps_its_transaction(tmp_path):
+    """Old final actions are deleted and leave only a tombstone: then the maintainer list alone keeps a repeated order from getting their transaction."""
+    from datetime import datetime, timezone
+    request = _request(tmp_path)
+    a_ops, b_ops, a, b, tx = _ops("abcdefghij"), _ops("klmnopqrst"), "a" * 16, "b" * 16, "3" * 40
+    a_id = ledger_update(request, "alice", a_ops, lambda row: confirm._apply_event(row, {"operations": a_ops}, 100, "begin", a),
+                         register_attempt=a, attempt=a)["action_id"]
+    b_id = ledger_update(request, "alice", b_ops, lambda row: confirm._apply_event(row, {"operations": b_ops}, 220, "begin", b),
+                         register_attempt=b, attempt=b)["action_id"]
+    page = [[1, {"timestamp": datetime.fromtimestamp(100, timezone.utc).isoformat(), "trx_id": tx, "op": a_ops[0]}]]
+    confirm.retain_candidates(request, "alice", a_ops, a, page, action_id=a_id)
+    path = confirm._ledger_path(request)
+    data = confirm._load(path)
+    assert a_id in data["__tx_owners__"].values()
+    data = {key: row for key, row in data.items() if not (isinstance(row, dict) and row.get("action_id") == a_id)}
+    data.setdefault("__final_actions__", {})[a_id] = {"at": 200}
+    confirm._store(path, data)
+    repeat = confirm.retain_candidates(request, "alice", b_ops, b, page, action_id=b_id)
+    kept = [item for item in repeat["matches"] if item["tx_id"] == tx]
+    assert repeat["found"] is None and [item["excluded_final_owner"] for item in kept] == [True]
 
 
 def test_unsafe_digest_migration_retracts_absence_and_keeps_tombstones(tmp_path):
@@ -428,3 +450,154 @@ def test_retained_first_hit_ends_duplicate_watch_only_after_complete_coverage():
     assert apply(row) == {"found": tx, "covered": True}
     expiry = row["attempts"]["b" * 16]["expiry"]
     assert expiry["status"] == "found" and expiry["tx_id"] == tx and expiry["covered"] is True
+
+
+def _signed(request, nonce, attempt, now, action_id=None, answered=True):
+    """One signing through the real ledger: begin and, when asked, the wallet's answer."""
+    ops = _ops(nonce)
+    out = ledger_update(request, "alice", ops, lambda row: confirm._apply_event(row, {"operations": ops}, now, "begin", attempt),
+                        register_attempt=attempt, attempt=attempt, action_id=action_id)
+    if answered:
+        ledger_update(request, "alice", ops, lambda row: confirm._apply_event(row, {"operations": ops}, now, "answered", attempt),
+                      attempt=attempt, action_id=out["action_id"])
+    return out
+
+
+def test_an_action_signed_twice_does_not_stop_the_search_for_the_others(tmp_path):
+    import json
+    import time
+    from datetime import datetime, timezone
+    request, now, tx = _request(tmp_path), time.time(), "3" * 40
+    twice = _signed(request, "abcdefghij", "a" * 16, now)
+    _signed(request, "klmnopqrst", "b" * 16, now, twice["action_id"])
+    wanted = _signed(request, "mnopqrstuv", "c" * 16, now, answered=False)
+    page = [[1, {"timestamp": datetime.fromtimestamp(now + 5, timezone.utc).isoformat(), "trx_id": tx, "op": _ops("mnopqrstuv")[0]}]]
+    confirm.retain_account_page(request, "alice", page)
+    saved = json.loads((tmp_path / "confirm_ledger.json").read_text())
+    assert saved[f"alice:action:{wanted['action_id']}"]["found"] == tx
+    assert saved["__tx_owners__"][f"alice:{tx}"] == wanted["action_id"]
+
+
+def test_many_earlier_signings_do_not_use_up_the_quick_reads(tmp_path, monkeypatch):
+    clock = SimpleNamespace(now=1_000_000.0)
+    monkeypatch.setattr(confirm, "time", SimpleNamespace(time=lambda: clock.now))
+    request = _request(tmp_path)
+    for index in range(60):
+        assert _signed(request, f"n{index:09d}", f"{index:016x}", clock.now)["overflow"] is False
+        clock.now += 60
+    # A burst within the same moments is still held back, and is free again once those reads are over.
+    burst = [_signed(request, f"b{index:09d}", f"b{index:015x}", clock.now)["overflow"] for index in range(40)]
+    assert burst[0] is False and burst[-1] is True
+    clock.now += 3700
+    assert _signed(request, "zzzzzzzzzz", "f" * 16, clock.now)["overflow"] is False
+
+
+def test_reservations_from_before_the_rule_end_and_the_search_goes_on():
+    budget = _budget()
+    budget["fast_remaining"] = {f"old{index}": 10 for index in range(36)}
+    row = {"action_id": "a" * 32, "attempts": {"a": {"first_at": 0, "fast_anchor": 0, "fast_index": 0, "read_mode": "fast"}}}
+    confirm._trim_account_budget(budget, 0)
+    assert len(budget["fast_remaining"]) == 36
+    confirm._trim_account_budget(budget, confirm.FAST_RESERVE_S)
+    assert budget["fast_remaining"] == {} == budget["fast_expires"]
+    assert confirm._account_read_plan(row, budget, "a", 200)["read"] == "tail"
+
+
+def test_a_repeated_action_is_not_credited_with_the_other_ones_transaction(tmp_path):
+    import json
+    import time
+    from datetime import datetime, timezone
+    request, now, tx = _request(tmp_path), time.time(), "4" * 40
+    silent = _signed(request, "abcdefghij", "a" * 16, now, answered=False)
+    later_ops = _ops("klmnopqrst")
+    later = _signed(request, "klmnopqrst", "b" * 16, now)
+    ledger_update(request, "alice", later_ops,
+                  lambda row: confirm._apply_event(row, {"operations": later_ops, "begin_token": later["begin_token"]}, now, "answered", "b" * 16),
+                  attempt="b" * 16, action_id=later["action_id"], wallet_tx_id=tx)
+    page = [[1, {"timestamp": datetime.fromtimestamp(now + 5, timezone.utc).isoformat(), "trx_id": tx, "op": later_ops[0]}]]
+    confirm.retain_account_page(request, "alice", page)
+    saved = json.loads((tmp_path / "confirm_ledger.json").read_text())
+    first, second = (saved[f"alice:action:{item['action_id']}"] for item in (silent, later))
+    assert not first.get("found") and not first.get("disputed")
+    assert second["found"] == tx and not second.get("disputed")
+
+
+def test_a_shared_page_is_read_once_before_the_lock_whatever_the_number_of_open_actions(tmp_path, monkeypatch):
+    """Every account shares the ledger lock: comparing inside it made other players' begins miss their 2.5 s."""
+    import time
+    from datetime import datetime, timezone
+    request, now, amount = _request(tmp_path), time.time(), 30
+    for index in range(amount):
+        _signed(request, f"n{index:09d}", f"{index:016x}", now)
+    page = [[index, {"timestamp": datetime.fromtimestamp(now + 5, timezone.utc).isoformat(), "trx_id": f"{index + 1:040x}",
+                     "op": _ops(f"p{index:09d}")[0]}] for index in range(50)]
+    calls = {"page": 0, "locked": 0}
+    canonical, semantic, load = confirm._canonical, confirm._semantic, confirm._load
+    state = {"locked": False}
+
+    def counted(function):
+        def call(*args):
+            calls["locked" if state["locked"] else "page"] += 1
+            return function(*args)
+        return call
+
+    def loaded(path):
+        state["locked"] = True
+        return load(path)
+    monkeypatch.setattr(confirm, "_canonical", counted(canonical))
+    monkeypatch.setattr(confirm, "_semantic", counted(semantic))
+    monkeypatch.setattr(confirm, "_load", loaded)
+    confirm.retain_account_page(request, "alice", page)
+    assert calls["page"] <= 3 * len(page)          # once for the page, not once per action
+    assert calls["locked"] <= 6 * amount           # each action's own operations only, not the page again
+
+
+def test_late_answers_never_reserve_more_quick_reads_than_the_hour_allows(tmp_path, monkeypatch):
+    clock = SimpleNamespace(now=1_000_000.0)
+    monkeypatch.setattr(confirm, "time", SimpleNamespace(time=lambda: clock.now))
+    request = _request(tmp_path)
+
+    def used():
+        budget = confirm._load(confirm._ledger_path(request))["__accounts__"]["alice"]
+        return len(budget["fast_calls"]) + sum(budget["fast_remaining"].values())
+    early = [_signed(request, f"a{index:09d}", f"a{index:015x}", clock.now, answered=False) for index in range(18)]
+    assert used() == 360
+    clock.now += confirm.EXPIRY_AFTER_S + 1
+    for index in range(18):
+        assert _signed(request, f"b{index:09d}", f"b{index:015x}", clock.now, answered=False)["overflow"] is False
+    for index, begun in enumerate(early):
+        ops, attempt = _ops(f"a{index:09d}"), f"a{index:015x}"
+        ledger_update(request, "alice", ops, lambda row: confirm._apply_event(row, {"operations": ops}, clock.now, "answered", attempt),
+                      attempt=attempt, action_id=begun["action_id"])
+        assert used() <= 360
+
+
+def test_an_attempt_without_quick_reads_is_asked_back_at_the_slow_pace():
+    row = {"action_id": "a" * 32, "first_seen": 0, "attempts": {"a": {"first_at": 0, "fast_anchor": 0, "fast_index": 0, "read_mode": "fast"}}}
+    assert confirm._next_in(row, "a", 1, {}) > confirm.RECHECK_S
+    assert confirm._next_in(row, "a", 0, {"fast_remaining": {"a" * 32 + ":a": 5}}) == 0
+
+
+def test_a_budget_that_began_with_another_kind_of_read_can_search():
+    budget = {"by_id_calls": [1]}
+    row = {"action_id": "a" * 32, "attempts": {"a": {"first_at": 0, "read_mode": "overflow"}}}
+    assert confirm._account_read_plan(row, budget, "a", 10)["read"] == "tail"
+
+
+def test_two_equal_actions_never_share_one_transaction_whichever_is_compared_first(tmp_path):
+    """1.16.2: two equal work orders differ only in their nonce. One reached Hive, neither wallet answer had an id."""
+    import json
+    import time
+    from datetime import datetime, timezone
+    now, tx = time.time(), "5" * 40
+    for number, order in enumerate((("abcdefghij", "klmnopqrst"), ("klmnopqrst", "abcdefghij"))):
+        folder = tmp_path / str(number)
+        folder.mkdir()
+        request = _request(folder)
+        ids = {nonce: _signed(request, nonce, letter * 16, now, answered=False)["action_id"] for nonce, letter in zip(order, "ab")}
+        page = [[1, {"timestamp": datetime.fromtimestamp(now + 5, timezone.utc).isoformat(), "trx_id": tx, "op": _ops("abcdefghij")[0]}]]
+        confirm.retain_account_page(request, "alice", page)
+        ledger = json.loads(confirm._ledger_path(request).read_text())
+        found = {row["action_id"]: row.get("found") for key, row in ledger.items() if key.startswith("alice:action:")}
+        assert found[ids["abcdefghij"]] == tx
+        assert not found[ids["klmnopqrst"]]

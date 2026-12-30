@@ -125,11 +125,14 @@ STATIC = Path(__file__).parents[2] / "ceres" / "static"
 # Flips to STATIC / "staging.js" at M3, STATIC / "operations.js" at M7
 # (campaign plan §15 ruling 6a) -- never guessed ahead of the move.
 ENTRY = STATIC / "app.js"
+# Staged changes live on the production server (28 Dec 2026). The sandbox gets a small stand-in, so a test can stage and sign without a server. The real rules are tested
+# against the real server code in test_changes_store.py, test_signing_rights.py and test_changes_store_client.py.
+FAKE_ATLAS = Path(__file__).with_name("fake_atlas.js")
 
 # Matches a generated `import { a, b } from './x.js';` line -- split.py's own
 # output syntax, mirrors verify_split.py's GENERATED_IMPORT.
 _GENERATED_IMPORT = re.compile(
-    r"^import \{[^}]*\} from '\./([A-Za-z0-9_-]+)\.js';$",
+    r"^import (?:\{[^}]*\} from )?'\./([A-Za-z0-9_-]+)\.js';[ \t]*(?://[^\n]*)?$",   # also `import './x.js'; // why it is first`
     re.MULTILINE,
 )
 # Matches the `export ` prefix split.py adds ahead of a declaration keyword
@@ -283,7 +286,7 @@ const context = {
   // URL: wallet.js's walletLogo() builds a `new URL(...)` to resolve vendor asset paths; the sandbox
   // previously exposed URLSearchParams only.
   URL,
-  crypto: require("node:crypto").webcrypto,   // the OPTIONAL Posting-key login and the player's own server space (root routing setup, later staged changes).: the optional login hashes and draws random bytes in the page
+  crypto: require("node:crypto").webcrypto,   // the wallet whose name and logo a sign-in label shows -- the remembered choice, else Keychain (the default), whatever the browser offers.: the optional login hashes and draws random bytes in the page
   TextEncoder,
   AbortController,
   AbortSignal,
@@ -306,7 +309,7 @@ const context = {
   clearTimeout,
   requestAnimationFrame: window.requestAnimationFrame,
   cancelAnimationFrame: window.cancelAnimationFrame,
-  setInterval,
+  setInterval: (...args) => { const timer = setInterval(...args); timer.unref?.(); return timer; },   // refresh-reset.js runs one for good; it must not keep a test open
   clearInterval,
   Intl,
   Date,
@@ -398,6 +401,7 @@ def run_in_module_context(
     script = f"""
 const vm = require('node:vm');
 {setup}
+{_LOGGED_IN_JS}
 const __ceresModuleSource = require('node:fs').readFileSync(0, 'utf8');
 // __ceresModuleSource is now the WHOLE graph's scoped, syntax-stripped source
 // (read_entry_source), not just `entry`'s own file; `filename` here
@@ -405,12 +409,32 @@ const __ceresModuleSource = require('node:fs').readFileSync(0, 'utf8');
 // is harmless -- it does not claim the concatenated text literally lives at
 // that path on disk.
 vm.runInNewContext(__ceresModuleSource, context, {{filename: {_js_string_literal(str(entry))}}});
+vm.runInNewContext(require('node:fs').readFileSync({_js_string_literal(str(FAKE_ATLAS))}, 'utf8'), context, {{filename: 'fake_atlas.js'}});
 context.process = process;
 vm.runInNewContext({_js_string_literal(body_js)}, context, {{filename: 'vm_context body_js'}});
 """
-    return subprocess.run(
-        ["node", "-e", script], input=source, check=check, capture_output=True, text=True
-    )
+    result = subprocess.run(["node", "-e", script], input=source, capture_output=True, text=True)
+    if check and result.returncode:
+        # The bare CalledProcessError prints this whole script and hides Node's own message.
+        print(result.stderr[-4000:])
+        raise subprocess.CalledProcessError(result.returncode, ["node", "-e", "<script>"], result.stdout, result.stderr)
+    return result
+
+
+# Every signing screen needs the one Ceres login (28 Dec 2026), so the sandbox is logged in as the player it shows, with the wallet the test chose. A test
+# about the login itself sets `context.__loggedOut = true`, or seeds `ceres:login:v2` itself.
+_LOGGED_IN_JS = """
+if (!context.__loggedOut && typeof context.localStorage?.getItem === 'function' && !context.localStorage.getItem('ceres:login:v2')) {
+  const account = String(new URLSearchParams(context.location?.search || '').get('player') || context.CURRENT_PLAYER || 'alice').toLowerCase();
+  try { context.localStorage.setItem('ceres:login:v2', JSON.stringify({ account, wallet: '', expires: Date.now() + 864e5, latest: Date.now() + 864e5 })); } catch (_) {}
+  // The page asks once who is logged in. A test's own fetch stub never sees that read: several hand out their answers in order.
+  const own = context.fetch;
+  if (typeof own === 'function') {
+    context.fetch = (url, ...rest) => (String(url?.url || url).split('?')[0] === '/api/auth/session' ? Promise.resolve({ ok: true, status: 204 }) : own(url, ...rest));
+    if (context.window?.fetch === own) context.window.fetch = context.fetch;
+  }
+}
+"""
 
 
 def _js_string_literal(value: str) -> str:

@@ -181,8 +181,9 @@ def test_confirmation_toast_and_settle_are_never_gated_on_overlay_visibility() -
     next_branch = source.index("\n    } else", confirmed_start)
     confirmed_branch = source[confirmed_start:next_branch]
     assert "stageToast(" in confirmed_branch
+    assert "getElementById('combine-dialog-overlay')?.hidden !== false) stageToast(" in confirmed_branch
     assert "settleCombineRefresh(" in confirmed_branch
-    # Neither call may be wrapped in a condition that reads overlay.hidden
+    # The pop-up is only for a player who closed the window (maintainer, 30 Dec 2026); the board update runs either way
     # closeCombineDialog() only ever sets DOM/global state, never cancels the
     # in-flight fetch this function is awaiting, so both must fire unconditionally.
-    assert ".hidden" not in confirmed_branch
+    assert confirmed_branch.count(".hidden") == 1
