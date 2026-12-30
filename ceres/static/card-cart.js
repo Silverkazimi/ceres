@@ -14,8 +14,9 @@ import { countdownText } from './countdown.js';
 import {
   cartAdd, cartApplyCheck, cartCheckFromPrint, cartClear, cartCountForPrint, cartGroups, cartHas, cartHasAll, cartLoad,
   cartMaxGroups, cartPrintId, cartPrintParts, cartRemove, cartRemoveGroup, cartStore, cartTotals, cmLevelBundles, cmMaxedPick,
-  cmRowState,
+  cmRowState, cartAdoptGuest, cartStorageKey,
 } from './card-cart-model.js';
+import { hasLogin } from './login-state.js';
 
 const DEC_ICON = '/static/assets/land/token-dec.png';
 const PRINT_TTL_MS = 60000;
@@ -692,12 +693,27 @@ async function onTileAddMax(button, row) {
   }
 }
 
+const adoptGuestCart = () => Boolean(cart.player) && hasLogin(cart.player) && cartAdoptGuest(storage(), cart.player);
+// The saved cart changed outside this page's own buttons: another tab, or the guest cart that moved in with a login.
+function rereadCart() {
+  cart.state = cartLoad(storage(), cart.player);
+  syncCount();
+  syncTiles();
+  syncMenuFoot();
+  if (isOpen('cm-cart-overlay')) renderCart();
+}
+
 export function initCart(deps) {
   cart.deps = deps;
   cart.player = deps.player ? deps.player() : null;
+  adoptGuestCart();
   cart.state = cartLoad(storage(), cart.player);
   syncCount();
   $('cm-cart-btn')?.addEventListener('click', () => cartOpenCart());
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('storage', (event) => { if (event.key === cartStorageKey(cart.player)) rereadCart(); });
+    window.addEventListener('ceres:login-changed', () => { if (adoptGuestCart()) rereadCart(); });
+  }
   const grid = $('cm-grid');
   if (!grid || !grid.addEventListener) return;
   grid.addEventListener('click', (event) => {

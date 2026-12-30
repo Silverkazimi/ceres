@@ -43,6 +43,7 @@ def test_phase_zero_inventory_has_a_producer_or_explicit_reachability_dispositio
         "worksite_swap_sps_pool_share": "dead: only unquoted prose mentions exist, not a product producer",
         "checkout_cooldown_blocked": "dead: a cooling staged card is shown by the 'Waiting' chip (cooldownReasonFragment); only a comment quotes the code",
         "removal_estimate_provisional": "dead: no producer or quoted product use exists in ceres",
+        "stage_plans_unchecked": "dead: saved changes that cannot be checked yet are counted in Changes as 'awaiting validation' and retried",
         "stage_plans_changed_elsewhere": "dead: another tab's staged edits are merged into this tab (stage-plans.js) instead of announced",
     }
     assert set(disposition) <= set(NOTICE_REGISTRY)

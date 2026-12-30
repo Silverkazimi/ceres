@@ -1,47 +1,5 @@
 # Changelog
 
-## 1.6.6
-
-- Keep the last plot columns visible when a Planning calculation fails.
-
-## 1.6.5
-
-- Closing a plot also closes its worker picker and restores the board header and sidebar.
-
-## 1.6.4
-
-- Complete the official public title icon sources.
-- Repair offline browser fixtures for signing, routing, Planning and terrain controls.
-
-## 1.6.3
-
-- Fit compact desktop tables, keep large plot rosters stable while opening, and reuse cached idle cards when changing board modes.
-- Improve splinter icon contrast, supply the public Grain icon source, and update browser checks for the current picker and signing flows.
-
-## 1.6.2
-
-- Fix acceptance of Fill Plot proposals and add Monster and Summoner filters.
-
-## 1.6.1
-
-- Fill more building slots with low-base-PP cards while targeting the current building and foreman cap.
-- Add a Foreman filter and badge, and keep Boostable PP separate from worker tags.
-
-## 1.6.0
-
-- Set optional minimum and maximum worker base PP in Fill Plot.
-
-## 1.5.22
-
-- Fit board columns on compact desktop widths.
-- Keep large worksite plot geometry stable during loading and reuse the worker cache across view changes.
-- Repair browser coverage for the current picker and signing flows, and add an official public source for the Grain icon.
-
-## 1.5.21
-
-- Improve terrain badge and splinter icon contrast, including in the light and wood themes.
-- Update browser coverage for terrain controls, plot reveal, Boostable PP, and worker staging.
-
 ## 1.5.20
 
 - Improve terrain badge contrast and accessible picker filter names.

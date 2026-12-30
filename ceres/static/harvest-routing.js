@@ -49,35 +49,11 @@ const routingRuleApplies = (rule, scope) => scope.kind === 'all' || rule.source_
 export function hasSavedHarvestRouting() { return false; }
 
 export function createHarvestRouting({ player, scope, receipts = [], activeRunId = null, onRender, onBack, onDone, onHarvest, isCurrent }) {
-  const storageKey = `ceres:harvest-routing:v1:${player}`;
   const S = { data: null, preview: null, run: null, otherRun: null, adopted: false, review: null, selectedMemberIds: new Set(), selectionInitialized: false, error: '', busy: false, editingRun: false, rules: [], reserves: [], slippage: '2.5', phase: receipts.length ? 'after' : 'before', signatureUpdates: [], chainActive: false };
   const stopBalanceListener = onBalancesChanged(({ assets }) => { if (isCurrent() && !S.busy && !S.chainActive && assets.some(a => ['DEC', 'SPS', 'GRAIN', 'WOOD', 'STONE', 'IRON', 'RESEARCH', 'AURA'].includes(a))) api('state').then(data => { if (isCurrent() && !S.busy && !S.chainActive) { S.data = data; onRender(); } }).catch(() => {}); }, { player });
-  let migratedLegacyDecSource = false;
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
-    if (Array.isArray(saved.rules)) S.rules = saved.rules.filter((r) => r && typeof r === 'object' && routingRuleApplies(r, scope)).slice(0, 100);
-    if (Array.isArray(saved.reserves)) S.reserves = saved.reserves.filter((r) => r && typeof r === 'object').slice(0, 600);
-    if (typeof saved.slippage === 'string') S.slippage = saved.slippage;
-    S.rules.forEach(rule => {
-      delete rule.include_existing_inventory;
-      if (rule.slippage == null) rule.slippage = S.slippage;
-      if (rule.kind === 'liquidity' && rule.dec_source === 'harvest') {
-        rule.dec_source = 'wallet';
-        migratedLegacyDecSource = true;
-      }
-    });
-  } catch (_) { S.error = 'Saved routing preferences could not be read.'; }
-  const save = () => {
-    try {
-      const current = JSON.parse(localStorage.getItem(storageKey) || '{}');
-      const outsideScope = Array.isArray(current.rules) ? current.rules.filter(rule => rule && typeof rule === 'object' && !routingRuleApplies(rule, scope)) : [];
-      localStorage.setItem(storageKey, JSON.stringify({ rules: [...outsideScope, ...S.rules], reserves: S.reserves, slippage: S.slippage }));
-    }
-    catch (_) { throw new Error('Site storage is unavailable. Routing preferences could not be saved.'); }
-  };
-  if (migratedLegacyDecSource) {
-    try { save(); } catch (error) { S.error = error.message; }
-  }
+  // (): routing is stored on the production server only; this older screen keeps its routes for the open window and never reads or writes this browser's storage.
+  const save = () => {};
+
   const scopeKey = value => value?.kind === 'regions' ? `regions:${[...new Set(value.region_uids || [])].sort().join(',')}` : value?.kind;
   const scopeLabel = value => value?.kind === 'regions' ? (value.region_uids || []).map(regionLabel).join(', ') : 'All regions';
   function selectSavedRun(history) {

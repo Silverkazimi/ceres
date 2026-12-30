@@ -1,18 +1,14 @@
-"""  alert animation obeys the motion and theme contracts."""
+"""The Changes button carries no state colour or pulse: its count bubble is enough (maintainer, 2026-12-25)."""
 from pathlib import Path
-import re
 
-ROOT = Path(__file__).parents[2]
-CSS = (ROOT / 'ceres/static/ceres.css').read_text()
-PULSE = (ROOT / 'ceres/static/pulse-sync.js').read_text()
+STATIC = Path(__file__).parents[2] / 'ceres/static'
 
 
-def test_ready_keyframe_animates_opacity_only_and_syncs_with_stage_pulses():
-    match = re.search(r'@keyframes\s+changes-ready-pulse\s*\{([^}]+)\}', CSS)
-    assert match and 'opacity' in match.group(1)
-    assert not re.search(r'\b(transform|box-shadow|filter|background|color)\s*:', match.group(1))
-    assert "'changes-ready-pulse'" in PULSE
-    assert re.search(r'prefers-reduced-motion:\s*reduce[^}]*\{[^}]*animation:\s*none;[^}]*opacity:\s*\.6', CSS)
-    assert '--ready-alert: color-mix(in srgb, var(--ok) 70%, var(--hi))' in CSS
-    assert '[data-theme="light"], [data-theme="wood"] { --ready-alert: var(--ok); }' in CSS
-    assert 'transition: box-shadow' not in CSS[CSS.index('/* the fixed Changes controls'):]
+def test_changes_button_has_no_state_colour_and_ready_text_keeps_its_theme_token():
+    css = (STATIC / 'ceres.css').read_text()
+    for name in ('ceres.css', 'buttons.css', 'checkout.js', 'pulse-sync.js'):
+        text = (STATIC / name).read_text()
+        for gone in ('is-changes-ready', 'is-changes-waiting', 'changes-ready-pulse', "'is-ready-alert'"):
+            assert gone not in text, (name, gone)
+    assert '--ready-alert: color-mix(in srgb, var(--ok) 70%, var(--hi))' in css
+    assert '[data-theme="light"], [data-theme="wood"] { --ready-alert: var(--ok); }' in css

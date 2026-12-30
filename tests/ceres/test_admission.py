@@ -37,6 +37,7 @@ def test_four_plus_one_and_other_account_are_immediate():
 fetch=async url=>{if (url.includes('/api/confirm/intent')) return beginReply(); throw Error('unnecessary inclusion wait');};
 await BroadcastGate.broadcast('alice',ops(4,'a'));
 await BroadcastGate.broadcast('ALICE',ops(1,'b'));
+setLogin({ account: 'bob', wallet: 'keychain' });   // another account signs only after its own login
 await BroadcastGate.broadcast('bob',ops(4,'c'));
 if(calls!==3) throw Error('missing wallet requests');
 })().then(()=>process.exit(0), e=>{console.error(e);process.exit(1)});

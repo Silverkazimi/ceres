@@ -10,6 +10,7 @@ import random
 import re
 import string
 from collections.abc import Iterable
+from decimal import Decimal
 from typing import Any
 
 from fides.op import Op
@@ -32,6 +33,8 @@ CUSTOM_JSON_ID = "sm_stake_change"
 WORKSITE_CHANGE_OP_ID = "sm_land_operation"
 PLACE_WORK_ORDER_OP_ID = "sm_place_work_order"
 CLAIM_WORK_ORDERS_OP_ID = "sm_claim_work_orders"
+SET_BUILDING_PROPS_OP_ID = "sm_set_building_props"
+BUILDING_BOX_COST = {1: 1, 2: 3}
 
 # Every terrain supports exactly one natural resource; the three higher-tier worksites are
 # terrain-free (support.splinterlands.com's per-resource FAQs, 2026-08-26). Duplicated here
@@ -365,7 +368,7 @@ def worksite_change_op(
 
 def building_construction_op(
     deed_uid: str, region_uid: str, bldg_type: str, target_level: int, *,
-    account: str, time_crystals: int = 0, bib: str | None = None,
+    account: str, time_crystals: int = 0, bib: int | None = None,
     specialization: str | None = None, app: str,
 ) -> Op:
     """Build a validated Land 1.99 building construction/upgrade operation."""
@@ -382,6 +385,8 @@ def building_construction_op(
         raise LandOpError("target level is absent from the static building config")
     if not isinstance(time_crystals, int) or isinstance(time_crystals, bool) or time_crystals < 0:
         raise LandOpError("time_crystals must be a non-negative integer")
+    if bib is not None and (type(bib) is not int or bib != BUILDING_BOX_COST.get(target_level) or time_crystals):
+        raise LandOpError("Use one Building in a Box for level 1 or three for level 2, without Time Crystals.")
     if not deed_uid or not region_uid or not account:
         raise LandOpError("deed_uid, region_uid and account are required")
     if specialization is not None and not building.get("can_specialize"):
@@ -444,8 +449,21 @@ def worksite_cancel_op(
     return Op(operation_id=WORKSITE_CHANGE_OP_ID, required_auths=[], required_posting_auths=[account], json_payload=payload)
 
 
+def is_blueprint_symbol(symbol: str) -> bool:
+    return re.fullmatch(r"(DISPENSARY|ASSEMBLY|AURA|MILL|SAWMILL|FOUNDRY|FURNACE|TOWER)\.L[1-5]", symbol) is not None
+
+
+def valid_work_order_quantity(symbol: str, qty: int | float) -> bool:
+    if is_blueprint_symbol(symbol):
+        if type(qty) not in (int, float) or not 1 <= qty <= 100000:
+            return False
+        milliunits = Decimal(str(qty)) * 1000
+        return milliunits == milliunits.to_integral_value()
+    return type(qty) is int and 1 <= qty <= 100000
+
+
 def place_work_order_op(
-    *, account: str, app: str, plot_id: int, symbol: str, qty: int,
+    *, account: str, app: str, plot_id: int, symbol: str, qty: int | float,
     time_crystals: int = 0, source_region_uid: str | None = None,
     dest_region_uid: str | None = None, max_rent_int: int | None = None,
     max_end_date: str | None = None,
@@ -458,8 +476,12 @@ def place_work_order_op(
         raise LandOpError("plot_id must be a positive integer")
     if not isinstance(symbol, str) or not symbol:
         raise LandOpError("symbol must be a non-empty string")
-    if not isinstance(qty, int) or isinstance(qty, bool) or not 1 <= qty <= 100000:
+    if not valid_work_order_quantity(symbol, qty):
+        if is_blueprint_symbol(symbol):
+            raise LandOpError("Blueprint quantity must be from 1 through 100000, with up to three decimals.")
         raise LandOpError("qty must be an integer from 1 through 100000")
+    if is_blueprint_symbol(symbol):
+        dest_region_uid = None
     if not isinstance(time_crystals, int) or isinstance(time_crystals, bool) or not 0 <= time_crystals <= 1000000000:
         raise LandOpError("time_crystals must be an integer from 0 through 1000000000")
     for field, value in (("source_region_uid", source_region_uid), ("dest_region_uid", dest_region_uid)):
@@ -491,6 +513,36 @@ def claim_work_orders_op(*, account: str, app: str, bldg_mode: str) -> Op:
         operation_id=CLAIM_WORK_ORDERS_OP_ID, required_auths=[], required_posting_auths=[account],
         json_payload={"bldg_mode": bldg_mode, "app": app, "n": _nonce()},
     )
+
+
+# Field in the operation -> smallest and largest value the game's own form accepts.
+BUILDING_RENT_LIMITS = {"min_items_in_work_order": (1, 100000), "max_items_in_work_order": (1, 100000), "max_work_order_hours": (24, 8760)}
+MAX_RENT_PERMILLE = 500
+
+
+def set_building_props_op(*, account: str, app: str, plot_id: int, changes: dict[str, Any]) -> Op:
+    """Build the game's observed `sm_set_building_props` payload: one building and only the settings that change.
+
+    `rent_percent` is given in thousandths and sent as the game's client does: a fraction as text with three decimals."""
+    if not isinstance(account, str) or not account:
+        raise LandOpError("account must be a non-empty string")
+    app = _validate_app(app)
+    if type(plot_id) is not int or plot_id <= 0:
+        raise LandOpError("plot_id must be a positive integer")
+    if not changes:
+        raise LandOpError("No setting changes.")
+    payload: dict[str, Any] = {"plot_ids": [plot_id]}
+    for field, value in changes.items():
+        if field == "is_rentable" and type(value) is bool:
+            payload[field] = value
+        elif field == "rent_percent" and type(value) is int and 0 <= value <= MAX_RENT_PERMILLE:
+            payload[field] = f"{value / 1000:.3f}"
+        elif field in BUILDING_RENT_LIMITS and type(value) is int and BUILDING_RENT_LIMITS[field][0] <= value <= BUILDING_RENT_LIMITS[field][1]:
+            payload[field] = value
+        else:
+            raise LandOpError(f"{field} is not a valid building setting")
+    return Op(operation_id=SET_BUILDING_PROPS_OP_ID, required_auths=[], required_posting_auths=[account],
+              json_payload={**payload, "app": app, "n": _nonce()})
 
 
 def plan_to_ops(

@@ -294,16 +294,26 @@ const boardPlanningActive = () => document.body.dataset.boardMode === 'planning'
 const updateMountedRow = (uid) => calls.push(`row:${uid}`);
 const syncCloseAll = () => {};
 const renderCheckoutSurface = () => {};
+const matchesBadge = (row) => row.badges?.includes('new-badge');
 const renderTable = () => {
   calls.push('table');
-  CURRENT_ROWS = BOARD.plots.filter(row => row.badges?.includes('new-badge'));
+  CURRENT_ROWS = BOARD.plots.filter(matchesBadge);
 };
-  for (const mode of ['live', 'planning']) {
+// Speed review #4: the real helper re-runs the filter and keeps the mounted rows when the listing is unchanged.
+const filteredListUnchanged = () => {
+  const next = BOARD.plots.filter(matchesBadge);
+  if (next.length !== CURRENT_ROWS.length || next.some((row, index) => row.deed_uid !== CURRENT_ROWS[index].deed_uid)) return false;
+  next.forEach((row, index) => { CURRENT_ROWS[index] = row; });
+  return true;
+};
+  // live: the loaded badge brings the plot into the filtered view, so Live re-filters.
+  // live-kept: the plot was already listed and stays listed, so only its row is redrawn (no rebuild).
+  for (const mode of ['live', 'live-kept', 'planning']) {
     calls.length = 0;
-    document.body.dataset.boardMode = mode;
-    const old = { deed_uid: 'plot-1', assets_loaded: true, badges: [] };
+    document.body.dataset.boardMode = mode === 'planning' ? 'planning' : 'live';
+    const old = { deed_uid: 'plot-1', assets_loaded: true, badges: mode === 'live-kept' ? ['new-badge'] : [] };
     BOARD = { player: CURRENT_PLAYER, plots: [old] };
-    CURRENT_ROWS = [old];
+    CURRENT_ROWS = mode === 'live' ? [] : [old];
     EXPANDED_ROWS.add('plot-1');
     EXPANDED_DATA_LOADED.delete('plot-1');
     await loadPlotDetail(old);
@@ -311,6 +321,9 @@ const renderTable = () => {
     if (mode === 'live') {
       if (calls.filter(call => call === 'table').length !== 1 || CURRENT_ROWS[0] !== BOARD.plots[0])
         throw new Error(`Live did not re-filter the active badge view: ${calls}`);
+    } else if (mode === 'live-kept') {
+      if (calls.includes('table') || calls.filter(call => call === 'row:plot-1').length !== 1 || CURRENT_ROWS[0] !== BOARD.plots[0])
+        throw new Error(`An unchanged listing should redraw only its row, with the fresh row object: ${calls}`);
     } else if (calls.includes('table') || calls.filter(call => call === 'row:plot-1').length !== 1) {
       throw new Error(`Planning should update only its mounted row: ${calls}`);
     }
@@ -319,3 +332,44 @@ const renderTable = () => {
 """
     result = _run_node(script)
     assert result.returncode == 0, result.stderr
+
+
+def test_land_board_filters_restore_from_storage_by_account() -> None:
+    from .vm_context import run_in_module_context
+
+    run_in_module_context(r"""
+      document.documentElement.dataset = {};
+      CURRENT_PLAYER = 'alice';
+      const text = {id: 'text-filter', value: '041-05'};
+      const staged = {id: 'staged-only', checked: true};
+      const makeSelect = (id) => ({
+        id, multiple: true, options: ['', 'first', 'second', 'third'].map(value => ({value, selected: value === 'first' || value === 'third'})),
+        get selectedOptions() { return this.options.filter(option => option.selected); },
+      });
+      const categories = ['rarity-filter', 'terrain-filter', 'resource-filter', 'status-filter'].map(makeSelect);
+      const controls = [text, staged, ...categories];
+      document.getElementById = id => controls.find(control => control.id === id);
+      for (const control of controls) saveBoardFilter(control);
+      const accountKey = boardFilterStoreKey();
+
+      text.value = '';
+      staged.checked = false;
+      for (const select of categories) setSelectValues(select, ['second']);
+      boardFilterChoices.clear();
+      restoreBoardFilterChoices();
+      if (text.value !== '041-05' || !staged.checked) throw Error('Text or Staged only lost after reloading');
+      for (const select of categories) {
+        if (selectValues(select).join(',') !== 'first,third') throw Error('Selection lost: ' + select.id);
+      }
+
+      CURRENT_PLAYER = 'bob';
+      restoreBoardFilterChoices();
+      if (text.value || staged.checked || categories.some(select => selectValues(select).length))
+        throw Error('Filter selections leaked into another account');
+      CURRENT_PLAYER = 'alice';
+      writeBoardFilterChoices(accountKey, {});
+      boardFilterChoices.clear();
+      restoreBoardFilterChoices();
+      if (text.value || staged.checked || categories.some(select => selectValues(select).length))
+        throw Error('Clear all failed to clear saved filters');
+    """, entry=STATIC / "board.js")
