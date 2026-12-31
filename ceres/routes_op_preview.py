@@ -34,7 +34,7 @@ from . import combine_evidence
 from . import capture_freshness
 from .board import load_details_by_id, project_board, project_single_plot
 from .card_browser import plot_label
-from .op_preview import PreviewValidationError, build_preview
+from .op_preview import PreviewValidationError, build_preview, place_runis_by_live_plots, runi_place_in_collection
 from .worksite_broadcast import build_worksite_cancel_preview, build_worksite_completion_preview, build_worksite_preview
 from .building_broadcast import build_building_preview, build_work_order_preview, building_dec_funding, building_material_funding, material_funding
 from .notices import format_notice, notice_catalog, verification_notice
@@ -181,6 +181,8 @@ def _touched_deeds(moves: list[Any], staged_worksites: list[dict[str, Any]], rep
         for row in report.get(key, []) or []:
             if str(row.get("asset_ref")) in refs and row.get("stake_ref_uid"):
                 touched.add(str(row["stake_ref_uid"]))
+    # After a confirmed removal only the plots are read again: the collection still names the old plot, so that plot is asked too.
+    touched.update(place for card in report.get("cards") or [] if str(card.get("asset_ref")) in refs and (place := runi_place_in_collection(card)))
     return sorted(touched & known)
 
 
@@ -248,7 +250,7 @@ def _preview(deed_uid: str | None, body: dict[str, Any], request: Request, playe
         if live["failed"]:
             raise HTTPException(status_code=503, detail={"code": "live_read_pending"})
         try:
-            report = capture_mod.load_card_pool(live["report"])
+            report = place_runis_by_live_plots(capture_mod.load_card_pool(live["report"]), live.get("read"))
         except LookupError as exc:
             raise HTTPException(status_code=409, detail={
                 "code": "collection_incomplete",

@@ -198,6 +198,32 @@ def _record_error(errors: list[dict[str, Any]], index: int, move: dict[str, Any]
     errors.append(error)
 
 
+def runi_place_in_collection(card: Any) -> str | None:
+    """The plot the stored card collection puts this Runi on; None for any other card and for a Runi that is on no plot."""
+    facts = card.get("facts") if isinstance(card, dict) else None
+    if not isinstance(facts, dict) or facts.get("card_detail_id") != RUNI_CARD_DETAIL_ID or facts.get("stake_end_date") not in (None, ""):
+        return None
+    return str(facts["stake_ref_uid"]) if facts.get("stake_ref_uid") else None
+
+
+def place_runis_by_live_plots(report: dict[str, Any], read_deeds: Any) -> dict[str, Any]:
+    """The plots in `read_deeds` were just read from the game; the card collection is older. A Runi the collection still places on one of them, though
+    that plot no longer lists it, is free -- else its unstake would be signed a second time. (Workers are left alone: their cooldown end is not known here.)"""
+    read = {str(uid) for uid in read_deeds or ()}
+    listed = {str(row.get("asset_ref")) for row in report.get("workers", []) or []}
+
+    def left(card: Any) -> bool:
+        return runi_place_in_collection(card) in read and str(card.get("asset_ref")) not in listed
+
+    cards = report.get("cards") or []
+    if not any(left(card) for card in cards):
+        return report
+    freed = {"stake_ref_uid": None, "stake_type_uid": STAKE_TYPE_RUNI, "slot": None}
+    return {**report, "cards": [
+        {**card, "facts": {**card["facts"], **freed}, "classification": {**(card.get("classification") or {}), "bucket": "unstaked_apparent"}} if left(card) else card
+        for card in cards]}
+
+
 def _as_slot(move: dict[str, Any], group_id: str, action: str) -> int | None:
     if group_id != "worker":
         return None
@@ -637,7 +663,7 @@ def build_preview(
                     uses.append((other, "out"))
             return (len(uses) == 2 and {direction for _, direction in uses} == {"in", "out"}
                 and all(other.get("group_id") == group_id for other, _ in uses)
-                and group_id in {"totem", "title", "power_core"}
+                and group_id in {"totem", "title", "power_core", "runi"}
                 and uses[0][0].get("deed_uid") != uses[1][0].get("deed_uid"))
 
         reused_ref = next((ref for ref in {str(move.get("asset_ref") or ""), str(move.get("evict_asset_ref") or "")}
@@ -710,7 +736,7 @@ def build_preview(
                 _record_error(errors, index, move, f"outgoing asset {outgoing_ref!r} has stake type {outgoing.get('stake_type_uid')!r}, not {stake_type!r}")
                 continue
             if not outgoing.get("staked") or outgoing.get("deed_uid") != deed_uid:
-                _record_error(errors, index, move, f"outgoing asset {outgoing_ref!r} is not currently staked on deed {deed_uid}")
+                _record_error(errors, index, move, f"outgoing asset {outgoing_ref!r} is not currently staked on deed {deed_uid}", error_code="asset_absent")
                 continue
             reason = _validate_asset(outgoing, account=account, now=now)
             if reason:

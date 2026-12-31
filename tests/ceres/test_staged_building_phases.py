@@ -554,4 +554,4 @@ def test_a_card_the_upgrade_needs_is_not_signed_away_from_the_other_plot():
 
 def test_the_plot_preview_leaves_out_a_card_another_plot_needs():
     source = (ENTRY.with_name("operations.js")).read_text(encoding="utf-8")
-    assert "!entry._plan_invalid_reason && stageSetAside(entry) !== 'needed'" in source
+    assert "!entry._plan_invalid_reason && !['needed', 'sent'].includes(stageSetAside(entry))" in source

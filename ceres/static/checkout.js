@@ -23,7 +23,7 @@ import { worksiteTileArtPath } from './art.js';
 import { workOrderIconHtml } from './harvest-state.js';
 import { CERES_BROADCAST_ACTIVE, CERES_PREVIEWS, FINISH_TRANSACTION_FIRST, changesTransactionReceipt, changesTransactionStatusHtml, confirmOperationBroadcast, operationDetailsHtml, operationSignButtonHtml, renderOperationReview, requestOperationPreview, retryChangesTransactionStatus, serverNoticeHtml } from './operations.js';
 import { EXPANDED_DATA_LOADED, EXPAND_ERRORS, loadPlotDetail, refreshChangeBadges, updateMountedRow } from './rows.js';
-import { applyStageToRow, stageForSlot, stageMovePayload } from './staging.js';
+import { applyStageToRow, movesInOneStep, stageForSlot, stageMovePayload } from './staging.js';
 import { CERES_PORTFOLIO_KEY, CERES_REMOVAL_PENDING, CERES_STAGE, CERES_STAGED_WORKSITES, applyRemovalImpactToStage, currentRemovalRow, deedHasBothDirectionsStaged, hasStagedWorksiteBuilds, refreshStageImpactForRow, releasePendingStageBroadcasts, removalBoardContext, removalImpact, restoreStagedMove, sameRefSet, setWorksiteBuildBlocked, stageImpactForRow, stageToast, stagedRemovalRefs, unstageWorksiteBuild } from './staging.js';
 import { S } from './state.js';
 import { holdTooltipsUntilPointerMoves, tipAttrs } from './tooltip.js';
@@ -653,7 +653,8 @@ export function stageSetAside(entry) {
   if (entry?.action === 'unstake') return null;
   if (entry?._asset?.planned || (entry?.chain_id && !chainPlacementReady(chainPlans()[entry.chain_id], BOARD?.generated_at))) return 'blocked'; // verified result and newer capture only.
   if (entry?._source_deed_uid && !entry._unstake_tx && neededByBuildingThere(entry)) return 'needed';
-  if (entry?._source_deed_uid && !['totem', 'title', 'power_core'].includes(entry.group_id)) return 'elsewhere'; // from another plot -- its unstake there first, whatever its cooldown
+  if (entry?._source_deed_uid && !movesInOneStep(entry.group_id)) return 'elsewhere'; // a worker from another plot: its unstake there first, then its cooldown
+  if (entry?._source_deed_uid && entry._unstake_tx) return 'sent'; // Ceres 1.18.0 signed a Runi's removal alone: never a second one while the board still shows it there
   if (entry?.cooldown && entry.cooldown.ready === false) return 'blocked';
   if (entry?.group_id === 'worker' && waitsForPlannedPower(entry)) return 'power';
   return null;
@@ -668,7 +669,7 @@ function waitsForPlannedPower(entry) {
   const power = CERES_STAGE.filter((item) => item.deed_uid === entry.deed_uid && !item._synthetic && !item.txId
     && (item.group_id === 'power_core' || item.group_id === 'runi') && item.action !== 'unstake');
   if (!power.length) return false;
-  return power.every((item) => item._plan_invalid_reason || item.refused_at || neededByBuildingThere(item) || (item._source_deed_uid && item.group_id !== 'power_core') || (item.cooldown && item.cooldown.ready === false));
+  return power.every((item) => item._plan_invalid_reason || item.refused_at || neededByBuildingThere(item) || (item._source_deed_uid && item._unstake_tx) || (item.cooldown && item.cooldown.ready === false));
 }
 
 // A card staged from another plot stays there while a building or upgrade staged on that plot still needs it.
@@ -821,8 +822,8 @@ function statusHtml(entry, status, plotsById) {
     return `<span class="checkout-move-status ch-status is-warn">${entry._unstake_tx ? `Unstake from ${link} sent` : `Signs the unstake from ${link} now`} · the stake here waits for its 72-hour cooldown</span>`;
   }
   // waiting = its own gold label with the time until it can be signed (the pending clock's colour).
-  if (status === 'waiting') return `<span class="checkout-move-status ch-status is-waiting">Waiting · ${stageSetAside(entry) === 'building' ? 'building prerequisites or construction' : stageSetAside(entry) === 'needed' ? 'the building on its present plot needs it until its construction is signed' : stageSetAside(entry) === 'power' ? 'signable once this plot\'s staged Power Core or Runi is signed' : waitTimerHtml(entry.cooldown) || (entry.cooldown?.state === 'cooling' ? `can be signed after ${esc(cooldownReasonFragment(entry.cooldown).replace(/^cooling until /, ''))}` : esc(cooldownReasonFragment(entry.cooldown)))}</span>`;
-  if (entry._source_deed_uid && ['totem', 'title', 'power_core'].includes(entry.group_id)) {
+  if (status === 'waiting') return `<span class="checkout-move-status ch-status is-waiting">Waiting · ${stageSetAside(entry) === 'building' ? 'building prerequisites or construction' : stageSetAside(entry) === 'sent' ? 'its removal from the other plot is already signed; load the page again to continue. If it stays like this, undo it and stage it again' : stageSetAside(entry) === 'needed' ? 'the building on its present plot needs it until its construction is signed' : stageSetAside(entry) === 'power' ? 'signable once this plot\'s staged Power Core or Runi is signed' : waitTimerHtml(entry.cooldown) || (entry.cooldown?.state === 'cooling' ? `can be signed after ${esc(cooldownReasonFragment(entry.cooldown).replace(/^cooling until /, ''))}` : esc(cooldownReasonFragment(entry.cooldown)))}</span>`;
+  if (entry._source_deed_uid && movesInOneStep(entry.group_id)) {
     return `<span class="checkout-move-status ch-status is-ok">Move from ${plotBadgeHtml(plotsById.get(entry._source_deed_uid), entry._source_deed_uid)} · unstake then stake</span>`;
   }
   return '<span class="checkout-move-status ch-status is-ok">Ready to sign</span>';
@@ -1747,7 +1748,8 @@ export async function removeCheckoutStage(entry, { deferRedraw = false } = {}) {
     stageToast(noticeMessage(catalogNotice('verification_in_flight_refusal')), true);
     return;
   }
-  const linked = ['unstake', 'replace'].includes(entry.action) && ['totem', 'title', 'power_core'].includes(entry.group_id)
+  // An outdated removal goes alone: its placement elsewhere no longer needs it.
+  const linked = !entry._plan_invalid_reason && ['unstake', 'replace'].includes(entry.action) && movesInOneStep(entry.group_id)
     ? CERES_STAGE.filter((other) => other !== entry && other.action !== 'unstake' && other.group_id === entry.group_id
       && other.asset_ref === (entry.action === 'replace' ? entry.evict_asset_ref : entry.asset_ref) && other._source_deed_uid === entry.deed_uid) : [];
   if (linked.some((other) => other.txId)) {

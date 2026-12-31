@@ -14,7 +14,7 @@ import { bindHorizontalDrag } from './horizontal-drag.js';
 import { territoryCellHtml } from './icons.js';
 import { EXPANDED_DATA_LOADED, loadPlotDetail, updateMountedRow } from './rows.js';
 import { stagedStructureInput, stagedWorksitePresentation } from './staged-worksite-view.js';
-import { CERES_STAGE, mutateEditorSlot, stageForSlot, stageMovePayload, stageToast } from './staging.js';
+import { CERES_STAGE, movesInOneStep, mutateEditorSlot, stageForSlot, stageMovePayload, stageToast } from './staging.js';
 import { removeCheckoutStage } from './checkout.js';
 import { pendingIncomingRefElsewhere } from './stage-plans.js';
 import { holdTooltipsUntilPointerMoves, tipAttrs } from './tooltip.js';
@@ -400,7 +400,7 @@ function movesHtml(row, proposal) {
   const groups = editorGroups(row);
   const byKey = new Map(proposal.moves.map((move) => [`${move.group_id}|${move.group_id === 'worker' ? move.slot_index : 0}`, move]));
   // the highlight is the card's stage state (green / orange / red), from the same server cooldown the board reads.
-  const stateOf = (move) => (move ? stagePreviewState((move.candidate || {}).cooldown, (move.candidate || {}).source_deed_uid || null) : false);
+  const stateOf = (move) => (move ? stagePreviewState((move.candidate || {}).cooldown, movesInOneStep(move.group_id) ? null : (move.candidate || {}).source_deed_uid || null) : false);
   const occupantAt = (group, index) => {
     const key = `${group.id}|${index}`;
     const excluded = M.excluded.get(key) || null;

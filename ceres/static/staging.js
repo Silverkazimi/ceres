@@ -190,6 +190,9 @@ export function stagedRemovalRefs(deedUid, exclude = null) {
     .map((entry) => entry.asset_ref).filter(Boolean).map(String);
 }
 
+// The game puts no cooldown on these: they leave one plot and arrive on the next in a single transaction. Only worker cards wait 72 hours in between.
+export const movesInOneStep = (groupId) => ['totem', 'title', 'power_core', 'runi'].includes(groupId);
+
 export function stagedReleasedItemRefs(groupId, targetDeedUid) {
   const reserved = stagedIncomingAssetRefs();
   return CERES_STAGE.filter((entry) => entry.group_id === groupId

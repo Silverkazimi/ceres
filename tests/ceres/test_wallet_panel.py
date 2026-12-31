@@ -124,3 +124,31 @@ def test_desktop_wallet_drawer_stays_open_after_stake_click():
         )
         assert before["open"] is True and after["open"] is True, {"before": before, "after": after}
         page.close()
+
+
+def test_each_region_shows_its_surplus_dec_stake(tmp_path):
+    """Owner, 2026-12-31: the DEC wallet points out the surplus stake, not "enough for your workers"."""
+    region = lambda uid, staked, required: {"region_uid": uid, "staked": staked, "required": required, "in_use": required,
+                                            "surplus": max(0, staked - required), "shortfall": max(0, required - staked)}
+    names = {"PR-BRL-41": "41 - Brightlake", "PR-CEF-65": "65 - Centerfold", "PR-PNW-1": "1 - Pinewood"}
+    dec = {"player": "sample01", "balance": 1000, "signing_enabled": False,
+           "regions": [region("PR-BRL-41", 152000, 140500), region("PR-CEF-65", 60000, 60000), region("PR-PNW-1", 9000, 10250)]}
+    wallet = {"player": "sample01", "account": None, "positions": [], "liquidity": [], "issues": [], "resources": [],
+              "regions": [{"region_uid": uid, "name": name, "balances": {}} for uid, name in names.items()], "staked_dec": {"overall": "221000", "by_region": []}}
+    answer = lambda body: lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+    with spawn_live_ceres() as (browser, base_url):
+        page = browser.new_page(viewport={"width": 1536, "height": 730})
+        page.route("**/api/dec?*", answer(dec))
+        page.route("**/api/wallet?*", answer(wallet))
+        page.route("**/api/wallet/rewards?*", answer({"player": "sample01"}))
+        page.goto(f"{base_url}/?player=sample01", wait_until="domcontentloaded")
+        page.locator("#regional-dec-button").click()
+        page.wait_for_function("document.querySelectorAll('#regional-dec-drawer .ww-region').length === 3", timeout=15_000)
+        settle(page)
+        page.screenshot(path=tmp_path / "dec.png")
+        cards = [re.sub(r"\s+", " ", text) for text in page.locator("#regional-dec-drawer .ww-region").all_inner_texts()]
+        shown = {name: next(card for card in cards if name in card) for name in ("Region 41", "Region 65", "Region 1")}
+        assert "surplus" in shown["Region 41"] and "11,500" in shown["Region 41"], shown
+        assert "No surplus" in shown["Region 65"] and "1,250 short" in shown["Region 1"], shown
+        assert "Enough for" not in page.locator("#regional-dec-drawer").inner_text()
+        page.close()

@@ -8,7 +8,7 @@ export function changeStatus(entry, aside) {
   if (aside === 'invalid') return 'invalid';
   if (aside === 'refused') return 'refused';
   if (aside === 'elsewhere') return 'orange';
-  if (aside === 'blocked' || aside === 'power' || aside === 'building' || aside === 'needed' || aside === 'held') return 'waiting';
+  if (aside === 'blocked' || aside === 'power' || aside === 'building' || aside === 'needed' || aside === 'sent' || aside === 'held') return 'waiting';
   return 'included';
 }
 

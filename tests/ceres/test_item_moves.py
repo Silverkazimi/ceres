@@ -69,6 +69,10 @@ if(stagedReleasedItemRefs('totem','third').length)throw Error('double allocation
 if(stageSetAside(target)!==null || checkoutSignableEntries().length!==2)throw Error('restake parked');
 await removeCheckoutStage(source);
 if(CERES_STAGE.length)throw Error('orphaned destination after undo');
+source._plan_invalid_reason='card_moved';CERES_STAGE.push(source,target);
+await removeCheckoutStage(source);
+if(CERES_STAGE.length!==1||CERES_STAGE[0]!==target)throw Error('an outdated removal took the valid placement with it');
+CERES_STAGE.length=0;delete source._plan_invalid_reason;
 CERES_STAGE.push(source,target);target.txId='signed';target.queued_at='now';
 await removeCheckoutStage(source);
 if(CERES_STAGE.length!==2)throw Error('signed linked move was undone');

@@ -10,7 +10,7 @@ import { normalizeEstimate } from './candidates.js';
 import { checkoutSignableEntries, renderCheckoutSurface, stageSetAside } from './checkout.js';
 import { esc, formatPlotLabel, humanizeInstant } from './format.js';
 import { refreshChangeBadges, updateMountedRow } from './rows.js';
-import { CERES_PORTFOLIO_KEY, CERES_STAGE, CERES_STAGED_WORKSITES, cloneStageAsset, restoreStagedMove, stageMovePayload, stageToast, stagedEntriesForRow } from './staging.js';
+import { CERES_PORTFOLIO_KEY, CERES_STAGE, CERES_STAGED_WORKSITES, cloneStageAsset, movesInOneStep, restoreStagedMove, stageMovePayload, stageToast, stagedEntriesForRow } from './staging.js';
 import { refreshConfirmedPlot } from './worksite.js';
 import { S } from './state.js';
 import { reviewed, settleRight } from './changes-store.js';
@@ -166,7 +166,8 @@ function savePlannedRestake(restake, txId) {
 export function applyConfirmedRestake(entry) {
   const parent = restakeParent(entry?._restake);
   if (!parent) { savePlannedRestake(entry?._restake, entry?.txId); return null; }
-  const cooldown = { ready: false, state: 'cooling', ready_at: null, reason: 'unstake confirmed — its cooldown end appears on the next read', unstaked_at: new Date().toISOString() };
+  // A Runi whose removal was signed alone (before 1.18.1) can be placed at once.
+  const cooldown = movesInOneStep(parent.group_id) ? { ready: true, state: 'ready', ready_at: null } : { ready: false, state: 'cooling', ready_at: null, reason: 'unstake confirmed — its cooldown end appears on the next read', unstaked_at: new Date().toISOString() };
   parent._unstake_tx = entry.txId || parent._unstake_tx || null;
   parent._source_deed_uid = null;
   parent.cooldown = cooldown;
@@ -617,7 +618,7 @@ export async function requestOperationPreview(target, actionIds = null) {
   const stagedEntries = portfolio
     ? checkoutSignableEntries(true)
     : stagedEntriesForRow(row.deed_uid).filter((entry) => CERES_STAGED_WORKSITES.get(row.deed_uid)?.kind === 'building'
-      ? !entry.txId && !stageSetAside(entry) : !entry._plan_invalid_reason && stageSetAside(entry) !== 'needed'); // set-aside moves are not sent
+      ? !entry.txId && !stageSetAside(entry) : !entry._plan_invalid_reason && !['needed', 'sent'].includes(stageSetAside(entry))); // set-aside moves are not sent
   state.stagedSnapshot = stagedEntries;
   state.requestedSnapshot = stagedEntries;
   try {

@@ -212,7 +212,7 @@ function decForm(D) {
   return `<div class="ww-form ww-dec"><div class="wallet-swap-box"><div class="ww-line"><span>${stake ? 'You stake' : 'You take back'}</span><span class="ww-shortcuts">${btn('needed', stake ? 'Fill the gap' : 'Only the surplus', { disabled: D.busy || !(fill > 0) || (stake && !(Number(max) > 0)) })}${btn('maximum', 'All', { disabled: D.busy || !(Number(max) > 0) })}</span></div>
       <div class="ww-line"><span class="wallet-swap-name">${icon('DEC')}<strong>DEC</strong></span><input id="dec-amount" type="text" class="ceres-wide-input wallet-swap-amount" data-control-density="compact" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount in DEC" value="${esc(review.amount)}"${D.busy ? ' disabled' : ''}></div>
       <div class="ww-line"><span>${short(max)} ${stake ? 'in your wallet' : 'staked here'}</span></div></div>
-    <dl class="wallet-swap-box"><div class="ww-line"><dt>${preview ? 'Staked after this' : 'Staked now'}</dt><dd>${short(after)}</dd></div><div class="ww-line"><dt>Needed by your workers</dt><dd>${short(needed)}</dd></div><div class="ww-line ${gap > 0 ? 'is-warn' : 'is-ok'}"><dt>${gap > 0 ? 'Short' : 'Left over'}</dt><dd>${short(gap > 0 ? gap : Number(after) - Number(needed))}</dd></div></dl>
+    <dl class="wallet-swap-box"><div class="ww-line"><dt>${preview ? 'Staked after this' : 'Staked now'}</dt><dd>${short(after)}</dd></div><div class="ww-line"><dt>Needed by your workers</dt><dd>${short(needed)}</dd></div><div class="ww-line ${gap > 0 ? 'is-warn' : 'is-ok'}"><dt>${gap > 0 ? 'Short' : 'Surplus'}</dt><dd>${short(gap > 0 ? gap : Number(after) - Number(needed))}</dd></div></dl>
     <p class="ww-note">${risky ? `This region will ${stake ? 'still be' : 'be'} ${short(gap)} DEC short, so your workers there produce less.` : 'This can harvest the region at the same time.'}</p>${preview && !preview.signing_enabled ? '<p class="ww-note is-warn">Signing is disabled on this server.</p>' : ''}${preview?.operations ? `<details class="ww-note"><summary>Show Hive operation</summary><pre>${esc(JSON.stringify(preview.operations, null, 2))}</pre></details>` : ''}<div class="ww-actions">${sign}</div></div>`;
 }
 
@@ -259,7 +259,7 @@ export function walletWindowHtml(D, { group, view, regionsOpen, query, blocked, 
   if (tab === 'DEC') {
     const names = new Map((wallet?.regions || []).map(row => [row.region_uid, row]));
     const rows = stakeRows(D).map(row => ({ uid: row.region_uid, name: String(names.get(row.region_uid)?.name || '').replace(/^\d+\s*-\s*/, ''),
-      amount: row.error ? '<b class="is-warn">Not available</b>' : `${amountHtml(row.staked, 'DEC')}${Number(row.shortfall) > 0 ? `<small class="is-warn">${short(row.shortfall)} short</small>` : '<small class="is-ok">Enough for your workers</small>'}` }));
+      amount: row.error ? '<b class="is-warn">Not available</b>' : `${amountHtml(row.staked, 'DEC')}${Number(row.shortfall) > 0 ? `<small class="is-warn">${short(row.shortfall)} short</small>` : Number(row.surplus) > 0 ? `<small class="is-ok">${short(row.surplus)} surplus</small>` : '<small>No surplus</small>'}` }));
     const missing = stakeRows(D).filter(row => Number(row.shortfall) > 0).length;
     ask({ title: 'DEC staked in', rows, chosen: blocked ? D.pending.region_uid : D.review?.region_uid || null, hint: missing ? `<small class="is-warn">${missing} short</small>` : '' });
     body = blocked ? decOutcome(D, { harvestHtml, sharedNote }) : D.busy && D.signing ? `<div class="ww-outcome">${outcomeHtml({ title: 'Checking the figures', step: 0 })}</div>`

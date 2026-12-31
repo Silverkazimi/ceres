@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.18.1
+
+- A Runi moves to another plot with one approval, and its removal is never signed twice.
+- If a staged removal is outdated, only that change is taken out.
+- The DEC wallet shows the surplus stake of each region.
+
 ## 1.18.0
 
 This version brings together everything since 1.6.6.

@@ -16,7 +16,7 @@ import { editionTooltip, esc, fmtFoil, formatPlotLabel, isBlackFoil, isGoldFoil,
 import { terrainAffinityHtml } from './terrainAffinity.js';
 import { isSoleSource, plotPoweredAfterStage } from './hazard.js';
 import { CARD_CDN_BASE, CARD_CDN_SET, CARD_CDN_SOURCE_SET, CHEVRON_CLOSE_ICON, FILL_TRAY_ICON, POWER_CORE_IMAGE, TITLE_ICON_SLUG, TOTEM_ICON_FILE, abilityIconHtml, cardSplinters, cardSplinterTipHtml, orderLandAbilities, producedResource, resourceIconHtml, tooltipIconPath } from './icons.js';
-import { CERES_STAGE, capNoticesForRow, clearCapDerivationState, recordCapDerivationFailure, recordCapPrediction, stageDeltaForRow, stageImpactForRow, stagedEntriesForRow, stagedReleasedItemRefs, stagedWorksiteBuild } from './staging.js';
+import { CERES_STAGE, movesInOneStep, capNoticesForRow, clearCapDerivationState, recordCapDerivationFailure, recordCapPrediction, stageDeltaForRow, stageImpactForRow, stagedEntriesForRow, stagedReleasedItemRefs, stagedWorksiteBuild } from './staging.js';
 import { ASSET_BASE, S } from './state.js';
 import { plainText, tipAttrs, tipIcon } from './tooltip.js';
 import { worksiteChangeButtonHtml } from './worksite.js';
@@ -971,8 +971,7 @@ const STAGE_TILE_STATES = {
   invalid: { cls: 'is-stage-blocked', name: "Can't stage" },
   elsewhere: { cls: 'is-stage-elsewhere', name: 'Moving from another plot' },
 };
-// an asset coming from another plot is orange whatever its cooldown says -- a zero-cooldown item (a Runi)
-// still needs its unstake there first.
+// A worker coming from another plot is orange whatever its cooldown says. What moves in one step (movesInOneStep) passes no source plot.
 function stageTileState(cooldown, sourceDeedUid = null) {
   if (cooldown?.state === 'planned') return 'planned';
   if (sourceDeedUid || cooldown?.state === 'staked') return 'elsewhere';
@@ -1250,7 +1249,7 @@ function renderEditorTile(row, group, index, occupant, options = {}) {
       const hasArt = !textOnly && !!occupant.image;
       const art = hasArt ? slotAssetImageHtml(occupant, group) : '';
       const crest = textOnly ? '' : editorTileCrest(group);
-      const tip = tipAttrs({ title: `Moving to plot ${targetLabel}`, body: `Signs the unstake from this plot now; the stake on plot ${targetLabel} waits for its 72-hour cooldown. Click to undo the move.`, peer: 'tile_actions' });
+      const tip = tipAttrs({ title: `Moving to plot ${targetLabel}`, body: movesInOneStep(leaving.group_id) ? 'Unstaked here and staked there in one transaction. Click to undo the move.' : `Signs the unstake from this plot now; the stake on plot ${targetLabel} waits for its 72-hour cooldown. Click to undo the move.`, peer: 'tile_actions' });
       const caption = textOnly
         ? `<span class="slot-caption"><span class="slot-meta">${esc(name)}</span></span>`
         : `<span class="${slotCaptionClass(name)}"><span class="slot-name">${esc(name)}</span></span>`;
@@ -1260,14 +1259,15 @@ function renderEditorTile(row, group, index, occupant, options = {}) {
   const remove = canAct ? `<button type="button" class="slot-remove ceres-btn ceres-btn--secondary" data-control-density="dense" data-control-mode="icon" data-slot-action="remove" data-deed-uid="${esc(row.deed_uid)}" data-group-id="${esc(group.id)}" data-slot-index="${index}"${tipAttrs(group.id === 'worker'
     ? { title: 'Stage an unstake', body: 'Worker cards: 72-hour cooldown · signed only in Changes.', peer: 'tile_actions' }
     : { title: 'Stage an unstake', body: 'No cooldown · signed only in Changes.', peer: 'tile_actions' })} aria-label="Stage an unstake"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 5L19 19M19 5L5 19"/></svg></button>` : '';
+  const removalSent = movesInOneStep(group.id) && Boolean(stagedEntry?._source_deed_uid && stagedEntry._unstake_tx); // as in stageSetAside: 'sent'
   const stageState = staged && !inFlight
-    ? stagedEntry?._plan_invalid_reason ? 'invalid' : stageTileState(stagedEntry?.cooldown ?? occupant.cooldown, stagedEntry?.action === 'unstake' || ['totem', 'title', 'power_core'].includes(group.id) ? null : stagedEntry?._source_deed_uid)
+    ? stagedEntry?._plan_invalid_reason ? 'invalid' : removalSent ? 'blocked' : stageTileState(stagedEntry?.cooldown ?? occupant.cooldown, stagedEntry?.action === 'unstake' || movesInOneStep(group.id) ? null : stagedEntry?._source_deed_uid)
     : null;
   const baseTip = editorOccupantTip(occupant, group, index, row);
   const detailTip = occupant.planned
     ? { ...baseTip, body: `Not yet combined. ${occupant.ready_at ? `Ready to combine ${humanizeInstant(occupant.ready_at)?.absolute}` : 'Ready in about 3 days'}; its stake can be signed after the combine.`, foot: chainReturn(chainPlans()[occupant.chain_id], row.deed_uid, index)?.label || '' }
     : stageState
-    ? { ...baseTip, foot: [baseTip.foot, stageTileFoot(stageState, stageState === 'invalid' ? null : stageTileDetail(stageState, stagedEntry?.cooldown ?? occupant.cooldown))].filter(Boolean).join(' ') }
+    ? { ...baseTip, foot: [baseTip.foot, stageTileFoot(stageState, stageState === 'invalid' ? null : removalSent ? 'its removal from the other plot is already signed' : stageTileDetail(stageState, stagedEntry?.cooldown ?? occupant.cooldown))].filter(Boolean).join(' ') }
     : baseTip;
   // the ⚑ tile flag is gone -- the ability icons above the card already say it.
   const soleFlag = '';
