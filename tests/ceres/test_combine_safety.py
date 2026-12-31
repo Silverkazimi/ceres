@@ -20,7 +20,7 @@ saveChain(p.id,p);fetch=async()=>({ok:true,json:async()=>makeBuild(p)});
 beginSharedOperation=async()=>{signs++;throw Object.assign(new Error('timeout'),{ambiguousBroadcast:true,txId:'known-tx'})};
 await signPlanCombine(review);await signPlanCombine(review);
 if(signs!==2||chainPlans()[p.id].state!=='combine_signed'||readyPlanCombines().length)throw Error('ambiguous resend');
-const stored=JSON.parse(localStorage.getItem('ceres:stage-plan:v1:alice')).chains[p.id];
+const stored=PLANS.chains[p.id];
 if(stored.combine.tx_id!=='known-tx'||!stored.combine.nonce||!stored.combine.signed_at)throw Error('recovery missing');
 PLANS.chains={[p.id]:stored};let reads=0;
 fetch=async(url,opts)=>{reads++;if(!url.includes('/api/op-verify')||JSON.parse(opts.body).tx_id!=='known-tx')throw Error('scan');return {ok:true,json:async()=>({state:'domain-pending'})}};
@@ -93,18 +93,6 @@ def test_verified_result_resume_is_by_known_id_and_captures_once(monkeypatch, tm
     assert calls==[('by_id','a'*40),('capture',)]
 
 
-def test_storage_failure_never_opens_wallet():
-    run_in_module_context(SETUP + r"""
-(async()=>{
-fetch=async()=>({ok:true,json:async()=>makeBuild(p)});
-let calls=0;beginSharedOperation=async()=>{calls++};
-localStorage.setItem=()=>{throw Error('quota')};
-await signPlanCombine({id:p.id,witness:JSON.stringify(chainSignWitness(p)),build:makeBuild(p)});
-if(calls)throw Error('unsigned record not durable');
-})().catch(e=>{console.error(e);process.exitCode=1});
-""", entry=STATIC / 'checkout.js')
-
-
 @pytest.mark.parametrize("delta", [dict(bcx=4), dict(land_base_pp=301)])
 def test_accepted_mismatch_is_exposed_for_hold_without_false_domain_success(monkeypatch, tmp_path, delta):
     import json
@@ -127,14 +115,3 @@ def test_accepted_mismatch_is_exposed_for_hold_without_false_domain_success(monk
     if 'bcx' in delta:
         assert result['domain']['status']=='domain_pending'
         assert result['state']!='domain-confirmed'
-
-
-def test_device_merge_cannot_cancel_signed_combine_or_resurrect_decline():
-    run_in_module_context(SETUP + r"""
-const signed={...p,state:'combine_signed',updated_at:'2026-10-05T01:00:00Z',combine:{nonce:'n',tx_id:'tx'}};
-const cancelled={...p,state:'cancelled',updated_at:'2026-10-05T02:00:00Z',inputs:[]};
-const merge=(a,b)=>mergeStaged({chains:{[p.id]:a}},{chains:{[p.id]:b}}).chains[p.id];
-if(merge(signed,cancelled).state!=='combine_signed'||merge(cancelled,signed).inputs.length!==2)throw Error('signed plan cancelled');
-const declined={...p,state:'ready',cleared_combine_nonce:'n',updated_at:'2026-10-05T03:00:00Z'};
-if(merge(signed,declined).state!=='ready'||merge(declined,signed).combine)throw Error('decline resurrected');
-""", entry=STATIC / 'checkout.js')

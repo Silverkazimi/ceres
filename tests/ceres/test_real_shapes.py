@@ -53,23 +53,23 @@ def test_real_nested_region_resource_balance_is_read_as_known_balance():
     assert "RESEARCH" not in wallet.get("extra", {})
 
 
-def test_all_live_pool_list_symbols_are_marked_poolable_but_not_transferable_by_default():
+def test_all_live_pool_list_symbols_are_marked_poolable_and_transferable():
     # The after snapshot's pool inventory matched the complete 32-symbol Land 1.99 registry.
     new = [resources.BY_SYMBOL[s] for s in resources.NEW_LAND199_SYMBOLS]
     assert len(new) == 32
     assert all(item.poolable for item in new)
-    assert all(not item.transferable for item in new)
+    assert all(item.transferable for item in new)   # maintainer, 26 Dec 2026
     parsed = Pool.parse({"id": 88, "token_symbol": "COPPER", "resource_quantity": "100",
                          "dec_quantity": "25", "total_shares": "10", "is_external_resource": False})
     assert parsed.symbol == "COPPER"
 
 
-def test_land_pool_fee_is_five_percent_per_leg_and_sps_remains_half_percent():
+def test_land_pool_fee_is_five_percent_with_dec_half_that_per_leg_in_a_two_step_swap_and_sps_half_a_percent():
     ordinary = Pool(1, "COPPER", harvest_routing_amount("1000"), harvest_routing_amount("500"),
                     harvest_routing_amount("100"))
     sps = Pool(2, "SPS", harvest_routing_amount("1000"), harvest_routing_amount("500"),
                harvest_routing_amount("100"), True)
-    assert ordinary.factor(False) == ordinary.factor(True) == harvest_routing_amount("0.95")
+    assert ordinary.factor(False) == harvest_routing_amount("0.95") and ordinary.factor(True) == harvest_routing_amount("0.975")
     assert sps.factor(False) == sps.factor(True) == harvest_routing_amount("0.995")
 
 

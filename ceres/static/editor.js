@@ -1,7 +1,8 @@
 import { humanizeInstant } from './format.js';
+import { borrowedWorkerText as custodyText, borrowedWorkerTitle } from './worker-custody.js';
 import { bindCountdowns, countdownText } from './countdown.js';
 import { chainReturn, chainStageBackSource, deriveChain } from './combine-chain.js';
-import { activeChainPlans, chainPlans } from './stage-plans.js';
+import { activeChainPlans, chainPlans, savedChangeCheckText } from './stage-plans.js';
 import { RETURN_ICON } from './button-icons.js';
 import { IMAGE_RETRY_DELAYS_MS, retryImageUrl, terrainBackgroundPath, worksiteArtGeometry } from './art.js';
 import { abilityRowText, abilityTipModel, bloodlineCompanionRelations, bloodlineTileBadgesHtml, costLineHtml, foilBadgeHtml, markBloodlineApplied, workerSubType } from './badges.js';
@@ -14,13 +15,14 @@ import { combineTileActionHtml } from './combine.js';
 import { editionTooltip, esc, fmtFoil, formatPlotLabel, isBlackFoil, isGoldFoil, isRuniWorker, multiplierPartsHtml, num, setNameLabel, terrainValue } from './format.js';
 import { terrainAffinityHtml } from './terrainAffinity.js';
 import { isSoleSource, plotPoweredAfterStage } from './hazard.js';
-import { CARD_CDN_BASE, CARD_CDN_SET, CARD_CDN_SOURCE_SET, CHEVRON_CLOSE_ICON, FILL_TRAY_ICON, POWER_CORE_IMAGE, TITLE_ICON_SLUG, TOTEM_ICON_FILE, abilityIconHtml, cardSplinters, cardSplinterTipHtml, orderLandAbilities, resourceIconHtml, tooltipIconPath } from './icons.js';
+import { CARD_CDN_BASE, CARD_CDN_SET, CARD_CDN_SOURCE_SET, CHEVRON_CLOSE_ICON, FILL_TRAY_ICON, POWER_CORE_IMAGE, TITLE_ICON_SLUG, TOTEM_ICON_FILE, abilityIconHtml, cardSplinters, cardSplinterTipHtml, orderLandAbilities, producedResource, resourceIconHtml, tooltipIconPath } from './icons.js';
 import { CERES_STAGE, capNoticesForRow, clearCapDerivationState, recordCapDerivationFailure, recordCapPrediction, stageDeltaForRow, stageImpactForRow, stagedEntriesForRow, stagedReleasedItemRefs, stagedWorksiteBuild } from './staging.js';
 import { ASSET_BASE, S } from './state.js';
 import { plainText, tipAttrs, tipIcon } from './tooltip.js';
 import { worksiteChangeButtonHtml } from './worksite.js';
-import { buildingFactsHtml, buildingPick } from './building-preview.js';
-import { stagedWorksitePresentation, stagedWorksiteArtRow } from './staged-worksite-view.js';
+import { buildingFactsHtml, buildingForemanCapacity, buildingPick, compareBuildingForemen, foremanFit, strongestBuildingForeman } from './building-preview.js';
+import { stagedStructureUndoHtml, stagedWorksitePresentation, stagedWorksiteArtRow } from './staged-worksite-view.js';
+import { stagedBlueprintOrder } from './order-plans.js';
 import { harvestBarHtml } from './harvest-state.js';
 import { plotLockIconHtml } from './plot-lock.js';
 import { buildPlotWarnings, plotWarningListHtml, plotWarningPillsHtml } from './plot-warnings.js';
@@ -348,10 +350,13 @@ export function editorOccupant(asset, groupId = 'worker') {
     sub_type: asset.sub_type,
     bcx: asset.bcx,
     bcx_max: asset.bcx_max,
+    foreman_cap: asset.foreman_cap,
     terrain_boost: asset.terrain_boost,
     dec_stake_needed: asset.dec_stake_needed,
     land_abilities: asset.land_abilities || [],
     sole_holder_for: asset.sole_holder_for || [],
+    // R-120: a staked worker that is not the plot maintainer's card (rented or delegated in).
+    custody: asset.custody || null,
     // Totem/title production-boost fraction (e.g. 0.25) -- absent on worker/runi/power_core
     // assets, read only by editorItemTip() above.
     boost: asset.boost,
@@ -405,7 +410,15 @@ export function editorGroups(row) {
   // no structure reports 0 slots and has no powered peer to learn from, so the potential arrives as 0.
   // Every plot has the game's five worker slots; draw them, with the per-tile tooltip explaining unpowered slots.
   const slotFloor = capacity > 0 ? capacity : DEFAULT_WORKER_SLOTS;
-  const tileCount = Math.max(slotFloor, highestOccupied, highestStaged, stakedCardSlots(row));
+  const stagedStructure = boardPlanningActive() ? null : stagedWorksitePresentation(row);
+  const futureSlots = stagedStructure?.building?.slots_total ?? 0;
+  const liveStructureSlots = row.building?.slots_total ?? slotFloor;
+  const buildingUnlock = futureSlots > liveStructureSlots ? {
+    from: liveStructureSlots,
+    to: futureSlots,
+    label: row.building ? 'After upgrade' : 'After construction',
+  } : null;
+  const tileCount = Math.max(slotFloor, highestOccupied, highestStaged, stakedCardSlots(row), futureSlots);
   // a Power Core (staged or staked) or an Energized worker gives the plot full
   // worker-slot power; a Runi alone powers fewer slots. With full power the slots count up
   // to what powered plots of the same structure report, so a staged Power Core lifts the
@@ -462,7 +475,7 @@ export function editorGroups(row) {
   // the Runi tile takes only a Runi card (format.js isRuniWorker), never whatever sits on "slot 0".
   const runiWorker = workers.find((worker) => isRuniWorker(worker));
   return [
-    { id: 'worker', label: 'Workers', capacity: tileCount, poweredCapacity, noPower, actionable: true, slots: workerSlots, slotNumbers: Array.from({ length: tileCount }, (_, index) => index + 1), constraint: powerConstraint },
+    { id: 'worker', label: 'Workers', capacity: tileCount, poweredCapacity, buildingUnlock, noPower, actionable: true, slots: workerSlots, slotNumbers: Array.from({ length: tileCount }, (_, index) => index + 1), constraint: powerConstraint },
     itemGroup('power_core', 'Power Core', bonus.power_core, true),
     // `bonus.runi` is the server's ORIGINAL snapshot and is never mutated (mutateEditorSlot's
     // runi branch flips `row.capacity.runi_staked` instead, deliberately, per its own comment)
@@ -475,6 +488,12 @@ export function editorGroups(row) {
     itemGroup('totem', 'Totem', bonus.totem, true),
     itemGroup('title', 'Title', bonus.title, true),
   ];
+}
+
+function stagedWorkerBuildingUnlock(group, index, entry) {
+  const unlock = group.buildingUnlock;
+  if (!unlock || !entry || !['stake', 'replace'].includes(entry.action) || entry._plan_invalid_reason || entry.refused_at) return null;
+  return index >= unlock.from && index < unlock.to && index >= group.poweredCapacity ? unlock.label : null;
 }
 
 function editorSlotNumber(group, index) {
@@ -517,73 +536,34 @@ function editorTileCrest(group) {
   return '';
 }
 
-// every land
-// ability shows as its own icon -- a plain centred row of up to 5 (22px icons, 2px apart, 118px: a slight overhang
-// over the 107px tile that never reaches a neighbour's overhang across the 16.8px gap). On an Energized worker the
-// icons sit on an arc around the Energized satellite. Only a 6th+ ability still folds into "+N".
-const ABILITY_MAX = 5;
-const ICON_PX = 22;
-function arcPositions(n) {
-  if (n === 1) return [90];
-  const span = Math.min(150, 60 * (n - 1));
-  const step = span / (n - 1);
-  return Array.from({ length: n }, (_, i) => 90 + span / 2 - i * step);
-}
-function orderedWorkerAbilities(occupant) {
-  const source = (occupant?.land_abilities || []).filter((entry) => {
-    const code = Array.isArray(entry) ? entry[0] : entry;
-    return code !== 'ENERGIZED';
-  });
-  return source.length ? orderLandAbilities(source) : [];
-}
-function workerHasEnergizedBubble(occupant, capacity) {
-  return capacity <= 20 && (occupant?.land_abilities || []).some((entry) => Array.isArray(entry) && entry[0] === 'ENERGIZED');
-}
-function abilityArcFlags(ordered, hasBubble) {
-  const isVovArc = !hasBubble && ordered.length === 6;
-  return { hasAbilityArc: ordered.length > 0 && (hasBubble || isVovArc), hasVovArc: isVovArc };
-}
-// `omitBloodline` -- the flat row leaves Toil and Kin to the tile's labelled pill
-// (bloodlineTileBadgesHtml, Echo's "one badge, no second icon"); the arcs keep every icon.
-function renderAbilityRow(occupant, hasBubble = false, { omitBloodline = false } = {}) {
-  const ordered = orderedWorkerAbilities(occupant);
-  if (!ordered.length) return '';
-  const arcFlags = abilityArcFlags(ordered, hasBubble);
-  const flat = !arcFlags.hasAbilityArc && omitBloodline ? ordered.filter((entry) => (Array.isArray(entry) ? entry[0] : entry) !== 'BLOODLINE') : ordered;
-  if (!flat.length) return '';
-  const visible = flat.length > ABILITY_MAX ? flat.slice(0, ABILITY_MAX - 1) : flat;
-  const hidden = flat.slice(visible.length);
-  const item = (entry, style = '') => `<span class="slot-ability-item"${style}>${abilityIconHtml(entry, 'tile_ability_icons')}</span>`;
-  const overflowTip = hidden.length ? tipAttrs({ title: `+${hidden.length} more abilities`, items: hidden.map((entry) => { const model = abilityTipModel(entry); return { icon: model.icon, name: model.title, effect: abilityRowText(entry) }; }), peer: 'tile_ability_overflow' }) : '';
-  const overflow = hidden.length ? `<button type="button" class="slot-ability-overflow ceres-btn ceres-btn--secondary" data-control-density="dense" data-control-mode="icon" aria-label="${esc(`Show ${hidden.length} more abilities`)}"${overflowTip}>+${hidden.length}</button>` : '';
-  const flatOverflow = hidden.length ? `<span class="slot-ability-count" role="img" aria-label="${esc(`${hidden.length} more abilities; open tile details`)}"${overflowTip}>+${hidden.length}</span>` : '';
-  // a max VoV card carries six abilities -- its own flat arch above the tile, the six icons spaced
-  // evenly along a half-ellipse (48 x 32px) so neighbours never touch and the top stays below the plot controls.
-  if (arcFlags.hasVovArc) {
-    const rx = 48; const ry = 32; const steps = 180; // 32: arc spacing ~25.6px, so no two icons touch
-    const pts = Array.from({ length: steps + 1 }, (_, i) => { const a = Math.PI - (Math.PI * i) / steps; return [Math.cos(a) * rx, -Math.sin(a) * ry]; });
-    const len = [0]; for (let i = 1; i < pts.length; i += 1) len.push(len[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-    const total = len[len.length - 1];
-    const icons = ordered.map((entry, k) => {
-      const target = (total * k) / 5; let i = len.findIndex((l) => l >= target); if (i < 0) i = pts.length - 1;
-      return item(entry, ` style="--ax:calc(var(--ability-unit, 1px) * ${pts[i][0].toFixed(1)});--ay:calc(var(--ability-unit, 1px) * ${pts[i][1].toFixed(1)})"`);
-    }).join('');
-    return `<div class="slot-ability-arc is-vov" aria-label="Land abilities">${icons}</div>`;
+// Keep up to six abilities inside the tile. The labelled Toil and Kin badge
+// already represents Bloodline, so it does not need a second icon.
+function renderAbilityRow(occupant, { omitBloodline = false } = {}) {
+  const ordered = orderLandAbilities(occupant?.land_abilities || []);
+  const abilities = omitBloodline
+    ? ordered.filter((entry) => (Array.isArray(entry) ? entry[0] : entry) !== 'BLOODLINE')
+    : ordered;
+  if (!abilities.length) return '';
+
+  const visible = abilities.length > 6 ? abilities.slice(0, 5) : abilities;
+  const items = visible.map((entry) => `<span class="slot-ability-item">${abilityIconHtml(entry, 'tile_ability_icons')}</span>`);
+  const hidden = abilities.slice(visible.length);
+  if (hidden.length) {
+    const overflowTip = tipAttrs({
+      title: `+${hidden.length} more abilities`,
+      items: hidden.map((entry) => {
+        const model = abilityTipModel(entry);
+        return { icon: model.icon, name: model.title, effect: abilityRowText(entry) };
+      }),
+      peer: 'tile_ability_overflow',
+    });
+    items.push(`<span class="slot-ability-count" role="img" aria-label="${esc(`${hidden.length} more abilities; open tile details`)}"${overflowTip}>+${hidden.length}</span>`);
   }
-  if (!arcFlags.hasAbilityArc) {
-    return `<div class="slot-ability-row is-centred" aria-label="Land abilities"><span class="slot-ability-row">${visible.map((e) => item(e)).join('')}${flatOverflow}</span></div>`;
-  }
-  // Energized: an arc around the satellite (centre = tile top centre). The radius grows with the count so
-  // neighbouring icons keep a 2px gap along the arc.
-  const entries = [...visible.map((e) => ({ html: (style) => item(e, style) })), ...(overflow ? [{ html: (style) => `<span class="slot-ability-item"${style}>${overflow}</span>` }] : [])];
-  const angles = arcPositions(entries.length);
-  const step = entries.length > 1 ? Math.abs(angles[0] - angles[1]) : 180;
-  const radius = Math.max(31, (ICON_PX + 2) / (2 * Math.sin((step * Math.PI) / 360)));
-  const icons = entries.map((entry, i) => {
-    const a = (angles[i] * Math.PI) / 180;
-    return entry.html(` style="--ax:calc(var(--ability-unit, 1px) * ${(Math.cos(a) * radius).toFixed(1)});--ay:calc(var(--ability-unit, 1px) * ${(-Math.sin(a) * radius).toFixed(1)})"`);
-  }).join('');
-  return `<div class="slot-ability-arc" aria-label="Land abilities">${icons}</div>`;
+  const iconLine = (icons) => `<span class="slot-ability-line">${icons.join('')}</span>`;
+  const stacked = items.length > 4;
+  const hasEnergized = visible.some((entry) => (Array.isArray(entry) ? entry[0] : entry) === 'ENERGIZED');
+  const layout = stacked ? (hasEnergized ? ' is-stacked' : ' is-stacked is-compact') : '';
+  return `<div class="slot-ability-row is-centred${layout}" aria-label="Land abilities">${stacked ? iconLine(items.slice(0, 3)) + iconLine(items.slice(3)) : iconLine(items)}</div>`;
 }
 
 // Rebuilt (board-polish, item 2/3, the owner: worker tooltips "too noisy...
@@ -814,6 +794,7 @@ export function mobileOccupantDetails(occupant, group, index, row) {
     { name: 'Base PP', effect: model.items.find((item) => item.name === 'Base PP')?.effect || metric(occupant.base_pp) },
     { name: 'Boostable', effect: metric(occupant.construction_pp) },
     { name: 'Total PP', effect: metric(occupant.current_harvest_pp) },
+    ...(occupant.custody?.kind ? [{ name: 'Card', effect: borrowedWorkerText(occupant.custody) }] : []),
     ...model.items.filter((item) => !['Base PP', 'Boostable', 'Total'].includes(item.name)).map((item) => {
       if (item.group === 'Abilities') return { ...item, icon: item.labelIcon, labelIcon: null, effect: abilityRowText(abilities[abilityIndex++], { resourceIconAfter: true }) };
       if (item.group === 'Bloodline') return { ...item, icon: item.labelIcon, labelIcon: null };
@@ -825,6 +806,7 @@ export function mobileOccupantDetails(occupant, group, index, row) {
 function editorOccupantTip(occupant, group, index, row) {
   let tip = group.id === 'totem' || group.id === 'title' || group.id === 'power_core'
     ? editorItemTip(occupant, group) : group.id === 'runi' ? editorRuniTip(occupant, group, index, row) : editorWorkerTip(occupant, group, index, row);
+  if (group.id === 'worker' && occupant?.custody?.kind) tip = { ...tip, foot: [tip.foot, borrowedWorkerText(occupant.custody)].filter(Boolean).join(' ') };
   if (occupant?.planning_proposal) tip = { ...tip, foot: [tip.foot, `Planned · ${occupant.planning_label} · ${occupant.planning_source_label}`].filter(Boolean).join(' ') };
   return tip;
 }
@@ -1032,6 +1014,19 @@ function tileBand(states) {
 }
 
 // the small tags (Toil & Kin / Companion, cooling) share one row in the name-strip tail.
+// R-120: the tooltip and flag use one wording, from worker-custody.js.
+const borrowedWorkerText = (custody) => custodyText(custody, (iso) => humanizeInstant(iso)?.absolute || iso);
+
+// R-120: a short text tag in the tag row (Rented / Delegated), like the Companion tag.
+function borrowedWorkerFlagHtml(occupant) {
+  const custody = occupant?.custody;
+  if (!custody?.kind) return '';
+  const title = borrowedWorkerTitle(custody);
+  const label = custody.kind === 'rented' ? 'Rented' : 'Delegated';
+  // data-long / data-short: fitWorkerTileDecorations() shortens the tag to one letter when the row is full.
+  return `<span class="slot-flag slot-flag-borrowed is-${esc(custody.kind)}" data-long="${label}" data-short="${label[0]}" aria-label="${esc(title)}"${tipAttrs({ title, body: borrowedWorkerText(custody), peer: 'tile_warnings' })}>${label}</span>`;
+}
+
 function tileTagsHtml(...parts) {
   const html = parts.filter(Boolean).join('');
   return html ? `<div class="slot-tags">${html}</div>` : '';
@@ -1052,6 +1047,11 @@ export function fitWorkerTileDecorations(root = document) {
         tag.classList.remove('is-icon-only');
         tag.removeAttribute('data-foreman-compact');
       }
+      foreman?.removeAttribute('data-compact-level');
+      const borrowed = row.querySelector('.slot-flag-borrowed');
+      if (borrowed?.dataset.long) borrowed.textContent = borrowed.dataset.long;
+      const paired = row.querySelector('.slot-kin-badge.is-paired');
+      paired?.removeAttribute('data-kin-text-first');
       const companion = row.querySelector('.slot-kin-badge.is-companion');
       const fits = () => [...row.children].flatMap((node) => node.classList.contains('slot-kin-badges') ? [...node.children] : [node])
         .filter((node) => getComputedStyle(node).display !== 'none')
@@ -1066,7 +1066,14 @@ export function fitWorkerTileDecorations(root = document) {
         more.textContent = `+${holders.length - 1}`;
         row.querySelector('.slot-kin-badges')?.after(more);
       }
+      // R-120: the Rented / Delegated tag shortens to "R" / "D" last; its tooltip keeps the full words.
+      if (!fits() && borrowed?.dataset.short) borrowed.textContent = borrowed.dataset.short;
+      if (foreman && !fits() && paired) {
+        if (foreman.querySelector('.slot-foreman-level')) foreman.setAttribute('data-compact-level', '');
+        if (!fits()) paired.setAttribute('data-kin-text-first', '');
+      }
       if (foreman && !fits()) {
+        paired?.removeAttribute('data-kin-text-first');
         for (const holder of row.querySelectorAll('.slot-kin-badge:not(.is-foreman):not(.is-icon-only)')) {
           if (fits()) break;
           if (!holder.querySelector('.slot-kin-icon')) continue;
@@ -1095,23 +1102,6 @@ export function fitWorkerTileDecorations(root = document) {
         if (label.getBoundingClientRect().width > available + .2) label.textContent = label.textContent.replace(' after combine', ' · planned');
       }
     }
-  }
-  for (const grid of root.querySelectorAll('.slot-grid')) {
-    const cells = [...grid.querySelectorAll('.slot-tile-cell')];
-    cells.forEach((cell, index) => {
-      const arc = cell.querySelector('.slot-ability-arc');
-      if (!arc) return;
-      const icons = [...arc.querySelectorAll('.slot-ability-item')];
-      const unit = cell.getBoundingClientRect().width / 107.2;
-      const maxDx = Math.max(0, ...icons.map((icon) => Math.abs(parseFloat(icon.style.getPropertyValue('--ax').match(/\*\s*(-?[\d.]+)/)?.[1] || 0) * unit)));
-      const box = cell.getBoundingClientRect();
-      const leftGap = index ? Math.max(0, box.left - cells[index - 1].getBoundingClientRect().right) : Infinity;
-      const rightGap = index < cells.length - 1 ? Math.max(0, cells[index + 1].getBoundingClientRect().left - box.right) : Infinity;
-      const gap = Math.min(leftGap, rightGap);
-      const diameter = icons[0]?.getBoundingClientRect().width || 0;
-      const bound = (box.width + gap - 2 - diameter) / 2;
-      if (maxDx > bound && bound > 0) arc.style.setProperty('--arc-scale', String(bound / maxDx));
-    });
   }
 }
 function queueTileDecorationFit() {
@@ -1236,14 +1226,17 @@ function renderEditorTile(row, group, index, occupant, options = {}) {
       return `<div class="slot-tile ${shapeClass}${pickerFocusClass(row, focusGroup, index)} is-empty is-unavailable"${tipAttrs({ title: reason, peer: 'tile_empty_targets' })}>${focusDecoration}<span class="plus">+</span><span class="empty-label">Power Core unavailable</span></div>`;
     }
     const viewOnly = group.actionable ? '' : ' is-view-only';
-    const label = group.actionable ? (options.emptyLabel || editorEmptyLabel(group, index)) : 'View only';
+    const needsForeman = options.needsForeman && canAct;
+    const label = group.actionable ? (needsForeman ? 'Add Foreman' : options.emptyLabel || editorEmptyLabel(group, index)) : 'View only';
     // an empty worker slot on an unpowered plot stays addable (the game allows staking there) but is
     // drawn dimmed; the chip on the controls row says why.
     const noPowerEmpty = group.id === 'worker' && group.noPower;
-    const tip = group.actionable
+    const tip = needsForeman
+      ? tipAttrs({ title: 'Add Foreman', body: 'Stage a Land card here. Changes will sign the Foreman before construction.', peer: 'tile_empty_targets' })
+      : group.actionable
       ? (noPowerEmpty ? tipAttrs({ title: 'No power', body: NO_POWER_TIP, peer: 'tile_warnings' }) : '')
       : tipAttrs({ title: 'Not editable here', body: group.viewOnlyReason || 'This slot is shown for reference only.', peer: 'tile_empty_targets' });
-    return `<button class="slot-tile ${shapeClass}${pickerFocusClass(row, focusGroup, index)}${viewOnly}${noPowerEmpty ? ' is-no-power' : ''} is-empty" data-slot-action="add" data-deed-uid="${esc(row.deed_uid)}" data-group-id="${esc(group.id)}" data-slot-index="${index}"${group.actionable ? '' : ' disabled'}${tip}>${focusDecoration}${emptyLabelHtml(label)}</button>`;
+    return `<button class="slot-tile ${shapeClass}${pickerFocusClass(row, focusGroup, index)}${viewOnly}${noPowerEmpty ? ' is-no-power' : ''}${needsForeman ? ' is-foreman-target' : ''} is-empty" data-slot-action="add"${needsForeman ? ' data-add-foreman' : ''} data-deed-uid="${esc(row.deed_uid)}" data-group-id="${esc(group.id)}" data-slot-index="${index}"${group.actionable ? '' : ' disabled'}${tip}>${focusDecoration}${emptyLabelHtml(label)}</button>`;
   }
   // a card staged to MOVE to another plot is leaving this one -- shown here like a staged unstake, in the
   // orange of a move; clicking it undoes the move (the entry lives on the target plot).
@@ -1287,7 +1280,8 @@ function renderEditorTile(row, group, index, occupant, options = {}) {
   const waitBadge = stageWaitBadgeHtml(stageState, stagedEntry?.cooldown ?? occupant.cooldown, group.id);
   const coolingFlag = cooling && !waitBadge ? `<span class="slot-flag slot-flag-cooldown"${tipAttrs({ title: cooldownReason, peer: 'tile_warnings' })}>⏳</span>` : '';
   // staked beyond the plot's powered worker slots.
-  const unpowered = group.id === 'worker' && Number.isInteger(group.poweredCapacity) && index >= group.poweredCapacity;
+  const buildingUnlock = stagedWorkerBuildingUnlock(group, index, stagedEntry);
+  const unpowered = !buildingUnlock && group.id === 'worker' && Number.isInteger(group.poweredCapacity) && index >= group.poweredCapacity;
   // unpowered is a full-width band (Echo's .tc-badge--unpowered "Not powered"), not a corner flag.
   const unpoweredBand = unpowered ? `<span class="slot-wait-badge is-unpowered"${tipAttrs({ title: 'Unpowered slot', body: `This plot now has ${group.poweredCapacity} powered worker slots; this card is still staked but sits beyond them. Stake a Power Core or an Energized worker to power it again.`, peer: 'tile_warnings' })}><span class="slot-wait-label">Not powered</span></span>` : '';
   // one band, by TILE_BAND_PRIORITY.
@@ -1298,7 +1292,8 @@ function renderEditorTile(row, group, index, occupant, options = {}) {
       ? stageWaitBadgeHtml('blocked', occupant.cooldown, group.id)
       : `<span class="slot-wait-badge is-planned"${tipAttrs({ title: `Planned · ${occupant.planning_label}`, body: `Planned only; nothing is staked or signed. ${occupant.planning_source_label}.` })}><span class="slot-wait-label">${esc(occupant.planning_label)}</span></span>`
     : '';
-  const band = tileBand({ unpowered: unpoweredBand, waiting: waitBadge || proposalBadge, planned: plannedReturnChip(occupant, row.deed_uid, index) });
+  const buildingBadge = buildingUnlock ? `<span class="slot-wait-badge is-planned"${tipAttrs({ title: buildingUnlock, body: 'This worker is staged. It can be signed once the building unlocks this slot.', peer: 'tile_warnings' })}><span class="slot-wait-label">${buildingUnlock}</span></span>` : '';
+  const band = tileBand({ unpowered: unpoweredBand, waiting: waitBadge || proposalBadge || buildingBadge, planned: plannedReturnChip(occupant, row.deed_uid, index) });
   // a freshly picked (staged) card loads directly and fades in once per pick.
   const pickKey = staged && occupant.image && !textOnly ? `${row.deed_uid}|${group.id}|${index}|${occupant.image}` : '';
   const art = textOnly ? '' : slotAssetImageHtml(occupant, group, pickKey);
@@ -1311,19 +1306,17 @@ function renderEditorTile(row, group, index, occupant, options = {}) {
     ? `<span class="slot-caption"><span class="slot-meta">${esc(occupant.name)}</span></span>`
     : `<span class="${slotCaptionClass(captionName)}"><span class="slot-name">${esc(captionName)}</span></span>`;
   const addsRuni = group.id === 'power_core' && options.powerLarge;
-  // the ability icons and the Toil & Kin / Companion pill sit INSIDE the tile, bottom-anchored above
-  // the name (Echo's / placement). A tile wearing the centred waiting / planned badge shows
-  // neither, as Echo does. The Energized and six-ability arcs keep their place around the tile's top edge
-  // outside the tile's `overflow: hidden`, so they stay a `.slot-tile-cell` sibling.
+  // Keep the worker's ability icons above the name without changing the plot's height.
   // Toil & Kin / Companion and cooling are tags in one measured row in the name-strip tail.
   const kinBadges = !textOnly && group.id === 'worker' ? bloodlineTileBadgesHtml(row, occupant) : '';
-  const foremanBadge = options.foreman
-    ? `<span class="slot-kin-badge is-foreman building-foreman-badge"${tipAttrs({ title: 'Foreman', body: 'This worker sets the building’s foreman PP cap.' })}><span class="slot-kin-text">Foreman</span></span>`
+  const fit = options.foremanFit;
+  const foremanBadge = fit
+    ? `<span class="slot-kin-badge is-foreman building-foreman-badge" aria-label="${esc(fit.detail)}"><span class="slot-kin-text">${esc(fit.badge)}</span>${fit.supportedLevel != null ? `<span class="slot-foreman-level" aria-hidden="true">${fit.supportedLevel ? `L${fit.supportedLevel}` : '&lt;L1'}</span>` : ''}</span>`
     : '';
-  const tags = tileTagsHtml(foremanBadge, kinBadges, coolingFlag);
-  const abilityHtml = textOnly ? '' : renderAbilityRow(occupant, options.hasEnergizedBubble, { omitBloodline: !!kinBadges });
-  const abilityArc = abilityHtml.startsWith('<div class="slot-ability-arc') ? abilityHtml : '';
-  const foot = !band && abilityHtml && !abilityArc ? `<div class="slot-foot">${abilityHtml}</div>` : '';
+  const borrowedFlag = !textOnly && group.id === 'worker' ? borrowedWorkerFlagHtml(occupant) : '';
+  const tags = tileTagsHtml(foremanBadge, kinBadges, borrowedFlag, coolingFlag);
+  const abilityHtml = textOnly || band ? '' : renderAbilityRow(occupant, { omitBloodline: !!kinBadges });
+  const foot = abilityHtml ? `<div class="slot-foot">${abilityHtml}</div>` : '';
   const tileAction = addsRuni ? 'add-runi' : group.id === 'power_core' ? 'power-core-present' : 'replace';
   const tileActionable = canAct && (group.id !== 'power_core' || addsRuni);
   // The tile carries exactly ONE combine affordance: the compact "Combine N" chip
@@ -1339,14 +1332,7 @@ function renderEditorTile(row, group, index, occupant, options = {}) {
   // picture starts fading in -- eos.js settlePortraitFill removes `is-art-pending`.
   const tileDetail = cooling && !waitBadge ? { ...detailTip, foot: [detailTip.foot, cooldownReason].filter(Boolean).join(' ') } : detailTip;
   const tile = `<div class="slot-tile ${shapeClass}${pickerFocusClass(row, focusGroup, index)}${occupant.image ? ' has-slot-art' : ''}${(occupant.image && managedEditorArt && !pickKey) || (pickKey && pickFadeProgress(pickKey) === null) ? ' is-art-pending is-caption-pending' : pickKey && pickFadeProgress(pickKey) < PICK_FADE_MS ? ' is-art-pending' : ''}${noArt ? ' no-slot-art' : ''}${staged ? ' is-staged' : ''}${stageState ? ` ${STAGE_TILE_STATES[stageState].cls}` : ''}${cooling ? ' is-cooling' : ''}${unpowered ? ' is-unpowered' : ''}${tileActionable && !inFlight ? '' : ' is-view-only'}" data-slot-action="${tileAction}" data-occupied="1" data-deed-uid="${esc(row.deed_uid)}" data-group-id="${esc(group.id)}" data-slot-index="${index}" data-actionable="${tileActionable && !inFlight ? '1' : '0'}" tabindex="${tileActionable && !inFlight ? '0' : '-1'}"${tileActionable && !inFlight ? ' role="button"' : ''}${inFlight ? tipAttrs({ title: inFlightLabel, peer: 'tile_actions' }) : tipAttrs(addsRuni ? { ...tileDetail, foot: 'Add a Runi alongside this Power Core.' } : tileDetail)}>${inFlight ? '' : remove}${focusDecoration}${band}${soleFlag}${tags}${art}${unpowered ? `<span class="slot-no-power" aria-hidden="true">${band ? '' : '<img class="slot-no-power-icon" src="/static/assets/land/no-power-source.svg" alt="">'}</span>` : ''}${crest}${foot}${caption}</div>`;
-  return options.cell && abilityArc ? `${abilityArc}${tile}` : tile;
-}
-
-function renderEnergizedBadge(occupant) {
-  const energized = (occupant?.land_abilities || []).some((entry) => Array.isArray(entry) && entry[0] === 'ENERGIZED');
-  if (!energized) return '';
-  const energizedImage = `${ASSET_BASE}/abilities/ability_energized.png`;
-  return `<div class="slot-energized-satellite"><span class="power-satellite is-filled" role="img"${tipAttrs({ title: 'Energized', icon: 'abilities/ability_energized.png', body: "Powers this plot's worker slots, like a Power Core.", peer: 'tile_power' })}><span class="slot-art slot-art-power_core"><img class="slot-energized-art" src="${energizedImage}" alt=""></span></span></div>`;
+  return tile;
 }
 
 function renderPowerSatellite(row, group, occupant, { requiresPower = false } = {}) {
@@ -1377,7 +1363,7 @@ function isClearedIdlePlot(row) {
   return row?.badges?.includes('idle') && !row.is_construction && Boolean(row.worksite_type || row.resource);
 }
 
-function renderPowerSlot(row, groups) {
+function renderPowerSlot(row, groups, { dockedCore = false } = {}) {
   const core = groups.find((group) => group.id === 'power_core');
   const runi = groups.find((group) => group.id === 'runi');
   const coreOccupant = core?.slots[0] || null;
@@ -1396,7 +1382,7 @@ function renderPowerSlot(row, groups) {
   // (maintainer): a Power Core as the large tile carries no empty Runi bubble above it.
   const workers = groups.find((group) => group.id === 'worker');
   const requiresPower = workers?.noPower === true && (workers.slots.some(Boolean) || isClearedIdlePlot(row));
-  const satellite = coreOccupant && !runiOccupant ? '' : renderPowerSatellite(row, satelliteGroup, satelliteOccupant, { requiresPower });
+  const satellite = dockedCore || coreOccupant && !runiOccupant ? '' : renderPowerSatellite(row, satelliteGroup, satelliteOccupant, { requiresPower });
   return `<section class="slot-power" data-power-state="${state}" aria-label="Power slot"><div class="slot-power-stage"><div class="slot-power-large">${large}</div><div class="slot-power-satellite">${satellite}</div></div></section>`;
 }
 
@@ -1418,14 +1404,19 @@ function renderPowerSlot(row, groups) {
 // different, action-triggered safety message, rendered separately in
 // renderSlotEditor's footer / item 19's hazards list) -- only the routine
 // "is this plot powered right now" status line is removed here.
-function editorVisibleColumns(workerColumns, bundledGroups = [], powerGroup = null, preservePlaceholderPowerRule = false) {
-  const units = [...workerColumns];
+function editorVisibleColumns(workerColumns, bundledGroups = [], powerGroup = null, preservePlaceholderPowerRule = false, dockedCore = false, replacementOverflow = false) {
+  const items = bundledGroups.map(group => ({ kind: 'item', group, index: 0, occupant: group.slots[0], figure: null, sub: null, tip: null, flags: [] }));
+  const units = replacementOverflow
+    ? [...workerColumns.filter(column => column.index < DEFAULT_WORKER_SLOTS), ...items,
+      ...workerColumns.filter(column => column.index >= DEFAULT_WORKER_SLOTS)]
+    : [...workerColumns];
   // Normal output reserves a power unit with bundled items; placeholders omit it when no power group exists.
-  const includePower = preservePlaceholderPowerRule ? !!powerGroup : bundledGroups.length > 0;
+  const includePower = dockedCore ? powerGroup?.id === 'runi' && !!powerGroup.slots[0]
+    : preservePlaceholderPowerRule ? !!powerGroup : bundledGroups.length > 0;
   if (includePower) {
     units.push({ kind: 'power', group: powerGroup, index: 0, occupant: powerGroup?.slots?.[0] || null, figure: null, sub: null, tip: null, flags: [] });
   }
-  bundledGroups.forEach((group) => units.push({ kind: 'item', group, index: 0, occupant: group.slots[0], figure: null, sub: null, tip: null, flags: [] }));
+  if (!replacementOverflow) units.push(...items);
   return units.flatMap((column, index) => index > 0 && column.kind === 'power' && units[index - 1].kind === 'worker' ? [{ kind: 'divider', flags: [] }, column] : [column]);
 }
 
@@ -1446,18 +1437,20 @@ export function editorVisibleColumnCounts(row, dataReady = true) {
       : Array.from({ length: workerGroup.capacity }, () => ({ kind: 'worker', group: workerGroup }))
     : [];
   const visibleColumns = editorVisibleColumns(workerColumns, bundledGroups, powerGroup, !dataReady);
-  const abilityArcs = dataReady
-    ? workerGroup.slots.map((occupant) => abilityArcFlags(orderedWorkerAbilities(occupant), workerHasEnergizedBubble(occupant, workerGroup.capacity)))
-    : [];
   return {
     visibleSlots: Math.max(1, visibleColumns.filter((column) => column.kind !== 'divider').length),
     visibleDividers: visibleColumns.filter((column) => column.kind === 'divider').length,
-    hasAbilityArc: abilityArcs.some((flags) => flags.hasAbilityArc),
-    hasVovArc: abilityArcs.some((flags) => flags.hasVovArc),
   };
 }
 
-function renderEditorGroup(row, group, bundledGroups = [], leadingHtml = '', powerGroup = null, columnDescriptors = null, presentation = null, upgradeOptionsLoading = false, controlsTrailingHtml = '', capAllocation = null) {
+const openWorkerTileOrders = new Map();
+
+export function forgetWorkerTileOrder(deedUid) {
+  if (deedUid == null) openWorkerTileOrders.clear();
+  else openWorkerTileOrders.delete(deedUid);
+}
+
+function renderEditorGroup(row, group, bundledGroups = [], leadingHtml = '', powerGroup = null, columnDescriptors = null, presentation = null, controlsTrailingHtml = '', capAllocation = null, buildingCore = null, replacementOverflow = false, dockedChanges = '') {
   const filled = group.slots.filter(Boolean).length;
   const constraint = group.constraint;
   // R-143, his request: 'Remove "Fill empty slots" button. It only opens the picker.'
@@ -1468,11 +1461,6 @@ function renderEditorGroup(row, group, bundledGroups = [], leadingHtml = '', pow
   // label he objected to and not always reachable the same way.
   const actions = group.id === 'worker' ? ['fill_plot', 'clear', 'clear_plot'] : ['fill', 'clear']; // Fill plot
   const plotHasActionableAsset = editorGroups(row).some((item) => item.actionable && item.slots.some(Boolean));
-  // View-only reorder toggle -- worker group only, LOCAL INVARIANT: real slot
-  // indices never move, only the render order of the derived list below does
-  // (: the old handler sorted `row.workers` in place with no way back
-  // and the same button appeared on asset groups where it never sorted anything).
-  const sorted = false;
   const buttons = actions.map((action) => {
     const isWorkerGroup = group.id === 'worker';
     if (action === 'fill_plot') { // (maintainer-accepted plan ): proposes the best fill of this plot in a modal
@@ -1532,50 +1520,81 @@ function renderEditorGroup(row, group, bundledGroups = [], leadingHtml = '', pow
   // per-card decision -- which copies are destroyed, and whether that card still
   // has BCX headroom -- so a plot-wide button could only ever be ambiguous about
   // what it would consume. The per-tile chip is the single combine affordance.
-  // `tileEntries` is the DERIVED render order; `group.slots`/real slot indices
-  // are never mutated -- reordering this array is what makes the toggle
-  // reversible ('s second defect: the old code sorted `row.workers` in
-  // place with no way back to real slot order).
-  const tileEntries = group.slots.map((occupant, slotIndex) => ({ occupant, slotIndex }));
-  if (sorted) {
-    tileEntries.sort((a, b) => {
-      const aValue = a.occupant?.current_harvest_pp;
-      const bValue = b.occupant?.current_harvest_pp;
-      const aContribution = aValue === null || aValue === undefined ? -Infinity : Number(aValue);
-      const bContribution = bValue === null || bValue === undefined ? -Infinity : Number(bValue);
-      return bContribution - aContribution || a.slotIndex - b.slotIndex;
-    });
-  }
-  const workerColumns = tileEntries.map(({ occupant, slotIndex }) => ({
-    kind: 'worker', group, index: slotIndex, occupant, figure: null, sub: null, tip: null, flags: [],
+  // Keep the game slot index attached to each card while sorting the visual strip.
+  const tileEntries = group.slots.map((occupant, slotIndex) => ({
+    occupant, slotIndex,
+    pp: Number(occupant?.current_harvest_pp ?? occupant?.construction_pp ?? occupant?.base_pp ?? 0),
   }));
-  const visibleColumns = editorVisibleColumns(workerColumns, bundledGroups, powerGroup);
+  const structure = !boardPlanningActive() && stagedWorksitePresentation(row);
+  const building = structure?.building || row.building;
+  const companionsByForeman = new Map();
+  if (group.id === 'worker') {
+    const byPp = (a, b) => Number(Boolean(b.occupant)) - Number(Boolean(a.occupant))
+      || b.pp - a.pp || a.slotIndex - b.slotIndex;
+    tileEntries.sort(byPp);
+    // Worksites have no building Foreman cap. Their Toil and Kin holders lead
+    // the same visual grouping, using effective PP to order multiple holders.
+    const leaders = building
+      ? tileEntries.filter(({ occupant }) => buildingForemanCapacity(row, occupant) > 0)
+        .sort((a, b) => compareBuildingForemen(row, a.occupant, b.occupant) || byPp(a, b))
+      : tileEntries.filter(({ occupant }) => occupant?.land_abilities?.some(
+        (ability) => Array.isArray(ability) && ability[0] === 'BLOODLINE' && ability[2],
+      ));
+    const holders = { workers: leaders.map(({ occupant }) => occupant) };
+    for (const entry of tileEntries) {
+      if (!entry.occupant || leaders.includes(entry)) continue;
+      const relation = bloodlineCompanionRelations(holders, entry.occupant)[0];
+      if (!relation) continue;
+      entry.pairedForeman = relation.holderName;
+      entry.pairedForemanRef = relation.holderRef;
+      const companions = companionsByForeman.get(relation.holderRef) || [];
+      companions.push(entry);
+      companionsByForeman.set(relation.holderRef, companions);
+    }
+    const others = tileEntries.filter(entry => !entry.pairedForeman && !leaders.includes(entry));
+    tileEntries.splice(0, tileEntries.length, ...leaders.flatMap(entry =>
+      [entry, ...(companionsByForeman.get(entry.occupant.asset_ref) || [])]), ...others);
+    if (!boardPlanningActive()) {
+      // Pin the numbered slots, so a replacement or an emptied tile stays where it was selected.
+      const positions = openWorkerTileOrders.get(row.deed_uid) || new Map();
+      for (const { slotIndex } of tileEntries) {
+        if (!positions.has(slotIndex)) positions.set(slotIndex, positions.size);
+      }
+      tileEntries.sort((a, b) => positions.get(a.slotIndex) - positions.get(b.slotIndex));
+      openWorkerTileOrders.set(row.deed_uid, positions);
+    }
+  }
+  const stagedWorkers = new Map(stagedEntriesForRow(row.deed_uid).filter(entry => entry.group_id === 'worker')
+    .map(entry => [entry.slot_index, entry]));
+  const workerColumns = tileEntries.map(({ occupant, slotIndex, pairedForeman, pairedForemanRef }) => ({
+    kind: 'worker', group, index: slotIndex, occupant, pairedForeman, pairedForemanRef,
+    buildingUnlock: stagedWorkerBuildingUnlock(group, slotIndex, stagedWorkers.get(slotIndex)),
+    figure: null, sub: null, tip: null, flags: [],
+  }));
+  const visibleColumns = editorVisibleColumns(workerColumns, bundledGroups, powerGroup, false, Boolean(buildingCore), replacementOverflow);
   if (columnDescriptors) columnDescriptors.push(...visibleColumns);
   const zeroState = group.capacity === 0 ? `<div class="slot-zero-state" data-reveal-group="zero">⚠ ${esc(constraint?.effect || 'Zero capacity')}</div>` : '';
+  const needsForeman = Boolean(!filled && structure?.building && structure.state !== 'signed');
+  const foreman = building && group.id === 'worker' ? strongestBuildingForeman(row, group.slots) : null;
+  const fit = foremanFit(building, foreman, { levels: row.building_targets });
+
   const gridCells = visibleColumns.map((column, order) => {
         if (column.kind === 'worker') {
-          const hasEnergizedBubble = workerHasEnergizedBubble(column.occupant, group.capacity);
-          const foreman = row.building?.foreman_asset_ref && row.building.foreman_asset_ref === column.occupant?.asset_ref;
-          const tile = renderEditorTile(row, column.group, column.index, column.occupant, { cell: true, hasEnergizedBubble, foreman });
-          const energizedBadge = group.capacity > 20 ? '' : renderEnergizedBadge(column.occupant);
-          const pp = row.building && column.occupant ? renderEditorBasePpCell(editorBasePpColumn(column, capAllocation)) : '';
-          return `<div class="slot-tile-cell eos-permanent-frame" data-eos-permanent-frame="" data-reveal-group="worker-${esc(column.occupant?.asset_ref || column.index)}" data-reveal-wave="${Math.min(3, order)}"${foreman ? ' data-building-foreman' : ''}>${tile}${energizedBadge}${warningPills('worker', column.index)}${pp}</div>`;
+          const isForeman = foreman && foreman.asset_ref === column.occupant?.asset_ref;
+          const tile = renderEditorTile(row, column.group, column.index, column.occupant, {
+            foremanFit: isForeman ? fit : null, needsForeman: needsForeman && order === 0,
+          });
+          const dockedPower = buildingCore && order === 0
+            ? `<div class="slot-power-satellite slot-building-power">${renderPowerSatellite(row, buildingCore, buildingCore.slots[0], { requiresPower: group.noPower === true })}</div>` : '';
+          const bond = buildingCore && column.pairedForeman
+            ? `<span class="slot-kin-chain" role="img" data-kin-foreman="${esc(column.pairedForemanRef)}" aria-label="${esc(`Bloodline pair with ${column.pairedForeman}`)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 1 0-5.7-5.7L12 6.3"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 1 0 5.7 5.7l1.6-1.6"/></svg></span>` : '';
+          const pp = buildingCore && column.occupant ? renderEditorBasePpCell(editorBasePpColumn(column, capAllocation)) : '';
+          return `<div class="slot-tile-cell eos-permanent-frame" data-eos-permanent-frame="" data-reveal-group="worker-${esc(column.occupant?.asset_ref || column.index)}" data-reveal-wave="${Math.min(3, order)}"${column.occupant?.asset_ref ? ` data-roster-worker="${esc(column.occupant.asset_ref)}"` : ''}${isForeman ? ' data-building-foreman' : ''}>${tile}${bond}${dockedPower}${warningPills('worker', column.index)}${pp}</div>`;
         }
         if (column.kind === 'divider') return '<span class="slot-grid-divider" aria-hidden="true"></span>';
         if (column.kind === 'power') return `<div class="eos-permanent-frame" data-eos-permanent-frame="" data-reveal-group="power" data-reveal-wave="3">${leadingHtml}${warningPills(column.group?.id, 0)}</div>`;
         return `<div class="asset-slot eos-permanent-frame" data-eos-permanent-frame="" data-reveal-group="item-${esc(column.group.id)}" data-reveal-wave="3">${renderEditorTile(row, column.group, column.index, column.occupant)}${warningPills(column.group.id, column.index)}</div>`;
       });
-  const groupedCapacity = group.id === 'worker' && group.capacity > 5;
-  let gridColumns = gridCells.join('');
-  if (groupedCapacity) {
-    const batches = [];
-    for (let start = 0; start < group.capacity; start += 5) {
-      const end = Math.min(start + 5, group.capacity);
-      batches.push(`<div class="slot-batch"><div class="slot-batch-label" role="heading" aria-level="4">Workers ${start + 1}–${end}</div>${gridCells.slice(start, end).join('')}</div>`);
-    }
-    batches.push(`<div class="slot-batch"><div class="slot-batch-label" role="heading" aria-level="4">Power &amp; items</div>${gridCells.slice(group.capacity).join('')}</div>`);
-    gridColumns = batches.join('');
-  }
   // `.slot-group-count` kept in the DOM, same `${filled}/${capacity}` text it
   // always had, but visually clipped (ceres.css, same sr-only technique as
   // item 10's `.slot-stage-summary`) -- the owner never sees it (the header
@@ -1585,8 +1604,6 @@ function renderEditorGroup(row, group, bundledGroups = [], leadingHtml = '', pow
   // (tests/ceres/test_live_slot_editor.py and test_live_checkout.py both
   // read this exact class/format to learn a plot's worker capacity).
   const hiddenCount = `<span class="slot-group-count">${filled}/${group.capacity}</span>`;
-  const upgradeStatus = group.id === 'worker' && upgradeOptionsLoading
-    ? '<span class="worker-upgrade-loading" role="status" aria-live="polite">Loading upgrade options…</span>' : '';
   // (maintainer, verbatim: "mirror the plots splinter icons with the horizontal style we
   // alreader use in the picker filter. Place it before fill plots with a vertical devider
   // centrally aligned with the buttons. keep their sizes."; placement clarified: "Not the
@@ -1597,9 +1614,8 @@ function renderEditorGroup(row, group, bundledGroups = [], leadingHtml = '', pow
   // row's own call to the non-interactive 'editor-row' surface -- immediately before the
   // Fill plot button, with a divider sized like the picker's own
   // `.picker-bar-sep`. Worker group only: Fill plot only exists on the worker group
-  // (`actions` above), and terrain affinity is a worker-card concept. Desktop only: the
-  // mobile plot sheet (rows.js's renderMobilePlotSheet/workerSubtable) is a different
-  // simpler component with no Fill plot button of its own to sit before.
+  // (`actions` above), and terrain affinity is a worker-card concept. The mobile plot sheet
+  // moves the same Fill plot button into its worker actions.
   // this row is informational only
   // (no filter, no picker) -- 'editor-row' renders the same terrain-affinity-badge
   // markup/classes/sizing as the picker's own 'picker' surface, but as non-interactive
@@ -1608,43 +1624,35 @@ function renderEditorGroup(row, group, bundledGroups = [], leadingHtml = '', pow
   const splinterAffinityHtml = group.id === 'worker'
     ? `<span class="editor-splinter-affinity">${terrainAffinityHtml(row, 'editor-row')}</span><span class="editor-splinter-affinity-sep" aria-hidden="true"></span><span class="editor-plot-lock">${plotLockIconHtml(row, { button: true })}</span><span class="editor-splinter-affinity-sep" aria-hidden="true"></span>`
     : '';
-  const capacitySummary = groupedCapacity && !row.building ? `<div class="slot-capacity-summary" role="status">${filled} of ${group.capacity} worker slots occupied</div>` : '';
-  const foremanRequired = group.id === 'worker' && row.building && !row.building.foreman_asset_ref && !row.building.foreman
-    ? '<div class="building-foreman-required" role="status">Foreman required for production. Stake a land-ability card.</div>' : '';
-  const rosterRegion = group.id === 'worker' && row.building
+  const rosterRegion = group.id === 'worker'
     ? ' role="region" aria-label="Worker slots and equipment" tabindex="0"' : '';
-  return `<section class="slot-group" data-group-id="${esc(group.id)}"><div class="slot-group-controls" data-reveal-group="controls">${upgradeStatus}${splinterAffinityHtml}${buttons}${controlsTrailingHtml}</div>${hiddenCount}${capacitySummary}${foremanRequired}<div class="slot-grid"${rosterRegion}>${zeroState}${gridColumns}</div></section>`;
+  const rosterNav = buildingCore && group.id === 'worker'
+    ? `<div class="slot-roster-nav" role="group" aria-label="Scroll worker slots">
+      <button type="button" class="ceres-btn ceres-btn--glass slot-roster-arrow" data-roster-scroll="left" data-control-mode="icon" aria-label="Show worker slots to the left" hidden>${CHEVRON_CLOSE_ICON}</button>
+      <button type="button" class="ceres-btn ceres-btn--glass slot-roster-arrow" data-roster-scroll="right" data-control-mode="icon" aria-label="Show worker slots to the right" hidden>${CHEVRON_CLOSE_ICON}</button>
+    </div>` : '';
+  return `<section class="slot-group" data-group-id="${esc(group.id)}"><div class="slot-group-controls" data-reveal-group="controls">${splinterAffinityHtml}${buttons}${controlsTrailingHtml}</div>${hiddenCount}<div class="slot-grid"${rosterRegion}>${zeroState}${gridCells.join('')}</div>${rosterNav}${dockedChanges}</section>`;
 }
 
-function renderEmptyEditorFrame(group, groups = [], presentation = null, layoutColumns = [], expandedWorksite = false) {
+function renderEmptyEditorFrame(group, groups = [], presentation = null, layoutColumns = [], dockedCore = false, replacementOverflow = false) {
   if (!group) return '<div class="eos-permanent-frame" data-eos-permanent-frame=""></div>';
   const bundledGroups = groups.filter((item) => item.capacity === 1 && !['power_core', 'runi'].includes(item.id));
   const powerGroup = groups.find((item) => item.id === 'runi') || groups.find((item) => item.id === 'power_core');
-  const workerColumns = Array.from({ length: group.capacity }, () => ({ kind: 'worker', group }));
-  const visibleColumns = editorVisibleColumns(workerColumns, bundledGroups, powerGroup, true);
+  const workerColumns = Array.from({ length: group.capacity }, (_, index) => ({ kind: 'worker', group, index }));
+  const visibleColumns = editorVisibleColumns(workerColumns, bundledGroups, powerGroup, true, dockedCore, replacementOverflow);
   layoutColumns.push(...visibleColumns);
   // (his screenshot: one spinner floating between tiles): every ghost tile carries its own
   // small spinner, centred inside the tile; ceres.css shows them only once rows.js's 400 ms timer
   // sets `is-slow-open` on the expand row, and eos.js hides them under reconnecting/error text.
   const emptyTile = (item) => `<div class="slot-tile slot-tile-${editorTileShape(item)} is-empty is-view-only" aria-hidden="true"><span class="slot-loading-spinner" aria-hidden="true"><span class="spinner spinner-sm"></span></span></div>`;
-  const cells = visibleColumns.map((column) => {
-    if (column.kind === 'worker') return `<div class="slot-tile-cell eos-permanent-frame" data-eos-permanent-frame="">${emptyTile(column.group)}</div>`;
+  const cells = visibleColumns.map((column, order) => {
+    if (column.kind === 'worker') return `<div class="slot-tile-cell eos-permanent-frame" data-eos-permanent-frame="">${emptyTile(column.group)}${dockedCore && order === 0
+      ? '<div class="slot-power-satellite slot-building-power" aria-hidden="true"><span class="power-satellite is-empty"></span></div>' : ''}</div>`;
     if (column.kind === 'divider') return '<span class="slot-grid-divider" aria-hidden="true"></span>';
     if (column.kind === 'power') return `<div class="eos-permanent-frame" data-eos-permanent-frame=""><section class="slot-power" aria-hidden="true"><div class="slot-power-stage"><div class="slot-power-large">${emptyTile(column.group)}</div><div class="slot-power-satellite"><span class="power-satellite is-empty"></span></div></div></section></div>`;
     return `<div class="asset-slot eos-permanent-frame" data-eos-permanent-frame="">${emptyTile(column.group)}</div>`;
   });
-  let gridCells = cells.join('');
-  if (group.id === 'worker' && group.capacity > 5) {
-    const batches = [];
-    for (let start = 0; start < group.capacity; start += 5) {
-      const end = Math.min(start + 5, group.capacity);
-      batches.push(`<div class="slot-batch"><div class="slot-batch-label" role="heading" aria-level="4">Workers ${start + 1}–${end}</div>${cells.slice(start, end).join('')}</div>`);
-    }
-    batches.push(`<div class="slot-batch"><div class="slot-batch-label" role="heading" aria-level="4">Power &amp; items</div>${cells.slice(group.capacity).join('')}</div>`);
-    gridCells = batches.join('');
-  }
-  const capacityPlaceholder = expandedWorksite ? '<div class="slot-capacity-summary" aria-hidden="true">&nbsp;</div>' : '';
-  return `<section class="slot-group" data-group-id="${esc(group.id)}"><div class="slot-group-controls" inert aria-hidden="true"></div>${capacityPlaceholder}<div class="slot-grid">${gridCells}</div></section>`;
+  return `<section class="slot-group" data-group-id="${esc(group.id)}"><div class="slot-group-controls" inert aria-hidden="true"></div><div class="slot-grid">${cells.join('')}</div></section>`;
 }
 
 // Renders the `.editor-facts` change-badge cluster for one plot. Each badge uses an
@@ -1690,10 +1698,9 @@ function renderChangeBadges(basePpEstimate, harvestDelta, stagedCount, stageTota
   const badges = [];
   // the plot's Base PP after the staged changes, with the
   // change in brackets -- a plot has one Base PP; the old separate "Base +X" badge said the same change twice.
-  if (stageTotal?.estimate?.status === 'point') {
+  if (stageTotal?.estimate?.status === 'point' && stageTotal.effectiveAfter !== stageTotal.effectiveNow) {
     const change = stageTotal.effectiveAfter - stageTotal.effectiveNow;
-    // A move the cap fully absorbs changes nothing: no gain or loss frame.
-    const cls = change < 0 ? 'is-negative' : change > 0 ? 'is-positive' : 'is-neutral';
+    const cls = change < 0 ? 'is-negative' : 'is-positive';
     const cap = stageTotal.loss > 0
       ? ` <span class="change-badge-cap">· cap <strong>−${num(stageTotal.loss)}</strong></span>`
       : '';
@@ -1720,8 +1727,8 @@ function renderChangeBadges(basePpEstimate, harvestDelta, stagedCount, stageTota
   const production = Number.isFinite(harvestDelta) && harvestDelta !== 0 ? stagedProduction(row, resultingHarvest, resultingWorkPerHour) : null;
   if (production && fmtRate(production.delta) !== fmtRate(0)) {
     const cls = production.delta < 0 ? 'is-negative' : 'is-positive';
-    const icon = tooltipIconPath('resource', production.resource);
-    const label = production.resource === 'sps' ? 'SPS' : production.resource.charAt(0).toUpperCase() + production.resource.slice(1);
+    const icon = tooltipIconPath('resource', producedResource(production.resource));
+    const label = production.resource === 'sps' ? 'SPS' : production.resource === 'iron' ? 'Ores' : production.resource.charAt(0).toUpperCase() + production.resource.slice(1);
     const sign = production.delta > 0 ? '+' : '−';
     // ONE tooltip. The icon inside the badge is decorative (no tooltip of its own)
     // and the resource icon sits inside the Now/After sentences, not in front of each row.
@@ -1796,6 +1803,7 @@ function editorBasePpColumn(column, capAllocation = null) {
   const constructionText = Number.isFinite(construction) ? `Boostable ${num(construction)}.` : '';
   const bodyWithFragments = (opening) => [opening, terrainText, constructionText].filter(Boolean).join(' ');
   const penalised = terrain !== null && terrain < 0;
+  if (column.buildingUnlock) return { ...column, figure: '—', sub: 'Boostable PP', tip: { title: column.buildingUnlock, body: 'This slot has no live production until the building unlocks it and the worker is staked.', peer: 'tile_base_pp' }, flags: [] };
   // a card beyond the plot's powered worker slots produces nothing -- show 0, as the game does.
   const unpoweredColumn = column.group?.id === 'worker' && Number.isInteger(column.group?.poweredCapacity) && column.index >= column.group.poweredCapacity;
   if (unpoweredColumn) return { ...column, figure: '0', sub: 'Boostable PP', tip: { title: 'No power', body: `This plot has ${column.group.poweredCapacity} powered worker slots; this card sits beyond them and produces 0 PP until a Power Core or an Energized worker powers it.`, peer: 'tile_base_pp' }, flags: ['is-unpowered'] };
@@ -1852,11 +1860,11 @@ function renderEditorBasePpRow(columns, capAllocation = null) {
 let plotWarningsForRender = null;
 function warningPills(groupId, index) { return plotWarningPillsHtml(plotWarningsForRender, groupId, index); }
 
-export function renderSlotEditor(row, presentation = null, { dataReady = true, error = null, upgradeOptionsLoading = false } = {}) {
+export function renderSlotEditor(row, presentation = null, { dataReady = true, error = null } = {}) {
   managedEditorArt = !!presentation;
   try {
     queueTileDecorationFit();
-    return renderEditorBandContents(row, presentation, { dataReady, error, upgradeOptionsLoading });
+    return renderEditorBandContents(row, presentation, { dataReady, error });
   } finally { managedEditorArt = false; }
 }
 
@@ -1905,7 +1913,7 @@ export function planningEditorRow(row, plan) {
   return renderRow;
 }
 
-export function renderEditorBandContents(row, presentation, { dataReady = true, error = null, upgradeOptionsLoading = false } = {}) {
+export function renderEditorBandContents(row, presentation, { dataReady = true, error = null } = {}) {
   if (!boardPlanningActive()) buildingPick(row); // live construction preview remains separate from saved planning structures
   // IN-0267: in planning the open plot shows the plan's virtual clean sheet -- only its planned cards, in the
   // existing slots -- and ignores the live stage (Changes never sees a plan).
@@ -1914,12 +1922,19 @@ export function renderEditorBandContents(row, presentation, { dataReady = true, 
   const groups = editorGroups(renderRow);
   const worker = groups.find((group) => group.id === 'worker');
   const bundled = groups.filter((group) => group.capacity === 1 && !['power_core', 'runi'].includes(group.id));
-  const largeCapacity = worker && worker.capacity > 20 && !renderRow.building;
   // A real building remains a building at cap zero; its scene and Work orders
   // access cannot disappear just because no worker slot is powered yet.
   const buildingCapacity = !!renderRow.building && !!worker;
-  // Every building uses the same flowing roster, including small capacities.
-  const expandedCapacity = !!worker && (worker.capacity > 5 || !!renderRow.building);
+  const pending = renderRow.pending_change;
+  const replacingBuilding = !planningPlan && pending?.kind === 'worksite_change'
+    && Boolean(pending.replacing_building || renderRow.building);
+  const replacementOverflow = replacingBuilding && Boolean(worker?.slots.slice(DEFAULT_WORKER_SLOTS).some(Boolean)
+    || Number(renderRow.capacity?.worker_count) - Number(renderRow.capacity?.runi_staked === true) > DEFAULT_WORKER_SLOTS);
+  const worksiteStage = boardPlanningActive() ? null : stagedWorksitePresentation(row, stagedBlueprintOrder(row));
+  // Keep the large roster and its scene for any plot that can display more than five workers.
+  const usesBuildingRoster = !!worker && (worker.capacity > DEFAULT_WORKER_SLOTS || buildingCapacity
+    || Boolean(worksiteStage?.building && !worksiteStage.blueprint)
+    || replacingBuilding);
   const powerGroup = groups.find((group) => group.id === 'runi' && group.slots[0])
     || groups.find((group) => group.id === 'power_core' && group.slots[0])
     || groups.find((group) => group.id === 'runi');
@@ -1937,7 +1952,6 @@ export function renderEditorBandContents(row, presentation, { dataReady = true, 
   }
   const delta = planningPlan ? null : stageDeltaForRow(row.deed_uid);
   const stageImpact = planningPlan ? null : stageImpactForRow(row.deed_uid);
-  const powerLead = renderPowerSlot(row, groups);
   const frameRow = dataReady ? renderRow : { ...renderRow, workers: [], bonus: {} };
   const frameGroups = dataReady ? groups : editorGroups(frameRow);
   const frameWorker = frameGroups.find((group) => group.id === 'worker');
@@ -1945,11 +1959,16 @@ export function renderEditorBandContents(row, presentation, { dataReady = true, 
   // on its controls line, directly after "Clear plot".
   const stageTotal = stageTotalBasePp(row, groups, staged);
   const basePpStageEstimate = stageTotal.estimate; // the same source as Total Base
-  const worksiteStage = boardPlanningActive() ? null : stagedWorksitePresentation(row);
+  const buildingCore = usesBuildingRoster ? groups.find(group => group.id === 'power_core') : null;
+  const powerLead = renderPowerSlot(renderRow, groups, { dockedCore: Boolean(buildingCore) });
   const worksiteStageLabel = worksiteStage?.state === 'signed' ? 'Building' : 'Staged';
-  const worksiteBadge = worksiteStage ? `<span class="editor-change-badge ${worksiteStage.state === 'blocked' ? 'is-negative' : 'is-positive'}"${tipAttrs({ title: `${worksiteStageLabel}: ${worksiteStage.label}`, body: `Was ${worksiteStage.from}${worksiteStage.reason ? ` · ${worksiteStage.reason}` : ''}`, peer: 'editor_change_metrics' })}>${worksiteStageLabel}: ${esc(worksiteStage.label)} · from ${esc(worksiteStage.from)}</span>` : '';
-  const worksiteUndo = worksiteStage && worksiteStage.state !== 'signed' ? `<button type="button" class="ceres-btn ceres-btn--secondary editor-worksite-undo" data-control-density="dense" data-slot-action="undo-worksite-stage" data-deed-uid="${esc(row.deed_uid)}">Undo</button>` : '';
+  const worksiteBadge = worksiteStage ? `<span class="editor-change-badge ${worksiteStage.state === 'blocked' ? 'is-negative' : 'is-positive'}"${tipAttrs({ title: `${worksiteStageLabel}: ${worksiteStage.label}`, body: [worksiteStage.building ? '' : `Was ${worksiteStage.from}`, worksiteStage.reason].filter(Boolean).join(' · '), peer: 'editor_change_metrics' })}>${worksiteStageLabel}: ${esc(worksiteStage.label)}${worksiteStage.building ? '' : ` · from ${esc(worksiteStage.from)}`}</span>` : '';
   const changeBadgesHtml = renderChangeBadges(basePpStageEstimate, delta, staged.length, stageTotal, stageImpact?.resulting_harvest, row, stageImpact?.resulting_work_per_hour ?? null, stageImpact?.grain_economics ?? null, worksiteBadge);
+  const picker = S.CERES_PICKER;
+  const dockedWorkerPicker = picker?.deedUid === row.deed_uid && picker.groupId === 'worker'
+    && (picker.buildingDock || picker.mobileBuildingDock);
+  const dockedChanges = dockedWorkerPicker && changeBadgesHtml
+    ? `<div class="editor-picker-change-row" role="group" aria-label="Staged changes">${changeBadgesHtml}</div>` : '';
   // the "no worker-slot power" warning is decided on the roster that REMAINS after the
   // staged changes -- clearing every worker leaves nothing to power, so it no longer fires.
   // in planning the warning reads the plan only -- the shared projection's power answer and Total PP
@@ -1981,12 +2000,14 @@ export function renderEditorBandContents(row, presentation, { dataReady = true, 
   ).values()];
   // one warning model -- pills on the affected cards, one sentence each in the list below.
   const warnings = dataReady ? buildPlotWarnings(row.deed_uid, staged, stagedNotices, powerNotice, capNoticesForRow(row.deed_uid)) : [];
+  const plotWideWarnings = warnings.filter(warning => !warning.cards.length);
+  const plotWarningHtml = plotWideWarnings.length ? `<details class="editor-plot-warning"><summary><span class="ceres-btn ceres-btn--glass" data-control-density="compact"><span class="editor-plot-warning-text">${esc(plotWideWarnings[0].sentence)}</span>${plotWideWarnings.length > 1 ? ` <small>+${plotWideWarnings.length - 1}</small>` : ''}</span></summary>${plotWarningListHtml(plotWideWarnings)}</details>` : '';
   plotWarningsForRender = warnings;
   const body = dataReady
     ? frameWorker
-      ? renderEditorGroup(frameRow, frameWorker, bundled, powerLead, powerGroup, columnDescriptors, presentation, upgradeOptionsLoading, changeBadgesHtml + worksiteUndo, capAllocation)
+      ? renderEditorGroup(frameRow, frameWorker, bundled, powerLead, powerGroup, columnDescriptors, presentation, (dockedWorkerPicker ? '' : changeBadgesHtml) + plotWarningHtml, capAllocation, buildingCore, replacementOverflow, dockedChanges)
       : `<div class="eos-permanent-frame" data-eos-permanent-frame="" data-reveal-group="power">${powerLead}</div>`
-    : renderEmptyEditorFrame(frameWorker, frameGroups, presentation, placeholderColumns, expandedCapacity && !renderRow.building);
+    : renderEmptyEditorFrame(frameWorker, frameGroups, presentation, placeholderColumns, Boolean(buildingCore), replacementOverflow);
   // The per-row "Review -> Sign -> Verify" button that used to live here is gone
   // superseded by the portfolio Checkout panel, which stages and signs moves from any
   // number of rows (including just this one) through the same `requestOperationPreview()`
@@ -1994,7 +2015,8 @@ export function renderEditorBandContents(row, presentation, { dataReady = true, 
   // (maintainer, 2026-09-01: it belongs at Checkout, where signing actually happens, not
   // here) -- see `renderCheckoutSurface()`'s own `keychainWarningHtml`.
   const artRow = stagedWorksiteArtRow(row, worksiteStage);
-  const sceneClass = `${terrainBackgroundPath(artRow) ? '' : ' no-scene'}${worksiteStage ? ' is-staged-worksite' : ''}`;
+  const terrainArt = terrainBackgroundPath(artRow);
+  const sceneClass = `${terrainArt ? '' : ' no-scene'}${worksiteStage ? ' is-staged-worksite' : ''}${worksiteStage?.building ? ' is-staged-building' : ''}`;
   const plotIdentity = `<span class="plot-identity">${esc(row.terrain || 'Plot')} · ${esc(row.worksite_type || '—')}</span>`;
   // Plot number, not `deed_uid` (the owner, caught on the staked chip, same
   // ruling applies here: "which is an internal ID that I cannot read. It
@@ -2043,12 +2065,18 @@ export function renderEditorBandContents(row, presentation, { dataReady = true, 
   const profile = presentation?.geometryProfile;
   // the worksite type keys the art's per-type scale (same normalisation as art.js worksiteOverlayPath).
   const artGeo = worksiteArtGeometry(artRow); // building centre/bottom inside its image
-  const worksiteKind = (artRow.resource || (artRow.pending_change?.kind === 'worksite_change' ? artRow.pending_change.to : '') || '').toLowerCase().replace(/[^a-z]/g, '');
+  const worksiteKind = ((artRow.pending_change?.kind === 'worksite_change' ? artRow.pending_change.to : artRow.resource) || '').toLowerCase().replace(/[^a-z]/g, '');
   const worksiteMarkHtml = worksiteStage ? `<div class="editor-worksite-mark is-stage-${worksiteStage.state}" aria-hidden="true"></div>` : '';
+  const artGeometryStyle = artGeo ? ` style="--art-cx:${artGeo.cx};--art-base:${artGeo.base};--art-h:${artGeo.hRem}rem;--art-l:${artGeo.l};--art-t:${artGeo.t};--art-r:${artGeo.r};--art-ratio:${artGeo.ratio};"` : '';
+  const worksiteUndo = worksiteStage?.canUndo && !presentation?.mobile
+    ? `<div class="editor-worksite-art editor-worksite-undo-layer" data-worksite-kind="${esc(worksiteKind)}"${artGeometryStyle}><div class="editor-worksite-mark editor-worksite-undo-target">${stagedStructureUndoHtml(row.deed_uid, worksiteStage.label, { blueprint: worksiteStage.blueprint ? worksiteStage : null })}</div></div>` : '';
   const layoutColumns = dataReady ? columnDescriptors : placeholderColumns;
   const visibleSlots = Math.max(1, layoutColumns.filter((column) => column.kind !== 'divider').length);
-  const visibleDividers = layoutColumns.filter((column) => column.kind === 'divider').length;
-  const bandStyle = ` style="--eos-visible-slots:${visibleSlots};--eos-visible-dividers:${visibleDividers};--eos-band-height:${profile?.bandRem || 18.5125}rem;--scene-terrain:none;--scene-worksite:none;--scene-y:87%;"`;
+  const dockedPowerColumn = buildingCore && !layoutColumns.some(column => column.kind === 'power') ? 1 : 0;
+  const visibleDividers = layoutColumns.filter((column) => column.kind === 'divider').length + dockedPowerColumn;
+  const workerColumns = layoutColumns.filter(column => column.kind === 'worker').length;
+  const worksiteColumns = Math.max(1, visibleSlots + dockedPowerColumn - Math.max(0, workerColumns - 5));
+  const bandStyle = ` style="--eos-visible-slots:${visibleSlots};--eos-worksite-slots:${worksiteColumns};--eos-visible-dividers:${visibleDividers};--eos-band-height:${profile?.bandRem || 18.5125}rem;--scene-terrain:none;--scene-worksite:none;--scene-y:87%;"`;
   // Staged-count / modelled-delta text removed from DISPLAY only (item 10
   // the owner: "seem broken and should be removed entirely" -- his complaint is
   // about what's visibly shown, not the underlying data). CERES_STAGE and
@@ -2073,11 +2101,13 @@ export function renderEditorBandContents(row, presentation, { dataReady = true, 
   // same server hazards and the same `renderOperationReview()` panel still render inside
   // the portfolio Checkout panel (`renderCheckoutSurface()`), which is the surviving path.
   const worksiteChange = worksiteChangeButtonHtml(row);
-  const basePpRow = !largeCapacity && !buildingCapacity && worker ? renderEditorBasePpRow(columnDescriptors, capAllocation) : '';
+  const basePpRow = !usesBuildingRoster && worker ? renderEditorBasePpRow(columnDescriptors, capAllocation) : '';
   // `facts` (plot identity/Harvest PP/Base PP/multiplier/cost) now renders AFTER
   // `.slot-editor-body`, not before it -- the worker tiles are the first thing a
   // reader sees on open; the plot-level summary sits in the row directly below them.
-  const notices = plotWarningListHtml(warnings);
+  const savedCheck = savedChangeCheckText(row.deed_uid);
+  const notices = (savedCheck ? `<p class="slot-saved-check" role="status">${esc(savedCheck)}</p>` : '')
+    + plotWarningListHtml(warnings.filter(warning => warning.cards.length));
   plotWarningsForRender = null;
   const status = `<div class="eos-status"><span class="eos-status-text" role="status" aria-live="polite"></span><a href="#" class="expand-retry-link" data-deed-uid="${esc(row.deed_uid)}" hidden>Retry</a></div>`;
   // R-150, his request: the close button moves to the top right, on the editor-facts
@@ -2110,18 +2140,27 @@ export function renderEditorBandContents(row, presentation, { dataReady = true, 
   // passes a real presentation, so this column no longer renders there; the horizontal
   // row in `.slot-group-controls` is now the only desktop splinter display.
   const harvestOptions = { cog: !!worksiteChange, planning: Boolean(planningPlan || planned), workOrders: buildingCapacity && !boardPlanningActive() };
-  const expandedWorksite = expandedCapacity && !buildingCapacity;
-  const expandedUnbuiltBar = dataReady && expandedWorksite
-    ? harvestBarHtml(row, { cog: !!worksiteChange, ...(planningPlan || planned ? { planning: true } : {}) }) : '';
-  const expandedHarvestHeader = expandedWorksite
-    ? `<div class="unbuilt-roster-header"${dataReady ? '' : ' aria-hidden="true"'}>${expandedUnbuiltBar}</div>` : '';
-  const buildingForFacts = planningPlan ? renderRow.building : buildingPick(row);
-  const stagedBuildingFacts = buildingForFacts && worker && buildingCapacity
+  const stagedBuilding = worksiteStage?.blueprint ? null : worksiteStage?.building;
+  const stagedTarget = stagedBuilding && row.building_targets?.find(target =>
+    target.name === stagedBuilding.name && target.level === stagedBuilding.level);
+  const buildingForFacts = planningPlan ? renderRow.building : (stagedTarget || buildingPick(row));
+  const stagedBuildingFacts = buildingForFacts && worker && usesBuildingRoster
     ? { ...buildingForFacts, slots_used: worker.slots.filter(Boolean).length } : buildingForFacts;
-  const buildingDetails = stagedBuildingFacts && expandedCapacity
-    ? `<details class="building-detail-disclosure"><summary>Building production details</summary>${buildingFactsHtml(stagedBuildingFacts)}</details>`
-    : buildingFactsHtml(stagedBuildingFacts);
-  return `<section class="slot-editor${largeCapacity ? ' is-large-capacity' : ''}${expandedCapacity ? ' is-expanded-capacity' : ''}${renderRow.building ? ' is-building' : ''}${profile?.narrow ? ' eos-narrow' : ''}"><div class="editor-band${sceneClass}" data-plot-state="preparing" aria-busy="true"${detailScaffold}${bandStyle}><div class="editor-scene" aria-hidden="true"><div class="editor-worksite-art" data-worksite-kind="${esc(worksiteKind)}"${artGeo ? ` style="--art-cx:${artGeo.cx};--art-base:${artGeo.base};--art-h:${artGeo.hRem}rem;--art-l:${artGeo.l};--art-t:${artGeo.t};--art-r:${artGeo.r};--art-ratio:${artGeo.ratio};"` : ''}>${worksiteMarkHtml}</div></div><div class="editor-main">${dataReady ? facts : ''}${expandedHarvestHeader}<div class="slot-editor-body">${body}</div><footer class="slot-editor-footer" data-reveal-footer="true">${dataReady ? `${expandedUnbuiltBar ? '' : harvestBarHtml(row, harvestOptions)}${basePpRow}${stageSummary}` : ''}</footer>${dataReady && !presentation ? terrainAffinityHtml(row, 'editor') : ''}</div><div class="eos-scenic-veil" aria-hidden="true"><span class="eos-plot-identity">Plot ${esc(formatPlotLabel(row.plot))} · ${esc(row.terrain || 'Land')}</span><span class="eos-horizon"></span></div><div class="eos-worker-cover" aria-hidden="true"></div>${status}${closeBtn}</div>${dataReady ? `${inlinePicker}${buildingDetails}${notices}` : ''}</section>`;
+  const productionBuilding = stagedBuilding || renderRow.building;
+  const foremanWarning = productionBuilding && worker && !productionBuilding.foreman
+    && !strongestBuildingForeman(renderRow, worker.slots)
+      ? '<div class="building-foreman-required" role="status">Foreman required for production. Stake a land-ability card.</div>' : '';
+  const buildingDetails = stagedBuildingFacts && usesBuildingRoster
+    ? `<details class="building-detail-disclosure"><summary${terrainArt ? ` style="--building-details-art: url('${esc(terrainArt)}')"` : ''}><span class="ceres-btn ceres-btn--glass" data-control-density="comfortable">Building production details</span></summary>${buildingFactsHtml(stagedBuildingFacts, { liveBuilding: row.building || null })}</details>`
+    : buildingFactsHtml(stagedBuildingFacts, { liveBuilding: row.building || null });
+  const pendingBuilding = !dataReady && !error && !row.is_construction && !harvestOptions.planning
+    ? stagedBuilding || renderRow.building : null;
+  const harvestFooter = dataReady
+    ? `${harvestBarHtml(row, harvestOptions)}${basePpRow}${stageSummary}`
+    : pendingBuilding
+      ? harvestBarHtml(row, { ...harvestOptions, detailsPending: true })
+      : '';
+  return `<section class="slot-editor${usesBuildingRoster ? ' is-expanded-capacity uses-building-roster' : ''}${renderRow.building ? ' is-building' : ''}${profile?.narrow ? ' eos-narrow' : ''}"><div class="editor-band${sceneClass}" data-plot-state="preparing" aria-busy="true"${detailScaffold}${bandStyle}><div class="editor-scene" aria-hidden="true"><div class="editor-worksite-art" data-worksite-kind="${esc(worksiteKind)}"${artGeometryStyle}>${worksiteMarkHtml}</div></div><div class="editor-main">${dataReady ? facts : ''}<div class="slot-editor-body">${body}</div><footer class="slot-editor-footer" data-reveal-footer="true">${harvestFooter}</footer>${dataReady && !presentation ? terrainAffinityHtml(row, 'editor') : ''}</div>${worksiteUndo}<div class="eos-scenic-veil" aria-hidden="true"><span class="eos-plot-identity">Plot ${esc(formatPlotLabel(row.plot))} · ${esc(row.terrain || 'Land')}</span><span class="eos-horizon"></span></div><div class="eos-worker-cover" aria-hidden="true"></div>${status}${closeBtn}</div>${dataReady ? `${buildingDetails}${foremanWarning}${inlinePicker}${notices}` : ''}</section>`;
 }
 
 export { appendRich, appendItems } from './tooltip.js';

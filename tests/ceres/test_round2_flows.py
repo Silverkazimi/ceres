@@ -58,7 +58,8 @@ __mark({{ beacons: __world.beacons || 0, lost: lostFinds, relay: finds.filter(f 
     assert out["beacons"] >= 1, out                                     # the closing answer of the 'lost' request
     assert out["lost"] and all(f["closed"] and f["token"] for f in out["lost"]), out
     assert out["relay"] and not any(f["closed"] for f in out["relay"]), out
-    assert out["before"][0] == ["/api/confirm/intent"], out             # the begin, and only the begin, before the wallet
+    assert [path for path in out["before"][0] if path != "/api/auth/session"] == ["/api/confirm/intent"], out   # the page also asks once who is logged in
+    # # the begin, and only the begin, before the wallet
 
 
 # P1-3: late proof is bound to its attempt
@@ -186,9 +187,9 @@ def test_p1_7_a_signed_deed_lock_is_never_settled_by_the_board():
     must stay until the operation's verdict. Before: the board match dropped it (treated as confirmed)."""
     plot_lock = STATIC / "plot-lock.js"
     result = run_in_module_context(r"""
-const KEY = 'ceres:plot-lock-plan:v1:alice';
 const signed = { deed_uid: 'I-1-aaaaaaaa', action: 'lock', baselineDays: null, baselineUnlockDate: null, lockDays: 3, txId: 'ab'.repeat(20) };
-localStorage.setItem(KEY, JSON.stringify([signed]));
+reconcilePlotLockPlans({ player: 'alice', plots: [] });
+STAGED_PLOT_LOCKS.set(signed.deed_uid, signed);
 const fetches = [];
 globalThis.fetch = window.fetch = async (url) => { fetches.push(String(url)); return { ok: true, json: async () => ({ status: 'pending' }) }; };
 reconcilePlotLockPlans({ player: 'alice', plots: [{ deed_uid: 'I-1-aaaaaaaa', plot: '1-1-1', lock_days: 3, unlock_date: null }] });
@@ -216,8 +217,8 @@ def test_p1_7_a_refused_swap_is_shown_with_the_games_reason():
 
 def test_p1_7_a_legacy_swap_intent_is_never_declared_not_sent_by_the_browsers_clock():
     """Astra r2 P1-7 (wallet-lp.js:505): an intent saved before  (no operations) whose nonce lookup says
-    'not_found, covered' past 65 minutes of browser time. It stays honestly unresolved. Before: 'never-sent' (the card
-    reopened for a new swap while the old one may still have been sent)."""
+    'not_found, covered' past 65 minutes of browser time. Never 'not sent'. Owner 2026-12-27: past the
+    longest life of a request the wallet is free again, and the card says that the outcome is unknown."""
     entry = STATIC / "wallet-lp.js"
     source = read_entry_source(entry).replace(*SWAP_SOURCE_PATCH)
     body = r"""
@@ -236,7 +237,7 @@ process.exit(0);
 })().catch((error) => { console.log('IR9545-RESULT ' + JSON.stringify({ stage: 'error:' + (error && error.message) })); process.exit(0); });
 """
     out = _run(body, entry, source)
-    assert out["stage"] == "confirming", out
+    assert out["stage"] == "edit" and "could not find out" in out["note"] and "not sent" not in out["note"].lower(), out
 
 
 # Item 11: every reachable signer's operations carry a nonce the finder can match

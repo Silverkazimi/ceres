@@ -28,23 +28,23 @@ OWNER = {
                    {"op": "swap_tokens", "region_uid": "", "resource_amount": 1, "shares_out": 8.124, "max_slippage": 2.5, "resource_symbol": "SPS"}),
 }
 # Step 2 of the SPS sale: ACTIVE custom_json id sm_sps (tx 9f708b6a9b079312900596d03c866e88e2782974).
-OWNER_TRANSFER = {"action": "token_transfer", "params": {"to": "player0021", "qty": 1, "token": "SPS", "memo": "lpsid:90001"}}
+OWNER_TRANSFER = {"action": "token_transfer", "params": {"to": "player0025", "qty": 1, "token": "SPS", "memo": "lpsid:90001"}}
 # What transactions/lookup returned for tx <tx id> (result.data).
 OWNER_SPS_SALE_RESULT = {"pending_swap_id": 90001, "pending_external_amount": 1, "external_swap_required": True,
-                         "external_swap_token": "SPS", "external_transfer_account": "player0021"}
+                         "external_swap_token": "SPS", "external_transfer_account": "player0025"}
 
 
 @pytest.mark.parametrize("name,build", [
-    ("dec_to_sps", lambda: lp.buy("player0006", "", "SPS", 10, "1.219", "2.5")),
-    ("dec_to_voucher", lambda: lp.buy("player0006", "", "VOUCHER", 10, "0.251", "2.5")),
-    ("voucher_to_dec", lambda: lp.sell("player0006", "", "VOUCHER", "0.1", "3.23", "2.5")),
-    ("sps_to_dec", lambda: lp.sell("player0006", "", "SPS", 1, "8.124", "2.5")),
+    ("dec_to_sps", lambda: lp.buy("player0007", "", "SPS", 10, "1.219", "2.5")),
+    ("dec_to_voucher", lambda: lp.buy("player0007", "", "VOUCHER", 10, "0.251", "2.5")),
+    ("voucher_to_dec", lambda: lp.sell("player0007", "", "VOUCHER", "0.1", "3.23", "2.5")),
+    ("sps_to_dec", lambda: lp.sell("player0007", "", "SPS", 1, "8.124", "2.5")),
 ])
 def test_posting_swap_matches_the_owners_game_transaction_field_for_field(name, build):
     _, game = OWNER[name]
     built = build()
     envelope = built["operations"][0][1]
-    assert envelope["id"] == "sm_land_operation" and envelope["required_auths"] == [] and envelope["required_posting_auths"] == ["player0006"]
+    assert envelope["id"] == "sm_land_operation" and envelope["required_auths"] == [] and envelope["required_posting_auths"] == ["player0007"]
     ours = json.loads(envelope["json"])
     assert set(ours) == set(game) | {"app", "n"}  # the game client carries its own app/n the same way
     for key, value in game.items():
@@ -55,57 +55,57 @@ def test_posting_swap_matches_the_owners_game_transaction_field_for_field(name, 
 
 def test_wallet_tokens_carry_no_region_and_land_resources_keep_theirs():
     with pytest.raises(RoutingError):
-        lp.sell("player0006", "PR-CEF-65", "SPS", 1, 1, "2.5")
+        lp.sell("player0007", "PR-CEF-65", "SPS", 1, 1, "2.5")
     with pytest.raises(RoutingError):
-        lp.buy("player0006", "PR-CEF-65", "VOUCHER", 1, 1, "2.5")
+        lp.buy("player0007", "PR-CEF-65", "VOUCHER", 1, 1, "2.5")
     with pytest.raises(RoutingError):
-        lp.sell("player0006", "", "GRAIN", 1, 1, "2.5")
+        lp.sell("player0007", "", "GRAIN", 1, 1, "2.5")
     for soulbound in ("RESEARCH", "AURA"):
         with pytest.raises(RoutingError):
-            lp.sell("player0006", "", soulbound, 1, 1, "2.5")
+            lp.sell("player0007", "", soulbound, 1, 1, "2.5")
 
 
 def _sale(result=OWNER_SPS_SALE_RESULT, amount=1):
-    expected = lp.sell("player0006", "", "SPS", amount, "8.124", "2.5")["payload"]
+    expected = lp.sell("player0007", "", "SPS", amount, "8.124", "2.5")["payload"]
     tx = "68e3dac9c9281037a5a4fd14cf78618e38064a0e"
-    info = {"id": tx, "player": "player0006", "type": "land_operation", "data": json.dumps(expected),
+    info = {"id": tx, "player": "player0007", "type": "land_operation", "data": json.dumps(expected),
             "success": True, "result": json.dumps({"data": result})}
     return info, tx, {"tx_id": tx, "nonce": expected["n"], "expected_payload": expected}
 
 
 def test_sps_sale_step_two_is_the_owners_active_transfer_field_for_field():
     info, tx, body = _sale()
-    ready = lp_routes.sps_funding_operation("player0006", info, tx, body)
+    ready = lp_routes.sps_funding_operation("player0007", info, tx, body)
     assert ready["status"] == "ready" and ready["authority"] == "Active" and ready["pending_swap_id"] == 90001
     [[kind, envelope]] = ready["operations"]
     assert kind == "custom_json" and envelope["id"] == "sm_sps"
-    assert envelope["required_auths"] == ["player0006"] and envelope["required_posting_auths"] == []  # Active
+    assert envelope["required_auths"] == ["player0007"] and envelope["required_posting_auths"] == []  # Active
     ours = json.loads(envelope["json"])
     assert ours["action"] == OWNER_TRANSFER["action"]
     assert set(ours["params"]) == set(OWNER_TRANSFER["params"]) | {"app", "n"}  # Ceres identity () + the gate's nonce
     for key, value in OWNER_TRANSFER["params"].items():
         assert ours["params"][key] == value, key
     # The page-memory recovery: the same lookup builds the same transfer again (same pending id, new nonce).
-    again = lp_routes.sps_funding_operation("player0006", info, tx, body)
+    again = lp_routes.sps_funding_operation("player0007", info, tx, body)
     assert json.loads(again["operations"][0][1]["json"])["params"]["memo"] == "lpsid:90001"
 
 
 def test_sps_sale_step_two_refuses_anything_but_the_reviewed_sale():
     info, tx, body = _sale()
-    assert lp_routes.sps_funding_operation("player0006", None, tx, body) == {"status": "not_found", "operations": None}
+    assert lp_routes.sps_funding_operation("player0007", None, tx, body) == {"status": "not_found", "operations": None}
     for bad in ({**OWNER_SPS_SALE_RESULT, "external_transfer_account": "someoneelse"},
                 {**OWNER_SPS_SALE_RESULT, "pending_external_amount": 2},
                 {**OWNER_SPS_SALE_RESULT, "external_swap_required": False},
                 {**OWNER_SPS_SALE_RESULT, "pending_swap_id": 0}):
         info, tx, body = _sale(bad)
         with pytest.raises(HTTPException):
-            lp_routes.sps_funding_operation("player0006", info, tx, body)
+            lp_routes.sps_funding_operation("player0007", info, tx, body)
     # A Voucher sale never asks for a transfer.
-    expected = lp.sell("player0006", "", "VOUCHER", "0.1", "3.23", "2.5")["payload"]
-    info = {"id": "c" * 40, "player": "player0006", "type": "land_operation", "data": json.dumps(expected), "success": True,
+    expected = lp.sell("player0007", "", "VOUCHER", "0.1", "3.23", "2.5")["payload"]
+    info = {"id": "c" * 40, "player": "player0007", "type": "land_operation", "data": json.dumps(expected), "success": True,
             "result": json.dumps({"data": {"dec_amount": 3.23}})}
     with pytest.raises(HTTPException):
-        lp_routes.sps_funding_operation("player0006", info, "c" * 40, {"nonce": expected["n"], "expected_payload": expected})
+        lp_routes.sps_funding_operation("player0007", info, "c" * 40, {"nonce": expected["n"], "expected_payload": expected})
 
 
 def _pools():
@@ -115,8 +115,8 @@ def _pools():
 
 
 def test_wallet_swap_section_lists_voucher_and_sps_with_their_own_fee():
-    rows = [{"player": "player0006", "token": t, "balance": b} for t, b in (("DEC", 100), ("SPS", 5), ("VOUCHER", 2))]
-    data = wallet.build_wallet("player0006", lambda p: rows, lambda p: {"status": "success", "data": []}, _pools)
+    rows = [{"player": "player0007", "token": t, "balance": b} for t, b in (("DEC", 100), ("SPS", 5), ("VOUCHER", 2))]
+    data = wallet.build_wallet("player0007", lambda p: rows, lambda p: {"status": "success", "data": []}, _pools)
     swap = data["swap"]
     assert swap["symbols"] == ["GRAIN", "VOUCHER", "SPS"]
     assert swap["account_symbols"] == ["VOUCHER", "SPS"] and swap["two_step_sell"] == ["SPS"]
@@ -144,7 +144,7 @@ def _fakes(monkeypatch):
 ])
 def test_quote_and_preview_both_directions_per_wallet_token(monkeypatch, tmp_path, symbol, kind, amount, field):
     _fakes(monkeypatch)
-    app = create_app(CeresConfig(root=tmp_path, player="player0006", card_art_cache_enabled=False))
+    app = create_app(CeresConfig(root=tmp_path, player="player0007", card_art_cache_enabled=False))
     with TestClient(app) as client:
         quote = client.post("/api/wallet/lp/quote", json={"kind": kind, "resource_symbol": symbol, "amount": amount}).json()
         assert quote["fee_percent"] == ("0.5" if symbol == "SPS" else "10")
@@ -188,19 +188,22 @@ const wallet = { account: { DEC: 100, SPS: 5, SPSP: 0, VOUCHER: 2 },
 def test_card_on_voucher_and_sps_tabs_has_no_region_and_no_two_step_copy():
     body_js = CARD_JS + """
 for (const symbol of ['VOUCHER', 'SPS']) {
-  const html = swapHtml(symbol, wallet, 'player0006', true);
+  const html = swapHtml(symbol, wallet, 'player0007', true);
   if (!html.includes(`data-lp-symbol="${symbol}"`) || !html.includes('data-dec="lp:flip"')) throw new Error(symbol + ' card: ' + html);
   if (html.includes('data-lp-region') || html.includes('ch-plot-badge')) throw new Error(symbol + ' must have no region: ' + html);
   if (!html.includes('in your wallet')) throw new Error(symbol + ' pays from the wallet: ' + html);
   // the game does an SPS sale in one click -- no "two signatures" / "Step 2" copy anywhere.
   if (/two signatures|Step 2|Active key/i.test(html)) throw new Error(symbol + ' two-step copy: ' + html);
 }
-swapState('player0006', 'SPS').direction = 'buy';
-const buy = swapHtml('SPS', wallet, 'player0006', true);
+swapState('player0007', 'SPS').direction = 'buy';
+const buy = swapHtml('SPS', wallet, 'player0007', true);
 if (!buy.includes('DEC</span>→<span>')) throw new Error('SPS buy: ' + buy);
-for (const tab of ['RESEARCH', 'AURA', 'DEC']) if (swapHtml(tab, wallet, 'player0006', true) !== '') throw new Error(tab + ' never swaps');
-// No SPS in the wallet: the card still offers the buy side only.
-if (swapHtml('SPS', { ...wallet, account: { ...wallet.account, SPS: 0 } }, 'player0006', true).includes('lp:flip')) throw new Error('nothing to sell');
+for (const tab of ['RESEARCH', 'DEC']) if (swapHtml(tab, wallet, 'player0007', true) !== '') throw new Error(tab + ' never swaps');
+// No SPS in the wallet: the card still turns round, and the sell side says there is none.
+const empty = { ...wallet, account: { ...wallet.account, SPS: 0 } };
+if (!swapHtml('SPS', empty, 'player0007', true).includes('lp:flip')) throw new Error('empty SPS must turn round');
+swapState('player0007', 'SPS').direction = 'sell';
+if (!swapHtml('SPS', empty, 'player0007', true).includes('You have no SPS')) throw new Error('empty SPS sell side');
 """
     run_in_module_context(body_js, entry=STATIC / "wallet-lp.js")
 
@@ -223,11 +226,11 @@ context.__stubGate = async (player, operations, onResponse, authority) => {
 context.__signed = [];
 context.__declineActive = true;
 """
-    posting = json.dumps(lp.sell("player0006", "", "SPS", 1, "8.124", "2.5", nonce="0123456789abcdef"))
+    posting = json.dumps(lp.sell("player0007", "", "SPS", 1, "8.124", "2.5", nonce="0123456789abcdef"))
     info = {"status": "confirmed", "game_result": OWNER_SPS_SALE_RESULT}
     funding = {"status": "ready", "authority": "Active", "pending_swap_id": 90001, "amount": "1.000",
                "operations": [["custom_json", {"id": "sm_sps", "json": json.dumps({"action": "token_transfer", "params": {**OWNER_TRANSFER["params"], "app": app_identity(), "n": "fedcba9876543210"}}),
-                                                "required_auths": ["player0006"], "required_posting_auths": []}]]}
+                                                "required_auths": ["player0007"], "required_posting_auths": []}]]}
     body_js = CARD_JS + f"""
 __setConfirmerClock(Object.fromEntries([['sleep', async () => undefined]]));  // the shared schedule, frozen for the test
 const built = {posting};
@@ -246,13 +249,13 @@ globalThis.fetch = async (url, options) => {{
     }})();
   return {{ ok: true, status: 200, json: async () => reply }};
 }};
-const st = swapState('player0006', 'SPS');
+const st = swapState('player0007', 'SPS');
 Object.assign(st, {{ direction: 'sell', amount: '1', quoted: '1', stage: 'edit', quote: {{ kind: 'swap_sell', input: '1', output: '8.124', minimum: '7.920', pool_cost: '0.005', fee_percent: '0.5', two_step: true }} }});
 let signing = false;
-const ctx = {{ player: 'player0006', account: () => 'player0006', drawer: () => null, wallet: () => wallet, render: () => {{}}, reload: async () => {{}}, setSigning: v => {{ signing = v; }} }};
+const ctx = {{ player: 'player0007', account: () => 'player0007', drawer: () => null, wallet: () => wallet, render: () => {{}}, reload: async () => {{}}, setSigning: v => {{ signing = v; }} }};
 const target = {{ closest: () => ({{ dataset: {{ lpSymbol: 'SPS' }} }}) }};
 (async () => {{
-  const card = swapHtml('SPS', wallet, 'player0006', true);
+  const card = swapHtml('SPS', wallet, 'player0007', true);
   if (!card.includes('data-dec="lp:swap"') || !card.includes('Swap 1.000 SPS → 8.124 DEC') || /two signatures|Step 2/.test(card)) throw new Error('one Swap button: ' + card);
   // ONE click.
   await swapAction(ctx, 'swap', target);
@@ -265,14 +268,14 @@ const target = {{ closest: () => ({{ dataset: {{ lpSymbol: 'SPS' }} }}) }};
   if (__signed[0].json.resource_symbol !== 'SPS' || __signed[1].id !== 'sm_sps' || __signed[1].json.params.memo !== 'lpsid:90001') throw new Error('ops: ' + JSON.stringify(__signed));
   // The Active prompt was declined: one retry button, no error text, pending swap kept in memory.
   if (st.stage !== 'funding' || !st.funding || st.funding.pending_swap_id !== 90001 || signing) throw new Error('declined: ' + st.stage);
-  let retry = swapHtml('SPS', wallet, 'player0006', true);
+  let retry = swapHtml('SPS', wallet, 'player0007', true);
   if ((retry.match(/data-dec="lp:fund"/g) || []).length !== 1 || !retry.includes('Send SPS to the pool') || /error|failed|rejected|cancel|two signatures|Step 2/i.test(retry)) throw new Error('retry card: ' + retry);
   await swapAction(ctx, 'fund', target);
   if (order.filter(o => o[0] === 'sps-funding').length !== 2) throw new Error('a declined transfer must be rebuilt for the second wallet invocation');
   // (stuck states): the sale is not "done" at the transfer -- it waits for the pool to settle, no quote shown.
   if (__signed.length !== 3 || __signed[2].authority !== 'Active' || st.stage !== 'settling' || st.receipt.funding_tx !== 'b'.repeat(40) || st.receipt.output !== null) throw new Error('retry settling: ' + st.stage);
   if (__signed[1].json.params.n === __signed[2].json.params.n) throw new Error('the second funding prompt reused a nonce');
-  if (!swapHtml('SPS', wallet, 'player0006', true).includes('Waiting for the pool to settle')) throw new Error('receipt');
+  if (!swapHtml('SPS', wallet, 'player0007', true).includes('Waiting for the pool to settle')) throw new Error('receipt');
   process.exit(0);  // the settlement loop keeps real timers alive; the checks are done
 }})().catch(error => {{ console.error(error); process.exit(1); }});
 """
@@ -286,7 +289,7 @@ def test_a_moved_quote_or_a_declined_wallet_leaves_the_card_ready_without_text()
     extra = """
 context.__stubGate = async () => { const e = new Error('user cancel'); e.broadcasted = false; throw e; };
 """
-    posting = json.dumps(lp.sell("player0006", "", "VOUCHER", "0.1", "3.23", "2.5", nonce="0123456789abcdef"))
+    posting = json.dumps(lp.sell("player0007", "", "VOUCHER", "0.1", "3.23", "2.5", nonce="0123456789abcdef"))
     body_js = CARD_JS + f"""
 let mode = 'moved';
 const built = {posting};
@@ -296,20 +299,20 @@ globalThis.fetch = async (url) => {{
   const q = {{ kind: 'swap_sell', resource_symbol: 'VOUCHER', input: '0.1', output: '3.100', minimum: '3.022', pool_cost: '0.01', fee_percent: '10', two_step: false }};
   return {{ ok: true, status: 200, json: async () => path === 'quote' ? q : {{ ...built, signing_enabled: true, quote: q }} }};
 }};
-const st = swapState('player0006', 'VOUCHER');
+const st = swapState('player0007', 'VOUCHER');
 Object.assign(st, {{ direction: 'sell', amount: '0.1', quoted: '0.1', stage: 'edit', quote: {{ kind: 'swap_sell', resource_symbol: 'VOUCHER', input: '0.1', output: '3.230', minimum: '3.149', pool_cost: '0.01' }} }});
-const ctx = {{ player: 'player0006', account: () => 'player0006', drawer: () => null, wallet: () => wallet, render: () => {{}}, reload: async () => {{}}, setSigning: () => {{}} }};
+const ctx = {{ player: 'player0007', account: () => 'player0007', drawer: () => null, wallet: () => wallet, render: () => {{}}, reload: async () => {{}}, setSigning: () => {{}} }};
 const target = {{ closest: () => ({{ dataset: {{ lpSymbol: 'VOUCHER' }} }}) }};
 (async () => {{
   await swapAction(ctx, 'swap', target);
   await new Promise(r => setTimeout(r, 20));
   if (st.stage !== 'edit' || st.quote.output !== '3.100') throw new Error('moved: stays on the card with a fresh figure ' + st.stage + ' ' + st.quote.output);
-  let html = swapHtml('VOUCHER', wallet, 'player0006', true);
+  let html = swapHtml('VOUCHER', wallet, 'player0007', true);
   if (/moved|error|failed/i.test(html) || !html.includes('3.100 DEC')) throw new Error('moved card: ' + html);
   mode = 'ok';
   await swapAction(ctx, 'swap', target);
   if (st.stage !== 'edit' || st.receipt) throw new Error('declined wallet: back to the card ' + st.stage);
-  html = swapHtml('VOUCHER', wallet, 'player0006', true);
+  html = swapHtml('VOUCHER', wallet, 'player0007', true);
   if (/data-dec="lp:swap"[^>]*disabled/.test(html) || /cancel|error|failed/i.test(html)) throw new Error('Swap ready again: ' + html);
 }})().catch(error => {{ console.error(error); process.exit(1); }});
 """
@@ -325,17 +328,17 @@ def test_the_games_nested_answer_confirms_and_builds_the_sps_transfer():
                "resource_symbol": "SPS", "app": "ceres/0.9.933", "n": "5a5614c286d9fe86"}
     data = {"resource": "SPS", "resource_amount": 1, "dec_amount": 8.115, "region_uid": "", "pending_swap_id": 90002,
             "pending_external_amount": 1, "pending_external_fee_amount": 0.005, "pending_external_swap_amount": 0.995,
-            "external_swap_required": True, "external_swap_token": "SPS", "external_swap_player": "player0006",
-            "external_transfer_account": "player0021", "to_player": "player0006", "region_name": None}
-    info = {"id": tx, "type": "land_operation", "player": "player0006", "data": json.dumps(payload), "success": True,
+            "external_swap_required": True, "external_swap_token": "SPS", "external_swap_player": "player0007",
+            "external_transfer_account": "player0025", "to_player": "player0007", "region_name": None}
+    info = {"id": tx, "type": "land_operation", "player": "player0007", "data": json.dumps(payload), "success": True,
             "result": json.dumps({"success": True, "result": {"success": True, "error": "", "data": data}})}
     body = {"nonce": payload["n"], "kind": "swap_sell", "expected_payload": payload}
-    assert lp._verify(info, "player0006", tx, body) == {"status": "confirmed", "game_result": data}
-    step2 = lp.sps_funding_operation("player0006", info, tx, {"nonce": payload["n"], "expected_payload": payload})
+    assert lp._verify(info, "player0007", tx, body) == {"status": "confirmed", "game_result": data}
+    step2 = lp.sps_funding_operation("player0007", info, tx, {"nonce": payload["n"], "expected_payload": payload})
     assert step2["status"] == "ready" and step2["authority"] == "Active"
     assert json.loads(step2["operations"][0][1]["json"])["params"]["memo"] == "lpsid:90002"
     refused = {**info, "result": json.dumps({"success": True, "result": {"success": False, "error": "Pool busy", "data": None}})}
-    assert lp._verify(refused, "player0006", tx, body)["status"] == "failed"
+    assert lp._verify(refused, "player0007", tx, body)["status"] == "failed"
 
 
 def test_the_active_sps_transfer_is_one_keychain_sign_and_send_request():

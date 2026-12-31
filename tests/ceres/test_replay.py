@@ -478,6 +478,49 @@ def test_e2e_regional_dec(shape):
     assert outcome.get("wallet", 1) == 1, f"signed more than once: {outcome}"
 
 
+DEC_LATE = r"""
+(async () => {
+CURRENT_PLAYER = 'alice'; BOARD = { player: 'alice', plots: [] };
+render = () => {}; walletReady = () => true;
+const say = (ok, what) => { if (!ok) { console.log('IR9545-RESULT ' + JSON.stringify({ state: 'error:' + what })); process.exit(0); } };
+D.player = 'alice'; D.tab = 'DEC'; D.data = { player: 'alice', balance: 100, regions: [] };
+drawer = { open: false, querySelector: () => null, querySelectorAll: () => [] };
+const KEY = 'ceres:regional-dec:pending:alice', TX = 'a'.repeat(40);
+const stored = () => JSON.parse(localStorage.getItem(KEY) || 'null');
+const last = { region_uid: '1-PNW-1', action: 'stake', amount: '1', nonce: 'cd'.repeat(8), status: 'not_sent', timed_out: true, message: 'x', asked_at: Date.now(),
+  ops: [['custom_json', { id: 'sm_stake_tokens', required_auths: [], required_posting_auths: ['alice'], json: '{}' }]] };
+let tell = null;
+globalThis.__watch = (player, ops, listener) => { tell = listener; listener({ state: 'never-sent' }); return () => {}; };
+__world.gameFetch = async () => __world.reply({ status: 'not_found', player: 'alice', balance: 100, regions: [] });
+// 1. it turns up on Hive after all: confirmed like any other change, no Send again
+D.pending = last; localStorage.setItem(KEY, JSON.stringify(last)); watchNotSent();
+say(D.pending.status === 'not_sent', 'changed without a transaction');
+await tell({ txId: TX, state: 'pending' });
+say(D.pending.status === 'pending' && D.pending.tx_id === TX && !D.pending.timed_out && stored().tx_id === TX, 'late hit ignored');
+// 2. another tab signed a newer change: Send again on the old one must not clear it
+const newer = { ...last, nonce: 'ef'.repeat(8), status: 'pending', tx_id: 'b'.repeat(40), timed_out: undefined };
+D.pending = last; D.checking = true; localStorage.setItem(KEY, JSON.stringify(newer));
+await act('again');
+say(stored()?.nonce === newer.nonce && D.pending?.nonce === newer.nonce && !D.review, 'a newer request was cleared');
+// 3. the old one turns up while another tab's newer request is open: that one stays
+D.checking = true; D.pending = last; localStorage.setItem(KEY, JSON.stringify(last)); watchNotSent(); localStorage.setItem(KEY, JSON.stringify(newer));
+await tell({ txId: TX, state: 'pending' });
+say(stored().nonce === newer.nonce && D.pending.nonce === newer.nonce, 'a late hit replaced a newer request');
+// 4. Done on an old card does not clear it either
+D.pending = last; await act('done');
+say(stored()?.nonce === newer.nonce, 'Done cleared a newer request');
+console.log('IR9545-RESULT ' + JSON.stringify({ state: 'ok' }));
+process.exit(0);
+})().catch((error) => { console.log('IR9545-RESULT ' + JSON.stringify({ state: 'error:' + (error && error.stack) })); process.exit(0); });
+"""
+
+
+def test_a_timed_out_dec_change_found_later_is_not_offered_again():
+    """Review 2026-12-27: the DEC card kept "Send again" after Hive showed the change, and could clear another tab's open request."""
+    entry, source = _exposed("regional-dec.js", ["render", "D", "drawer"], (("const stop = subscribeConfirmation(", "const stop = globalThis.__watch("),))
+    assert _run(DEC_LATE, entry, source)["state"] == "ok"
+
+
 CHECKOUT = r"""
 (async () => {
 const s = SCENARIO; __world.scenario = s;
@@ -603,7 +646,7 @@ CLAIM = r"""
 (async () => {
 const s = SCENARIO; __world.scenario = s;
 const op = ['custom_json', { id: 'sm_claim_rewards', required_auths: [], required_posting_auths: ['alice'], json: JSON.stringify({ type: 'all', n: 'cl'.repeat(8) }) }];
-const fresh = { nonce: 'cl'.repeat(8), total: '5.000', signing_enabled: true, operations: [op] };
+const fresh = { player: 'alice', nonce: 'cl'.repeat(8), total: '5.000', signing_enabled: true, operations: [op] };
 const D = { player: 'alice', generation: 0, error: '', signing: false, busy: false, claim: { busy: false, review: { total: '5.000' }, pending: null, checking: false } };
 if (s.downFor) __world.scenario.downFrom = __now() + 8000;
 let verifies = 0;

@@ -59,28 +59,13 @@ p.inputs[0].unstake.confirmed_at='2020-01-02';if(!chainCanCombine(p))throw Error
 def test_no_web_locks_fails_closed_and_no_id_probe_makes_no_fetch():
     run_in_module_context(SETUP + r"""
 (async()=>{
-navigator.locks=undefined;let calls=0;
-fetch=async()=>({ok:true,json:async()=>makeBuild(p)});beginSharedOperation=async()=>{calls++};
-await signPlanCombine({id:p.id,witness:JSON.stringify(chainSignWitness(p)),build:makeBuild(p)});
-if(calls)throw Error('unlocked irreversible dispatch');
+navigator.locks=undefined;let calls=0;let refused=null;
+window.hive_keychain={requestBroadcast:()=>{calls++},requestSignTx:()=>{calls++}};
+try{await requestSignatureThroughGate('alice',[makeBuild(p).operation],null,'Posting')}catch(error){refused=error}
+if(calls||!refused||refused.broadcasted===true)throw Error('unlocked irreversible dispatch');
 fetch=async()=>{calls++;throw Error('network')};await probeAdmission('alice',{txId:null});if(calls)throw Error('no-id fetch');
 })().catch(e=>{console.error(e);process.exitCode=1});
 """, entry=STATIC/'checkout.js')
-
-
-def test_terminal_compaction_preserves_unresolved_and_prevents_resurrection():
-    result = run_in_module_context(SETUP + r"""
-const chains={};for(let i=0;i<250;i++)chains['cc-'+i]={...p,id:'cc-'+i,state:'cancelled'};
-chains[p.id]={...p,state:'combine_signed',combine:{nonce:'held',operation:makeBuild(p).operation}};
-PLANS.chains=chains;PLANS.lastSig=null;persistStagePlans();
-const compact=JSON.parse(localStorage.getItem('ceres:stage-plan:v1:alice')).chains;
-if(Object.values(compact).filter(x=>!x.tombstone).length!==51||!compact[p.id].combine)throw Error('compaction lost pending');
-const id=Object.keys(compact).find(id=>compact[id].tombstone);
-if(!mergeStaged({chains:{[id]:{...p,updated_at:'2099-01-01'}}},{chains:compact}).chains[id].tombstone)throw Error('resurrection');
-console.log(JSON.stringify({chains:compact}));
-""", entry=STATIC/'checkout.js')
-    from ceres.player_space import validate_payload
-    validate_payload('staged', json.loads(result.stdout.strip().splitlines()[-1]))
 
 
 @pytest.mark.parametrize('field,value', [('card', {'level':'<img src=x onerror=alert(1)>'}), ('expected', {'level':float('inf')}), ('combine', 'bad'), ('result', []), ('inputs', [None])])
@@ -156,16 +141,6 @@ def test_recovery_after_cache_expiry_and_tamper_rejection(monkeypatch,tmp_path):
     assert not list((tmp_path/'combine_evidence').glob('*.json'))
 
 
-def test_same_nonce_sync_cannot_erase_learned_transaction_id():
-    run_in_module_context(SETUP + r"""
-const pending={...p,state:'combine_signed',combine:{nonce:'n',tx_id:null}};
-const known={...pending,combine:{nonce:'n',tx_id:'known'}};
-for(const [local,saved] of [[pending,known],[known,pending]]){
- if(mergeStaged({chains:{[p.id]:local}},{chains:{[p.id]:saved}}).chains[p.id].combine.tx_id!=='known')throw Error('transaction id lost');
-}
-""", entry=STATIC/'checkout.js')
-
-
 def test_documented_pp_rounding_gap_stays_strict_until_owner_decision():
     from ceres.combine_chain import expected_card
     cards=[dict(uid='G-A',card_detail_id=1,edition=0,card_set='alpha',rarity='rare',gold=True,bcx=14,bcx_max=17,land_base_pp=32941.176),
@@ -178,10 +153,10 @@ def test_documented_pp_rounding_gap_stays_strict_until_owner_decision():
 def test_restore_holds_malformed_plan_without_rendering_or_overwriting():
     run_in_module_context(SETUP + r"""
 (async()=>{
-const key='ceres:stage-plan:v1:alice';const doc=JSON.parse(localStorage.getItem(key));doc.chains[p.id].inputs=[null];
-const raw=JSON.stringify(doc);localStorage.setItem(key,raw);let notices=0;stageToast=()=>{notices++};
+await persistStagePlans();await __saved();let notices=0;stageToast=()=>{notices++};
+__atlas.put('c:'+p.id,{...p,inputs:[null]});const raw=JSON.stringify(__atlas.changes.get('c:'+p.id));
 await restoreStagePlans();
-if(stagePlansReady()||Object.keys(chainPlans()).length||localStorage.getItem(key)!==raw||notices!==1)throw Error('malformed restore was not held');
+if(stagePlansReady()||Object.keys(chainPlans()).length||JSON.stringify(__atlas.changes.get('c:'+p.id))!==raw||notices!==1)throw Error('malformed restore was not held');
 })().catch(e=>{console.error(e);process.exitCode=1});
 """, entry=STATIC/'checkout.js')
 
@@ -189,9 +164,7 @@ if(stagePlansReady()||Object.keys(chainPlans()).length||localStorage.getItem(key
 def test_other_plan_id_with_overlapping_card_cannot_open_wallet():
     run_in_module_context(SETUP + r"""
 (async()=>{
-const key='ceres:stage-plan:v1:alice';const doc=JSON.parse(localStorage.getItem(key));
-doc.chains['cc-other']={...p,id:'cc-other',state:'combine_signed',combine:{nonce:'existing'},inputs:[p.inputs[1]]};
-localStorage.setItem(key,JSON.stringify(doc));let signs=0;
+PLANS.chains['cc-other']={...p,id:'cc-other',state:'combine_signed',combine:{nonce:'existing'},inputs:[p.inputs[1]]};let signs=0;
 fetch=async()=>({ok:true,json:async()=>makeBuild(p)});beginSharedOperation=async()=>{signs++};
 await signPlanCombine({id:p.id,witness:JSON.stringify(chainSignWitness(p)),build:makeBuild(p)});
 if(signs)throw Error('overlapping different plan signed');
@@ -247,22 +220,6 @@ if(chainPlans()[p.id].updated_at!=='2020-01-01T00:00:00Z')throw Error('automatic
 """, entry=STATIC/'checkout.js')
 
 
-def test_account_lock_callback_rereads_durable_state_before_reservation():
-    run_in_module_context(SETUP + r"""
-(async()=>{
-let signs=0,locks=0;navigator.locks.request=async(name,fn)=>{
- if(name!=='ceres:stage-plan:alice')throw Error('wrong lock');locks++;
- const key='ceres:stage-plan:v1:alice';const doc=JSON.parse(localStorage.getItem(key));
- doc.chains['cc-intervening']={...p,state:'combine_signed',combine:{nonce:'held'},inputs:[p.inputs[0]]};localStorage.setItem(key,JSON.stringify(doc));
- return fn();
-};
-fetch=async()=>({ok:true,json:async()=>makeBuild(p)});beginSharedOperation=async()=>{signs++};
-await signPlanCombine({id:p.id,witness:JSON.stringify(chainSignWitness(p)),build:makeBuild(p)});
-if(signs||locks<1)throw Error('reservation ignored intervening locked state');
-})().catch(e=>{console.error(e);process.exitCode=1});
-""", entry=STATIC/'checkout.js')
-
-
 def test_deep_malformed_plan_is_rejected_without_recursion_failure():
     from ceres.player_space import validate_payload,SpaceError
     from tests.ceres.test_chain_store_sync import plan
@@ -287,21 +244,14 @@ def test_next_write_deletes_expired_prepared_and_verified_cache(monkeypatch,tmp_
 
 
 
-def test_newer_nonce_cannot_replace_durable_irreversible_attempt():
-    run_in_module_context(SETUP + r"""
-const old={...p,state:'combine_signed',updated_at:'2020-01-01',combine:{nonce:'old',tx_id:null}};
-const newer={...old,updated_at:'2099-01-01',combine:{nonce:'new',tx_id:null}};
-const merged=mergeStaged({chains:{[p.id]:newer}},{chains:{[p.id]:old}});
-if(merged.chains[p.id].combine.nonce!=='old')throw Error('durable nonce replaced');
-""", entry=STATIC/'checkout.js')
-
-
-def test_completion_uses_original_account_lock_after_switch():
+def test_completion_after_an_account_switch_only_reaches_the_plan_it_belongs_to():
     run_in_module_context(SETUP + r"""
 (async()=>{
 saveChain(p.id,{...p,state:'combine_signed',combine:{nonce:'held',tx_id:null}});
-CURRENT_PLAYER='bob';let locks=[];navigator.locks.request=async(name,fn)=>{locks.push(name);return fn()};
+CURRENT_PLAYER='bob';
+await completeChainAttempt('bob',p.id,'held','wrong');await completeChainAttempt('alice',p.id,'other','wrong');
+if(PLANS.chains[p.id].combine.tx_id)throw Error('another account or attempt was completed');
 await completeChainAttempt('alice',p.id,'held','known');
-if(locks.join()!=='ceres:stage-plan:alice'||JSON.parse(localStorage.getItem('ceres:stage-plan:v1:alice')).chains[p.id].combine.tx_id!=='known')throw Error('completion not locked to original account');
+if(PLANS.chains[p.id].combine.tx_id!=='known')throw Error('completion lost');
 })().catch(e=>{console.error(e);process.exitCode=1});
 """, entry=STATIC/'checkout.js')

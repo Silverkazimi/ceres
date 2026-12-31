@@ -40,7 +40,7 @@ to `enforce` once the policy has been confirmed with every supported wallet.
 ## Exposing Ceres to the internet
 
 Ceres binds to loopback by default. Viewing any account needs no login, so anyone who can reach it can view any account and
-start reads against the game's API on the server's behalf. An optional Posting-key login (below) only protects a player's own saved space. If you put it on a public address:
+start reads against the game's API on the server's behalf. The Posting-key login (below) only protects a player's own saved space. If you put it on a public address:
 
 - put it behind a reverse proxy with TLS;
 - be aware that a board read of a large account is heavy (memory and API calls). One board read runs at
@@ -58,13 +58,13 @@ start reads against the game's API on the server's behalf. An optional Posting-k
   same host is what makes per-client identification (and the limits above) meaningful; without one, every
   visitor behind a shared proxy would count as the same client.
 
-## Optional login and saved space
+## Login and saved space
 
-Signing in is optional and only needed to keep your routing setup and staged changes on the server so they follow you across devices. Without it everything stays in your browser.
+Looking at any account needs no login. Staging changes, saving a routing setup and signing need one. Staged changes and the routing setup are kept on the server, so they are the same on every device.
 
 - Your wallet signs one short text with your Posting key (Keychain `requestSignBuffer`, or HiveAuth challenge). It is not a transaction and nothing is broadcast. The server checks the signature against the account's current public Posting authority read from a Hive node (multi-key thresholds and one level of delegated Posting authority are honoured; Active, Owner and Memo keys never count).
 - A challenge is single-use, expires after five minutes, allows five attempts, is bound to the requesting browser and to the site's configured origin (`CERES_PUBLIC_ORIGIN`), and names the account.
-- A session is a random bearer token kept only as a hash in server memory. The browser keeps its copy in this tab's session storage, so a reload keeps you signed in; closing the tab removes it. Sessions end after 30 minutes idle, 12 hours at most, on logout or on a server restart.
+- A session is a random token that the server keeps only as a hash, in a file that survives a restart. The browser keeps its copy in one cookie that page scripts cannot read. A Keychain login ends after 2 days, a HiveAuth login after the time the player allowed in the app (30 days at most), and both end on logout. The server also keeps a login history (account, wallet, time) for 90 days.
 - Each player's documents (routing setup, staged changes) are private to that player: the account always comes from the session, never from a name in the request. A save must name the version it edited; a stale save is refused and never overwrites. The ten previous versions of each document are kept.
 - Deleting saved data or cached data needs a fresh signature made for exactly that deletion; a login session alone is not enough. See the privacy page (`/static/privacy.html`) for everything the server keeps and for how long.
 - On a hosted server (`CERES_REDACT_LOGS=1`) logs replace account names in the usual fields and messages, leave out IP addresses and query strings, and are kept seven days. Redaction works on known formats; treat logs as confidential, not anonymous.
@@ -73,7 +73,7 @@ Signing in is optional and only needed to keep your routing setup and staged cha
 
 Ceres never asks for your Hive private keys: your wallet signs, Ceres prepares the operations and checks what happened. Always check the account, amounts and destination in your wallet. A missing wallet answer is not proof that nothing was sent.
 
-- **Duplicate guards live in this browser.** Pending swaps, transfers, liquidity changes, purchases and signed transactions are remembered in this browser profile. Another browser, another device, a private window or cleared site data does not see them, and signing in does not create a lock across devices.
+- **Staged changes are locked across devices, other actions are not.** Only one device can sign a staged change at a time, and it stays paused while a request may still be open. Pending swaps, transfers, liquidity changes and purchases are remembered only in this browser profile: another browser, another device, a private window or cleared site data does not see them.
 - **A request whose answer got lost stays pending.** A swap, transfer, liquidity change or purchase whose wallet answer never arrived stays "Still pending" and cannot be repeated. It is released only when its transaction is shown not included after Hive's one-hour expiry; a late broadcast is adopted instead of signed again.
 - **Not found counts only after about 65 minutes.** The inclusion check waits that long before it treats a known transaction as absent.
 - **Some recovery paths still need you.** A regional DEC change or a plot lock can be dismissed while its outcome is unknown, and dismissing does not cancel a transaction. A reward claim without a transaction id can lose its pending state on a page reload. Check your wallet history before trying again.
@@ -84,7 +84,7 @@ Ceres never asks for your Hive private keys: your wallet signs, Ceres prepares t
 ## Known limitations: login, saved space and browser security
 
 - Anyone who holds the account's Posting authority can sign in as that account. Rotating the Posting key does not end a session that is already open; log out or wait for it to expire.
-- Scripts and extensions with access to the page can read the session token and the HiveAuth session (token and encryption key, kept in local storage until it expires or you disconnect). These are not Hive private keys, but use a trusted browser profile.
+- Scripts and extensions with access to the page can read the HiveAuth session (token and encryption key, kept in local storage until it expires or you disconnect). These are not Hive private keys, but use a trusted browser profile.
 - Saved routing setup and staged changes are private to your account through the API, but the server operator can read the files; they are not encrypted for you. Never put keys into saved data.
 - A routing run is protected by a per-run token held by the page that created it. Anyone who obtains that token can operate that run until it ends, but cannot sign anything without your wallet.
 - Ten previous versions of each saved document are kept. Deleting your data cannot remove copies in your browsers, your exports or the operator's own backups.

@@ -85,7 +85,7 @@ def test_endpoint_reads_only_the_requested_signers_last_100_ops(monkeypatch, tmp
             return self.body
 
     begin = Request()
-    begin.body = {"operations": expected, "attempt": "a1b2c3d4e5f60718", "event": "begin"}
+    begin.body = {"operations": expected, "attempt": "a1b2c3d4e5f60718", "event": "begin", "staged": "none", "staged": "none"}
     recorded = asyncio.run(confirm.intent(begin))
     find = Request()
     find.body = {**Request.body, "action_id": recorded["action_id"], "begin_token": recorded["begin_token"]}

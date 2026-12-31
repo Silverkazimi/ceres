@@ -11,7 +11,7 @@ from fides.op import Op
 
 from fides_cards.render import allowlist_family as combine_allowlist_family
 
-from .ops import WORKSITE_SWAP_TARGETS, LAND199_WORKSITES
+from .ops import WORKSITE_SWAP_TARGETS, LAND199_WORKSITES, is_blueprint_symbol, valid_work_order_quantity
 
 
 def _fmt_pp(value: Any) -> str:
@@ -178,7 +178,7 @@ def allowlist_rules(account: str, *, app: str, allow_feed_worker: bool = False, 
                 "rules": [
                     {"label": "work order must name its plot", "path": "body.json.plot_id", "check": "present"},
                     {"label": "work order must name its item symbol", "path": "body.json.symbol", "check": "present"},
-                    {"label": "work order quantity must be an integer from 1 through 100000", "path": "body.json.qty", "check": "integer_between", "value": [1, 100000]},
+                    {"label": "work order quantity and destination must match its recipe type", "path": "body.json", "check": "work_order_quantity"},
                     {"label": "work order time crystals must be non-negative", "path": "body.json.time_crystals", "check": "number_between", "required": False, "value": [0, 1000000000]},
                     {"label": "the signing account must match the bundle header", "path": "body.required_auths", "check": "array_equals_header_account"},
                 ],
@@ -187,6 +187,16 @@ def allowlist_rules(account: str, *, app: str, allow_feed_worker: bool = False, 
                 "auth_tier": "Posting",
                 "rules": [
                     {"label": "claim must name its building mode", "path": "body.json.bldg_mode", "check": "present"},
+                    {"label": "the signing account must match the bundle header", "path": "body.required_posting_auths", "check": "array_equals_header_account"},
+                ],
+            },
+            "sm_set_building_props": {
+                "auth_tier": "Posting",
+                "rules": [
+                    {"label": "building settings must name their plot", "path": "body.json.plot_ids", "check": "array_nonempty"},
+                    {"label": "smallest order must be 1 through 100000", "path": "body.json.min_items_in_work_order", "check": "number_between", "required": False, "value": [1, 100000]},
+                    {"label": "largest order must be 1 through 100000", "path": "body.json.max_items_in_work_order", "check": "number_between", "required": False, "value": [1, 100000]},
+                    {"label": "longest order must be 24 through 8760 hours", "path": "body.json.max_work_order_hours", "check": "number_between", "required": False, "value": [24, 8760]},
                     {"label": "the signing account must match the bundle header", "path": "body.required_posting_auths", "check": "array_equals_header_account"},
                 ],
             },
@@ -386,6 +396,13 @@ def _check(rule: dict[str, Any], values: list[Any], account: str) -> bool:
     if check == "integer_between":
         low, high = rule["value"]
         return len(values) > 0 and all(isinstance(v, int) and not isinstance(v, bool) and low <= v <= high for v in values)
+    if check == "work_order_quantity":
+        return bool(values) and all(
+            isinstance(v, dict) and isinstance(v.get("symbol"), str)
+            and valid_work_order_quantity(v["symbol"], v.get("qty"))
+            and (not is_blueprint_symbol(v["symbol"]) or "dest_region_uid" not in v)
+            for v in values
+        )
     if check == "operation_time_crystals":
         return bool(values) and all(
             isinstance(v, dict) and isinstance(v.get("time_crystals"), int)

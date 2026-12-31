@@ -4,7 +4,7 @@ import { editorCardImageHtml } from './editor.js';
 import { ASSET_BASE } from './state.js';
 import { esc, formatPlotLabel } from './format.js';
 import { netAfterCosts, ORE_SYMBOLS } from './harvest-net.js';
-import { batchLedgerRows, batchSlotsHtml, batchRegionPlaqueHtml, batchRegionLedgerHtml, batchTotalHtml } from './harvest-ledger.js';
+import { batchLedgerRows, batchSlotsHtml, batchRegionPlaqueHtml, batchRegionLedgerHtml, batchTotalHtml, batchRegionBreakdownHtml } from './harvest-ledger.js';
 import { fmt2, tokenIcon, tokenLabel } from './harvest-state.js';
 
 const ORDER = RESOURCE_ORDER;
@@ -61,17 +61,18 @@ function sumLedgers(members) {
   return total;
 }
 
-function receiptSlots(ledger, kind, shared = null) {
-  const resources = shared || [...RESOURCE_ORDER, ...Object.keys(ledger).filter((symbol) => !RESOURCE_ORDER.includes(symbol)).sort()];
-  const visible = Object.keys(ledger);
+function receiptSlots(ledger, kind) {
+  // Keep an explicit zero ore roll, but omit resources absent from this line.
+  const zeroOres = kind === 'cost' ? [] : ORE_SYMBOLS;
+  const visible = resourceKeys(ledger).filter((symbol) => ledger[symbol][kind] !== 0 || zeroOres.includes(symbol));
   const values = Object.fromEntries(visible.map((symbol) => [symbol, ledger[symbol][kind]]));
-  return batchSlotsHtml(resources, values, visible, kind, false, kind === 'cost' ? [] : ORE_SYMBOLS);
+  return batchSlotsHtml(visible, values, visible, kind, false, zeroOres);
 }
 
-function receiptLedgerHtml(ledger, { total = false, costsOpen = false, regionUid = '', regionNumber = '', resources = null, collectedDot = false, extra = '' } = {}) {
-  const received = receiptSlots(ledger, 'received', resources);
-  const costs = receiptSlots(ledger, 'cost', resources);
-  const net = receiptSlots(ledger, 'net', resources);
+function receiptLedgerHtml(ledger, { total = false, costsOpen = false, regionUid = '', regionNumber = '', extra = '' } = {}) {
+  const received = receiptSlots(ledger, 'received');
+  const costs = receiptSlots(ledger, 'cost');
+  const net = receiptSlots(ledger, 'net');
   if (total) {
     const toggle = `<button type="button" class="hm-batch-costs ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="show-costs" aria-expanded="${costsOpen}">${costsOpen ? 'Hide costs' : 'Show costs'}</button>`;
     const lines = costsOpen ? batchLedgerRows(received, costs, net) : `<div class="hm-batch-ledger-line"><span class="hm-batch-ledger-label" aria-hidden="true"></span>${net}<span class="hm-batch-toggle-spacer" aria-hidden="true"></span></div>`;
@@ -80,8 +81,7 @@ function receiptLedgerHtml(ledger, { total = false, costsOpen = false, regionUid
   const hasCosts = Object.values(ledger).some((values) => values.cost > 0);
   const toggle = `<button type="button" class="hm-batch-row-toggle" data-hm="show-costs" data-region="${esc(regionUid)}" aria-expanded="${costsOpen}" aria-label="${costsOpen ? 'Hide' : 'Show'} costs for region ${esc(regionNumber)}"${hasCosts ? '' : ' disabled'}><span class="ceres-chevron" aria-hidden="true"></span></button>`;
   const plaque = batchRegionPlaqueHtml(regionNumber, regionUid);
-  const dot = collectedDot ? '<span class="hm-batch-state-dot is-ok" data-tip="Collected" aria-label="Collected"></span>' : '';
-  const actions = `<span class="hm-batch-region-actions">${dot}${toggle}</span>`;
+  const actions = `<span class="hm-batch-region-actions">${toggle}</span>`;
   const lines = batchRegionLedgerHtml({ leading: plaque, received, costs, net, actions, open: costsOpen && hasCosts });
   return `<div class="hm-batch-region" data-region="${esc(regionUid)}">${lines}${extra}</div>`;
 }
@@ -102,7 +102,7 @@ function bonuses(member) {
   return '';
 }
 
-export function harvestSuccessHtml(run, { tax = false, costsOpen = new Set(), layout = null } = {}) {
+export function harvestSuccessHtml(run, { tax = false, costsOpen = new Set() } = {}) {
   const members = run.members || [];
   const confirmed = members.filter((member) => member.outcome === 'success');
   const complete = confirmed.length === members.length;
@@ -113,11 +113,10 @@ export function harvestSuccessHtml(run, { tax = false, costsOpen = new Set(), la
   // on desktop the receipt IS the Harvest all ledger (same columns, wrappers and CSS).
   // At <=1279 the receipt stays unchanged until the phone redesign ().
   const desktop = regionLedger && !!totals && Object.keys(totals).length > 0 && document.documentElement.classList?.contains('ceres-lw-le-1279') !== true;
-  const shared = desktop ? resourceKeys(Object.fromEntries([...(layout?.resources || []), ...Object.keys(totals)].map((symbol) => [symbol, true]))) : null;
   const title = complete ? (tax ? 'Taxes collected' : 'Harvest complete') : 'Collection finished';
   const subject = `${confirmed.length}${complete ? '' : ` of ${members.length}`} ${tax ? (confirmed.length === 1 ? 'tax claim' : 'tax claims') : (confirmed.length === 1 ? 'collection' : 'collections')}`;
   const total = regionLedger && totals && Object.keys(totals).length
-    ? desktop ? receiptLedgerHtml(totals, { total: true, costsOpen: costsOpen.has('total'), resources: shared })
+    ? desktop ? receiptLedgerHtml(totals, { total: true, costsOpen: costsOpen.has('total') })
       : `<div class="harvest-receipt-ledger">${receiptLedgerHtml(totals, { total: true, costsOpen: costsOpen.has('total') })}</div>`
     : amounts(receivedTotals).length ? resources(receivedTotals) : '<p class="harvest-receipt-note">Collection confirmed. Resource amounts are not available in this receipt.</p>';
   const cards = members.map((member) => {
@@ -135,7 +134,7 @@ export function harvestSuccessHtml(run, { tax = false, costsOpen = new Set(), la
       const extras = `${rewardCelebrations(member)}${bonuses(member)}`;
       return extras ? `<article class="harvest-receipt">${extras}</article>` : '';
     }
-    if (desktop && isRegion && ledger) return receiptLedgerHtml(ledger, { regionUid: member.region_uid, regionNumber, costsOpen: costsOpen.has(member.region_uid), resources: shared, collectedDot: true, extra: `${rewardCelebrations(member)}${bonuses(member)}` });
+    if (desktop && isRegion && ledger) return receiptLedgerHtml(ledger, { regionUid: member.region_uid, regionNumber, costsOpen: costsOpen.has(member.region_uid), extra: `${rewardCelebrations(member)}${bonuses(member)}` });
     const financials = isRegion && ledger
       ? `<div class="harvest-receipt-ledger">${receiptLedgerHtml(ledger, { regionUid: member.region_uid, regionNumber, costsOpen: costsOpen.has(member.region_uid) })}</div>`
       : `<div class="harvest-receipt-financials hm-resource-summary"><h4>${tax ? 'Received' : 'Received · after tax'}</h4>${harvestResourceColumns(member.received_by_token, member.costs_by_token, { receipt: true })}${member.received_by_token == null ? '<p class="harvest-receipt-note">Received amounts unavailable</p>' : ''}${member.costs_by_token == null ? '<p class="harvest-receipt-note">Resource costs unavailable</p>' : ''}</div>`;
@@ -144,8 +143,14 @@ export function harvestSuccessHtml(run, { tax = false, costsOpen = new Set(), la
   }).join('');
   const receiptsClass = regionLedger ? 'harvest-receipts is-batch-ledger' : 'harvest-receipts';
   const tx = run.txId ? `<a class="harvest-receipt-transaction" href="https://hivehub.dev/tx/${esc(run.txId)}" target="_blank" rel="noopener">View transaction <span>${esc(run.txId.slice(0, 8))}…${esc(run.txId.slice(-6))}</span></a>` : '';
-  if (desktop) return `<section class="harvest-receipt-summary${complete ? '' : ' is-partial'}" aria-label="Collection summary"><div class="harvest-receipt-success" role="status"><span aria-hidden="true">${complete ? '✓' : '!'}</span><div><h2>${title}</h2><p>${subject} confirmed by the game.</p></div></div></section><div class="hm-batch-grid">${total}<section class="hm-batch-regions"><h3 class="hm-sec-h">Regions</h3><div class="hm-batch-region-list">${cards}</div></section></div>${tx}`;
-  return `<section class="harvest-receipt-summary${complete ? '' : ' is-partial'}" aria-label="Collection summary"><div class="harvest-receipt-success" role="status"><span aria-hidden="true">${complete ? '✓' : '!'}</span><div><h2>${title}</h2><p>${subject} confirmed by the game.</p></div></div>${regionLedger && totals && Object.keys(totals).length ? total : members.length > 1 ? `<h3>${tax ? 'Total received' : 'Total received · after tax'}</h3>${total}` : ''}</section><div class="${receiptsClass}">${cards}</div>${tx}`;
+  const status = `<div class="harvest-receipt-success" role="status"><span aria-hidden="true">${complete ? '✓' : '!'}</span><div><h2>${title}</h2><p>${subject} confirmed by the game.</p></div></div>`;
+  const summaryClass = `harvest-receipt-summary${complete ? '' : ' is-partial'}`;
+  const cardList = desktop ? `<div class="hm-batch-region-list">${cards}</div>` : `<div class="${receiptsClass}">${cards}</div>`;
+  const breakdown = !cards ? '' : regionLedger && members.length > 1 ? batchRegionBreakdownHtml(cardList, 'receipt') : cardList;
+  if (desktop) return `<section class="${summaryClass}" aria-label="Collection summary">${status}</section><div class="hm-batch-grid">${total}${breakdown}</div>${tx}`;
+  const mobileTotal = regionLedger && totals && Object.keys(totals).length ? total
+    : members.length > 1 ? `<h3>${tax ? 'Total received' : 'Total received · after tax'}</h3>${total}` : '';
+  return `<section class="${summaryClass}" aria-label="Collection summary">${status}${mobileTotal}</section>${breakdown}${tx}`;
 }
 
 function isRegionRun(members) {

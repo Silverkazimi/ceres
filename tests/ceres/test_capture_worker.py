@@ -58,11 +58,15 @@ class _FakeLandCapture:
             terminated_path = Path(terminated_marker)
 
             def record_termination(signum, frame):
-                terminated_path.write_text(str(os.getpid()), encoding="ascii")
+                partial = terminated_path.with_name(terminated_path.name + ".partial")  # in one step: a reader never sees an empty file
+                partial.write_text(str(os.getpid()), encoding="ascii")
+                os.replace(partial, terminated_path)
                 os._exit(128 + signum)
 
             signal.signal(signal.SIGTERM, record_termination)
-            ready_path.write_text(str(os.getpid()), encoding="ascii")
+            partial = ready_path.with_name(ready_path.name + ".partial")  # in one step: a reader never sees an empty file
+            partial.write_text(str(os.getpid()), encoding="ascii")
+            os.replace(partial, ready_path)
             time.sleep(30)
         elif behaviour == "mem":
             hog = bytearray(int(os.environ["S7700_ALLOC_MB"]) * 1024 * 1024)  # past RLIMIT_DATA -> MemoryError
@@ -177,7 +181,7 @@ def test_second_player_supersedes_and_reaps_the_active_worker_promptly(config, m
     monkeypatch.setenv("S7700_SLOW_READY_MARKER", str(ready_path))
     monkeypatch.setenv("S7700_SLOW_TERMINATED_MARKER", str(terminated_path))
     assert capture_mod.start_refresh(config, "s7700-slow") is True
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 20  # starting a worker process takes seconds on a busy computer
     while not ready_path.exists() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert ready_path.exists()
@@ -188,10 +192,11 @@ def test_second_player_supersedes_and_reaps_the_active_worker_promptly(config, m
     replacement_started = time.monotonic()
     assert capture_mod.start_refresh(config, "s7700-second") is True
     displaced = _wait_settled(config, "s7700-slow")
+    assert time.monotonic() - replacement_started < 5
     assert displaced.state == "failed"
     assert displaced.outcome == {"code": "superseded"}
-    second = _wait_settled(config, "s7700-second", timeout=8)
-    assert time.monotonic() - replacement_started < 5
+    second = _wait_settled(config, "s7700-second", timeout=20)
+    assert time.monotonic() - replacement_started < 20  # the displaced worker alone would run for 30 s
     assert second.state == "idle" and second.queue_position is None
     assert terminated_path.read_text(encoding="ascii") == str(slow_pid)
     with pytest.raises(ProcessLookupError):

@@ -197,6 +197,7 @@ console.log('IR9545-RESULT ' + JSON.stringify({ before, shown, fresh: Boolean(fr
 
 # M1 / maintainer IN-0888 "End it once the request expires"
 NEVER_ASKED = "Not sent: your wallet never asked you. Starting again is safe."
+TIMED_OUT = "The request timed out on your phone. Nothing was sent, so you can send it again."
 EXPIRED_HIVEAUTH = """
 const keychain = window.hive_keychain.requestBroadcast;
 window.hive_keychain.requestBroadcast = (account, operations, key, callback) => {
@@ -221,7 +222,7 @@ const ops = {OPS('hexp', 1)};
 __world.scenario = {{ hiveAuthExpires: true, neverSent: true }};
 let pendingOutcome = null;
 BroadcastGate.broadcast('alice', ops).catch(e => {{ e?.pendingBroadcast?.catch(x => {{ pendingOutcome = x.message; }}); }});
-await __advance(70000);
+await __advance(150000);   // 60 s expiry, then two history reads that agree, the second at least 60 s later
 const row = confirmationState('alice', ops);
 __world.scenario = {{ lag: 0 }};
 let again = null;
@@ -229,8 +230,8 @@ BroadcastGate.broadcast('alice', ops).then(() => {{ again = 'sent'; }}, e => {{ 
 await __advance(10000);
 __mark({{ state: row?.state, error: row?.error, by: row?.neverSentBy, pendingOutcome, again, wallet: __world.walletCalls }});
 """)
-    assert out["state"] == "never-sent" and out["error"] == NEVER_ASKED and out["by"] == "wallet-expired", out
-    assert out["pendingOutcome"] == NEVER_ASKED, out
+    assert out["state"] == "never-sent" and out["error"] == TIMED_OUT and out["by"] == "wallet-expired", out
+    assert out["pendingOutcome"] == TIMED_OUT, out
     assert out["again"] == "sent" and out["wallet"] == 2, out
 
 
@@ -244,7 +245,7 @@ const ops = {OPS('hhit', 1)};
 __world.scenario = {{ hiveAuthExpires: true, sentAnyway: true, lag: 10 }};
 __world.hideFromWindow = true;
 BroadcastGate.broadcast('alice', ops).catch(() => {{}});
-await __advance(70000);
+await __advance(150000);   // 60 s expiry, then two history reads that agree, the second at least 60 s later
 const first = confirmationState('alice', ops)?.state;
 await __advance(2 * 3600 * 1000);
 const row = confirmationState('alice', ops);

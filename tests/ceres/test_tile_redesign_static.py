@@ -116,7 +116,7 @@ def test_documented_abilities_have_tiers_slugs_and_existing_assets() -> None:
     assert _documented_ability_codes() - _object_keys(mutated, "LAND_ABILITY_TIERS") == {"BLOODLINE"}
 
 
-def _render(abilities: list[list[object]], *, bubble: bool = False, foil: str = "Regular", cooling: bool = False) -> str:
+def _render(abilities: list[list[object]], *, foil: str = "Regular", cooling: bool = False) -> str:
     body = f"""
 const row = {{ deed_uid: 'static-tile', workers: [] }};
 const group = {{ id: 'worker', label: 'Workers', actionable: true, capacity: 5, slots: [null], slotNumbers: [1] }};
@@ -125,7 +125,7 @@ const occupant = {{ asset_ref: 'worker-1', name: 'Static Worker', image: null, i
   splinter: 'Water', card_set: 'land', edition: 19, editions: '19', foil: {json.dumps(foil)},
   gold: false, land_abilities: {json.dumps(abilities)}, sole_holder_for: ['Bountiful Grain'],
   cooldown: {json.dumps({"ready": False}) if cooling else 'null'}, sub_type: 'Human' }};
-const html = renderEditorTile(row, group, 0, occupant, {{ cell: true, hasEnergizedBubble: {str(bubble).lower()} }}) + ({str(bubble).lower()} ? renderEnergizedBadge(occupant) : '');
+const html = renderEditorTile(row, group, 0, occupant, {{ cell: true }});
 console.log(JSON.stringify(html));
 """
     result = run_in_module_context(body, extra_context_js=BARE_BROWSER_GLOBALS_JS)
@@ -136,9 +136,9 @@ def test_ability_order_and_overflow_render_from_real_tile_renderer() -> None:
     """MUTATION: changing `orderLandAbilities()` to preserve source order makes the
     first three URLs fail this assertion; the +N body also proves hidden source order."""
     # v0.9.192 (/) raised ABILITY_MAX from 3 to 5 (up to
-    # 4 visible + overflow) and gave exactly 6 abilities their own dedicated arc
-    # layout (no overflow at all) -- 7 abilities are used here so the overflow path
-    # is still exercised (4 visible, 3 hidden) without landing on that special case.
+    # 4 visible + overflow). Since 2026-12-21 (cef238b0e) six icons fit in two lines and
+    # only a seventh folds, five staying visible; Toil and Kin has its own pill, so eight
+    # abilities are needed here to reach the overflow.
     abilities = [
         ["DD", -0.5],
         ["GRAIN", 0.6],
@@ -147,11 +147,12 @@ def test_ability_order_and_overflow_render_from_real_tile_renderer() -> None:
         ["RATIONING_LITE", -0.03],
         ["WOOD", 0.4],
         ["IRON", 0.2],
+        ["REFINED", 0.1],
     ]
     html = _render(abilities)
     icon_slugs = re.findall(r'<img class="ability-icon[^>]+src="[^\"]*/ability_([^\.]+)\.png"', html)
     # Toil and Kin is the tile's labelled pill (`.slot-kin-badge`, Echo's "one badge")
-    # so the flat icon row no longer repeats it: 6 icons remain, 4 visible + "+2".
+    # so the flat icon row no longer repeats it: 7 icons remain, 5 visible + "+2".
     assert icon_slugs[:3] == ["bountiful-grain", "bountiful-stone", "bountiful-wood"]
     assert "toil-and-kin" not in icon_slugs
     assert re.search(r'<span class="slot-ability-count"[^>]*>\+2</span>', html)
@@ -161,18 +162,13 @@ def test_ability_order_and_overflow_render_from_real_tile_renderer() -> None:
     assert 'class="slot-kin-badge is-paired"' in tile and "Toil &amp; Kin +30%" in tile
 
 
-def test_energized_is_bubble_art_not_an_ability_icon() -> None:
-    """Explicit guard: ENERGIZED has a separate power-bubble role, so it is
-    excluded from the ability-icon query while the local asset remains present."""
-    html = _render([["ENERGIZED"], ["GRAIN", 0.6], ["BLOODLINE", 0.3, "Elf"]], bubble=True)
+def test_energized_is_an_ability_icon_like_any_other() -> None:
+    """The Energized satellite and its arc of icons were removed on 2026-12-21 (cef238b0e):
+    ENERGIZED now sits in the ability row inside the card."""
+    html = _render([["ENERGIZED"], ["GRAIN", 0.6], ["BLOODLINE", 0.3, "Elf"]])
     ability_images = re.findall(r'<img class="ability-icon[^>]+src="([^\"]+)', html)
-    assert all("ability_energized.png" not in src for src in ability_images)
-    assert 'class="slot-energized-art" src="/static/assets/abilities/ability_energized.png"' in html
-    # v0.9.192 (/, 6c872d33) replaced the old two-queue
-    # `.slot-ability-row.is-split` layout for the Energized/bubble case with an arc
-    # of icons around the power satellite (`.slot-ability-arc`); `.is-split` is
-    # dead CSS left over from before that landing.
-    assert 'class="slot-ability-arc"' in html
+    assert sum("ability_energized.png" in src for src in ability_images) == 1, ability_images
+    assert "slot-energized-art" not in html and "slot-ability-arc" not in html
 
 
 def test_tile_has_no_moved_badge_markup_and_keeps_names_and_corner_marks() -> None:
@@ -215,11 +211,10 @@ def test_tile_badge_chips_preserve_phase_two_data_and_tooltips() -> None:
     assert "Toil and Kin" in tile and "Elf pair" in tile  # companion pairing, same tooltip
 
 
-def test_tile_css_preserves_frozen_satellite_and_clamped_base_pp_radius() -> None:
-    """MUTATION: changing either frozen satellite geometry or the radius clamp is
-    intended to make this source guard fail; rendered live radius is covered separately."""
+def test_tile_css_preserves_clamped_base_pp_radius() -> None:
+    """MUTATION: changing the radius clamp is intended to make this source guard fail;
+    rendered live radius is covered separately."""
     source = CSS.read_text(encoding="utf-8")
-    assert "both wrappers remain 36.8px and left 35.2px/top -18.4px" in source
     assert "border-radius: var(--radius);" in source
     assert ".slot-caption {" in source
     # v0.9.512 (b49abfac) removed `.slot-caption`'s own gradient

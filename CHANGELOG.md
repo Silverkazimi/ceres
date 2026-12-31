@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.18.0
+
+This version brings together everything since 1.6.6.
+
+- Staged changes are stored on the server and are the same on every device. Only one device can sign a staged change at a time. Staging needs a login.
+- One login for every screen. A Keychain login lasts 2 days, a HiveAuth login as long as you allow in the app. Both survive a reload and closing the browser.
+- New wallet on computers and phones: balances per region, swaps in both directions for every resource with a pool, sending every tradable land resource, moving resources between your own regions, and adding to a pool from one resource.
+- SPS rewards can be claimed with one approval.
+- New work order screen for every building product, in your own or a rented building, and Rent settings for your own buildings.
+- Harvest shows ready, producing and queued work orders and claims completed ones together.
+- One routing setup per account, stored on the server, now including the Land 1.99 resources.
+- Building in a Box for Level 1 and Level 2 construction, Foreman fit in the plot editor, and tags for rented and delegated workers.
+- Signing with HiveAuth is safer: a request that timed out is offered again only after the Hive history shows that it was not sent.
+- Fewer pop-ups, and Ceres says so when it cannot reach the server.
+
 ## 1.6.6
 
 - Keep the last plot columns visible when a Planning calculation fails.

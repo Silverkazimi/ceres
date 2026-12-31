@@ -68,8 +68,8 @@ const preview=n=>({account:'alice',kind:FLOW==='completion'?'worksite_completion
   chunks:[{operations:[op(n)]}]});
 let builds=0;
 const old=preview('savednonce000001');
-S.WORKSITE_MODAL_PREVIEW={payload:old};
-localStorage.setItem('ir9545:worksite-review',JSON.stringify({payload:old}));
+S.WORKSITE_MODAL_PREVIEW={terms:{'b:':null},payload:old};
+localStorage.setItem('ir9545:worksite-review',JSON.stringify({terms:{'b:':null},payload:old}));
 __world.gameFetch=async(path)=>{
   if(path==='/api/plots//worksite-preview') return __world.reply(preview('freshnonce00000'+(++builds)));
   if(path==='/api/op-verify') return __world.reply({state:'domain-confirmed',refreshed_deeds:[''],refresh_errors:[]});
@@ -83,6 +83,7 @@ walletCanSignTransaction=()=>false;
 __world.scenario={wallet:'declined', neverSent:true};
 const sign=()=>FLOW==='modal' ? confirmWorksiteBroadcast(row,null)
   : signStagedWorksiteBuild(row,FLOW==='completion'?null:'grain',0,{chunk:{operations:[op('savednonce000001')]}});
+if(FLOW==='staged') __atlas.put('b:',{deed_uid:'',target:'grain'});
 const first=sign();
 for(let i=0;i<10 && __world.walletCalls<1;i++) await __advance(1000);
 await __advance(3000);

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from ceres import harvest_routing as routing, routing_plan
+from tests.ceres.routing_atlas_seed import routing_session_seed
 from tests.ceres.vm_context import run_in_module_context
 
 
@@ -36,9 +37,12 @@ const __seed1 = { rules: [{
   id: 'old', kind: 'sell', source_region: 'land-PNW-041', symbol: 'WOOD',
   destination_symbol: 'DEC', quantity_mode: 'amount', quantity: '25',
 }] };
-const setup = createRoutingSetup({ initialRules: __seed1.rules, player: 'fixtureowner', scope: { kind: 'all' },
+__atlasRouting(__seed1.rules);   // the setup reads its routes from the production server only
+const setup = createRoutingSetup({ player: 'fixtureowner', scope: { kind: 'all' },
   regions: [{ region_uid: 'land-PNW-041' }], receipts: ['confirmed-attempt'],
   enabledKinds: ['sale_dec'], signingEnabled: true });
+(async () => {
+await setup.load();
 let html = setup.html();
 if (!html.includes('25 Wood — fixed amount (old style). Change to a percent') || !html.includes('value=""'))
   throw Error('saved amount route was not flagged with an empty percent field');
@@ -50,7 +54,8 @@ setup.action('start').then(() => {
   if (!html.includes('vm_context fetch stub'))
     throw Error('legacy route did not reach the preview request');
 }).catch(error => { console.error(error); process.exitCode = 1; });
-""", entry=STATIC / "routing-setup.js")
+})().catch(error => { console.error(error && error.stack || error); process.exit(1); });
+""", entry=STATIC / "routing-setup.js", extra_context_js=routing_session_seed("fixtureowner"))
     assert routing.validate_percent_allocation({"quantity_mode": "amount", "quantity": "25"}) == Decimal("25")
 
 
@@ -61,9 +66,12 @@ const rules = Array.from({ length: 6 }, (_, index) => ({
   symbol: 'WOOD', destination_symbol: 'DEC', quantity_mode: 'percent', quantity: '25',
 }));
 const __seed2 = { rules };
-const setup = createRoutingSetup({ initialRules: __seed2.rules, player: 'fixtureowner', scope: { kind: 'all' },
+__atlasRouting(__seed2.rules);   // the setup reads its routes from the production server only
+const setup = createRoutingSetup({ player: 'fixtureowner', scope: { kind: 'all' },
   regions: [{ region_uid: 'land-PNW-041' }, { region_uid: 'land-BRL-065' }],
   enabledKinds: ['sale_dec'], signingEnabled: true });
+(async () => {
+await setup.load();
 let html = setup.html();
 if (html.includes('r3-pagebar')) throw Error('single-page pager is visible');
 if (!html.includes('<strong>6 routes</strong><span>2 source regions</span>')) throw Error('setup summary or distinct source-region count is missing');
@@ -71,14 +79,17 @@ if (!html.includes('Signs with your Posting key') || !html.includes('Money trans
   throw Error('Posting summary or tooltip copy missing');
 if (html.includes('<span class="r3-wallet">')) throw Error('Posting summary has button styling');
 
-const empty = createRoutingSetup({ player: 'fresh', scope: { kind: 'all' },
+__atlasRouting([]);   // a signed-in account with no stored routes yet (a signed-out screen cannot add one)
+const empty = createRoutingSetup({ player: 'fixtureowner', scope: { kind: 'all' },
   regions: [{ region_uid: 'land-PNW-041' }], enabledKinds: ['sale_dec'], signingEnabled: true });
+await empty.load();
 empty.action('add');
 html = empty.html();
 if (!/<span class="r3-percent-field"><input[^>]*value="25"[^>]*><span aria-hidden="true">%<\/span><\/span>/.test(html))
   throw Error('new route does not default to a visibly marked 25%');
 
-""", entry=STATIC / "routing-setup.js")
+})().catch(error => { console.error(error && error.stack || error); process.exit(1); });
+""", entry=STATIC / "routing-setup.js", extra_context_js=routing_session_seed("fixtureowner"))
 
 
 def test_route_chips_and_flow_rows_include_percent_and_estimate():

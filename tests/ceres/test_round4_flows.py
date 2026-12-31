@@ -12,7 +12,7 @@ import re
 
 from tests.ceres.test_replay import STATIC
 from tests.ceres.test_round1_flows import OPS, run
-from tests.ceres.test_round3_flows import EXPIRED_HIVEAUTH, NEVER_ASKED
+from tests.ceres.test_round3_flows import EXPIRED_HIVEAUTH, NEVER_ASKED, TIMED_OUT
 from tests.ceres.vm_context import run_in_module_context
 
 HELD = "Your wallet never asked you. This step stays reserved because Ceres cannot prove it was not sent; nothing is sent again."
@@ -69,29 +69,29 @@ __mark({{ state: confirmationState('alice', ops)?.state, claims: claims.length }
 def test_aletheia2_hiveauth_expiry_waits_for_the_browsers_lead_over_the_server_clock():
     """HiveAuth reports its own expiry at 60 s, but this browser's clock is 60 s ahead of the server's (measured from the
     server's answers). The ending is applied only once that lead (plus a margin) has passed: still pending at 100 s,
-    ended by 140 s. Before: ended at 60 s."""
+    ended by 195 s (the second history read must be 60 s past the end). Before: ended at 60 s."""
     out = run(f"""
 {EXPIRED_HIVEAUTH}
 const ops = {OPS('skew', 1)};
 __world.route = async (path, body) => path === '/api/confirm/find'
-  ? __world.reply({{ status: 'wait', next_in_s: 1, server_now: __now() - 60000 }}) : null;
+  ? __world.reply({{ status: 'wait', covered: true, next_in_s: 1, server_now: __now() - 60000 }}) : null;
 __world.scenario = {{ hiveAuthExpires: true, neverSent: true }};
 const start = __now();
 BroadcastGate.broadcast('alice', ops).catch(() => {{}});
 await __advance(100000);
 const at100 = confirmationState('alice', ops)?.state;
-await __advance(40000);
+await __advance(95000);
 const row = confirmationState('alice', ops);
 __mark({{ at100, state: row?.state, error: row?.error }});
 """)
     assert out["at100"] == "pending", out
-    assert out["state"] == "never-sent" and out["error"] == NEVER_ASKED, out
+    assert out["state"] == "never-sent" and out["error"] == TIMED_OUT, out
 
 
 # HiveAuth's own expiry after the watchdog reaches the confirmer
 def test_r2_the_gate_ends_the_attempt_on_a_late_hiveauth_expiry():
     """Control for  (the gate side): once wallet.js forwards the late expiry (test above), the gate ends the attempt
-    "never asked" within seconds, also after the 120 s watchdog, not after the hour. Passed before too: the round-3
+    "never asked" within minutes, also after the 120 s watchdog, not after the hour. Passed before too: the round-3
     gap was only in wallet.js, which dropped the message."""
     out = run(f"""
 const ops = {OPS('late', 1)};
@@ -103,12 +103,12 @@ __world.scenario = {{ neverSent: true }};
 BroadcastGate.broadcast('alice', ops).catch(() => {{}});
 await __advance(125000);
 const at125 = confirmationState('alice', ops)?.state;
-await __advance(20000);
+await __advance(90000);
 const row = confirmationState('alice', ops);
 __mark({{ at125, state: row?.state, error: row?.error }});
 """)
     assert out["at125"] == "pending", out
-    assert out["state"] == "never-sent" and out["error"] == NEVER_ASKED, out
+    assert out["state"] == "never-sent" and out["error"] == TIMED_OUT, out
 
 
 # signing again keeps the old attempt's watch
@@ -126,7 +126,7 @@ __world.route = async (path, body) => {{
   if (path === '/api/confirm/find') {{
     asked.push(body.attempt);
     if (body.attempt === attemptA && aVisible && !(body.exclude_tx_ids || []).includes(txA)) return __world.reply({{ status: 'found', tx_id: txA, server_now: __now() }});
-    if (body.attempt === attemptA) return __world.reply({{ status: 'wait', next_in_s: 30, server_now: __now() }});
+    if (body.attempt === attemptA) return __world.reply({{ status: 'wait', covered: true, next_in_s: 15, server_now: __now() }});
   }}
   if (path === '/api/confirm/verdict' && body.tx_id === txA)
     return __world.reply({{ tx_id: txA, operations: body.operations.map((_, index) => ({{ index, state: 'confirmed' }})) }});
@@ -134,7 +134,7 @@ __world.route = async (path, body) => {{
 }};
 __world.scenario = {{ hiveAuthExpires: true, neverSent: true }};
 BroadcastGate.broadcast('alice', ops).catch(() => {{}});
-await __advance(70000);
+await __advance(150000);
 attemptA = confirmationState('alice', ops)?.attemptId;
 const first = confirmationState('alice', ops)?.state;
 __world.scenario = {{ lag: 0 }};
@@ -231,7 +231,7 @@ def test_aletheia3_routing_run_signs_with_the_held_claim_flag():
 # Pending maintainer question: one named source for the Keychain payment ending
 def test_payment_flows_take_their_ending_from_one_named_function():
     """SPS pool funding and market purchase: the lifetime ending text is walletNeverAskedText -> PAYMENT_PROMPT_OPEN_ENDING
-    (now OR-1087's payment text); HiveAuth's expiry and other flows keep WALLET_NEVER_ASKED. Both flows render the
+    (now OR-1087's payment text); HiveAuth's expiry says TIMED_OUT_NOT_SENT and other flows keep WALLET_NEVER_ASKED. Both flows render the
     confirmer's text, never a literal."""
     out = _module(r"""
 const purchase = [['custom_json', { id: 'sm_market_purchase', required_auths: ['alice'], required_posting_auths: [], json: JSON.stringify({ currency: 'DEC', items: ['a'], price: 1, app: 'ceres/1', n: 'ab'.repeat(8) }) }]];
@@ -240,7 +240,7 @@ const harvest = [['custom_json', { id: 'sm_land_operation', required_auths: [], 
 console.log('IR9545-RESULT ' + JSON.stringify({ paymentText: PAYMENT_PROMPT_OPEN_ENDING === 'Not sent: your wallet never asked you. Close any open Keychain window before starting again.',
   purchase: walletNeverAskedText(purchase, 'lifetime') === PAYMENT_PROMPT_OPEN_ENDING,
   funding: walletNeverAskedText(funding, 'lifetime') === PAYMENT_PROMPT_OPEN_ENDING,
-  hiveauth: walletNeverAskedText(purchase, 'hiveauth') === WALLET_NEVER_ASKED,
+  hiveauth: walletNeverAskedText(purchase, 'hiveauth') === TIMED_OUT_NOT_SENT,
   harvest: walletNeverAskedText(harvest, 'lifetime') === WALLET_NEVER_ASKED }));
 """, CONFIRMER)
     assert all(out.values()), out
@@ -262,4 +262,4 @@ def test_aletheia6_the_begin_overlaps_the_preparation_and_precedes_the_wallet():
     gate = (STATIC / "broadcast-gate.js").read_text(encoding="utf-8")
     queued = gate[gate.index("export async function requestSignatureThroughGate("):]
     assert queued.index("startBegin(account, operations)") < queued.index("prepareQueueBatch(account")
-    assert queued.index("await (begun || startBegin(account, operations))") < queued.index("signQueuedTransaction(envelope)")
+    assert queued.index("await (begun || startBegin(account, operations))") < queued.index("signQueuedTransaction(")

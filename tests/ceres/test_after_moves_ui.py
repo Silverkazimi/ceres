@@ -6,9 +6,9 @@ from tests.ceres.vm_context import run_in_module_context
 def test_limit_parked_construction_resumes_after_last_governing_move():
     result = run_in_module_context(r"""
 (async () => {
-  BOARD = { player: 'player0006', generated_at: 'capture-a', plots: [] };
+  BOARD = { player: 'player0007', generated_at: 'capture-a', plots: [] };
   S.CERES_CHECKOUT_OPEN = true;
-  document.createElement = () => ({ style: {}, setAttribute() {}, addEventListener() {},
+  document.createElement = () => ({ style: {}, setAttribute() {}, addEventListener() {}, replaceChildren() {}, append() {},
     classList: { add() {}, remove() {}, toggle() {} } });
   const first = { deed_uid: 'A', group_id: 'worker', action: 'unstake', asset_ref: 'card-a' };
   const second = { deed_uid: 'B', group_id: 'worker', action: 'unstake', asset_ref: 'card-b' };
@@ -18,7 +18,7 @@ def test_limit_parked_construction_resumes_after_last_governing_move():
   const other = { target: 'grain', parkedReason: 'Waiting for worker details' };
   CERES_STAGED_WORKSITES.set('C', other);
   fetch = async () => ({ ok: true, status: 200, json: async () => ({
-    account: 'player0006', chunks: [], excluded_moves: [], combined_worksite_deeds: [],
+    account: 'player0007', chunks: [], excluded_moves: [], combined_worksite_deeds: [],
     parked_worksites: [{ deed_uid: 'B', reason: 'Sign the moves first; construction follows once the moves are confirmed.',
       reason_kind: 'after-moves', governing_move_indexes: [0, 1] },
       { deed_uid: 'C', reason: 'Waiting for worker details' }],

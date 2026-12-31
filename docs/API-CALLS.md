@@ -87,9 +87,9 @@ Every preview of a staged change (`POST /api/op-preview`, `/api/plots/<plot>/op-
 
 ---
 
-## Optional sign-in (saved space)
+## Login (saved space)
 
-Only when the player presses "Save across devices" (never automatically): the browser asks the server for a challenge text, the player signs it with a Posting key in their wallet (no transaction, nothing broadcast), and the server reads the account's public Posting authority from the Hive node: one `condenser_api.get_accounts` for the account and, if it delegates Posting authority, one more for the delegates (at most eight; `ceres/hive_authority.py`). Sign-in challenges, proofs and `/api/me` share a limit of 5 per minute and 20 per hour per client (`ceres/client_limits.py`, bucket `auth`). No history is read.
+Only when the player logs in (never automatically): the browser asks the server for a challenge text, the player signs it with a Posting key in their wallet (no transaction, nothing broadcast), and the server reads the account's public Posting authority from the Hive node: one `condenser_api.get_accounts` for the account and, if it delegates Posting authority, one more for the delegates (at most eight; `ceres/hive_authority.py`). Sign-in challenges, proofs and `/api/me` share a limit of 5 per minute and 20 per hour per client (`ceres/client_limits.py`, bucket `auth`). No history is read.
 
 ---
 

@@ -1,0 +1,472 @@
+"""The one Ceres login in the page (maintainer, 28 Dec 2026): one box, two wallets, one approval; submenus hold no wallet choice. Simulated wallets only.
+Replaces the tests of the old account menu login (, ) and of the wallet drawer's QR code ()."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tests.ceres.vm_context import run_in_module_context
+
+STATIC = Path(__file__).parents[2] / "ceres" / "static"
+CONTEXT = r"""
+context.__loggedOut = true;
+window.location.search = '?player=alice';
+window.isSecureContext = true;
+context.history = window.history = { replaceState() {}, pushState() {} };
+context.crypto = require('node:crypto').webcrypto;
+context.TextEncoder = TextEncoder;
+context.WebSocket = class {};
+context.__workers = [];
+context.Worker = class {
+  constructor() { this.messages = []; context.__workers.push(this); }
+  postMessage(message) { this.messages.push(message); }
+  terminate() { this.terminated = true; }
+};
+window.dispatchEvent = event => { for (const fn of __ceresListeners[event.type] || []) fn(event); return true; };
+context.__calls = [];
+context.__ceresListeners = __ceresListeners;
+context.__session = 401;
+context.fetch = async (url, init = {}) => {
+  url = String(url);
+  context.__calls.push({ url, headers: init.headers || {}, body: init.body ? JSON.parse(init.body) : null });
+  const answer = (status, body) => ({ status, ok: status < 400, json: async () => body, headers: { get: () => null } });
+  if (url === '/api/auth/challenge') { context.__asked = JSON.parse(init.body).account; return answer(200, { message: 'login text', challenge_id: 'c' }); }
+  if (url === '/api/auth/verify') return answer(200, { account: context.__asked, idle_seconds: 86400, max_seconds: 86400 });
+  if (url === '/api/auth/session') return answer(context.__session, { account: 'alice', wallet: 'hiveauth', expires_at: 2e9, latest_end: 3e9 });
+  if (url.startsWith('/api/auth/logout')) return answer(200, { ok: true });
+  throw Error('unexpected fetch: ' + url);
+};
+context.window.fetch = context.fetch;
+context.__host = { innerHTML: '', name: 'alice', addEventListener() {}, contains: () => false,
+  querySelector(s) { return s === '.login-name' && this.innerHTML.includes('login-name') ? { value: this.name, focus() {} } : null; }, querySelectorAll: () => [] };
+"""
+HELPERS = r"""
+const wait = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
+const until = async test => { for (let i = 0; i < 200 && !test(); i += 1) await wait(); };   // a busy computer needs longer than one short pause
+const connectAsked = async () => { await until(() => __workers.at(-1)?.messages.some(m => m.action === 'connect')); const w = __workers.at(-1); return [w, w?.messages.find(m => m.action === 'connect')]; };
+const verified = () => __calls.filter(c => c.url === '/api/auth/verify');
+const check = (ok, text) => { if (!ok) throw Error(text + '\n' + __host.innerHTML + '\n' + JSON.stringify(__calls)); };
+"""
+
+
+def run(body: str, *, entry: str = "login-box.js", context: str = "") -> None:
+    result = run_in_module_context(
+        "(async () => {\n" + HELPERS + body + "\n})().then(() => process.exit(0), error => { console.error(error && error.stack || error); process.exit(1); });",
+        entry=STATIC / entry, extra_context_js=CONTEXT + context, check=False)
+    assert result.returncode == 0, result.stderr[-2500:]
+
+
+KEYCHAIN = "window.hive_keychain = { requestBroadcast() {}, requestSignBuffer(a, m, k, cb) { context.__sign = { a, m, k, cb }; } };"
+
+
+def test_one_qr_scan_pairs_the_wallet_and_logs_in():
+    run(r"""
+mountStartLogin(__host, 'alice');
+check(__host.innerHTML.split('data-login=').length === 3 && !__host.innerHTML.includes('Log in</button>'), 'two wallet buttons and nothing else');
+startLogin('hiveauth');
+const [worker, sent] = await connectAsked();
+check(sent?.message === 'login text' && sent.account === 'alice', 'the login text rides on the pairing');
+worker.onmessage({ data: { id: sent.id, type: 'auth-wait', link: 'has://auth', svg: '<svg id="qr"></svg>' } });
+check(__host.innerHTML.split('id="qr"').length === 2 && __host.innerHTML.includes('Stop waiting') && /Waits for another/.test(__host.innerHTML), 'one QR code with a way out and the time');
+worker.onmessage({ data: { id: sent.id, type: 'connected', account: 'alice', expire: Date.now() + 60000, signature: 'a'.repeat(130),
+  credentials: { account: 'alice', username: 'alice', token: 't', key: 'k', expire: Date.now() + 60000 } } });
+await until(() => hasLogin('alice'));
+check(verified()[0].body.allowed_seconds > 0 && verified()[0].body.allowed_seconds <= 60, 'the login is told how long the phone allowed: ' + verified()[0].body.allowed_seconds);
+check(verified().length === 1 && verified()[0].body.wallet === 'hiveauth' && verified()[0].headers['X-Ceres-Request'] === '1', 'verified once');
+check(hasLogin('alice') && walletReady('alice') && walletKind('alice') === 'hiveauth', 'logged in and ready to sign');
+check(!JSON.stringify([...Array(localStorage.length || 0)]).includes('token'), 'no token kept');
+check(location.href === '/?player=alice', 'opens the board');
+""")
+
+
+def test_a_locked_keychain_app_that_refuses_gets_a_new_code_by_itself():
+    """Owner, 28 Dec 2026: the first camera scan asks to add the account (the app was locked), the second works. library/hiveauth.md, "Refused pairing"."""
+    run(r"""
+mountStartLogin(__host, 'alice'); startLogin('hiveauth');
+const [first, sent] = await connectAsked();
+first.onmessage({ data: { id: sent.id, type: 'auth-wait', link: 'has://one', svg: '<svg id="one"></svg>' } });
+const html = __host.innerHTML;
+check(html.indexOf('Unlock the Keychain app before you scan') >= 0 && html.indexOf('Unlock the Keychain app before you scan') < html.indexOf('id="one"'), 'the unlock step stands above the code');
+first.onmessage({ data: { id: sent.id, type: 'connect-failed', reason: 'refused' } });
+check(pending?.action === 'connect' && pending.id !== sent.id && pending.message === 'login text', 'a new request for the same login');
+session.worker.onmessage({ data: { id: pending.id, type: 'auth-wait', link: 'has://two', svg: '<svg id="two"></svg>' } });
+check(__host.innerHTML.includes('id="two"') && !__host.innerHTML.includes('id="one"') && __host.innerHTML.includes('scan this new code'), 'the new code and the reason');
+session.worker.onmessage({ data: { id: pending.id, type: 'connected', account: 'alice', expire: Date.now() + 60000, signature: 'a'.repeat(130),
+  credentials: { account: 'alice', username: 'alice', token: 't', key: 'k', expire: Date.now() + 60000 } } });
+await until(() => hasLogin('alice')); check(hasLogin('alice'), 'logged in with the second scan');
+""")
+
+
+def test_a_phone_that_is_still_connected_only_approves():
+    run(r"""
+rememberWallet('alice', 'hiveauth');
+localStorage.setItem(hiveAuthSessionKey('alice'), JSON.stringify({ account: 'alice', username: 'alice', token: 't', key: 'k', expire: Date.now() + 60000 }));
+const worker = new Worker('x'); session = { account: 'alice', worker, expire: Date.now() + 60000 };
+mountStartLogin(__host, 'alice');
+startLogin('hiveauth'); await until(() => worker.messages.some(m => m.action === 'challenge'));
+check(worker.messages.some(m => m.action === 'challenge') && !worker.messages.some(m => m.action === 'connect'), 'asked over the open connection');
+check(__host.innerHTML.includes('Approve in the Keychain app') && __host.innerHTML.includes('Show a QR code instead') && !__host.innerHTML.includes('login-qr'), 'says to approve on the phone');
+stop();
+check(!pending && worker.terminated && session?.worker.messages[0]?.credentials.token === 't', 'stopping keeps the connection, in a worker that is free for the next login');
+""")
+
+
+def test_stop_waiting_ends_the_pairing_and_a_late_approval_logs_nobody_in():
+    run(r"""
+mountStartLogin(__host, 'alice');
+startLogin('hiveauth');
+const [worker, sent] = await connectAsked();
+stop();
+check(worker.terminated && !pending && __host.innerHTML.includes('login-name'), 'back to the form');
+worker.onmessage({ data: { id: sent.id, type: 'connected', account: 'alice', expire: Date.now() + 60000, signature: 'a'.repeat(130) } });
+await wait();
+check(!hasLogin('alice') && !verified().length, 'nobody is logged in');
+""")
+
+
+@pytest.mark.parametrize("answer,text", [
+    ("{ success: false, error: 'user_cancel', message: 'Request was canceled' }", "You refused the login in your wallet."),
+    ("{ success: false, error: 'missing key' }", "Your wallet could not approve this login."),
+])
+def test_keychain_failures_say_what_happened(answer, text):
+    run(r"""
+attach(__host, 'login', 'alice');
+startLogin('keychain'); await wait();
+check(__sign.m === 'login text' && __sign.k === 'Posting', 'one text, Posting key');
+check(__host.innerHTML.includes('Confirm in the Keychain window'), 'says where to confirm');
+__sign.cb(""" + answer + """); await wait();
+check(__host.innerHTML.includes('""" + text + """') && __host.innerHTML.includes('login-name') && !hasLogin('alice'), 'the note');
+""", context=KEYCHAIN)
+
+
+def test_what_cannot_work_is_said_before_any_wallet_is_asked():
+    run(r"""
+attach(__host, 'login', '');
+__host.name = ''; await startLogin('keychain'); check(__host.innerHTML.includes('Type your account name first.'), 'name');
+__host.name = 'alice'; await startLogin('keychain'); check(__host.innerHTML.includes('extension was not found'), 'no extension');
+pending = { action: 'broadcast', account: 'alice' };
+await startLogin('hiveauth'); check(__host.innerHTML.includes('Finish the open wallet request first.'), 'an open signature is never disturbed');
+check(pending && !__calls.some(c => c.url !== '/api/auth/session') && !__workers.length, 'nothing was asked');
+""")
+
+
+def test_switching_keeps_the_old_login_until_the_new_one_is_approved():
+    run(r"""
+setLogin({ account: 'alice', wallet: 'keychain' });
+attach(__host, 'login', 'bob'); __host.name = 'bob';
+startLogin('keychain'); await wait();
+check(__sign.a === 'bob' && hasLogin('alice'), 'bob is asked, alice stays');
+__sign.cb({ success: false, error: 'user_cancel' }); await wait();
+check(hasLogin('alice'), 'a refusal changes nothing');
+startLogin('keychain'); await wait();
+__sign.cb({ success: true, result: 'b'.repeat(130) }); await wait();
+check(hasLogin('bob') && !hasLogin('alice') && !walletReady('alice'), 'bob replaced alice');
+""", context=KEYCHAIN)
+
+
+def test_submenus_show_one_login_button_and_no_wallet_choice():
+    run(r"""
+const out = walletControlsHtml('alice', 'x', { label: 'Log in to harvest' });
+check(!walletReady('alice') && out.includes('>Log in to harvest</button>') && out.split('<button').length === 2 && !/HiveAuth|Keychain/.test(out), out);
+let refused = ''; try { requestWalletBroadcast('alice', [], () => {}); } catch (error) { refused = error.message; }
+check(refused, 'nothing is signed without a login');
+setLogin({ account: 'bob', wallet: 'keychain' });
+check(!walletReady('alice') && walletControlsHtml('alice').includes('<button'), 'another account is no login for this board');
+setLogin({ account: 'alice', wallet: 'keychain' });
+check(walletReady('alice') && walletControlsHtml('alice').includes(' hidden') && !walletControlsHtml('alice').includes('<button'), 'ready: nothing beside the sign button');
+""", context=KEYCHAIN)
+    for name in STATIC.glob("*.js"):
+        text = name.read_text()
+        assert "data-wallet-select" not in text and "data-account-wallet" not in text, name.name
+
+
+def test_only_a_clear_no_from_the_server_ends_a_login():
+    run(r"""
+setLogin({ account: 'alice', wallet: 'keychain', expires: 1, latest: 1 });
+for (__session of [500, 503, 404, 502]) { await recheckLogin(); check(hasLogin('alice'), 'kept on ' + __session); }
+__session = 200; await recheckLogin(); check(loginExpires('alice').expires === 2e12, 'the end the server names is shown');
+__session = 401; await recheckLogin(); check(!hasLogin('alice') && loginHasEnded('alice') && localStorage.getItem('ceres:login:v2') === null, 'ended');
+setLogin({ account: 'alice' }); setLogin(null); check(!loginHasEnded('alice'), 'a logout is no ended login');
+""")
+
+
+def test_logging_out_never_drops_an_open_signature():
+    run(r"""
+rememberWallet('alice', 'hiveauth');
+const worker = createHiveAuthWorker('alice', Date.now() + 60000);
+setLogin({ account: 'alice', wallet: 'hiveauth' });
+const answers = []; requestWalletBroadcast('alice', [['x', {}]], a => answers.push(a));
+await signOut('alice');
+check(!hasLogin('alice') && pending && !worker.terminated, 'the request stays open');
+const sent = worker.messages.find(m => m.action === 'broadcast');
+worker.onmessage({ data: { id: sent.id, type: 'signed', txId: 'a'.repeat(40) } });
+check(answers[0]?.success === true, 'and its answer arrives');
+""")
+
+
+def test_an_open_keychain_transaction_blocks_a_login_until_it_is_answered():
+    run(r"""
+setLogin({ account: 'alice', wallet: 'keychain' });
+const answers = []; requestWalletBroadcast('alice', [['x', {}]], a => answers.push(a));
+attach(__host, 'login', 'bob'); __host.name = 'bob'; await startLogin('keychain');
+check(__host.innerHTML.includes('Finish the open wallet request first.') && !globalThis.__sign, 'no login over an open transaction');
+__tx({ success: true }); check(answers[0]?.success, 'the answer arrives');
+startLogin('keychain'); await wait(); check(__sign.a === 'bob', 'then the login starts');
+""", context="window.hive_keychain = { requestBroadcast(a, o, k, cb) { context.__tx = cb; }, requestSignBuffer(a, m, k, cb) { context.__sign = { a, m, k, cb }; } };")
+
+
+def test_every_page_clears_hanging_transactions_before_the_signing_modules_load():
+    """Owner ruling 28 Dec 2026 (library/ceres-signing-state.md): the start page loads them too since the login lives there."""
+    code = [line for line in (STATIC / "start-login.js").read_text().splitlines() if line and not line.startswith("//")]
+    assert code[0].startswith("import './refresh-reset.js';")
+
+
+def test_logout_without_an_answer_stays_logged_in_and_says_so():
+    run(r"""
+setLogin({ account: 'alice', wallet: 'keychain' });
+const real = fetch; fetch = async () => { throw Error('offline'); };
+const lost = await disconnect('alice'); check(!lost.ok && hasLogin('alice'), 'still logged in');
+fetch = real; const done = await disconnect('alice', { everywhere: true });
+check(done.ok && !hasLogin('alice') && __calls.at(-1).url === '/api/auth/logout-all' && __calls.at(-1).headers['X-Ceres-Account'] === 'alice', 'logged out everywhere');
+""")
+
+
+
+
+def test_a_keychain_login_is_remembered_and_works_on_every_page():
+    """Owner, 30 Dec 2026: "yes keep keychain after reload". From the start page and for another player's cards, with one approval."""
+    run(r"""
+mountStartLogin(__host, 'alice'); __host.name = 'alice';
+startLogin('keychain'); await wait();
+__sign.cb({ success: true, result: 'b'.repeat(130) }); await until(() => hasLogin('alice'));
+check(hasLogin('alice') && location.href === '/?player=alice', 'the start page logs in and opens the board');
+check(readLogin()?.account === 'alice' && readLogin().wallet === 'keychain', 'the next page knows it');
+check(!('Authorization' in loginHeaders('alice')) && !JSON.stringify(verified()).includes('Bearer'), 'the cookie holds the login, no script does');
+const calls = __calls.length;
+for (const fn of __ceresListeners.pagehide || []) fn({ type: 'pagehide' });
+check(hasLogin('alice') && __calls.length === calls, 'leaving the page ends nothing');
+location.pathname = '/cards'; CURRENT_PLAYER = 'alice'; pageOfPlayer = account => `/cards?player=${account}`;
+attach(__host, 'switch', 'carol'); __host.name = 'carol'; startLogin('keychain'); await wait();
+__sign.cb({ success: true, result: 'b'.repeat(130) }); await until(() => hasLogin('carol'));
+check(hasLogin('carol') && location.href === '/cards?player=carol', 'another account opens its own cards');
+""", context=KEYCHAIN)
+
+
+def test_a_month_long_login_is_not_cut_short_by_the_browsers_timer():
+    run(r"""
+const real = setTimeout, asked = []; setTimeout = (fn, ms) => { asked.push(ms); return real(() => {}, 1); };
+setLogin({ account: 'alice', wallet: 'hiveauth', expires: Date.now() + 30 * 864e5, latest: 0 });
+setTimeout = real;
+check(asked.length === 1 && asked[0] <= 2147483647 && hasLogin('alice'), 'a longer timer would fire at once');
+""")
+
+
+def test_there_is_no_bar_about_the_login_and_the_login_box_says_why_it_ended():
+    """Owner, 30 Dec 2026: "fully remove the bar"."""
+    assert not (STATIC / "login-bar.js").exists()
+    for file in [*STATIC.glob("*.js"), *STATIC.glob("*.html"), *STATIC.glob("*.css")]:
+        assert "login-bar" not in file.read_text(encoding="utf-8"), file.name
+    run(r"""
+const intro = (expires) => { setLogin({ account: 'alice', wallet: 'keychain', expires, latest: expires }); setLogin(null, { ended: true }); box.mode = 'login'; return introHtml(); };
+check(intro(Date.now() - 5).includes('Log in again') && introHtml().includes('Your login has run out.'), introHtml());
+check(intro(Date.now() + 864e5).includes('Log out on all devices'), introHtml());
+setLogin({ account: 'alice' }); setLogin(null); check(!/run out|ended early/.test(introHtml()), 'a logout needs no reason');
+""")
+
+
+def test_the_reason_reaches_the_next_page_and_other_tabs():
+    run(r"""
+setLogin({ account: 'alice', wallet: 'keychain', expires: Date.now() - 5, latest: 0 }); setLogin(null, { ended: true });
+check(readEnded()?.account === 'alice' && readEnded().over === true, 'the next page reads it');
+loginEnded = null;   // another tab: it only hears that the login is gone
+for (const fn of __ceresListeners.storage) fn({ key: 'ceres:login:v2', newValue: null });
+check(loginHasEnded('alice') && loginEndedOnTime('alice'), 'and so does another tab');
+setLogin({ account: 'alice', wallet: 'keychain' }); check(readEnded() === null, 'a login clears it');
+setLogin(null, { ended: true }); setLogin(null); check(readEnded() === null, 'so does a log out');
+""")
+
+
+def test_a_full_storage_still_tells_other_tabs_that_the_login_ended():
+    run(r"""
+setLogin({ account: 'alice', wallet: 'keychain', expires: Date.now() + 864e5, latest: 0 });
+const write = localStorage.setItem; localStorage.setItem = () => { throw Error('full'); };
+setLogin(null, { ended: true }); localStorage.setItem = write;
+check(localStorage.getItem('ceres:login:v2') === null, 'the ended login is gone from the storage');
+""")
+
+
+def test_an_open_page_of_an_older_version_cannot_log_out_this_one():
+    """Review of 1.17.5: 1.17.2 to 1.17.4 delete a Keychain login from `ceres:login:v1`, also in a tab that is still open during the update."""
+    run(r"""
+setLogin({ account: 'alice', wallet: 'keychain', expires: Date.now() + 864e5, latest: 0 });
+localStorage.removeItem('ceres:login:v1');
+for (const fn of __ceresListeners.storage) fn({ key: 'ceres:login:v1', newValue: null });
+check(hasLogin('alice') && readLogin()?.account === 'alice', 'still logged in');
+""")
+
+
+def test_the_start_page_follows_the_servers_answer():
+    run(r"""
+await loginChecked;
+setLogin({ account: 'alice', wallet: 'keychain', expires: Date.now() - 5, latest: 0 });
+mountStartLogin(__host, ''); check(__host.innerHTML.includes('Open the board of alice'), 'remembered');
+box.name = 'typed'; __session = 401; await recheckLogin();
+check(!__host.innerHTML.includes('Open the board of alice') && __host.innerHTML.includes('value="typed"'), 'the server says no: the box follows and keeps the typed name');
+setLogin({ account: 'alice', wallet: 'keychain' }); check(__host.innerHTML.includes('Open the board of alice'), 'and the other way round');
+""")
+
+
+def test_an_unanswered_check_at_the_end_is_repeated():
+    run(r"""
+const real = setTimeout, plain = fetch, timers = []; setTimeout = (fn, ms) => { timers.push([fn, ms]); return 0; };
+fetch = async () => { throw Error('offline'); };
+setLogin({ account: 'alice', wallet: 'keychain', expires: Date.now() - 5, latest: 0 });
+check(timers.at(-1)[1] === 60000, 'asks again in a minute');
+const count = timers.length; timers.at(-1)[0](); for (let i = 0; i < 10; i += 1) await null;
+check(hasLogin('alice') && timers.length > count, 'no answer: once more');
+fetch = plain; __session = 401; timers.at(-1)[0](); for (let i = 0; i < 20; i += 1) await null;
+setTimeout = real; check(!hasLogin('alice') && loginEndedOnTime('alice'), 'the answer ends it');
+""")
+
+
+def test_the_texts_name_the_real_times():
+    for name in ("login-box.js", "start.html"):
+        assert "with Keychain for 2 days, with HiveAuth for the time you allow in the app" in (STATIC / name).read_text(), name
+    for name in ("login-box.js", "start.html", "account-menu.js", "privacy.html"):
+        text = (STATIC / name).read_text().replace("Removed and signed changes: 30 days.", "")   # the records about staged changes, not the login
+        assert "10 minutes" not in text and "1 day" not in text and "30 days" not in text, name
+    assert "With Keychain never longer than 2 days" in (STATIC / "privacy.html").read_text()
+
+
+def test_an_open_page_logs_out_by_itself_when_the_login_runs_out():
+    run(r"""
+__session = 401;
+setLogin({ account: 'alice', wallet: 'keychain', expires: Date.now() + 100, latest: Date.now() + 100 });
+await wait(50); check(hasLogin('alice'), 'still running');
+await until(() => !hasLogin('alice')); check(!hasLogin('alice') && loginHasEnded('alice'), 'ended without a click');
+""")
+
+
+def test_the_account_panel():
+    run(r"""
+check(accountMenuHtml('') === '', 'nothing while logged out');
+setLogin({ account: 'alice', wallet: 'hiveauth', expires: Date.UTC(2027, 0, 27, 12), latest: 0 });
+const html = accountMenuHtml();
+for (const text of ['alice', 'Logged in with HiveAuth', 'Until ', new Date(Date.UTC(2027, 0, 27, 12)).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }), 'until the time you allowed in the Keychain app is over', 'Switch account', 'Log out', 'More options']) check(html.includes(text), text);
+check(!html.includes('Log out on all devices') && !html.includes('Open my board'), 'the rare rows are folded away');
+CURRENT_PLAYER = 'bob'; check(accountMenuHtml().includes('Open my board'), 'the way back from another board'); CURRENT_PLAYER = 'alice';
+check(!html.includes('delete-space'), 'deleting is folded away');
+state.manage = true; check(['delete-space', 'signout-all', 'privacy.html'].every(text => accountMenuHtml().includes(text)), 'folded out');
+state.confirm = 'space'; check(accountMenuHtml().includes('delete-confirm') && accountMenuHtml().includes('permanently deletes') && !accountMenuHtml().includes('Switch account'), 'asks first, with nothing else beside it');
+""", entry="account-menu.js")
+
+
+def test_a_signature_ceres_stopped_waiting_for_still_blocks_a_login_and_keeps_its_connection():
+    run(r"""
+rememberWallet('alice', 'hiveauth');
+const worker = createHiveAuthWorker('alice', Date.now() + 60000);
+setLogin({ account: 'alice', wallet: 'hiveauth' });
+const answers = []; requestWalletBroadcast('alice', [['x', {}]], a => answers.push(a));
+const sent = worker.messages.find(m => m.action === 'broadcast');
+finishPending({ type: 'uncertain', reason: 'watchdog' });
+check(!pending && walletBusy(), 'still open');
+mountStartLogin(__host, 'bob'); __host.name = 'bob'; await startLogin('hiveauth');
+check(__host.innerHTML.includes('Finish the open wallet request first.'), 'no other login starts');
+setLoginTarget('bob', 'hiveauth'); setLoginTarget('');
+for (const fn of __ceresListeners.storage || []) fn({ key: hiveAuthSessionKey('alice'), newValue: null });
+check(!worker.terminated, 'a logout in another tab keeps the connection');
+worker.onmessage({ data: { id: sent.id, type: 'signed', txId: 'a'.repeat(40) } });
+check(answers.at(-1).lateSigned === true, 'the late answer arrives');
+check(!walletBusy(), 'and then a login is possible');
+""")
+
+
+LATE = r"""
+rememberWallet('alice', 'hiveauth');
+const worker = createHiveAuthWorker('alice', Date.now() + 60000);
+localStorage.setItem(hiveAuthSessionKey('alice'), JSON.stringify({ account: 'alice', username: 'alice', token: 't', key: 'k', expire: Date.now() + 60000 }));
+setLogin({ account: 'alice', wallet: 'hiveauth' });
+const answers = []; requestWalletBroadcast('alice', [['x', {}]], a => answers.push(a));
+const sent = worker.messages.find(m => m.action === 'broadcast');
+finishPending({ type: 'uncertain', reason: 'watchdog' });
+const lateAnswer = () => worker.onmessage({ data: { id: sent.id, type: 'signed', txId: 'a'.repeat(40) } });
+"""
+
+
+def test_opening_another_board_keeps_the_connection_until_the_late_answer():
+    """Second security review 28 Dec 2026, M1."""
+    run(LATE + r"""
+CURRENT_PLAYER = 'bob'; window.dispatchEvent({ type: 'ceres:player-changed' });
+check(!worker.terminated && walletBusy(), 'the open request keeps its connection');
+lateAnswer();
+check(answers.at(-1).lateSigned === true, 'the late answer arrives');
+check(worker.terminated && localStorage.getItem(hiveAuthSessionKey('alice')), 'then the connection ends; the pairing of the login stays');
+""")
+
+
+def test_a_logout_during_a_late_request_forgets_the_phone_afterwards():
+    run(LATE + r"""
+await signOut('alice');
+check(!worker.terminated && localStorage.getItem(hiveAuthSessionKey('alice')), 'not while it is open');
+lateAnswer();
+check(worker.terminated && !localStorage.getItem(hiveAuthSessionKey('alice')), 'forgotten after the answer');
+""")
+
+
+def test_a_keychain_that_does_not_open_blocks_nothing():
+    run(r"""
+setLogin({ account: 'alice', wallet: 'keychain' });
+let failed = false; try { requestWalletBroadcast('alice', [['x', {}]], () => {}); } catch (_) { failed = true; }
+check(failed && !walletBusy(), 'nothing waits');
+""", context="window.hive_keychain = { requestBroadcast() { throw Error('no'); }, requestSignBuffer() {} };")
+
+
+def test_logging_out_everywhere_with_an_ended_login_does_not_claim_success():
+    run(r"""
+setLogin({ account: 'alice', wallet: 'keychain' });
+const real = fetch; fetch = async (url, init) => (String(url).endsWith('logout-all') ? { status: 401, json: async () => ({}), headers: { get: () => null } } : real(url, init));
+const done = await disconnect('alice', { everywhere: true });
+check(!done.ok && done.reason === 'ended' && !hasLogin('alice') && loginHasEnded('alice'), 'says that the login was over');
+""")
+
+
+def test_a_remembered_login_reads_the_staged_changes_of_other_devices():
+    """Second security review 28 Dec 2026, M2: at page load, and again when the login changes."""
+    run(r"""
+CURRENT_PLAYER = 'alice';
+const real = fetch; let reads = 0;
+fetch = async (url, init = {}) => {
+  if (!String(url).startsWith('/api/me/changes')) return real(url, init);
+  reads += 1;
+  return { status: 200, ok: true, json: async () => ({ changes: [], signing: [] }), headers: { get: () => '"g:1:1"' } };
+};
+startChanges();
+await until(() => reads > 0); check(reads > 0, 'read at page load');
+const before = reads; window.dispatchEvent({ type: 'ceres:login-changed' });
+await until(() => reads > before); check(reads > before, 'read after a login');
+""", entry="changes-store.js", context="context.__realAtlas = true; context.__loggedOut = false; context.CURRENT_PLAYER = 'alice'; context.__session = 200;")
+
+
+def test_a_logout_in_another_tab_is_settled_after_the_late_answer():
+    """Second review 28 Dec 2026, L2."""
+    run(LATE + r"""
+setLogin(null); localStorage.removeItem(hiveAuthSessionKey('alice'));
+for (const fn of __ceresListeners.storage || []) fn({ key: hiveAuthSessionKey('alice'), newValue: null });
+check(!worker.terminated, 'not while it is open');
+lateAnswer(); check(answers.at(-1).lateSigned === true && worker.terminated, 'answered, then ended');
+""")
+
+
+def test_an_old_tab_says_who_is_logged_in_now_and_an_ended_login_forgets_the_phone():
+    run(r"""
+rememberWallet('alice', 'hiveauth'); localStorage.setItem(hiveAuthSessionKey('alice'), '{"token":"t"}');
+setLogin({ account: 'alice', wallet: 'hiveauth' });
+const real = fetch; let now = 'bob';
+fetch = async (url, init) => { if (!String(url).endsWith('logout-all')) return real(url, init); if (now) setLogin({ account: now, wallet: 'keychain' }); return { status: 401, json: async () => ({}), headers: { get: () => null } }; };
+let done = await disconnect('alice', { everywhere: true });
+check(done.reason === 'switched' && hasLogin('bob'), 'bob stays logged in');
+now = ''; setLogin({ account: 'alice', wallet: 'hiveauth' });
+done = await disconnect('alice', { everywhere: true });
+check(done.reason === 'ended' && !localStorage.getItem(hiveAuthSessionKey('alice')), 'the pairing is forgotten');
+""")

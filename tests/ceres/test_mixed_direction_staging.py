@@ -99,7 +99,7 @@ def _stage_incoming(page: Page, expand, before: int) -> int:
     slot_index = int(target.get_attribute("data-slot-index"))
     with page.expect_request("**/api/plots/*/candidates*"):
         target.click()
-    candidate = expand.locator(".candidate-row").first
+    candidate = expand.locator(".candidate-row button.candidate-primary[data-picker-action='choose']:enabled").first
     candidate.wait_for(timeout=30_000)
     candidate.click()
     page.wait_for_function(
@@ -120,7 +120,7 @@ def _stage_removal(page: Page, expand, slot_index: int, before: int) -> None:
     )
 
 
-def test_mixed_direction_preserves_pending_add_marker(live_browser: tuple[Browser, str]) -> None:
+def test_signed_mixed_direction_change_is_locked_in_the_open_plot(live_browser: tuple[Browser, str]) -> None:
     # Injection: restore the picker choose refusal; without the mixed roster the signed incoming tile cannot render 's pending-add branch.
     browser, base_url = live_browser
     page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -154,15 +154,13 @@ def test_mixed_direction_preserves_pending_add_marker(live_browser: tuple[Browse
     # automatically"), then the footer Sign confirms it.
     panel.locator(".op-preview-review").wait_for(timeout=30_000)
     panel.locator("button[data-op-action='confirm']").click()
-    # reload only once the signed change is recorded as in flight (the marker the reload restores)
-    page.wait_for_function(
-        "Object.keys(localStorage).some((key) => key.startsWith('ceres:in-flight:')"
-        " && (localStorage.getItem(key) || '').includes('MIXED-DIRECTION-TEST-TX'))",
-        timeout=30_000,
-    )
-    page.reload()
-    wait_for_board(page)
+    # The signed change is marked as long as the page is open; since 1.16.2 a reload drops it (test_live_reload_guard.py).
+    close = panel.locator("[data-order-run-close]")
+    close.wait_for(timeout=30_000)
+    close.click()
     expand = _expand_deed(page)
-    expand.locator(".slot-tile.is-pending-add").first.wait_for(timeout=30_000)
-    assert expand.locator(".slot-tile.is-pending-add").count() >= 1
+    # Both signed tiles are locked in the open plot: no undo is offered for either.
+    expand.locator(".slot-tile.is-staged.is-view-only").first.wait_for(timeout=30_000)
+    assert expand.locator(".slot-tile.is-pending-removal:not(.is-stage-ready)").first.is_disabled()
+    assert expand.locator(".slot-tile.is-stage-ready").count() == 0
     page.close()

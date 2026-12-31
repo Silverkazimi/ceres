@@ -20,7 +20,8 @@ from typing import Any
 
 from .security import resolve_under, validate_player
 
-KINDS = ("routing", "staged")
+KINDS = ("routing", "staged")   # whole documents; `staged` is only an archive now. Staged changes: changes_store.py, signing rights: signing_rights.py
+OTHER_FILES = ("changes", "signing", "changes-log")
 SCHEMA_VERSION = 1
 MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
 MAX_ENTRIES = 5000
@@ -268,7 +269,8 @@ def write(root: Path, account: str, kind: str, payload: Any, *, if_match: str | 
 
 def export_all(root: Path, account: str) -> dict:
     with locked(root, account) as folder:
-        return {"account": account, "documents": {kind: _read_file(_path(folder, kind)) for kind in KINDS}}
+        return {"account": account, "documents": {kind: _read_file(_path(folder, kind)) for kind in (*KINDS, *OTHER_FILES)},
+                "browser_archive": [_read_file(path) for path in sorted((folder / "browser-archive").glob("*.json"))]}
 
 
 def delete_all(root: Path, account: str) -> int:
@@ -277,13 +279,14 @@ def delete_all(root: Path, account: str) -> int:
     import shutil
     removed = 0
     with locked(root, account) as folder:
-        for kind in KINDS:
+        for kind in (*KINDS, *OTHER_FILES):
             path = _path(folder, kind)
             if path.exists():
                 path.unlink()
                 removed += 1
-        history = folder / "history"
-        if history.is_dir() and not history.is_symlink():
-            removed += sum(1 for item in history.rglob("*.json") if item.is_file())
-            shutil.rmtree(history)
+        for name in ("history", "browser-archive"):
+            older = folder / name
+            if older.is_dir() and not older.is_symlink():
+                removed += sum(1 for item in older.rglob("*.json") if item.is_file())
+                shutil.rmtree(older)
     return removed

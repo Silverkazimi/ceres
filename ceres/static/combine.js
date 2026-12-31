@@ -1,4 +1,4 @@
-import { BOARD, CURRENT_PLAYER, loadBoard, playerQueryAppend } from './board.js';
+import { BOARD, CURRENT_PLAYER, loadBoard, playerQueryAppend, showAvatarRefresh } from './board.js';
 import { COMBINE_SELECTION } from './combine-dialog.js';
 import { cardFoilValue, esc, isNonCombinableFoil, num } from './format.js';
 import { updatePickerRegion } from './picker-actions.js';
@@ -605,13 +605,12 @@ export async function settleCombineRefresh(combineRefresh, { player = CURRENT_PL
       return;
     }
     if (status.state === 'running' || status.state === 'queued') {   // C01: 'queued' is a replacement capture waiting for its worker, not a finished one
-      stageToast(status.total_deeds
-        ? `Updating board after combine — ${status.fetched_deeds || 0}/${status.total_deeds}…`
-        : 'Updating board after combine…');
+      showAvatarRefresh(player, 'Updating board…', 'loading', 0);
       setTimeout(poll, 2000);
       return;
     }
     if (status.state === 'failed') {
+      showAvatarRefresh(player, 'Board update failed.', 'error', 4200);
       stageToast(`Board update after the combine failed: ${status.error || 'unknown read error'}.`, true);
       return;
     }
@@ -621,11 +620,12 @@ export async function settleCombineRefresh(combineRefresh, { player = CURRENT_PL
     const loaded = await loadBoard({ fromCompletedCapture: true });
     if (loaded === false) {
       if (++adoptTries < 5) { setTimeout(poll, 2000); return; }
+      showAvatarRefresh(player, 'Board update failed.', 'error', 4200);
       stageToast('The combine is confirmed, but the board could not be refreshed. Reload the page to see the combined card.', true);
       return;
     }
     if (CURRENT_PLAYER === player) after?.();
-    stageToast('Board updated with the combined card.');
+    showAvatarRefresh(player, '✓ Updated just now', 'success');
   };
   if (combineRefresh && combineRefresh.triggered === false) {
     // The server failed to start the post-combine board update outside the normal
@@ -645,6 +645,7 @@ export async function prefetchIdleCardsCache() {
   const owner = BOARD?.player ?? null;
   if (!BOARD?.idle_cards_loaded || S.IDLE_CARDS_CACHE !== null || IDLE_CARDS_LOADING === owner) return;
   IDLE_CARDS_LOADING = owner;
+  S.IDLE_CARDS_STALE = false;
   const stillMine = () => (BOARD?.player ?? null) === owner;
   try {
     let resp = await fetch(playerQueryAppend('/api/idle-cards'));

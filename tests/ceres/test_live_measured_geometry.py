@@ -43,33 +43,15 @@ def test_center_theme_picker_measures_and_publishes_the_full_geometry_set():
         assert f"root.setProperty('{prop}'" in gated, prop
 
 
-def test_edge_picker_is_border_box_so_edge_w_means_the_whole_pill():
-    """ measured bug: `min-inline-size`/`inline-size` on a `content-box`
-    element apply to the content area only, excluding padding -- with the
-    picker's own 4px left padding, `min-inline-size: var(--edge-w)` produced a
-    TOTAL width 4px wider than Iris's own real pill. `#badge-flag` (a real
-    `<button>`) already got `box-sizing: border-box` for free from the
-    browser's own UA default stylesheet (form controls default to
-    border-box); `.edge-picker` (a plain `<div>`) does not, and needs it
-    declared explicitly."""
+def test_flag_and_scroll_button_consume_the_same_geometry_vars():
     css = CERES_CSS.read_text(encoding="utf-8")
-    picker_rule = _rule(css, ".edge-picker {")
-    assert "box-sizing: border-box;" in picker_rule
-    head_rule = _rule(css, ".badge-bar-head {")
-    assert "box-sizing: border-box;" in head_rule
-
-
-def test_all_three_handles_consume_the_same_geometry_vars():
-    css = CERES_CSS.read_text(encoding="utf-8")
-    picker_rule = _rule(css, ".edge-picker {")
     head_rule = _rule(css, ".badge-bar-head {")
     toggle_rule = _rule(css, ".edge-toggle {")
     before_rule = _rule(css, ".badge-bar-head::before {")
 
     # Outer boxes: same width token, same padding vars, same radius/glow vars.
-    assert "min-inline-size: var(--edge-w);" in picker_rule
     assert "inline-size: var(--edge-w, 36px);" in head_rule
-    for rule in (picker_rule, head_rule):
+    for rule in (head_rule,):
         assert "var(--edge-pad-left, 4px)" in rule
         assert "var(--edge-pad-right, 0px)" in rule
         assert "border-radius: var(--edge-radius-outer, 5px 0 0 5px);" in rule

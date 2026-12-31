@@ -5,27 +5,28 @@ Ceres is a local-first companion for Splinterlands Land and cards. It shows a li
 ## What you can do
 
 - View plots, workers, worksites and harvest information on the Land board. Pick workers and stage Land changes, then review them on the Changes signing screen.
-- Open the wallet drawer to view balances, swap supported tokens and claim SPS.
+- Open the wallet from the DEC button in the header: see your balances per region, swap in both directions, send resources to another player or between your own regions, add to a pool and claim SPS.
 - Use **My cards** at `/cards` to browse your collection with filters. Explore the **Market/shop**, add listings to a cart and review checkout; combine cards, find combinable sets, and review **My purchases**. Checkout signing depends on the server configuration: by default it is limited to the account selected with `--player`; `CERES_MARKET_BUY=on` enables it for everyone.
-- Sign supported transactions with Hive Keychain or HiveAuth. Ceres does not hold your Hive private keys; HiveAuth session credentials are stored in your browser until expiry or disconnection. Ceres checks available game and chain results after signing. Some recovery paths need your attention or lose pending state on reload; see the signing limitations in [SECURITY.md](SECURITY.md).
+- Sign supported transactions with Hive Keychain or HiveAuth. Ceres does not hold your Hive private keys; HiveAuth session credentials are stored in your browser until expiry or disconnection. Ceres checks available game and chain results after signing. Some recovery paths need your attention; see the signing limitations in [SECURITY.md](SECURITY.md).
 
 ## Land 1.99
 
-Ceres 1.6.6 supports the building and resource update that Splinterlands calls Land 1.99.
+Ceres supports the building and resource update that Splinterlands calls Land 1.99.
 
 - **See production and harvest.** View the new worksites and resources, check production on your plots, and collect available harvests with **Harvest All**.
 - **Staff buildings.** Open a building plot to choose workers and equipment while keeping the roster in view. **Fill Plot** respects building and Foreman limits and lets you set optional minimum and maximum worker Base PP. The worker picker can filter for Monsters or Summoners.
+- **Order any building product.** The **New work order** screen in Harvest places an order in your own or a rented building. **Rent settings** opens your own buildings to renters.
 - **Place and track work orders.** Check recipe materials, food, and any Time Crystals before you sign. The available recipes reflect the building level and selected specialties. Use **Queue** to track production and claim completed output. Placing an order uses Active authority, and claiming uses Posting authority.
 
 If you run Ceres yourself, enable Land 1.99 on the server with `CERES_LAND199=1 python3 -m ceres`. See [configuration](docs/CONFIGURATION.md), the [Ceres changelog](CHANGELOG.md), and the [Splinterlands Land update](https://docs.splinterlands.com/platform/release-notes/2026#id-2026-12-15).
 
 ## Your data and sign-in
 
-**Without signing in:** Enter a Hive account name to view that player's Land board and cards. The optional `--player` command-line setting supplies a default account for API requests that omit one; it does not sign you in. You can stage changes and configure harvest routing, with those drafts saved only in this browser on this device until you sign in to sync them. Reading, updating or exporting the player's saved server space requires sign-in; executing game transactions requires a connected wallet and its signature, even when you are not signed in to Ceres.
+**Without logging in:** Enter a Hive account name to view that player's Land board and cards. The optional `--player` command-line setting supplies a default account for API requests that omit one; it does not log you in. Staging changes, saving your routing setup and signing need a login.
 
-**Login mode:** Choose **Sign in** in the account menu and use Hive Keychain or HiveAuth to sign a short login message with your Hive Posting key; this sends no transaction and costs nothing. Ceres syncs staged changes and routing setup with that player's saved space on the Ceres server you use, making them available when you sign in to the same account on that server from another device. Login also authorizes the saved-space export API. The session expires after 30 minutes without authenticated requests or 12 hours total, and a server restart ends it. With browser session storage available, login survives page refreshes in the same tab; closing the tab normally clears it. Choose **Sign out** in the account menu to end the login without deleting your drafts or saved server space.
+**Logging in:** Choose Hive Keychain or HiveAuth and sign a short login message with your Hive Posting key; this sends no transaction and costs nothing. Your staged changes and routing setup are stored on the Ceres server you use, so every device logged in to the same account on that server shows the same ones, and only one device can sign a staged change at a time. A Keychain login lasts 2 days. A HiveAuth login lasts as long as you allow in the app, up to 1 month. Both survive a page reload, closing the browser and a server restart. **Log out** in the account menu ends the login without deleting your saved data.
 
-Transaction signing is separate from login: each transaction still needs a wallet signature, and signing in does not bypass the server's action restrictions. The server stores saved-space data as readable JSON, so its operator can read it; your Hive private key stays in your wallet. Deleting saved server data requires a fresh Posting-key wallet signature, whether or not you are signed in. See [SECURITY.md](SECURITY.md) for details.
+Transaction signing is separate from login: each transaction still needs a wallet signature, and logging in does not bypass the server's action restrictions. The server stores saved-space data as readable JSON, so its operator can read it; your Hive private key stays in your wallet. Deleting saved server data requires a fresh Posting-key wallet signature, whether or not you are logged in. See [SECURITY.md](SECURITY.md) for details.
 
 ## Install and run
 

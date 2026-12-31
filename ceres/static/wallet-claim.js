@@ -11,7 +11,7 @@ import { walletControlsHtml, walletReady, walletSignLabelHtml } from './wallet.j
 import { requestBroadcastThroughGate } from './broadcast-gate.js';
 import { confirmAction, waitThrough } from './shared-confirmer.js';
 import { applyOverlay, claimOverlay, pollPayout } from './wallet-settle.js';
-import { walletPayoutSignal } from './wallet-payout-transport.js';
+import { claimPreviewSignal, walletPayoutSignal } from './wallet-payout-transport.js';
 
 // IN-1284: a Hive transaction is confirmed or failed within seconds. The game's checks run at 0, 2, 4, 8, 12, 18, 26 and 36 s
 // after the wallet's answer (shared schedule); the first check at or after 30 s without a game answer ends the wait on screen.
@@ -60,6 +60,21 @@ export function claimControlsDisabled(D) {
   return !!(D.claim.busy || D.busy);
 }
 
+// The game stopped showing the amount while the wallet was open: the one-button card replaces the review.
+function amountHidden(D, fresh) {
+  D.claim.review = null;
+  D.rewards = { ...(D.rewards || {}), rows: [], total: null, last_claim_date: fresh.last_claim_date || null, next_claim_at: null };
+  if (D.wallet) D.wallet.rewards = D.rewards;
+  return new Error('The game no longer shows the amount. You see it after the claim.');
+}
+// A preview that never answers must not hold the button for ever.
+async function preview(D) {
+  try { return await api(D, 'preview', {}, { signal: claimPreviewSignal() }); } catch (error) {
+    if (error.name === 'AbortError' || error.name === 'TimeoutError') throw new Error('The claim could not be prepared. Nothing was signed. Please try again.');
+    throw error;
+  }
+}
+
 export function claimHtml(D) {
   const claim = D.claim;
   const rewards = D.rewards;
@@ -83,8 +98,13 @@ export function claimHtml(D) {
       <div class="dec-region-actions">${button('back', 'Back', false, disabled)}<span class="wallet-sign-pair">${walletControlsHtml(D.player)}${button('sign', walletSignLabelHtml('Claim and sign with'), true, disabled || !r.signing_enabled || !walletReady(D.player))}</span></div>
       ${!r.signing_enabled ? '<p>Signing is disabled on this server.</p>' : ''}</div>`;
   }
+  const hidden = !!rewards && rewards.total == null;   // no amount to review: one button signs the claim
   const total = Number(rewards?.total || 0);
   const waiting = rewards?.next_claim_at && Date.parse(rewards.next_claim_at) > Date.now();  // one claim per 23 h
+  if (hidden && !waiting) {
+    const ready = walletReady(D.player), off = rewards.signing_enabled === false;
+    return `<div class="dec-region-actions wallet-claim-actions"><span class="wallet-sign-pair">${ready ? '' : walletControlsHtml(D.player)}${button('sign', walletSignLabelHtml('Claim SPS with', D.player), true, disabled || !ready || off)}</span></div>${off ? '<p>Signing is disabled on this server.</p>' : ''}`;
+  }
   return `<div class="dec-region-actions wallet-claim-actions">${button('review', waiting ? 'Claim SPS rewards (on cooldown)' : 'Claim SPS rewards', true, disabled || !rewards || total <= 0 || waiting)}</div>`;
 }
 
@@ -109,8 +129,10 @@ async function check(D, render) {
   let reads = 0;
   try {
     const since = Number(intent.sent_at || intent.asked_at) || Date.now();
-    const onUpdate = () => {
+    let timedOut = false;
+    const onUpdate = update => {
       if (!mine()) return;
+      if (Boolean(update?.timedOut) !== timedOut) { timedOut = !timedOut; render(); }
       if (Date.now() - since >= CLAIM_CAP_MS) { if (cur().phase !== 'late') { save({ ...cur(), phase: 'late' }); render(); } }
       else if (++reads === 4) { save({ ...cur(), phase: 'retried' }); render(); }
     };
@@ -140,7 +162,7 @@ async function check(D, render) {
             apply: payout => payoutArrived(D, render, intent.nonce, txId, payout), stop: () => player !== D.player || (!!D.claim.pending && D.claim.pending.nonce !== intent.nonce && D.claim.parked?.nonce !== intent.nonce) }).catch(() => {});
         }
       }
-    } else savePending(D, { ...D.claim.pending, status: 'failed', phase: 'failed', message: answer.error || 'The claim was not sent. Nothing changed.' });
+    } else savePending(D, { ...D.claim.pending, status: 'failed', phase: 'failed', ...(answer.timedOut ? { timed_out: true } : {}), message: answer.error || 'The claim was not sent. Nothing changed.' });
     render();
   } finally { if (player === D.player && D.claim.checking === intent.nonce) D.claim.checking = false; }
 }
@@ -171,19 +193,25 @@ export async function claimAction(D, name, render, account, reload) {
   if (name === 'retry' && claim.pending?.status === 'failed') { savePending(D, null); claim.parked = null; claim.review = null; render(); await reload(); return true; }
   // Late card: the claim keeps being tracked (parked); only the card goes away, so a later confirmation still shows.
   if (name === 'retry' && claim.pending?.phase === 'late' && claim.pending.status === 'pending') { claim.parked = claim.pending; claim.pending = null; claim.review = null; render(); await reload(); return true; }
-  const generation = D.generation;
+  const generation = D.generation, player = D.player;
+  // Closed, reopened or switched while the server prepared the claim: this click is over and must never reach a wallet.
+  const over = () => generation !== D.generation || claim !== D.claim || player !== D.player;
+  let asked = false;
   claim.busy = true; render();
   try {
-    if (name === 'review') { const preview = await api(D, 'preview'); if (generation === D.generation && account() === D.player) claim.review = preview; }
+    if (name === 'review') { const fresh = await preview(D); if (!over() && account() === player) { if (fresh.total == null) throw amountHidden(D, fresh); claim.review = fresh; } }
     if (name === 'verify') check(D, render);  // internal resume only; no manual control
     if (name === 'sign') {
-      const fresh = await api(D, 'preview');
-      if (account() !== D.player) throw new Error('Player changed. Close and reopen the wallet.');
-      if (!fresh.signing_enabled || !walletReady(D.player)) throw new Error('Connect a wallet before signing.');
-      if (fresh.total !== claim.review.total) { claim.review = fresh; throw new Error('The claimable amount changed. Review it before signing.'); }
+      const fresh = await preview(D);
+      if (over()) return true;
+      if (account() !== player || fresh.player !== player) throw new Error('Player changed. Close and reopen the wallet.');
+      if (!fresh.signing_enabled) throw new Error('Signing is disabled on this server.');
+      if (!walletReady(D.player)) throw new Error('Log in before signing.');
+      if (fresh.total == null && claim.review) throw amountHidden(D, fresh);
+      if (fresh.total !== (claim.review ? claim.review.total : null)) { claim.review = fresh; throw new Error('The claimable amount changed. Review it before signing.'); }
       claim.parked = null;
-      savePending(D, { nonce: fresh.nonce, total: fresh.total, status: 'pending', phase: 'asked', asked_at: Date.now(), ops: fresh.operations });
-      claim.review = null; D.signing = true; render();
+      savePending(D, { nonce: fresh.nonce, total: fresh.total, shown: fresh.total != null, status: 'pending', phase: 'asked', asked_at: Date.now(), ops: fresh.operations });
+      claim.review = null; asked = true; D.signing = true; render();
       try {
         const result = await requestBroadcastThroughGate(D.player, fresh.operations, response => {
           const tx = response?.result?.id || response?.result?.tx_id || response?.tx_id;
@@ -197,13 +225,13 @@ export async function claimAction(D, name, render, account, reload) {
           savePending(D, { ...D.claim.pending, tx_id: error.txId, phase: 'checking', sent_at: Date.now() });
           D.signing = false; check(D, render);
         } else if (error.broadcasted === false || (error.retryable && !error.ambiguousBroadcast)) {
-          savePending(D, null); claim.review = fresh;
+          savePending(D, null); claim.review = fresh.total == null ? null : fresh;
         } else if (D.claim.pending) {
           D.signing = false; check(D, render);   // sent, id unknown: the shared confirmer finds it
         }
       }
     }
   } catch (error) { if (generation === D.generation) D.error = error.message; }
-  finally { claim.busy = false; D.signing = false; if (generation === D.generation) render(); }
+  finally { claim.busy = false; if (asked || claim === D.claim) D.signing = false; if (generation === D.generation || (claim === D.claim && player === D.player)) render(); }
   return true;
 }

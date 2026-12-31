@@ -23,18 +23,6 @@ BADGE_OVERLAY_JS = STATIC / "badge-overlay.js"
 CERES_CSS = STATIC / "ceres.css"
 
 
-def test_edge_tabs_starts_hidden_pre_js():
-    css = CERES_CSS.read_text(encoding="utf-8")
-    assert ".edge-tabs {" in css
-    rule = css.split(".edge-tabs {", 1)[1].split("}", 1)[0]
-    assert "visibility: hidden;" in rule
-    assert "opacity: 0;" in rule
-    # No `transition` on the base rule -- nothing to animate FROM until the
-    # reveal class is added; the fade lives entirely on `.edge-tabs-revealed`'s
-    # own `animation`, not a `transition` on the base state.
-    assert "transition:" not in rule
-
-
 def test_badge_bar_and_flag_also_start_hidden_pre_js():
     """: joins the SAME treatment as #edge-tabs."""
     css = CERES_CSS.read_text(encoding="utf-8")
@@ -70,18 +58,12 @@ def test_edge_tabs_revealed_class_fades_in_with_its_own_iris_style_keyframe():
     assert "translateX" not in keyframe
     canonical_css = (STATIC / "canonical.css").read_text(encoding="utf-8")
     assert "@keyframes fadeInRight {" in canonical_css  # the vendored original, untouched
-    assert ".edge-tabs-revealed {" in css
-    revealed_rule = css.split(".edge-tabs-revealed {", 1)[1].split("}", 1)[0]
-    assert "visibility: visible;" in revealed_rule
-    assert "opacity: 1;" in revealed_rule
-    assert "animation: edgeTabsFadeInRight" in revealed_rule
     # Joins the existing shared `.edge-tray`/`.scroll-top` reduced-motion block
     # (further down the file) rather than opening a NEW multi-line `@media {`
     # block up here -- another test (test_edge_stack.py's own
     # `.scroll-top` reduced-motion guard) finds its block by searching for the
     # FIRST multi-line `@media (prefers-reduced-motion: reduce) {` in the file
     # a second one earlier in the file would shadow it.
-    assert "#edge-tabs.edge-tabs-revealed { animation: none; }" in css
 
 
 def test_badge_bar_and_flag_get_their_own_reveal_classes_reusing_the_keyframe():
@@ -108,7 +90,7 @@ def test_badge_bar_and_flag_get_their_own_reveal_classes_reusing_the_keyframe():
     ) in css
 
 
-def test_reduced_motion_override_is_id_qualified_for_all_three_handles():
+def test_reduced_motion_override_is_id_qualified_for_both_handles():
     """: `.badge-bar-revealed`/`.badge-flag-revealed` redeclare `animation:
     edgeTabsFadeInRight` later in the file at equal class-only specificity, so the
     plain-class override above them lost the cascade on source order alone (measured
@@ -121,8 +103,7 @@ def test_reduced_motion_override_is_id_qualified_for_all_three_handles():
     blocks = [m.group(1) for m in re.finditer(r"@media \(prefers-reduced-motion: reduce\) \{\n(.*?)\n\}\n", css, re.S)]
     assert blocks, "reduced-motion media block not found"
     assert any(
-        "#edge-tabs.edge-tabs-revealed { animation: none; }" in block
-        and "#badge-bar.badge-bar-revealed, #badge-flag.badge-flag-revealed { animation: none; }" in block
+        "#badge-bar.badge-bar-revealed, #badge-flag.badge-flag-revealed { animation: none; }" in block
         for block in blocks
     )
 
@@ -152,30 +133,28 @@ def test_badge_overlay_dispatches_its_own_rows_synced_event_once():
     assert "window.dispatchEvent(new CustomEvent('ceres:badge-bar-synced'));" in body
 
 
-def test_app_js_reveals_all_three_handles_together_only_after_every_condition():
+def test_app_js_reveals_both_handles_together_only_after_every_condition():
     js = APP_JS.read_text(encoding="utf-8")
-    assert "let EDGE_TABS_POSITIONED = false;" in js
     assert "let BAR_POSITIONED = false;" in js
     assert "let BAR_ROWS_SYNCED = false;" in js
     assert "let BOARD_REVEALED = false;" in js
     fn_match = re.search(r"function maybeRevealEdgeHandles\(\) \{.*?\n\}\n", js, re.S)
     assert fn_match, "maybeRevealEdgeHandles source shape changed -- update this test's slice"
     body = fn_match.group(0)
-    assert "if (!EDGE_TABS_POSITIONED || !BAR_POSITIONED || !BAR_ROWS_SYNCED || !BOARD_REVEALED) return;" in body
+    assert "if (!BAR_POSITIONED || !BAR_ROWS_SYNCED || !BOARD_REVEALED) return;" in body
     # All three handles revealed in the SAME function call (same tick) -- no
     # flashing between them.
-    assert "edgeTabs.classList.add('edge-tabs-revealed');" in body
     assert "badgeBar.classList.add('badge-bar-revealed');" in body
     assert "badgeFlag.classList.add('badge-flag-revealed');" in body
-    init_match = re.search(r"function initEdgeTabsReveal\(\) \{.*?\n\}\n", js, re.S)
-    assert init_match, "initEdgeTabsReveal source shape changed -- update this test's slice"
+    init_match = re.search(r"function initEdgeHandlesReveal\(\) \{.*?\n\}\n", js, re.S)
+    assert init_match, "initEdgeHandlesReveal source shape changed -- update this test's slice"
     init_body = init_match.group(0)
     assert "window.addEventListener('ceres:board-revealed'" in init_body
     assert "BOARD_REVEALED = true;" in init_body
     assert "window.addEventListener('ceres:badge-bar-synced'" in init_body
     assert "BAR_ROWS_SYNCED = true;" in init_body
     assert init_body.count("maybeRevealEdgeHandles();") == 2
-    assert "initEdgeTabsReveal();" in js
+    assert "initEdgeHandlesReveal();" in js
     # centerThemePicker()'s own badge-bar block sets its position flag exactly once
     # the geometry has actually been written, not unconditionally. moved the
     # edge-tabs equivalent out into updateEdgeTabsPosition() (see
@@ -184,15 +163,8 @@ def test_app_js_reveals_all_three_handles_together_only_after_every_condition():
     center_match = re.search(r"function centerThemePicker\(\) \{.*?\n\}\n", js, re.S)
     assert center_match, "centerThemePicker source shape changed -- update this test's slice"
     center_body = center_match.group(0)
-    assert "updateEdgeTabsPosition();" in center_body
     assert re.search(r"badgeBarEl\.style\.height = `\$\{scrollerRect\.height\}px`;[ \t]*(?://[^\n]*)?\n\s*BAR_POSITIONED = true;", center_body)
     assert center_body.count("maybeRevealEdgeHandles();") == 1
-
-    edge_tabs_fn_match = re.search(r"function updateEdgeTabsPosition\(\) \{.*?\n\}\n", js, re.S)
-    assert edge_tabs_fn_match, "updateEdgeTabsPosition source shape changed -- update this test's slice"
-    edge_tabs_body = edge_tabs_fn_match.group(0)
-    assert re.search(r"edgeTabs\.style\.top = `\$\{edgeTabsY\}px`;[ \t]*(?://[^\n]*)?\n\s*EDGE_TABS_POSITIONED = true;", edge_tabs_body)
-    assert "maybeRevealEdgeHandles();" in edge_tabs_body
 
 
 def test_node_check_touched_js_files():

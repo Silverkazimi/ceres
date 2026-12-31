@@ -136,7 +136,7 @@ def unbegun(tmp_path, monkeypatch):
     """A claimed bundle whose begin the server refused (nothing recorded), then stopped: the maintainer's IN-1267 state."""
     case = _claimed(tmp_path, monkeypatch)
     refused = case.client.post(f"/api/confirm/intent?player={PLAYER}",
-                               json={"operations": case.operations, "attempt": "not-an-attempt", "event": "begin"})
+                               json={"operations": case.operations, "attempt": "not-an-attempt", "event": "begin", "staged": "none"})
     assert refused.status_code == 422                    # the begin was refused: no attempt exists
     _stop(case)
     return case
@@ -156,7 +156,7 @@ def begun(tmp_path, monkeypatch):
     bound = _post(case, "envelope", {"transaction": transaction})
     assert _bundle(bound, case)["verified_envelope_expiry"] == T0 + 600
     begin = case.client.post(f"/api/confirm/intent?player={PLAYER}",
-                             json={"operations": case.operations, "attempt": ATTEMPT, "event": "begin"})
+                             json={"operations": case.operations, "attempt": ATTEMPT, "event": "begin", "staged": "none"})
     assert begin.status_code == 200, begin.text
     _at(monkeypatch, T0 + 20)
     answered = case.client.post(f"/api/confirm/intent?player={PLAYER}",
@@ -315,7 +315,7 @@ def test_begun_claim_after_stop_also_frees_on_the_browsers_existing_expiry_proof
 def test_a_begun_attempt_with_no_fixed_expiry_and_an_open_wallet_request_stays_held(tmp_path, monkeypatch):
     case = _claimed(tmp_path, monkeypatch)
     begin = case.client.post(f"/api/confirm/intent?player={PLAYER}",
-                             json={"operations": case.operations, "attempt": ATTEMPT, "event": "begin"})
+                             json={"operations": case.operations, "attempt": ATTEMPT, "event": "begin", "staged": "none"})
     assert begin.status_code == 200, begin.text
     _stop(case)
     monkeypatch.setattr(harvest_routing_bridge, "_history", lambda a, s: pytest.fail("no own-history read"))
@@ -395,7 +395,7 @@ def test_an_unbegun_claim_with_a_checked_envelope_is_held_until_its_expiry_plus_
     case = _claimed(tmp_path, monkeypatch)
     _bind_envelope(case, monkeypatch)
     refused = case.client.post(f"/api/confirm/intent?player={PLAYER}",
-                               json={"operations": case.operations, "attempt": "not-an-attempt", "event": "begin"})
+                               json={"operations": case.operations, "attempt": "not-an-attempt", "event": "begin", "staged": "none"})
     assert refused.status_code == 422
     _stop(case)
     reads = []
@@ -412,7 +412,7 @@ def test_a_released_routing_claim_can_never_begin_a_wallet_signing(unbegun, monk
     """Aletheia F3 #1: a page with a stale parked review (or any stale state) cannot sign a claim the server freed:
     /api/confirm/intent refuses the begin, so the wallet is never opened, and no attempt is recorded."""
     request = types.SimpleNamespace(app=unbegun.client.app)
-    begin = {"operations": unbegun.operations, "attempt": ATTEMPT, "event": "begin"}
+    begin = {"operations": unbegun.operations, "attempt": ATTEMPT, "event": "begin", "staged": "none"}
     stopped = unbegun.client.post(f"/api/confirm/intent?player={PLAYER}", json=begin)
     assert stopped.status_code == 409                      # stopped: no longer held for signing
     monkeypatch.setattr(harvest_routing_bridge, "_history", _history_of(_deep_rows(T0 + HIVE_LIFETIME + 50)))
@@ -427,5 +427,5 @@ def test_a_released_routing_claim_can_never_begin_a_wallet_signing(unbegun, monk
 def test_a_held_claim_still_begins_normally(tmp_path, monkeypatch):
     case = _claimed(tmp_path, monkeypatch)
     ok = case.client.post(f"/api/confirm/intent?player={PLAYER}",
-                          json={"operations": case.operations, "attempt": ATTEMPT, "event": "begin"})
+                          json={"operations": case.operations, "attempt": ATTEMPT, "event": "begin", "staged": "none"})
     assert ok.status_code == 200, ok.text

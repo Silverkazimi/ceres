@@ -28,7 +28,7 @@ function revealNodes(frame) {
 function gatedControlChildren(node) {
   // The affinity run shares this row with worker actions but remains readable during their hold.
   return node.matches('.slot-group-controls[data-reveal-group="controls"]')
-    ? [...node.children].filter((child) => !child.matches('.editor-splinter-affinity')) : [];
+    ? [...node.children].filter((child) => !child.matches('.editor-splinter-affinity')) : null;
 }
 
 export function configureEos(callbacks) {
@@ -376,10 +376,10 @@ function settleWorkers(session, revision) {
     const groups = revealNodes(frame);
     groups.forEach((node) => {
       node.inert = false; node.removeAttribute('aria-hidden'); node.style.visibility = '';
-      gatedControlChildren(node).forEach((child) => { child.inert = false; child.removeAttribute('aria-hidden'); child.style.visibility = ''; });
+      gatedControlChildren(node)?.forEach((child) => { child.inert = false; child.removeAttribute('aria-hidden'); child.style.visibility = ''; });
     });
     setStatus(session);
-    groups.flatMap((node) => gatedControlChildren(node).length ? gatedControlChildren(node) : [node]).forEach((node) => animate(session, node, [{ opacity: 0 }, { opacity: 1 }], {
+    groups.flatMap((node) => gatedControlChildren(node) ?? [node]).forEach((node) => animate(session, node, [{ opacity: 0 }, { opacity: 1 }], {
       duration: 220, delay: Math.min(3, Number(node.dataset.revealWave || 0)) * 35, fill: 'backwards', easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
     }));
   };
@@ -813,7 +813,51 @@ function schedulePortraitEligibility(session) {
   }));
 }
 
-function prepareWorkers(session) {
+// The EOS decode queue assigns src itself, bypassing native image lazy-loading.
+// Only defer portraits clipped by a horizontal building roster; visible slots still reveal together.
+function visibleWorkerPortraits(session, frame) {
+  const images = [...frame.querySelectorAll('img[data-eos-managed]')];
+  const roster = frame.querySelector('.uses-building-roster .slot-group[data-group-id="worker"] > .slot-grid');
+  if (!roster || !roster.clientWidth || typeof IntersectionObserver !== 'function') return images;
+  const left = roster.getBoundingClientRect().left + roster.clientLeft;
+  const right = left + roster.clientWidth;
+  const runway = 24;
+  const offscreen = new Map();
+  const visible = images.filter(image => {
+    const tile = image.closest('.slot-tile-cell');
+    if (!tile || !roster.contains(tile)) return true;
+    if (image.dataset.eosOutcome === 'decoded') return true;
+    const bounds = tile.getBoundingClientRect();
+    if (!bounds.width || (bounds.right > left - runway && bounds.left < right + runway)) return true;
+    const portraits = offscreen.get(tile) || [];
+    portraits.push(image);
+    offscreen.set(tile, portraits);
+    return false;
+  });
+  session.rosterArtObserver?.disconnect();
+  session.rosterArtObserver = null;
+  if (!offscreen.size) return visible;
+  const revision = session.artRevision;
+  const observer = new IntersectionObserver(entries => {
+    if (!owns(session) || session.mountedFrame !== frame || session.artRevision !== revision || session.rosterArtObserver !== observer) {
+      observer.disconnect();
+      return;
+    }
+    const next = [];
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      next.push(...(offscreen.get(entry.target) || []));
+      offscreen.delete(entry.target);
+    }
+    if (next.length) prepareWorkers(session, next);
+  }, { root: roster, rootMargin: `0px ${runway}px` });
+  session.rosterArtObserver = observer;
+  for (const tile of offscreen.keys()) observer.observe(tile);
+  return visible;
+}
+
+function prepareWorkers(session, portraits = null) {
   const frame = session.mountedFrame;
   const revision = session.artRevision;
   if (!frame || session.error) return;
@@ -838,7 +882,7 @@ function prepareWorkers(session) {
       settleWorkers(session, revision);
     }, CARD_RELEASE_MS);
   }
-  const images = [...frame.querySelectorAll('img[data-eos-managed]')];
+  const images = portraits || visibleWorkerPortraits(session, frame);
   Promise.all(images.map(async (image, index) => {
     const candidates = JSON.parse(image.dataset.cardImageCandidates || '[]');
     const key = JSON.stringify(candidates);
@@ -910,7 +954,7 @@ function prepareWorkers(session) {
       setStatus(session);
     }
   })).then(() => {
-    if (!valid()) return;
+    if (portraits || !valid()) return;
     stopPhaseTimer(session, 'cards');
     session.cardsSettled = true;
     settleWorkers(session, revision);
@@ -954,6 +998,8 @@ export function beforePlotContentReplace(uid, { readiness = false } = {}) {
   captureSceneStyles(session);
   if (session.workersReleased) finishPlotReveal(session);
   session.artRevision++;
+  session.rosterArtObserver?.disconnect();
+  session.rosterArtObserver = null;
   session.artCleanups.forEach((cancel) => cancel());
   session.pendingArt.clear();
   session.portraitEligible = false;
@@ -965,7 +1011,7 @@ export function beforePlotContentReplace(uid, { readiness = false } = {}) {
 export function parkPlotPresentation(uid, options = {}) {
   beforePlotContentReplace(uid, options);
 }
-export function mountPlotPresentation(row, frame, { dataReady = false, error = null } = {}) {
+export function mountPlotPresentation(row, frame, { dataReady = false, error = null, sceneRow = row } = {}) {
   const session = sessions.get(row.deed_uid);
   if (!session || !owns(session)) return;
   // adjacent: the quiet board re-read () can hand back an untrusted body=''
@@ -990,10 +1036,10 @@ export function mountPlotPresentation(row, frame, { dataReady = false, error = n
   }
   frame.dataset.openEpoch = String(session.openEpoch);
   frame.dataset.artRevision = String(session.artRevision);
-  frame.querySelector('[data-reveal-footer]')?.querySelectorAll(':scope > :not([data-terrain-affinity])').forEach((node) => { node.dataset.revealGroup = 'controls'; });
+  frame.querySelector('[data-reveal-footer]')?.querySelectorAll(':scope > :not([data-terrain-affinity], .harvest-bar)').forEach((node) => { node.dataset.revealGroup = 'controls'; });
   revealNodes(frame).forEach((node) => {
     const children = gatedControlChildren(node);
-    if (children.length) {
+    if (children) {
       node.inert = false; node.removeAttribute('aria-hidden'); node.style.visibility = session.terminalReplacement ? '' : 'visible';
       children.forEach((child) => { child.inert = !session.terminalReplacement; child.setAttribute('aria-hidden', String(!session.terminalReplacement)); child.style.visibility = session.terminalReplacement ? '' : 'hidden'; });
     } else {
@@ -1009,7 +1055,7 @@ export function mountPlotPresentation(row, frame, { dataReady = false, error = n
   frame.onclick = () => { hooks.cancelLease(); finishPlotReveal(session); };
 
   if (!session.quietRetained || dataReady) {
-    prepareScene(session, row);
+    prepareScene(session, sceneRow);
   }
   setStatus(session);
 }

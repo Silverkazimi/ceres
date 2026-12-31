@@ -46,7 +46,7 @@ def test_n1_a_late_begin_never_becomes_the_oldest_edge(server):
     t = server.clock.now
     server.world["log"] = own_log(t, count=502, target_at=t, ops=ops, newest_after=t + 1500 + 3600 + 3000)
     server.clock.now = t + 1500
-    server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin"})   # token never presented
+    server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin", "staged": "none"})   # token never presented
     server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "answered", "closed": True})
     window(server, ops, closed=True)
     server.clock.now = t + 1500 + 3900 + 700
@@ -67,7 +67,7 @@ def test_n1_a_confirmed_begin_scans_back_to_the_begin_itself(server):
     rule: no 120 s receipt allowance is needed, the scan stops only below the begin."""
     ops = [op("Confirmed1")]
     t = server.clock.now
-    token = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin"})["begin_token"]
+    token = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin", "staged": "none"})["begin_token"]
     server.world["log"] = own_log(t - 600, count=400, newest_after=t + 3600 + 3000)
     server.world["log"][61] = [61, {"trx_id": "7" * 40, "op": ops[0], "timestamp": stamp(t + 1)}]
     server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "answered", "closed": True, "begin_token": token})
@@ -91,14 +91,14 @@ def test_n1_the_begin_answer_carries_a_token_only_for_the_attempts_first_contact
     """A begin that arrives after another report of the same attempt is not a pre-sign bound: no token."""
     ops = [op("FirstOnly1")]
     server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "answered", "closed": True})
-    late = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin"})
+    late = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin", "staged": "none"})
     assert "begin_token" not in late, late
     # Revision 6 §2: the same signed nonce is owned by the first attempt
     # including when its begin arrived too late to grant a token.
     with pytest.raises(confirm.HTTPException) as collision:
-        server.call("intent", {"operations": ops, "attempt": ATTEMPT_B, "event": "begin"})
+        server.call("intent", {"operations": ops, "attempt": ATTEMPT_B, "event": "begin", "staged": "none"})
     assert collision.value.status_code == 409
-    fresh = server.call("intent", {"operations": [op("FirstOnly2")], "attempt": ATTEMPT_B, "event": "begin"})
+    fresh = server.call("intent", {"operations": [op("FirstOnly2")], "attempt": ATTEMPT_B, "event": "begin", "staged": "none"})
     assert isinstance(fresh.get("begin_token"), str) and len(fresh["begin_token"]) == 32, fresh
 
 
@@ -126,7 +126,7 @@ def test_n2_an_old_attempts_expiry_worker_never_settles_the_new_attempt(server, 
     ops = [op("Race000001")]
     retry_ops = [op("Race000002")]
     t = server.clock.now
-    begun = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin"})
+    begun = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin", "staged": "none"})
     token, action_id = begun["begin_token"], begun["action_id"]
     server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "answered", "closed": True, "begin_token": token})
     server.world["log"] = own_log(t - 1000, count=90, newest_after=t + 3600 + 3000)
@@ -137,7 +137,7 @@ def test_n2_an_old_attempts_expiry_worker_never_settles_the_new_attempt(server, 
     def slow_proof(*args, **kwargs):
         # While A's worker reads history, attempt B of the same operations begins (A was declined locally).
         server.call("intent", {"operations": retry_ops, "attempt": ATTEMPT_B,
-                               "action_id": action_id, "event": "begin"})
+                               "action_id": action_id, "event": "begin", "staged": "none"})
         return real(*args, **kwargs)
     monkeypatch.setattr(confirm, "prove_own_action", slow_proof)
     first = expiry(server, ops, closed=True, begin_token=token)
@@ -155,7 +155,7 @@ def test_n2_a_stale_run_of_the_same_attempt_is_rejected(server, monkeypatch):
     'absent'. Before: record() wrote the result unconditionally."""
     ops = [op("Stale00002")]
     t = server.clock.now
-    token = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin"})["begin_token"]
+    token = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin", "staged": "none"})["begin_token"]
     server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "answered", "closed": True, "begin_token": token})
     server.world["log"] = own_log(t - 1000, count=90, newest_after=t + 3600 + 3000)
     window(server, ops, closed=True, begin_token=token)
@@ -199,7 +199,7 @@ def _inclusion(server, monkeypatch, *, answers, intent=None, token=None, age=390
 
 
 def _begun(server, ops):
-    token = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin"})["begin_token"]
+    token = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin", "staged": "none"})["begin_token"]
     server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "answered", "closed": True, "begin_token": token})
     return token
 

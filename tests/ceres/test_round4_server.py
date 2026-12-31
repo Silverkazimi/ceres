@@ -36,7 +36,7 @@ def test_r1_a_tokenless_attempt_still_finds_a_transaction_below_its_late_begin(s
     t = server.clock.now
     server.world["log"] = own_log(t, count=502, target_at=t, ops=ops, newest_after=t + 6000)
     server.clock.now = t + 1500
-    server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin"})            # token never presented
+    server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin", "staged": "none"})            # token never presented
     server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "answered"})          # an ambiguous answer
     window(server, ops)
     server.clock.now = t + 1500 + 3900 + 700
@@ -72,7 +72,7 @@ def test_r3_an_id_found_for_the_old_attempt_is_not_handed_to_the_retry(server):
     first = server.call("find", find_body(ops, server.clock))
     assert first["status"] == "found" and first["tx_id"] == tx_a, first
     server.clock.now += 300
-    server.call("intent", {"operations": ops, "attempt": ATTEMPT_B, "event": "begin"})
+    server.call("intent", {"operations": ops, "attempt": ATTEMPT_B, "event": "begin", "staged": "none"})
     early = server.call("find", find_body(ops, server.clock, attempt=ATTEMPT_B))
     assert early.get("tx_id") != tx_a, early
     server.world["rows"] = [[10, {"trx_id": tx_a, "op": ops[0], "timestamp": stamp(t)}],
@@ -162,7 +162,7 @@ def test_r5_a_retry_after_never_asked_gets_a_fresh_fast_window(server):
         server.call("find", find_body(ops, server.clock, answered=False))
         server.clock.now += 13
     server.clock.now = t + 4000
-    server.call("intent", {"operations": ops, "attempt": ATTEMPT_B, "event": "begin"})
+    server.call("intent", {"operations": ops, "attempt": ATTEMPT_B, "event": "begin", "staged": "none"})
     calls = len(server.world["history_calls"])
     answer = server.call("find", find_body(ops, server.clock, attempt=ATTEMPT_B, answered=False))
     assert len(server.world["history_calls"]) == calls + 1 and answer["status"] == "wait" and answer["next_in_s"] <= 2.5, answer
@@ -189,7 +189,7 @@ def test_aletheia2_the_find_answer_carries_the_servers_unanswered_age(server):
     ops = [op("Unanswer01")]
     t = server.clock.now
     server.world["rows"] = []
-    server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin"})
+    server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin", "staged": "none"})
     server.clock.now = t + 1800
     body = find_body(ops, server.clock, answered=False)
     body["since"] = stamp(t - 3600) + "Z"
@@ -238,7 +238,7 @@ def test_r6_past_the_lifetime_the_failover_can_also_prove_expiry(server, monkeyp
     expired-irreversible proof from the next node (same rules as round 3)."""
     from ceres import hive_rpc
     ops = [op("Failover01")]
-    token = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin"})["begin_token"]
+    token = server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "begin", "staged": "none"})["begin_token"]
     server.call("intent", {"operations": ops, "attempt": ATTEMPT, "event": "answered", "closed": True, "begin_token": token})
     second = hive_rpc.HIVE_RPC_NODES[1]
     answers = {(second, "condenser_api.get_transaction"): ("error", {"code": -32003, "message": "Unable to find transaction dddd in database"}),
