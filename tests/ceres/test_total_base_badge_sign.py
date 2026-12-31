@@ -1,4 +1,4 @@
-"""The staged Total Base badge frames gains and losses, and a cap-absorbed move as neither.
+"""The staged Total Base badge frames gains and losses, and a cap-absorbed move shows no badge.
 
 Sandbox-runnable VM guard (no browser); the live guard is
 test_r25_stage_total_plaque.py::test_t8d_cap_loss_and_effective_frame.
@@ -16,6 +16,7 @@ const total = (now, after, loss = 0) => ({estimate: {status: 'point'}, effective
 const badge = (stageTotal) => renderChangeBadges({status: 'unknown'}, NaN, 1, stageTotal, null, null);
 console.log('__TOTALBASE__' + JSON.stringify({
   capped: badge(total(100000, 100000, 5441)),
+  cappedGain: badge(total(98000, 100000, 3441)),
   gain: badge(total(90000, 95000)),
   loss: badge(total(95000, 90000)),
 }));
@@ -36,8 +37,9 @@ def _classes(html: str) -> set[str]:
 
 def test_cap_absorbed_move_has_no_gain_or_loss_frame() -> None:
     badges = _badges()
-    capped = _classes(badges['capped'])
-    assert 'is-positive' not in capped and 'is-negative' not in capped, badges['capped']
-    assert '(0)' in badges['capped'] and 'cap <strong>−5,441</strong>' in badges['capped']
+    # A move the cap absorbs whole changes nothing, so it draws no Total Base badge at all.
+    assert 'Total Base' not in badges['capped'], badges['capped']
+    assert 'is-positive' in _classes(badges['cappedGain'])
+    assert 'cap <strong>−3,441</strong>' in badges['cappedGain']
     assert 'is-positive' in _classes(badges['gain'])
     assert 'is-negative' in _classes(badges['loss'])

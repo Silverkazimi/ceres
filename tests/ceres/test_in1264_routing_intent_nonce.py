@@ -44,7 +44,7 @@ def test_real_v2_claim_operations_are_accepted_by_confirm_intent(tmp_path):
     assert nonces and all(len(n) == 24 for n in nonces)   # the real shape, not a fixture shape
     with _client(tmp_path) as client:
         response = client.post(f"/api/confirm/intent?player={PLAYER}",
-                               json={"operations": operations, "attempt": "0123456789abcdef", "event": "begin"})
+                               json={"operations": operations, "attempt": "0123456789abcdef", "event": "begin", "staged": "none"})
     assert response.status_code == 200, response.text
 
 
@@ -53,7 +53,7 @@ def test_malformed_nonces_still_get_422(tmp_path, nonce):
     operations = _with_nonce(_claimed_operations(tmp_path), nonce)
     with _client(tmp_path) as client:
         response = client.post(f"/api/confirm/intent?player={PLAYER}",
-                               json={"operations": operations, "attempt": "0123456789abcdef", "event": "begin"})
+                               json={"operations": operations, "attempt": "0123456789abcdef", "event": "begin", "staged": "none"})
     assert response.status_code == 422
     assert response.json() == {"detail": "Invalid confirmation intent"}
 

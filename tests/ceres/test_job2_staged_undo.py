@@ -78,7 +78,7 @@ def test_staged_add_undo_uses_checkout_path_and_live_opposite_direction_stages(
             break
     assert deed_uid, "no live plot has both an occupied worker slot and an open one"
 
-    page.goto(base_url)
+    page.goto(f"{base_url}/?player=sample01")   # staging needs a login
     page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=30_000)
     page.locator(f"tr.plot-row[data-deed-uid='{deed_uid}']").click()
     page.locator(".slot-editor:visible").wait_for(timeout=30_000)
@@ -88,7 +88,7 @@ def test_staged_add_undo_uses_checkout_path_and_live_opposite_direction_stages(
     removal_impact_requests: list[str] = []
     page.on("request", lambda req: removal_impact_requests.append(req.url) if "removal-impact" in req.url else None)
 
-    candidate = {"name": "HK Undo Candidate", "base_pp": 1000, "level": 1, "bucket": "idle", "land_abilities": []}
+    candidate = {"name": "HK Undo Candidate", "asset_ref": "C1-1-HKUNDO", "uid": "C1-1-HKUNDO", "base_pp": 1000, "level": 1, "bucket": "idle", "land_abilities": []}
     _stage_candidate(page, worker, candidate)
     staged_tile = worker.locator(".slot-tile.is-staged").filter(has_text="HK Undo Candidate")
     staged_tile.wait_for(timeout=30_000)
@@ -97,12 +97,12 @@ def test_staged_add_undo_uses_checkout_path_and_live_opposite_direction_stages(
     # "remove" on a LIVE, unstaged occupant on the SAME deed is priced and staged.
     live_occupant = worker.locator(".slot-tile:not(.is-empty):not(.is-staged)").first
     live_occupant.wait_for(timeout=30_000)
-    live_name = live_occupant.inner_text()
+    live_name = live_occupant.locator(".slot-name").inner_text().strip()
     live_occupant.hover()
     live_occupant.locator(".slot-remove").click()
     pending_removal = worker.locator(".slot-tile.is-pending-removal")
     pending_removal.wait_for(timeout=30_000)
-    assert live_name.splitlines()[0] in pending_removal.inner_text()
+    assert live_name and pending_removal.locator(".slot-name").inner_text().strip() == live_name
     assert removal_impact_requests, "the opposite-direction removal must be priced before staging"
 
     # (a) Undo the staged ADD through its own tile -- the checkout-undo path
@@ -145,7 +145,7 @@ def test_real_worker_undo_reannotates_solo_bloodline_holder(live_browser: tuple[
         plot_sub_types = {str(w.get("sub_type")) for w in json.loads(response.read().decode("utf-8")).get("workers", [])}
     kin = next(name for name in ("Elf", "Dwarf", "Divine Construct", "Golem", "Dragon") if name not in plot_sub_types)
 
-    page.goto(base_url)
+    page.goto(f"{base_url}/?player=sample01")   # staging needs a login
     page.wait_for_function("document.querySelectorAll('#plot-tbody > tr.plot-row').length > 0", timeout=30_000)
     page.locator(f"tr.plot-row[data-deed-uid='{deed_uid}']").click()
     page.locator(".slot-editor:visible").wait_for(timeout=30_000)

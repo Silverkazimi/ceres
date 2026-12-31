@@ -1,3 +1,4 @@
+import { mayStage } from './staging-login.js';
 import { buildPlanCombine, verifyPlanCombine, resolvePlanMismatch } from './combine-chain-sign.js';
 import { chainReturn, chainStageBackSource } from './combine-chain.js';
 // plan-mode views and the existing stage/confirmation adapters.
@@ -9,7 +10,7 @@ import { planPlacementTileHtml, plotBadgeHtml, renderCheckoutSurface, removeChec
 import { editorGroups, editorCardImageHtml, editorOccupant } from './editor.js';
 import { candidateQuery } from './candidates.js';
 import { loadPlotDetail, updateMountedRow } from './rows.js';
-import { CERES_STAGE, applyStageToRow, stageForSlot, stageToast, removalImpact, applyRemovalImpactToStage, mutateEditorSlot } from './staging.js';
+import { CERES_STAGE, applyStageToRow, stageForSlot, removalImpact, applyRemovalImpactToStage, mutateEditorSlot } from './staging.js';
 import { COMMIT_ICON } from './button-icons.js';
 import { FILL_TRAY_ICON, HOURGLASS_IMG } from './icons.js';
 import { S } from './state.js';
@@ -269,7 +270,7 @@ export function upgradePlansHtml() {
 
 async function stageUpgradePlan() {
   const view = UPGRADE_WINDOW;
-  if (!view?.expected || view.loading || !stagePlansReady()) return;
+  if (!view?.expected || view.loading || !stagePlansReady() || !mayStage()) return;
   view.loading = true;
   renderUpgradeWindow();
   try {
@@ -319,7 +320,6 @@ async function stageUpgradePlan() {
     closeCombineDialog();
     UPGRADE_WINDOW = null;
     renderCheckoutSurface();
-    stageToast(prepared.length ? 'Upgrade plan staged. Sign the unstake in Changes.' : 'Upgrade plan staged. Review it in Changes.');
   } catch (error) { view.error = error.message; view.loading = false; renderUpgradeWindow(); }
 }
 

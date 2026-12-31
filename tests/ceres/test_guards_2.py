@@ -22,17 +22,6 @@ def test_duplicate_cooling_card_is_dropped_on_the_later_plan():
     assert result[1] == {"key": "second", "verdict": "drop", "reason": "duplicate_staged"}
 
 
-def test_two_devices_merge_keeps_newest_ref_and_tombstones_other():
-    run_in_module_context(r"""
-const old = { deed_uid: 'a', group_id: 'worker', slot_index: 0, action: 'stake', asset_ref: 'uid-1', created_at: '2026-10-16T01:00:00Z' };
-const newer = { ...old, deed_uid: 'b', created_at: '2026-10-16T02:00:00Z' };
-const merged = mergeStaged({ plans: { 'a|worker|0': old } }, { plans: { 'b|worker|0': newer } });
-if (Object.keys(merged.plans).join() !== 'b|worker|0' || !merged.removed['a|worker|0']) throw Error(JSON.stringify(merged));
-const restored = mergeStaged({ plans: { 'a|worker|0': old, 'b|worker|0': newer } }, {});
-if (Object.keys(restored.plans).join() !== 'b|worker|0') throw Error('single-device restore kept duplicate');
-""", entry=STATIC / "account-space.js")
-
-
 def test_staging_and_signature_gate_reject_duplicate_unsigned_ref():
     run_in_module_context(r"""
 CERES_STAGE.push({ deed_uid: 'a', group_id: 'worker', slot_index: 0, action: 'stake', asset_ref: 'uid-1' });

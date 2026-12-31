@@ -26,7 +26,7 @@ def log_rows(begin, *, count=50, newest_after=None, extra=()):
 
 
 def begin_and_window(server, ops, *, closed=True, attempt=ATTEMPT, answered=True):
-    token = server.call("intent", {"operations": ops, "attempt": attempt, "event": "begin"}).get("begin_token")   # fix round 3 (N1)
+    token = server.call("intent", {"operations": ops, "attempt": attempt, "event": "begin", "staged": "none"}).get("begin_token")   # fix round 3 (N1)
     for _ in range(6):
         server.call("find", find_body(ops, server.clock, attempt=attempt, answered=answered, begin_token=token, **({"closed": True} if closed else {})))
         server.clock.now += 100

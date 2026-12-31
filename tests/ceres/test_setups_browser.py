@@ -14,7 +14,7 @@ from tests.ceres.fixture_upstream_mini import SAMPLE, board_entries, write_set
 playwright = pytest.importorskip('playwright.sync_api')
 pytestmark = pytest.mark.browser
 PLAN_KEY = f'ceres:board-plans:v2:{SAMPLE}'
-STAGE_KEY = f'ceres:stage-plan:v1:{SAMPLE}'
+LIVE_STAGE = "async () => JSON.stringify((await import('/static/staging.js')).CERES_STAGE)"   # what is staged on the live board
 
 
 def _entry(page, key):
@@ -56,7 +56,7 @@ def test_setup_crud_reload_and_live_round_trip(tmp_path):
         page.goto(f'{base}/?player={SAMPLE}')
         _board_ready(page)
         live_html = page.locator('#plot-tbody').inner_html()
-        stage_before = page.evaluate('(key) => localStorage.getItem(key)', STAGE_KEY)
+        stage_before = page.evaluate(LIVE_STAGE)
         _entry(page, 'planning')
         page.wait_for_function("document.body.dataset.boardMode === 'planning'")
         initial = _saved(page)
@@ -90,7 +90,7 @@ def test_setup_crud_reload_and_live_round_trip(tmp_path):
         _entry(page, 'planning')  # Live
         page.wait_for_function("document.body.dataset.boardMode !== 'planning'")
         assert page.locator('#plot-tbody').inner_html() == live_html
-        assert page.evaluate('(key) => localStorage.getItem(key)', STAGE_KEY) == stage_before
+        assert page.evaluate(LIVE_STAGE) == stage_before
         page.reload()
         _board_ready(page)
         _entry(page, 'planning')

@@ -1,5 +1,6 @@
 """: the pool settlement is read by itself on a schedule.  (IN-0706, "technically impossible to fail") replaced the
-red TTL stop and its Check again with the shared confirmer: no limit ends the reads and no manual control exists."""
+red TTL stop and its Check again with the shared confirmer: no manual control exists. Owner 2026-12-27: a wait ends
+after a time and frees the wallet (test_wallet_waits_end.py)."""
 from pathlib import Path
 
 from tests.ceres.vm_context import run_in_module_context
@@ -35,12 +36,12 @@ if (st.stage !== 'done' || reads !== 3 || st.receipt.output !== 4817.193) throw 
 """)
 
 
-def test_an_hour_old_unsettled_swap_keeps_reading_the_pool_with_no_manual_control():
+def test_a_young_unsettled_swap_keeps_reading_the_pool_with_no_manual_control():
     # replaces 's red 5-minute stop + Check again: the settlement is a second step through the shared wait.
     _run(r"""
 let reads = 0;
 globalThis.fetch = async (url) => { reads += 1; return { ok: true, status: 200, json: async () => ({ status: 'settling' }) }; };
-Object.assign(st, { stage: 'settling', receipt: { kind: 'swap_sell', pay: 'SPS', receive: 'DEC', input: 600, output: null, nonce: 'ab'.repeat(8), tx_id: 'a'.repeat(40), payload: {}, funding_tx: 'c'.repeat(40), funding_at: new Date(Date.now() - 61 * 60000).toISOString() } });
+Object.assign(st, { stage: 'settling', receipt: { kind: 'swap_sell', pay: 'SPS', receive: 'DEC', input: 600, output: null, nonce: 'ab'.repeat(8), tx_id: 'a'.repeat(40), payload: {}, funding_tx: 'c'.repeat(40), funding_at: new Date(Date.now() - 4 * 60000).toISOString() } });
 resumeSwapChecks(ctx);
 for (let i = 0; i < 50 && reads < 2; i++) await new Promise(r => realSetTimeout(r, 5));
 if (st.failed || st.stage !== 'settling' || reads < 2) throw Error('expected the pool to be read on, got ' + st.failed + ' reads=' + reads);

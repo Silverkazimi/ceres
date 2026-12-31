@@ -103,7 +103,7 @@ def _open_combine_dialog(
 
     if preview_response is None:
         preview_response = {
-            "account": "player0006",
+            "account": "player0007",
             "uids": [duplicate_one["uid"], duplicate_two["uid"]],
             "predicted_survivor_uid": duplicate_one["uid"],
             "resulting_bcx": duplicate_one["bcx"] + duplicate_two["bcx"],

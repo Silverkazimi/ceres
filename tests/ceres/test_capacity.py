@@ -58,3 +58,15 @@ def test_projected_power_flags_do_not_change_worksite_slot_count():
         flags={**plot["staking_facts"], "is_runi_staked": False},
     ) == 0
     assert potential_worker_capacity(plot, index) == 5
+
+
+def test_powered_first_build_keeps_preconstruction_worker_slots():
+    for core, energized, runi, expected in (
+        (False, False, False, 0), (True, False, False, 5),
+        (False, True, False, 5), (False, False, True, 4),
+    ):
+        plot = _worksite(core=core, energized=energized, runi=runi)
+        plot["facts"] = {}
+        plot["worksite_facts"] = {}
+        index = structure_capacity_index({"plots": [plot]})
+        assert powered_worker_slots(plot, index) == expected

@@ -9,6 +9,7 @@ import { fetchPickerPage } from './picker-actions.js';
 import { updateMountedRow } from './rows.js';
 import { S } from './state.js';
 import { releasePendingBroadcastRequests } from './broadcast-gate.js';
+import { mayStage } from './staging-login.js';
 
 // Column order: Slot · SPL · Name · Rarity · Edition · Foil · Lvl · CC · Base PP ·
 // Terrain% · DEC · Abilities · (sole) -- the owner, 2026-08-21 board-polish
@@ -31,7 +32,9 @@ export const CERES_STAGE = [];
 export const CERES_STAGED_WORKSITES = new Map();
 
 export function stageWorksiteBuild(deedUid, entry) {
-  if (CERES_STAGED_WORKSITES.get(deedUid)?.txId) return false;
+  if (!mayStage()) return false;
+  const active = CERES_STAGED_WORKSITES.get(deedUid);
+  if (active?.txId || active?.confirmed || active?.pendingOperations) return false;
   CERES_STAGED_WORKSITES.set(deedUid, { ...entry, blockedReason: null, stagedAt: Date.now() });
   CERES_PREVIEWS.delete(deedUid);
   CERES_PREVIEWS.delete(CERES_PORTFOLIO_KEY);
@@ -59,6 +62,7 @@ export async function releasePendingStageBroadcasts(reviews = [...CERES_PREVIEWS
 export async function unstageWorksiteBuild(deedUid) {
   if (CERES_STAGED_WORKSITES.get(deedUid)?.txId) return false;
   const build = CERES_STAGED_WORKSITES.get(deedUid);
+  if (build?.kind === 'building' && (build.pendingOperations || build.confirmed)) return false;
   const reviews = [CERES_PREVIEWS.get(deedUid), CERES_PREVIEWS.get(CERES_PORTFOLIO_KEY)].filter(Boolean);
   if (!await releasePendingStageBroadcasts(reviews, build ? [build] : [])) return false;
   CERES_STAGED_WORKSITES.delete(deedUid);
@@ -236,6 +240,7 @@ function withItemImage(asset, groupId) {
 }
 
 export function stageForSlot(deedUid, groupId, slotIndex, action, assetRef, delta = 0, evictAssetRef = null, assetName = null, sourceDeedUid = null, baseEstimate = null, cooldown = null, asset = null) {
+  if (!mayStage()) return false;
   if (action !== 'unstake' && assetRef && (CERES_STAGE.some(entry => entry.action !== 'unstake' && String(entry.asset_ref) === String(assetRef)
     && (entry.deed_uid !== deedUid || entry.group_id !== groupId || String(entry.slot_index) !== String(slotIndex)))
     || pendingIncomingRefElsewhere(assetRef, deedUid, groupId, slotIndex))) {
@@ -317,9 +322,11 @@ export function stageForSlot(deedUid, groupId, slotIndex, action, assetRef, delt
 }
 
 function clearStageForGroup(deedUid, groupId) {
+  let removed = 0;
   for (let i = CERES_STAGE.length - 1; i >= 0; i--) {
-    if (CERES_STAGE[i].deed_uid === deedUid && CERES_STAGE[i].group_id === groupId) CERES_STAGE.splice(i, 1);
+    if (CERES_STAGE[i].deed_uid === deedUid && CERES_STAGE[i].group_id === groupId) { CERES_STAGE.splice(i, 1); removed += 1; }
   }
+  if (!removed) return; // speed review #11: nothing was staged here, so nothing to reprice, redraw or re-read
   CERES_PREVIEWS.delete(deedUid);
   CERES_PREVIEWS.delete(CERES_PORTFOLIO_KEY);
   refreshStageImpactForRow(deedUid);
@@ -376,6 +383,18 @@ export function refreshStageImpactForRow(deedUid) {
   queueStageImpactForRow(deedUid);
 }
 
+// Speed review #12: an undo of many plots queued one impact refresh per plot, and each redrew the whole Changes
+// panel. Redraws asked for in the same turn now run once, in the next microtask (before the next paint).
+let CHECKOUT_RENDER_QUEUED = false;
+function queueCheckoutRender() {
+  if (CHECKOUT_RENDER_QUEUED) return;
+  CHECKOUT_RENDER_QUEUED = true;
+  queueMicrotask(() => {
+    CHECKOUT_RENDER_QUEUED = false;
+    renderCheckoutSurface();
+  });
+}
+
 function queueStageImpactForRow(deedUid) {
   // Only the latest state waits while a request is in flight. A stale completion
   // never increments the revision or starts a chain of overlapping retries.
@@ -386,7 +405,7 @@ function queueStageImpactForRow(deedUid) {
     const revision = CERES_STAGE_IMPACT_REVISIONS.get(deedUid);
     const entries = stagedEntriesForRow(deedUid).filter((entry) => !entry._plan_invalid_reason && !entry._asset?.planned);
     if (!entries.length) {
-      renderCheckoutSurface();
+      queueCheckoutRender();
       return;
     }
     const row = BOARD?.plots.find((plot) => plot.deed_uid === deedUid);
@@ -396,7 +415,7 @@ function queueStageImpactForRow(deedUid) {
       const response = await fetch(playerQueryAppend(`/api/plots/${encodeURIComponent(deedUid)}/stage-impact`), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ moves: entries.map(stageMovePayload),
-          staged_worksite: CERES_STAGED_WORKSITES.get(deedUid)?.target || null }),
+          staged_worksite: CERES_STAGED_WORKSITES.get(deedUid)?.kind === 'building' ? null : CERES_STAGED_WORKSITES.get(deedUid)?.target || null }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.detail || `Stage impact request failed: HTTP ${response.status}`);
@@ -410,7 +429,7 @@ function queueStageImpactForRow(deedUid) {
       CERES_STAGE_IMPACT_IN_FLIGHT.delete(deedUid);
       if (revision !== CERES_STAGE_IMPACT_REVISIONS.get(deedUid)) queueStageImpactForRow(deedUid);
       else {
-        renderCheckoutSurface();
+        queueCheckoutRender();
         updateMountedRow(deedUid);
       }
     }
@@ -644,7 +663,8 @@ function applyRemovalNoticesToStage(deedUid, notices) {
   return Array.isArray(notices) ? notices : [];
 }
 
-export async function stagePricedRemovals(row, specs, successMessage) {
+export async function stagePricedRemovals(row, specs, note = '') {
+  if (!mayStage()) return false;
   const deedUid = row.deed_uid;
   if (CERES_REMOVAL_PENDING.has(deedUid)) {
     stageToast('A removal price update is already in progress for this plot. Try again when it finishes.', true);
@@ -691,11 +711,8 @@ export async function stagePricedRemovals(row, specs, successMessage) {
     const notices = applyRemovalNoticesToStage(deedUid, impact.notices);
     specs.forEach((spec) => mutateEditorSlot(currentRow, spec.group, spec.index, null));
     renderCheckoutSurface();
-    if (notices.length) {
-      stageToast(notices.map(noticeMessage).join(' '));
-    } else {
-      stageToast(successMessage);
-    }
+    // The staged removal shows itself on the plot and in Changes; a pop-up only says what neither shows.
+    if (notices.length || note) stageToast(notices.length ? notices.map(noticeMessage).join(' ') : note);
     updateMountedRow(currentRow.deed_uid);
     return true;
   } finally {

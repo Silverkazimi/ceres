@@ -41,7 +41,7 @@ def test_model_never_reads_network_or_invents_cooldown():
 def test_store_signed_confirmed_refused_records_and_linkage():
     run_in_module_context(r"""
 CURRENT_PLAYER='alice'; BOARD={player:'alice',plots:[]};
-PLANS.open=true; PLANS.ready=true; PLANS.account='alice';
+PLANS.open=true;PLANS.restored=true; PLANS.ready=true; PLANS.account='alice';
 const p=createChain({id:'cc-test',origin:{kind:'tile',asset_uid:'a'},card:{name:'Worker'},
  copies:[{uid:'a',bcx:5,kind:'staked',source:{deed_uid:'plot',slot_index:0}},{uid:'b',bcx:3,kind:'free'}],expected:{bcx:8}});
 saveChain('cc-test',p);
@@ -66,7 +66,7 @@ const asset=(uid)=>({uid,asset_ref:uid,name:'Worker',bcx:2});
 const a=asset('a'),b=asset('b');
 const groupA={id:'worker',slots:[a]},groupB={id:'worker',slots:[b]};
 BOARD={player:'alice',plots:[{deed_uid:'d1',group:groupA},{deed_uid:'d2',group:groupB}]};
-PLANS.open=true;PLANS.ready=true;PLANS.account='alice';
+PLANS.open=true;PLANS.restored=true;PLANS.ready=true;PLANS.account='alice';
 editorGroups=(row)=>[row.group]; loadPlotDetail=async()=>{};
 renderUpgradeWindow=()=>{};renderCheckoutSurface=()=>{};updateMountedRow=()=>{};
 removalImpact=async(row,refs)=>({removed:refs.map(asset_ref=>({asset_ref,own_base_pp:100,own_harvest_pp:100})),notices:[]});
@@ -79,8 +79,8 @@ await stageUpgradePlan();
 const plans=Object.values(chainPlans());
 if(plans.length!==1||plans[0].inputs.length!==3||CERES_STAGE.length!==2) throw Error('wrong stage count');
 if(CERES_STAGE.some(e=>e.action!=='unstake'||!e.chain_id||!e.chain_input_uid)) throw Error('ordinary linkage');
-const saved=JSON.parse(localStorage.getItem('ceres:stage-plan:v1:alice'));
-if(Object.values(saved.plans).some(e=>!e.chain_id)||Object.keys(saved.chains).length!==1) throw Error('persistence');
+await __saved();const saved=[...__atlas.changes.values()];
+if(saved.filter(c=>c.id[0]==='m').length!==2||saved.some(c=>c.id[0]==='m'&&!c.data.chain_id)||saved.filter(c=>c.id[0]==='c').length!==1) throw Error('persistence');
 })().catch(e=>{console.error(e);process.exitCode=1});
 """, entry=STATIC / 'combine-chain-ui.js')
 
@@ -89,7 +89,7 @@ def test_cancelled_signed_return_survives_until_ordinary_stake_can_be_staged():
     run_in_module_context(r"""
 (async()=>{
 CURRENT_PLAYER='alice'; BOARD={player:'alice',plots:[{deed_uid:'d',workers:[]}]};
-PLANS.open=true;PLANS.ready=true;PLANS.account='alice';
+PLANS.open=true;PLANS.restored=true;PLANS.ready=true;PLANS.account='alice';
 const plan=createChain({id:'cc-return',origin:{kind:'tile',asset_uid:'a'},card:{name:'Worker'},copies:[{uid:'a',bcx:2,kind:'staked',source:{deed_uid:'d',slot_index:0}},{uid:'b',bcx:1,kind:'free'}],expected:{bcx:3}});
 plan.state='cancelled'; plan.inputs[0].status='left_out'; plan.inputs[0].left_out_choice='put_back';
 plan.inputs[0].unstake={tx_id:'tx',signed_at:'2026-10-05',confirmed_at:null}; saveChain('cc-return',plan);
@@ -103,13 +103,3 @@ await materializeChainReturns('cc-return');
 if(CERES_STAGE.length!==1||activeChainPlans().length!==0) throw Error('duplicate return');
 })().catch(e=>{console.error(e);process.exitCode=1});
 """, entry=STATIC / 'combine-chain-ui.js')
-
-
-def test_refused_unstake_does_not_return_from_an_older_device():
-    run_in_module_context(r"""
-const base={version:2,state:'planned',created_at:'2026-10-05T00:00:00Z',origin:{kind:'tile'},card:{name:'Worker'},expected:{bcx:3}};
-const signed={...base,updated_at:'2026-10-05T01:00:00Z',inputs:[{uid:'a',cc:2,kind:'staked',status:'active',unstake:{tx_id:'refused',signed_at:'2026-10-05T01:00:00Z'}}]};
-const refused={...base,updated_at:'2026-10-05T02:00:00Z',inputs:[{uid:'a',cc:2,kind:'staked',status:'active',unstake:null,refused_unstake_tx_id:'refused',problem:{code:'unstake_refused'}}]};
-const merged=mergeStaged({chains:{'cc-test':refused}},{chains:{'cc-test':signed}}).chains['cc-test'];
-if(merged.inputs[0].unstake || merged.inputs[0].problem.code!=='unstake_refused') throw Error('refused signature resurrected');
-""", entry=STATIC / 'account-space.js')

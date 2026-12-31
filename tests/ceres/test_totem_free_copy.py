@@ -72,7 +72,6 @@ context.removeCheckoutStage = async entry => { context.removed.push(entry.asset_
 context.mutateEditorSlot = () => {};
 context.stageToast = (...args) => context.toasts.push(args);
 context.editorSlotLabel = () => 'Totem';
-context.stageDeltaToastText = () => '0';
 context.handleUpgradeAction = async () => false;
 context.releaseFillRunHeight = () => {};
 context.unbindCountdowns = () => {};

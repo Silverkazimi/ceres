@@ -4,9 +4,11 @@ import { prepareSigningBatch, requestSignatureThroughGate } from './broadcast-ga
 import { confirmAction, confirmationState, registerReview, waitThrough } from './shared-confirmer.js';
 import { walletCanSignTransaction } from './wallet.js';
 import { currentCeresAppIdentity } from './transaction-queue.js';
-import { playerQueryAppend } from './board.js';
+import { BOARD, playerQueryAppend } from './board.js';
+import { canonical, changesOf, changesReady, editChanges, onChanges, reviewed } from './changes-store.js';
+import { stepChangesItem } from './changes-run-state.js';
+import { mayStage } from './staging-login.js';
 
-const LOCK_PLAN_PREFIX = 'ceres:plot-lock-plan:v1:';
 export const STAGED_PLOT_LOCKS = new Map();
 let planAccount = null;
 const reviews = new Map();
@@ -36,47 +38,50 @@ export function plotLockSortState(row) {
   return { known: state.known, locked: state.locked };
 }
 
-// (audit A09/A10): a plan is only ever removed by the player's Undo or by the chain's own proof. Entries this page cannot read are carried through every
-// save unchanged, a record that cannot be parsed is moved aside (never overwritten), and a plan another tab added is adopted instead of being erased by this tab's save.
-const OPAQUE_PLANS = [];
-const REMOVED_HERE = new Set();
-function dropPlan(uid) { REMOVED_HERE.add(uid); STAGED_PLOT_LOCKS.delete(uid); }
+// The staged locks are saved on the production server (changes-store.js). A signed one stays saved until its transaction is proven; the signature itself lives in this page only.
+const KNOWN = new Map();   // what this page last saw or saved, by deed
+const lockIntent = entry => canonical([entry.action, entry.baselineDays ?? null, entry.baselineUnlockDate ?? null]);
+function dropPlan(uid) { STAGED_PLOT_LOCKS.delete(uid); }
 function readablePlan(entry) {
   return {
     deed_uid: entry.deed_uid, action: entry.action,
     baselineDays: Number.isInteger(entry.baselineDays) && entry.baselineDays > 0 ? entry.baselineDays : null,
     baselineUnlockDate: typeof entry.baselineUnlockDate === 'string' && entry.baselineUnlockDate.length <= 100 ? entry.baselineUnlockDate : null,
     lockDays: 3,
-    ...(typeof entry.txId === 'string' && /^[0-9a-f]{40}$/.test(entry.txId) ? { txId: entry.txId } : {}),
-    ...(Number.isFinite(entry.signedAt) && entry.signedAt > 0 ? { signedAt: entry.signedAt } : {}),
-    ...(typeof entry.actionId === 'string' && /^[a-f0-9]{32}$/.test(entry.actionId) ? { actionId: entry.actionId } : {}),
-    ...(entry.accepted === true ? { accepted: true } : {}),
-    ...(entry.notFound === true ? { notFound: true } : {}),
-    // fix round 3: the signed lock operation is kept across a reload, so the shared confirmer finds the attempt
-    // it belongs to (its recorded begin and closure); without it a dropped lock could never be proven "never sent".
-    ...(lockOperations(entry.operations) ? { operations: entry.operations } : {}),
   };
 }
-function lockOperations(operations) {
-  if (!Array.isArray(operations) || operations.length !== 1) return false;
-  const [kind, body] = operations[0] || [];
-  return kind === 'custom_json' && ['sm_lock_assets', 'sm_unlock_assets'].includes(body?.id) && typeof body.json === 'string' && body.json.length <= 4000;
-}
-function adoptOtherTabPlans() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(LOCK_PLAN_PREFIX + planAccount) || '[]');
-    if (Array.isArray(stored)) for (const entry of stored) {
-      if (deedId(entry?.deed_uid) && ['lock', 'unlock'].includes(entry.action) && !STAGED_PLOT_LOCKS.has(entry.deed_uid) && !REMOVED_HERE.has(entry.deed_uid)) STAGED_PLOT_LOCKS.set(entry.deed_uid, readablePlan(entry));
-    }
-  } catch (_) { /* an unreadable record is handled where it is loaded */ }
-}
+const announceLocks = uids => window.dispatchEvent(new CustomEvent('ceres:plot-lock-stage', { detail: uids }));
 
 function savePlans() {
   if (!planAccount) return;
-  adoptOtherTabPlans();
-  localStorage.setItem(LOCK_PLAN_PREFIX + planAccount, JSON.stringify([...STAGED_PLOT_LOCKS.values(), ...OPAQUE_PLANS]));
-  window.dispatchEvent(new CustomEvent('ceres:plot-lock-stage'));
+  const edits = [];
+  for (const [uid, entry] of STAGED_PLOT_LOCKS) {
+    if (entry.txId || KNOWN.get(uid) === lockIntent(entry)) continue;
+    KNOWN.set(uid, lockIntent(entry));
+    edits.push({ id: `l:${uid}`, data: readablePlan(entry) });
+  }
+  for (const uid of [...KNOWN.keys()]) if (!STAGED_PLOT_LOCKS.has(uid)) { KNOWN.delete(uid); edits.push({ id: `l:${uid}`, data: null }); }
+  if (edits.length) editChanges(planAccount, edits);
+  announceLocks([]);
 }
+function followSavedLocks() {
+  if (!planAccount) return;
+  const saved = new Map(changesOf('l', planAccount).map(item => [item.key, item.data]));
+  const changed = [];
+  for (const uid of new Set([...KNOWN.keys(), ...saved.keys()])) {
+    const data = saved.get(uid);
+    if (KNOWN.get(uid) === (data && lockIntent(data))) continue;
+    if (data) KNOWN.set(uid, lockIntent(data)); else KNOWN.delete(uid);
+    if (STAGED_PLOT_LOCKS.get(uid)?.txId) continue;
+    if (data) STAGED_PLOT_LOCKS.set(uid, readablePlan(data)); else dropPlan(uid);
+    reviews.delete(uid);
+    changed.push(uid);
+  }
+  if (!changed.length) return;
+  if (String(BOARD?.player || '').toLowerCase() === planAccount && changesReady(planAccount)) reconcilePlotLockPlans(BOARD);
+  announceLocks(changed);
+}
+onChanges(followSavedLocks);
 
 export function reconcilePlotLockPlans(board) {
   const account = String(board?.player || '').toLowerCase();
@@ -84,21 +89,8 @@ export function reconcilePlotLockPlans(board) {
   if (account !== planAccount) {
     planAccount = account;
     STAGED_PLOT_LOCKS.clear();
-    OPAQUE_PLANS.length = 0;
-    REMOVED_HERE.clear();
-    let raw = null;
-    try {
-      raw = localStorage.getItem(LOCK_PLAN_PREFIX + account);
-      const saved = JSON.parse(raw || '[]');
-      if (!Array.isArray(saved)) throw new Error('not a list');
-      for (const entry of saved) {
-        if (deedId(entry?.deed_uid) && ['lock', 'unlock'].includes(entry.action)) STAGED_PLOT_LOCKS.set(entry.deed_uid, readablePlan(entry));
-        else if (entry !== null && entry !== undefined) OPAQUE_PLANS.push(entry);   // not understood by this version: kept as it is
-      }
-    } catch (_) {
-      STAGED_PLOT_LOCKS.clear();
-      try { if (raw) localStorage.setItem(`${LOCK_PLAN_PREFIX}${account}:corrupt:${new Date().toISOString()}`, raw); } catch (__) { /* nothing more can be done */ }
-    }
+    KNOWN.clear();
+    followSavedLocks();
   }
   const rows = new Map((board.plots || []).map(row => [row.deed_uid, row]));
   for (const [uid, entry] of STAGED_PLOT_LOCKS) {
@@ -120,7 +112,7 @@ export function reconcilePlotLockPlans(board) {
       entry.blockedReason = 'The live deed lock period changed. Undo and review again.';
     } else delete entry.blockedReason;
   }
-  try { savePlans(); } catch (_) { /* Persistence failure is reported before staging. */ }
+  savePlans();
   // a signed entry still without a game verdict (e.g. after a reload) is looked up again by its id.
   for (const [uid, entry] of STAGED_PLOT_LOCKS) {
     if (entry.txId && !entry.accepted && !entry.notFound) queueMicrotask(() => { verifySignedPlotLock(uid).catch(() => {}); });
@@ -128,6 +120,7 @@ export function reconcilePlotLockPlans(board) {
 }
 
 function announce(uid, status, message = '') {
+  stepChangesItem(`lock:${uid}`, status === 'accepted' ? 'confirmed' : 'failed', message || (status === 'not_found' ? 'Hive has no record of it. Your deed did not change.' : ''));
   window.dispatchEvent(new CustomEvent('ceres:plot-lock-verdict', { detail: { uid, status, message } }));
 }
 
@@ -159,18 +152,18 @@ export async function verifySignedPlotLock(uid, { fetchImpl = (...args) => fetch
     if (!entry || answer.gone) return 'gone';
     if (answer.state === 'refused') {
       dropPlan(uid); reviews.delete(uid);
-      try { savePlans(); } catch (_) { /* the in-memory state is already correct */ }
+      savePlans();
       announce(uid, 'failed', String(answer.result?.message || 'The game refused this deed lock change.'));
       return 'failed';
     }
     if (answer.state === 'confirmed') {
       entry.accepted = true;
-      try { savePlans(); } catch (_) { /* in memory */ }
+      savePlans();
       announce(uid, 'accepted');
       return 'accepted';
     }
     entry.notFound = true;   // never sent: Hive has no record past its lifetime
-    try { savePlans(); } catch (_) { /* in memory */ }
+    savePlans();
     announce(uid, 'not_found');
     return 'not_found';
   } finally { verifying.delete(uid); }
@@ -181,7 +174,7 @@ export function dismissPlotLock(uid) {
   const entry = STAGED_PLOT_LOCKS.get(uid);
   if (!entry?.notFound) return false;
   dropPlan(uid); reviews.delete(uid);
-  try { savePlans(); } catch (_) { /* in memory */ }
+  savePlans();
   return true;
 }
 
@@ -194,7 +187,7 @@ export function signedPlotLockText(entry) {
 }
 
 export function togglePlotLock(row) {
-  if (!planAccount || !deedId(row?.deed_uid)) return false;
+  if (!planAccount || !deedId(row?.deed_uid) || !mayStage()) return false;
   const state = plotLockState(row);
   if (!state.known) return false;
   const current = STAGED_PLOT_LOCKS.get(row.deed_uid);
@@ -206,10 +199,7 @@ export function togglePlotLock(row) {
     baselineUnlockDate: row.unlock_date ?? null, lockDays: 3,
   });
   reviews.delete(row.deed_uid);
-  try { savePlans(); } catch (_) {
-    if (current) STAGED_PLOT_LOCKS.set(row.deed_uid, current); else STAGED_PLOT_LOCKS.delete(row.deed_uid);
-    return false;
-  }
+  savePlans();
   return true;
 }
 
@@ -256,6 +246,7 @@ export function invalidatePlotLockReview(uid) { reviews.delete(uid); }
 export async function preparePlotLockReview(row) {
   if (!walletCanSignTransaction(planAccount)) throw new Error('Locking needs Hive Keychain (Active key)');
   const entry = STAGED_PLOT_LOCKS.get(row?.deed_uid);
+  const terms = reviewed([`l:${row?.deed_uid}`]);
   const state = plotLockState(row);
   if (!entry || entry.txId || entry.blockedReason || !state.known || state.unlocking || (entry.action === 'lock') !== !state.locked) throw new Error('The live deed state no longer matches this staged change.');
   const id = entry.action === 'lock' ? 'sm_lock_assets' : 'sm_unlock_assets';
@@ -268,7 +259,7 @@ export async function preparePlotLockReview(row) {
   const prepared = (await prepareSigningBatch(planAccount, [operations], 'Active', { reviewedActiveLock: witness }))[0];
   const review = { account: planAccount, uid: row.deed_uid, plot: formatPlotLabel(row.plot), action: entry.action,
     lockDays: entry.lockDays, baselineDays: entry.baselineDays, baselineUnlockDate: entry.baselineUnlockDate,
-    operations, prepared, witness };
+    operations, prepared, witness, reviewed: terms };
   review.actionId = (await registerReview(planAccount, operations, { actionId: entry.actionId || null,
     reviewKey: `deed-lock:${row.deed_uid}:${entry.action}` })).actionId;
   reviews.set(row.deed_uid, review);
@@ -291,9 +282,10 @@ export async function signPlotLockReview(row) {
   if (!current.known || current.days !== entry.baselineDays || row.unlock_date !== entry.baselineUnlockDate) throw new Error('The live deed lock state changed. Refresh before signing.');
   reviews.delete(row.deed_uid);
   let result;
+  stepChangesItem(`lock:${row.deed_uid}`, 'wallet', '', { operations: review.operations });
   try {
     result = await requestSignatureThroughGate(planAccount, review.operations, null, 'Active', review.prepared,
-      { reviewedActiveLock: review.witness, actionId: review.actionId || actionId });
+      { reviewedActiveLock: review.witness, actionId: review.actionId || actionId, staged: { ids: [`l:${row.deed_uid}`], reviewed: review.reviewed } });
   } catch (error) {
     entry.actionId = confirmationState(planAccount, review.operations)?.actionId || actionId || null;
     savePlans();
@@ -301,6 +293,7 @@ export async function signPlotLockReview(row) {
   }
   entry.actionId = confirmationState(planAccount, review.operations)?.actionId || actionId || null;
   entry.txId = result.txId;
+  stepChangesItem(`lock:${row.deed_uid}`, 'sent', '', { txId: result.txId });
   entry.operations = review.operations;   // the shared confirmer's identity for this lock
   entry.signedAt = Date.now();
   savePlans();

@@ -259,7 +259,10 @@ CHANGES = r"""
   const op=(n,index)=>['custom_json',{id:'sm_stake_change',required_auths:[],required_posting_auths:['alice'],
     json:JSON.stringify({items:[index],n})}];
   const payload=()=>({account:'alice',chunks:[0,1].map(index=>({operations:[op(
-    (previews*2+index+1).toString(16).padStart(16,'0'),index)]})),hazards:[]});
+    (previews*2+index+1).toString(16).padStart(16,'0'),index)],moves:[{index,done:true}]})),hazards:[]});
+  const staged=[0,1].map(index=>({deed_uid:`D${index}`,group_id:'worker',slot_index:index,action:'stake',asset_ref:`C${index}`}));
+  if(!globalThis.NOTHING_STAGED)staged.forEach(move=>__atlas.put(`m:${move.deed_uid}|worker|${move.slot_index}`,move));
+  checkoutSignableEntries=()=>globalThis.NOTHING_STAGED?[]:staged;
   const oldFetch=fetch;
   fetch=window.fetch=async(url,init={})=>{
     const path=String(url).split('?')[0];
@@ -313,6 +316,14 @@ def test_changes_chunks_retry_rebuilds_before_second_wallet():
     assert result["previews"] == 2, result
     assert len(set(result["ns"])) == 2 and result["begins"] == result["ns"], result
     assert result["reuseRejected"], result
+
+
+def test_changes_signs_nothing_that_is_not_a_staged_change():
+    result = _run("operations.js", ["previewKey", "walletReady", "renderCheckoutSurface",
+        "prepareSigningBatch", "setVerificationNotice", "setConfirmationBannerState",
+        "renderConfirmationBanner"], "globalThis.NOTHING_STAGED=true;\n" + CHANGES.replace("JSON.parse(ops[0][1].json).n", "ops")
+        .replace("moves:[{index,done:true}]", "x:0"))
+    assert result.get("wallet") == 0, result
 
 
 MULTI_PURCHASE = r"""

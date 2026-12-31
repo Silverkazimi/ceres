@@ -206,7 +206,7 @@ if (walletCalls !== 0) throw Error('inconclusive recovery rebroadcast a request'
     )
 
 
-def test_two_staged_transactions_sign_in_sequence_before_modal_closes() -> None:
+def test_two_staged_transactions_sign_in_sequence_while_changes_stays_open() -> None:
     run_in_module_context(
         r"""
 (async () => {
@@ -232,7 +232,8 @@ requestSignatureThroughGate = async (_account, _operations, callback) => {
   return { txId: `tx-${walletCalls}`, blockNum: null, submitted: Promise.resolve() };
 };
 await confirmOperationBroadcast(target);
-if (walletCalls !== 2 || S.CERES_CHECKOUT_OPEN) throw Error('two staged transactions did not complete in sequence');
+if (walletCalls !== 2) throw Error('two staged transactions did not complete in sequence');
+if (!S.CERES_CHECKOUT_OPEN) throw Error('Changes must stay open: it shows the confirmation of both transactions');
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
 """,
         entry=OPERATIONS,

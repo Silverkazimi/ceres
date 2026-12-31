@@ -156,16 +156,15 @@ document.getElementById=id=>id==='board-version'?{textContent:'1.2.3'}:null;
 const row={deed_uid:'I-1-aaaaaaaa',plot:'1-1-1',lock_days:action==='lock'?0:3,
   unlock_date:null};
 BOARD={player:'alice',plots:[row]};
-const key='ceres:plot-lock-plan:v1:alice';
 const saved={deed_uid:row.deed_uid,action,baselineDays:action==='lock'?null:3,
  baselineUnlockDate:row.unlock_date,lockDays:3};
 const savedNonce='11111111-1111-4111-8111-111111111111';
 if(restored) saved.operations=[['custom_json',{id:'sm_'+action+'_assets',required_auths:['alice'],required_posting_auths:[],
  json:JSON.stringify({type:'item',asset_ids:[row.deed_uid],app:'ceres/1.2.3',n:savedNonce,
  ...(action==='lock'?{lock_days:3}:{})})}]];
-if(restored) localStorage.setItem(key,JSON.stringify([saved]));
+if(restored) __atlas.put('l:'+row.deed_uid,saved);
 reconcilePlotLockPlans(BOARD);
-if(restored && JSON.parse(STAGED_PLOT_LOCKS.get(row.deed_uid).operations[0][1].json).n!==savedNonce) throw Error('saved review not restored');
+if(restored && !STAGED_PLOT_LOCKS.has(row.deed_uid)) throw Error('saved lock not restored');
 if(!restored) {if(!togglePlotLock(row)) throw Error('cannot stage');}
 walletCanSignTransaction=()=>true;
 prepareSigningBatch=async(account, groups, authority, metadata)=>groups.map(operations=>

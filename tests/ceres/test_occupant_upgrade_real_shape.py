@@ -83,10 +83,10 @@ if(warnings!==1) throw Error('phone lookup');
 def test_missing_slot_rescued_by_asset_ref_through_staging():
     run_in_module_context(r"""
 (async()=>{
-CURRENT_PLAYER='alice'; PLANS.open=true;PLANS.ready=true;PLANS.account='alice';
+CURRENT_PLAYER='alice'; PLANS.open=true;PLANS.restored=true;PLANS.ready=true;PLANS.account='alice';
 const card={name:'Worker',card_uid:null,asset_ref:'aaaaaaaaaaaaaaaaaaaaaaaa',bcx:2,edition:4,foil:0,rarity:'rare',land_base_pp:'100.000'};
 const group={id:'worker',slots:[null,null,card]};
-BOARD={player:'alice',plots:[{deed_uid:'plot',group}]};
+BOARD={player:'alice',generated_at:'2026-10-05T00:00:00Z',plots:[{deed_uid:'plot',group}]};
 editorGroups=row=>[row.group];let loaded=0;loadPlotDetail=async()=>{loaded++};
 renderUpgradeWindow=()=>{};renderCheckoutSurface=()=>{};updateMountedRow=()=>{};
 openCombinePlanDialog=()=>{};closeCombineDialog=()=>{};stageToast=()=>{};
@@ -128,13 +128,13 @@ def test_owner_local_snapshot_staked_worker_resolves_offline(monkeypatch):
     from ceres.config import CeresConfig
     from ceres.routes_combine import _collection
     root = Path.home() / '.ceres/snapshots'
-    if not all((root / name).is_file() for name in ('land-player0006-latest.json', 'land-player0006-cards-latest.json')):
+    if not all((root / name).is_file() for name in ('land-player0007-latest.json', 'land-player0007-cards-latest.json')):
         pytest.skip('maintainer local snapshot/sidecar absent')
-    report, _ = capture.latest_snapshot(CeresConfig(player='player0006'), 'player0006')
+    report, _ = capture.latest_snapshot(CeresConfig(player='player0007'), 'player0007')
     records = _collection(capture.load_card_pool(dict(report)))
     details = load_details_by_id()
     monkeypatch.setattr(routes.client_limits, 'limit', lambda *args: None)
-    monkeypatch.setattr(routes, '_records', lambda *args: ('player0006', records, 'local', {}))
+    monkeypatch.setattr(routes, '_records', lambda *args: ('player0007', records, 'local', {}))
     monkeypatch.setattr(routes, '_live_collection', lambda *args: pytest.fail('live call'))
     for plot in report['plots']:
         row = project_single_plot(report, plot['deed_uid'], details)

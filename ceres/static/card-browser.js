@@ -3,6 +3,7 @@
 // browser (card-browser-model.js). Tiles reuse the worker picker's grid card classes and the
 // board's filter-row controls (customSelect.js, .board-filter-field, .board-filter-pill).
 // Only the tiles near the viewport are built: the grid grows in chunks as the page scrolls.
+import './refresh-reset.js';   // first: nothing may read a hanging transaction before this ran
 import { mountThemePicker } from './theme.js';
 import { mountHeaderMenu } from './header-menu.js';
 import { initCustomSelect, selectValues, setSelectValues, syncCustomSelect } from './customSelect.js';
@@ -23,6 +24,7 @@ import { initMarket, setMode } from './card-market.js';
 import { initCombinables, renderCombinables } from './card-combinables.js';
 import { initPurchases } from './card-purchases.js';
 import { initCardsWallet } from './cards-wallet.js';
+import { initCardsLogin } from './cards-login.js';
 import { cartOpenOwnedMenu, cartRefreshOwned } from './card-cart.js';
 
 const ASSET_BASE = '/static/assets';
@@ -182,7 +184,7 @@ function abilityRow(card) {
     // the plot tiles' ability tooltip (name and effect) on each icon, from card-browser-tips.js.
     return `<span class="slot-ability-item">${src ? `<img class="ability-icon" src="${src}" alt=""${cbAbilityTip(entry)}>` : `<span class="ability-icon ability-icon-text"${cbAbilityTip(entry)}>${esc(name.slice(0, 2))}</span>`}</span>`;
   }).join('');
-  return `<span class="slot-ability-row is-centred cb-abilities" aria-label="Land abilities"><span class="slot-ability-row">${items}</span></span>`;
+  return `<span class="slot-ability-row is-centred cb-abilities" aria-label="Land abilities"><span class="slot-ability-line">${items}</span></span>`;
 }
 
 // current CC / the print's max CC; "—" when the max is
@@ -597,7 +599,7 @@ function initHeader() {
     changes: () => toBoard('changes'),
     planning: () => toBoard('planning'),  // IN-0267: planning is a state of the board
     refresh: viewButton('player-avatar'),
-    account: () => toBoard('account'),
+    account: () => $('account-menu-btn')?.click(),
   } });
   $('cb-harvest-btn')?.addEventListener('click', () => toBoard('harvest'));
 }
@@ -754,6 +756,7 @@ function init() {
     $('cb-mode-purchases').setAttribute('aria-pressed', 'true');
   });
   initCardsWallet();
+  initCardsLogin(() => state.player);
   // the dropdowns are drawn (both sorts included); their stand-ins from cards.html go in the same task, before a paint
   document.querySelectorAll('.cb-pre-select').forEach((el) => el.remove());
   document.addEventListener('error', onArtError, true);
