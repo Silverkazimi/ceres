@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.18.2
+
+- A building under construction is shown with its progress and the time left, and its workers stay visible.
+- A signed building leaves Changes as soon as the game shows the construction.
+- While a building is under construction, no second building or worksite can be signed for that plot.
+
 ## 1.18.1
 
 - A Runi moves to another plot with one approval, and its removal is never signed twice.

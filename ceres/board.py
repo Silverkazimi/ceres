@@ -26,7 +26,7 @@ from . import SCHEMA_BOARD
 from . import aura_lab_state
 from . import resources as _res
 from . import land199
-from .land199_buildings import AFFINITY, BUILDINGS, LEVELS, building_identity, building_projection, food_discount, foreman_cap, lite_food_discount
+from .land199_buildings import AFFINITY, BUILDINGS, LEVELS, building_construction, building_identity, building_projection, food_discount, foreman_cap, lite_food_discount
 from .bcx_cap import resolve_bcx_max
 from .harvest import hourly_resource_costs
 from .level_cap import resolve_level_thresholds
@@ -742,13 +742,16 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
 
     building_name, building_level = building_identity(facts) if land199.active() else (None, None)
     building = None
+    constructing = building_construction(facts) if land199.active() else None
     building_targets = []
     if land199.active() and str(facts.get("terrain") or "").lower() in {"plains", "hills", "forest", "jungle", "mountain", "badlands", "river", "lake", "swamp", "bog", "desert", "caldera", "tundra", "canyon"} and str(facts.get("status") or "").lower() != "kingdom":
         # A building's known level comes from the game record; candidate levels are a
         # local calculation preview until the building operation schema is published.
         for candidate in BUILDINGS:
             for candidate_level in LEVELS:
-                if lean and (candidate != building_name or candidate_level != building_level):
+                built = constructing is not None and (candidate, candidate_level) == (
+                    constructing["building"]["name"], constructing["building"]["level"])
+                if lean and not built and (candidate != building_name or candidate_level != building_level):
                     continue
                 target = building_projection(candidate, candidate_level, facts.get("terrain"), worker_rows,
                     production_boost=(_num(sf.get("total_boost")) or 0) - (_num(sf.get("runi_boost")) or 0),
@@ -760,6 +763,8 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
                     food_discount=food_discount(sf))
                 if facts.get("is_construction") is not True and candidate == building_name and candidate_level == building_level:
                     building = {**target, "specializations": facts.get("building_specializations")}
+                if built:
+                    constructing["building"] = {**target, "specializations": facts.get("building_specializations")}
                 if not lean:
                     building_targets.append(target)
 
@@ -903,7 +908,10 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
     # present (measured live 2026-08-25: all 8 currently-affected plots carry both
     # `no_worksite` and the deed-level `construction_incomplete` flag together
     # `no_worksite` is the more specific fact and wins).
-    if "no_worksite" in diagnostics:
+    # A plot with a building, finished or being built, has no worksite record either, but it is cleared.
+    if building is not None or constructing is not None:
+        pass
+    elif "no_worksite" in diagnostics:
         badges.append("no_worksite")
     elif any(code in diagnostics for code in ("construction_incomplete", "unfinished_worksite")):
         badges.append("worksite_incomplete")
@@ -938,7 +946,7 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
     # until a fresh capture has read it, no worksite change is offered for it (MERGE SEAM: queue 1-3
     # shows such a plot as "not evaluated" through `aura_lab_state.reread_pending`).
     aura_lab_reread = aura_lab_state.reread_pending(deed_uid)
-    if not aura_lab_reread and swap_control_available(
+    if constructing is None and not aura_lab_reread and swap_control_available(
         plot_status=facts.get("status"), diagnostics=diagnostics, project_type=wf.get("project_type"),
         ready=worksite_completion is not None, allow_first_clear=True,
     ):
@@ -987,12 +995,12 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
                         "worksite_swap_bonus_lost",
                         context={"status": facts.get("status"), "current_worksite": facts.get("worksite_type")},
                     )
-    pending_change = build_pending_change(deed_uid, wf, sf.get("total_work_per_hour"), facts.get("prior_resource"))
+    pending_change = constructing or build_pending_change(deed_uid, wf, sf.get("total_work_per_hour"), facts.get("prior_resource"))
     # construction's current work rate is not its future harvest rate.
     # Keep the projection separate so harvest accrual and availability still read
     # only the game's live project. Reuse the swap preview's verified PP math.
     future_work_per_hour = None
-    if pending_change is not None:
+    if pending_change is not None and constructing is None:
         if (_num(sf.get("building_dec_staked")) or 0) > 0:
             pending_change["replacing_building"] = True
         target = worksite_swap.resource_key(pending_change.get("to"))
@@ -1066,8 +1074,8 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
         # plot needs no DEC and is exempt (the game shows it unscaled).
         # A building produces through paid work orders, never the worksite harvest
         # column. The legacy staking total can still carry an old worksite rate.
-        "work_per_hour": None if building is not None else _scaled_work(sf, runi_staked),
-        "work_per_hour_unscaled": None if building is not None else _num(sf.get("total_work_per_hour")),
+        "work_per_hour": None if building is not None or constructing is not None else _scaled_work(sf, runi_staked),
+        "work_per_hour_unscaled": None if building is not None or constructing is not None else _num(sf.get("total_work_per_hour")),
         "future_work_per_hour": future_work_per_hour,
         "region_efficiency": _num(sf.get("efficiency")),
         "boost": _num(sf.get("total_boost")),

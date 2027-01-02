@@ -16,9 +16,9 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
@@ -37,6 +37,8 @@ from .land_recommend import estimate_card_pp, recommend_land, replay_estimator
 
 LAND_DEEDS_PATH = "/land/deeds?status=collection&player="
 SINGLE_DEED_PATH = "/land/deeds/{plot_id}"
+BUILDING_READ_SECONDS = 8.0
+BUILDING_PROJECT = re.compile(r"building_[a-z_]+_construction_[1-5]")
 DEED_STAKING_PATH = "/land/stake/deed/details/{deed_uid}"
 ASSETS_PATH = "/land/stake/deeds/{deed_uid}/assets"
 PROJECT_HISTORY_PATH = "/land/projects/deed/{deed_uid}/list"
@@ -615,6 +617,19 @@ class LandClient:
         if building is not None and not isinstance(building, dict):
             raise SchemaError("Invalid building response")
         return building
+
+    def building_construction(self, plot_id: int) -> ResponseData:
+        """A plot's building project in progress and the finished level it replaces. The game sends the project only on request."""
+        if type(plot_id) is not int or plot_id < 1:
+            raise ValueError("A numeric plot id is required")
+        response = self.transport.get_json(f"{LAND_ORIGIN}/land/buildings/plot/{plot_id}?construction=1")
+        payload = response.data
+        data = payload.get("data") if isinstance(payload, dict) and payload.get("status") == "success" else None
+        if not isinstance(data, dict) or any(data.get(key) is not None and not isinstance(data[key], dict)
+                                             for key in ("construction", "current_building")):
+            raise SchemaError("Invalid building response")
+        return replace(response, data={"construction": data.get("construction"),
+                                       "level": (data.get("current_building") or {}).get("building_level")})
 
     def building_candidates(self, player: str, symbol: str, quantity: int | float) -> ResponseData:
         """The game's list of buildings for one order: the player's own first, then rentable ones, including those whose
@@ -1198,7 +1213,7 @@ def analyze_bundle(
             "deed_uid": deed_uid,
             "source_hash": deed_source_hashes[deed_uid],
             "observed_at": assets_observed_at.get(deed_uid, stamp) if deed_uid in assets_by_deed else stamp,
-            "facts": {"plot": f"{deed.get('region_number')}-{deed.get('tract_number')}-{deed.get('plot_number')}", "plot_id": deed.get("plot_id"), "region": deed.get("region_uid"), "region_name": deed.get("region_name"), "territory": deed.get("territory"), "resource": deed.get("resource_symbol"), "prior_resource": prior_resources_by_deed.get(deed_uid), "rarity": deed.get("rarity"), "status": deed.get("plot_status"), "worksite_type": deed.get("worksite_type"), "building_level": deed.get("building_level", deed.get("structure_level")), "building_type": deed.get("building_type"), "building_specializations": deed.get("building_specializations"), "structure_type": deed.get("structure_type"), "project_type": deed.get("project_type"), "castle": deed.get("castle"), "keep": deed.get("keep"), "owner": deed.get("player"), "listed": deed.get("listed"), "in_use": deed.get("in_use"), "lock_days": deed.get("lock_days"), "unlock_date": deed.get("unlock_date"), "is_construction": deed.get("is_construction"), "worksite_present": worksite is not None, "staking_present": deed_uid in stake_map, "terrain": deed.get("deed_type"), "magic_type": deed.get("magic_type") or None, "deed_stats": _deed_stats(deed), "tax_rate": deed.get("tax_rate"), "time_crystal_value": deed.get("time_crystal_value")},
+            "facts": {"plot": f"{deed.get('region_number')}-{deed.get('tract_number')}-{deed.get('plot_number')}", "plot_id": deed.get("plot_id"), "region": deed.get("region_uid"), "region_name": deed.get("region_name"), "territory": deed.get("territory"), "resource": deed.get("resource_symbol"), "prior_resource": prior_resources_by_deed.get(deed_uid), "rarity": deed.get("rarity"), "status": deed.get("plot_status"), "worksite_type": deed.get("worksite_type"), "building_level": deed.get("building_level", deed.get("structure_level")), "building_type": deed.get("building_type"), "building_specializations": deed.get("building_specializations"), "structure_type": deed.get("structure_type"), "project_type": deed.get("project_type"), "building_construction": deed.get("building_construction"), "castle": deed.get("castle"), "keep": deed.get("keep"), "owner": deed.get("player"), "listed": deed.get("listed"), "in_use": deed.get("in_use"), "lock_days": deed.get("lock_days"), "unlock_date": deed.get("unlock_date"), "is_construction": deed.get("is_construction"), "worksite_present": worksite is not None, "staking_present": deed_uid in stake_map, "terrain": deed.get("deed_type"), "magic_type": deed.get("magic_type") or None, "deed_stats": _deed_stats(deed), "tax_rate": deed.get("tax_rate"), "time_crystal_value": deed.get("time_crystal_value")},
             "staking_facts": stake,
             "worksite_facts": worksite,
             "metrics": metrics,
@@ -1423,7 +1438,7 @@ class LandCapture:
             if wanted > self.request_budget:
                 self.request_budget = wanted
 
-    def _request(self, fetch: Callable[[], ResponseData]) -> ResponseData:
+    def _request(self, fetch: Callable[[], ResponseData], optional: bool = False) -> ResponseData:
         with self._lock:
             if self._requests >= self.request_budget:
                 raise TransportError(f"Land request budget exhausted at {self.request_budget} requests")
@@ -1457,6 +1472,8 @@ class LandCapture:
             with land_dispatch():
                 result = fetch()
         except Exception:
+            if optional:  # a failed extra must not slow down the reads the capture needs
+                raise
             with self._lock:
                 self._consecutive_failures += 1
                 if self._consecutive_failures >= 3:
@@ -1467,9 +1484,9 @@ class LandCapture:
             self._consecutive_failures = 0
         return result
 
-    def fresh_read(self, fetch: Callable[[], ResponseData]) -> ResponseData:
+    def fresh_read(self, fetch: Callable[[], ResponseData], optional: bool = False) -> ResponseData:
         """Dispatch one uncached read through this capture's budget boundary."""
-        return self._request(fetch)
+        return self._request(fetch, optional)
 
     def _cached(self, key: str, fetch: Callable[[], ResponseData], offline: bool, ttl: int = 0) -> Any:
         if offline:
@@ -1511,6 +1528,46 @@ class LandCapture:
         out = dict(bundle)
         out["data"] = narrowed
         return out
+
+    def _with_building_construction(self, bundle: Any, offline: bool = False, deed_uids: set[str] | None = None) -> Any:
+        """Add the progress of each building project to its deed: the account bundle names the project, but not its
+        progress or end, and the single deed also omits the finished level. A failed read leaves the end time unknown, ends
+        the remaining ones, and all of them together get a few seconds: the board never waits for this extra."""
+        data = bundle.get("data") if isinstance(bundle, dict) else None
+        deeds = data.get("deeds") if isinstance(data, dict) else None
+        if offline or not isinstance(deeds, list):
+            return bundle
+        types = {str(row.get("deed_uid")): row.get("project_type") for row in data.get("building_details") or [] if isinstance(row, dict)}
+        building = [(str(deed.get("deed_uid")), deed["plot_id"]) for deed in deeds
+                    if isinstance(deed, dict) and deed.get("is_construction") is True and type(deed.get("plot_id")) is int
+                    and BUILDING_PROJECT.fullmatch(str(deed.get("project_type") or types.get(str(deed.get("deed_uid"))) or ""))
+                    and (deed_uids is None or str(deed.get("deed_uid")) in deed_uids)]
+        if not building:
+            return bundle
+
+        found: dict[str, dict[str, Any]] = {}
+        stop = threading.Event()
+
+        def read(uid: str, plot_id: int) -> None:
+            if stop.is_set():
+                return
+            try:
+                progress = self.fresh_read(lambda: self.land_client.building_construction(plot_id), optional=True).data
+                if not stop.is_set():
+                    found[uid] = progress
+            except Exception:
+                stop.set()
+                logger.warning("Could not read the construction progress of plot %s", plot_id)
+
+        pool = ThreadPoolExecutor(max_workers=min(4, len(building)))
+        wait([pool.submit(read, *item) for item in building], timeout=BUILDING_READ_SECONDS)
+        stop.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+        found = dict(found)
+        return {**bundle, "data": {**data, "deeds": [
+            {**deed, "building_construction": found[str(deed.get("deed_uid"))]["construction"],
+             "building_level": deed.get("building_level") if deed.get("building_level") is not None else found[str(deed.get("deed_uid"))]["level"]}
+            if isinstance(deed, dict) and str(deed.get("deed_uid")) in found else deed for deed in deeds]}}
 
     @staticmethod
     def _collection_for_deeds(collection: Any, deed_uids: set[str]) -> Any:
@@ -1669,6 +1726,7 @@ class LandCapture:
         except Exception as exc:
             failed.insert(0, _capture_failure("collection", exc))
         assets = _CachedAssetResponses(self.cache, asset_cache_keys)
+        bundle = self._with_building_construction(bundle, offline)
         card_names = self._card_names(offline)
         report = analyze_bundle(player, bundle, assets, failed, collection, as_of, include_asset_ids, include_raw, prior_resources_by_deed=prior_resources_by_deed, card_names=card_names)
         report["item_catalogue"] = self._fetch_item_catalogue(offline)
@@ -1883,6 +1941,7 @@ class LandCapture:
                 card_names, card_name_failures = futures["card_names"].result()
                 item_catalogue, catalogue_failures = futures["item_catalogue"].result()
                 unassigned_items, unassigned_failures = futures["unassigned_items"].result()
+                bundle = self._with_building_construction(bundle, offline)
                 if on_bulk_ready is not None and not futures["collection"].done():
                     # (2026-09-07), v0.9.27: everything but the collection sweep is in.
                     # The bundle carries every plot-level figure the board table shows; only
@@ -2004,7 +2063,7 @@ class LandCapture:
                 failures.append(_capture_failure(deed_uid, exc))
         target_uids = set(requested)
         report = analyze_bundle(
-            str(player), self._bundle_for_deeds(bundle, target_uids), assets, failures,
+            str(player), self._with_building_construction(self._bundle_for_deeds(bundle, target_uids)), assets, failures,
             self._collection_for_deeds(context.collection, target_uids),
             include_asset_ids=context.include_asset_ids,
             observed_at=context.bundle_observed_at,
@@ -2065,6 +2124,7 @@ class LandCapture:
             # patch. The default keeps this method's contract: a full report in which only
             # `deed_uid` has `asset_fetch.status == "retrieved"`.
             bundle = self._bundle_for_deeds(bundle, {str(deed_uid)})
+        bundle = self._with_building_construction(bundle, offline, {str(deed_uid)})
         failed: list[dict[str, Any]] = []
         assets: dict[str, dict[str, Any]] = {}
         key = f"land_assets_{stable_asset_ref(deed_uid)}"
@@ -2167,7 +2227,7 @@ class LandCapture:
         card_names = self._card_names(False, failures) if include_collection else None
         card_metadata_requests = self._requests - before_card_metadata
         report = analyze_bundle(
-            player, bundle_data, asset_responses, failures, collection,
+            player, self._with_building_construction(bundle_data, deed_uids=set(requested)), asset_responses, failures, collection,
             include_asset_ids=include_asset_ids, include_raw=include_raw,
             observed_at=bundle_at, assets_observed_at=asset_times,
             collection_observed_at=collection_at,

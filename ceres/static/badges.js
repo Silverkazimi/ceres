@@ -746,17 +746,18 @@ function pendingChangeChip(row) {
   const change = row?.pending_change;
   if (!change) return null;
   const toLabel = change?.to_label || change?.to || 'a new worksite';
+  const what = change?.kind === 'building_construction' ? 'Construction' : 'Worksite change';
   if (change?.stalled) {
     // "stalled", never a countdown to the year-116104 overflow date
     // build_pending_change already guards against (the internal rules/plan §4.3).
-    const tip = { title: 'Worksite change stalled', body: `This plot produces no PP, so the build toward ${toLabel} is not progressing.`, peer: 'plot_pending' };
+    const tip = { title: `${what} stalled`, body: `This plot produces no PP, so the build toward ${toLabel} is not progressing.`, peer: 'plot_pending' };
     return `<span class="${badgeClasses('pending_change_stalled', 'badge-problem', 'pending_change')}"${tipAttrs(tip)}>Stalled</span>`;
   }
   const when = change?.ready_at ? humanizeInstant(change.ready_at) : null;
   const pct = change?.progress_pct !== null && change?.progress_pct !== undefined ? `${Math.round(change.progress_pct * 100)}%` : null;
   const hasReadyTime = Boolean(when?.absolute && when?.relative);
   const tip = {
-    title: 'Worksite change under way',
+    title: `${what} under way`,
     ...(pct ? { key: `${pct} built` } : {}),
     body: hasReadyTime ? `Building ${toLabel}. Ready ${when.absolute} (${when.relative}).` : `Building ${toLabel}. Ready time unknown.`,
     peer: 'plot_pending',

@@ -497,6 +497,12 @@ async function restoreWorksitePlans(stored, isCurrent) {
       fulfilled += 1;
       continue;
     }
+    if (detail.pending_change?.building) { // a building started meanwhile: this worksite can no longer be built
+      PLANS.pendingWorksites.delete(deedUid);
+      archiveWorksitePlan(deedUid, plan, 'worksite_unavailable');
+      PLANS.dropped.push({ ...plan, deed_uid: deedUid, name: plan.targetLabel || plan.target, reason: 'worksite_unavailable' });
+      continue;
+    }
     if (!Array.isArray(detail.swap_targets)) continue;
     const tile = detail.swap_targets.find((candidate) => candidate.target === plan.target);
     PLANS.pendingWorksites.delete(deedUid);

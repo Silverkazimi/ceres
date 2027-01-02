@@ -24,7 +24,7 @@ from typing import Any
 
 from . import resources as _res
 from . import land199
-from .land199_buildings import food_discount
+from .land199_buildings import building_construction, food_discount
 from praetoria.ore_split import ORES, ore_split_expectation
 
 _LOG = logging.getLogger(__name__)
@@ -220,6 +220,11 @@ def project_harvest_plot(plot: dict[str, Any], worksite_override: dict[str, Any]
     }
     if is_tax_collection_plot(facts, worksite):
         out["state"] = "tax_collection"
+        return out
+    building = building_construction(facts) if land199.active() else None
+    if building is not None:
+        out["state"] = "construction"
+        out["construction"] = building
         return out
     if facts.get("is_construction") or worksite.get("is_construction"):
         # the game sets is_construction on every uncleared plot too (no worksite, nothing

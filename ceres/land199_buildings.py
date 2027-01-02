@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -149,6 +150,34 @@ def _level_limits(static_level, level) -> tuple[int, float, int, float]:
 
 def building_level_limits(name: str, level: int) -> tuple[int, float, int, float]:
     return _level_limits(_static_level_for(STATIC_BY_NAME.get(name), level), level)
+
+
+def building_construction(facts: dict[str, Any]) -> dict[str, Any] | None:
+    """A building being built or upgraded, in the shape the page uses for a structure change in progress.
+
+    The game counts the work already done up to `last_updated_date` and adds the same PP every hour from there, so the
+    progress is a straight line; `started_at` is where that line begins."""
+    match = re.fullmatch(r"building_([a-z_]+)_construction_([1-5])", str(facts.get("project_type") or ""))
+    name = BUILDING_SHORTHANDS.get(match.group(1)) if match and facts.get("is_construction") is True else None
+    if not name:
+        return None
+    level = int(match.group(2))
+    record = facts.get("building_construction") or {}
+    known = isinstance(record, dict) and record.get("project_type") == facts.get("project_type")
+    required, spent, rate = (_finite(record.get(key)) if known else None for key in ("pp_required", "pp_spent", "pp_staked"))
+    stalled = known and rate is not None and rate <= 0
+    ready_at = record.get("projected_end") if known and not stalled else None
+    started_at = None
+    if ready_at and required and rate:
+        try:
+            started_at = (datetime.fromisoformat(str(ready_at).replace("Z", "+00:00"))
+                          - timedelta(hours=required / rate)).isoformat().replace("+00:00", "Z")
+        except (ValueError, OverflowError):
+            ready_at = None
+    return {"kind": "building_construction", "to": match.group(1), "to_label": f"{name} {('I', 'II', 'III', 'IV', 'V')[level - 1]}",
+            "building": {"name": name, "shorthand": match.group(1), "level": level},
+            "started_at": started_at, "ready_at": ready_at, "pp_required": required, "pp_spent": spent, "pp_per_hour": rate,
+            "stalled": stalled}
 
 
 def project_staged_building(report: dict[str, Any], deed_uid: str, staged_building: str) -> dict[str, Any]:

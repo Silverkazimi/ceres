@@ -492,6 +492,7 @@ function markUnavailable(bar) {
 
 function patchSlot(bar, now) {
   if (bar.classList.contains('is-staged-build')) return;
+  if ('buildingStarted' in bar.dataset) { tickBuildingBar(bar, now); return; }
   const deed = bar.dataset.deedUid;
   const data = plotHarvest(deed);
   const projection = data?.projection || null;
@@ -630,6 +631,41 @@ function buildBarHtml(row, cogHtml, info) {
   return `<div class="harvest-bar is-building" data-deed-uid="${esc(row.deed_uid)}" data-level="ok" data-build-until="${esc(info.readyAt || '')}" style="--pct:${progress.toFixed(2)}%">${cogHtml}<span class="harvest-bar-mid"${tipAttrs({ title })}><span class="harvest-bar-build-ic" aria-hidden="true"><span class="spinner"></span></span><span class="harvest-bar-stack"><span class="harvest-bar-lbl harvest-bar-build-name">Under construction — ${esc(info.toLabel)}${icon}</span>${buildLineHtml(info)}</span></span>${actionButton}<span class="harvest-bar-edge" role="meter" aria-label="Construction progress ${progress.toFixed(2)}%" aria-valuenow="${progress.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
 }
 
+// A building under construction needs nothing from the player: the workers add their PP every hour until it is done.
+function buildingProgress(started, until, required, now) {
+  const start = Date.parse(started);
+  const end = Date.parse(until);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  const ratio = Math.max(0, Math.min(1, (now - start) / (end - start)));
+  return { ratio, done: now >= end, text: required > 0 ? `${Math.floor(ratio * required).toLocaleString('en-US')} / ${required.toLocaleString('en-US')} PP` : '' };
+}
+
+function buildingBarHtml(row, change) {
+  const required = Number(change.pp_required) || 0;
+  const progress = change.stalled ? null : buildingProgress(change.started_at, change.ready_at, required, serverNowMs());
+  const when = change.ready_at ? humanizeInstant(change.ready_at) : null;
+  const eta = change.stalled ? 'Stalled: no worker adds PP'
+    : !progress ? 'Ready time unknown' : progress.done ? 'Finished. Open the page again'
+      : `ready in <span data-countdown-until="${esc(change.ready_at)}">${formatCountdown(Date.parse(change.ready_at) - serverNowMs())}</span>`;
+  const pct = (progress?.ratio || 0) * 100;
+  const tip = { title: `Constructing ${change.to_label}`, ...(progress?.text ? { key: progress.text } : {}),
+    body: `${when?.absolute ? `Ready ${when.absolute}. ` : ''}No work orders until the building is finished. The workers stay on the plot.` };
+  if (progress) ensureTicker();
+  return `<div class="harvest-bar is-building" data-deed-uid="${esc(row.deed_uid)}" data-level="ok" data-building-started="${esc(change.started_at || '')}" data-build-until="${esc(change.ready_at || '')}" data-building-required="${required}" style="--pct:${pct.toFixed(2)}%"><span class="harvest-bar-mid"${tipAttrs(tip)}><span class="harvest-bar-build-ic" aria-hidden="true"><span class="spinner"></span></span><span class="harvest-bar-stack"><span class="harvest-bar-lbl harvest-bar-build-name">Constructing ${esc(change.to_label)}</span><span class="harvest-bar-amt harvest-bar-build-eta"><span>${eta}</span></span><span class="harvest-bar-lbl" data-building-progress>${esc(progress?.text || '')}</span></span></span><span class="harvest-bar-edge" role="meter" aria-label="Construction progress" aria-valuenow="${pct.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i></i></span></div>`;
+}
+
+function tickBuildingBar(bar, now) {
+  const { buildingStarted, buildUntil, buildingRequired } = bar.dataset;
+  const progress = buildingProgress(buildingStarted, buildUntil, Number(buildingRequired), now);
+  const node = bar.querySelector('[data-countdown-until]');
+  if (!progress || !node) return;
+  bar.querySelector('[data-building-progress]').textContent = progress.text;
+  bar.style.setProperty('--pct', `${(progress.ratio * 100).toFixed(2)}%`);
+  bar.querySelector('.harvest-bar-edge')?.setAttribute('aria-valuenow', (progress.ratio * 100).toFixed(0));
+  if (progress.done) node.parentElement.textContent = 'Finished. Open the page again';
+  else node.textContent = formatCountdown(Date.parse(buildUntil) - now);
+}
+
 // Live countdown on a build box; at zero the line turns into the feed-the-workers hint, and the
 // live per-plot facts are fetched once (/: never draw the finished state from the
 // countdown alone) so patchSlot can redraw the box as soon as the game confirms completion.
@@ -670,6 +706,7 @@ export function harvestBarHtml(row, { cog = false, planning = false, workOrders 
   // round 3: a plan has no accrued harvest -- the existing quiet bar with the board's "—", no live amount
   // no build countdown, no Harvest button, and not registered for the live ticker or the per-plot game read.
   if (planning) return `<div class="harvest-bar is-quiet" data-level="ok">${cogHtml}<span class="harvest-bar-state">—</span></div>`;
+  if (row.pending_change?.kind === 'building_construction') return buildingBarHtml(row, row.pending_change);
   const stagedBuilding = stagedWorksitePresentation(row)?.building;
   const stage = stagedBuilding ? null : stagedWorksiteForecast(row);
   if (stage) {

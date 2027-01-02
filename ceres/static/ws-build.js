@@ -18,10 +18,10 @@ const CLOCK_SVG = '<svg viewBox="0 0 16 16" width="10" height="10" fill="none" s
 const TICK_SVG = '<svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
 let TIMER = null;
 
-function buildTip(label, readyAt, now) {
+function buildTip(label, readyAt, now, building = false) {
   const until = readyAt ? Date.parse(readyAt) : NaN;
   if (!Number.isFinite(until)) return { title: `${label} building`, body: readyAt === null ? 'stalled -- the plot produces no PP' : 'ready time unknown', peer: 'plot_pending' };
-  if (until <= now) return { title: `${label} finished — feed the workers`, peer: 'plot_pending' };
+  if (until <= now) return { title: building ? `${label} finished` : `${label} finished — feed the workers`, peer: 'plot_pending' };
   const when = humanizeInstant(readyAt);
   return { title: `${label} building`, body: `ready in ${formatCountdown(until - now)}${when?.absolute ? ` (${when.absolute})` : ''}`, peer: 'plot_pending' };
 }
@@ -110,10 +110,11 @@ export function worksiteCellHtml(row) {
   const now = Date.now();
   const until = readyAt ? Date.parse(readyAt) : NaN;
   const done = Number.isFinite(until) && until <= now;
-  const icons = outputIcons(worksiteOutputs(change.to));
+  const icons = change.building ? outputIcons(buildingOutputs(row, change.building), buildingOutputLimit(change.building))
+    : outputIcons(worksiteOutputs(change.to));
   const eta = Number.isFinite(until) && !done ? `<span class="ws-build-eta" data-countdown-until="${esc(readyAt)}">${formatCountdown(until - now)}</span>` : '';
   if (!done) ensureWsBuildTicker();
-  return `<span class="ws-build ${done ? 'is-done' : 'is-building'}" data-ws-build-label="${esc(label)}" data-ws-build-until="${esc(readyAt || '')}"${tipAttrs(buildTip(label, readyAt, now))}>${icons}<span class="ws-build-mark" aria-hidden="true">${done ? TICK_SVG : CLOCK_SVG}</span>${eta}</span>`;
+  return `<span class="ws-build ${done ? 'is-done' : 'is-building'}" data-ws-build-label="${esc(label)}" data-ws-build-until="${esc(readyAt || '')}"${change.building ? ' data-ws-building' : ''}${tipAttrs(buildTip(label, readyAt, now, !!change.building))}>${icons}<span class="ws-build-mark" aria-hidden="true">${done ? TICK_SVG : CLOCK_SVG}</span>${eta}</span>`;
 }
 
 // One timer for every build mark on the board: the tooltip's countdown ticks, and at zero the red clock
@@ -127,7 +128,7 @@ function tick() {
     const until = Date.parse(readyAt);
     if (!Number.isFinite(until)) return;
     const label = node.dataset.wsBuildLabel || 'New worksite';
-    const tip = buildTip(label, readyAt, now);
+    const tip = buildTip(label, readyAt, now, 'wsBuilding' in node.dataset);
     node.setAttribute('data-tip', tip.title);
     if (tip.body) node.setAttribute('data-tip-body', tip.body); else node.removeAttribute('data-tip-body');
     node.setAttribute('aria-label', tip.body ? `${tip.title}. ${tip.body}` : tip.title);

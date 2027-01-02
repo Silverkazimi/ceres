@@ -8387,6 +8387,12 @@ html:not(.ceres-lw-le-1279) .slot-editor.uses-building-roster .editor-band.is-st
   left: calc(var(--eos-card-column-start) / 2);
   max-inline-size: calc(var(--eos-card-column-start) - 1rem);
 }
+/* A building under construction: three lines (what, time left, work done), so the box takes the height it needs. */
+html .slot-editor-footer > .harvest-bar.is-building[data-building-started],
+html:not(.ceres-lw-le-1279) .slot-editor.uses-building-roster .slot-editor-footer > .harvest-bar.is-building[data-building-started] {
+  block-size: auto;
+  padding-block: .35rem .6rem;
+}
 html .editor-band .slot-editor-footer > .harvest-bar.is-resource-summary,
 html .slot-editor-footer > .harvest-bar.is-resource-summary {
   padding-inline: .5rem;

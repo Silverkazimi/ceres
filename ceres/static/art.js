@@ -174,7 +174,7 @@ const CONSTRUCTION_TERRAINS = new Set([
 
 function constructionOverlayFile(row) {
   const pending = row?.pending_change;
-  if (!pending || pending.kind !== 'worksite_change') return null;
+  if (!['worksite_change', 'building_construction'].includes(pending?.kind)) return null;
   if (underwaterLakeScene(row)) return `${ASSET_BASE}/land/worksites/productionBuilding/construction_lake_underwater.png`;
   const terrain = String(row.terrain || '').toLowerCase().replace(/[^a-z]/g, '');
   return CONSTRUCTION_TERRAINS.has(terrain)

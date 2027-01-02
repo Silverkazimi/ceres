@@ -2133,6 +2133,7 @@ async function refreshSavedSpecialties(row, overlay, openId) {
 export async function openWorksiteModal(row, { screen = 'structure' } = {}) {
   if (!row) return;
   if (screen === 'orders' && (!row.building || row.is_construction || boardPlanningActive())) return;
+  if (row.pending_change?.building && !boardPlanningActive()) return; // a building in progress: nothing can change until it is built
   const isConstruction = row.is_construction || row.harvest?.state === 'construction' || row.pending_change?.kind === 'worksite_change';
   if (!boardPlanningActive() && !row.worksite_completion && isConstruction) {
     try {
