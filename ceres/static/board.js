@@ -80,7 +80,7 @@ onBalancesChanged(({ assets }) => {
 }, { player: () => CURRENT_PLAYER });
 
 // (2026-09-14): the poll used to give up after 240 × 250 ms = 60 s and read the
-// board anyway -- on a 4357-plot account (player0008) the first read took minutes, no
+// board anyway -- on a 4357-plot account (player0009) the first read took minutes, no
 // snapshot existed yet, and the page showed "could not be loaded" while the server was
 // still working. The wait is now bounded by the capture's STATE (running → idle/failed)
 // with a 30-minute safety ceiling only against a server that never settles.

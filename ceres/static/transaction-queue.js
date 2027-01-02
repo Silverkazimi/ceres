@@ -123,9 +123,15 @@ export function currentCeresAppIdentity() {
   if (!version) throw new Error('The loaded Ceres version is unavailable.');
   return `ceres/${version}`;
 }
+// A split order puts several orders in one approval. Each one must pass alone, and no order may be in it twice.
+const MAX_ORDERS_PER_APPROVAL = 4;
 export function isActiveWorkOrder(account, operations, reviewedWorkOrderApp) {
-  if (!Array.isArray(operations) || operations.length !== 1) return false;
-  const [kind, body] = operations[0] || [];
+  if (!Array.isArray(operations) || !operations.length || operations.length > MAX_ORDERS_PER_APPROVAL) return false;
+  if (!operations.every(operation => isOneWorkOrder(account, operation, reviewedWorkOrderApp))) return false;
+  return new Set(operations.map(([, body]) => JSON.parse(body.json).n)).size === operations.length;
+}
+function isOneWorkOrder(account, operation, reviewedWorkOrderApp) {
+  const [kind, body] = operation || [];
   if (kind !== 'custom_json' || body?.id !== 'sm_place_work_order'
     || canonicalQueueValue(body.required_auths) !== canonicalQueueValue([account])
     || canonicalQueueValue(body.required_posting_auths) !== '[]') return false;

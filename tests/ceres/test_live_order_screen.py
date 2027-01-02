@@ -82,6 +82,8 @@ FITS = """() => { const screen = document.getElementById('order-screen-overlay')
   const drawer = screen.querySelector('.wallet-drawer'); if (drawer) drawer.style.display = 'none';
   if (screen.getBoundingClientRect().width !== innerWidth || screen.getBoundingClientRect().height !== innerHeight) problems.push('the screen does not cover the window');
   if (main.scrollHeight > main.clientHeight + 1) problems.push(`scrolls ${main.scrollHeight} > ${main.clientHeight}`);
+  const table = screen.querySelector('.os-table'), next = table?.nextElementSibling;
+  if (next && table.querySelector('table').getBoundingClientRect().bottom > next.getBoundingClientRect().top + 1) problems.push('the list covers what stands below it');
   for (const item of screen.querySelectorAll('*')) { if (item.closest('.sr-only, select, .wallet-drawer')) continue; const box = item.getBoundingClientRect(); if (!box.width) continue;
     if (box.right > innerWidth + 1 || box.bottom > innerHeight + 1) problems.push(`outside: ${item.className || item.tagName}`);
     if (parseFloat(getComputedStyle(item).fontSize) < 16 && [...item.childNodes].some(node => node.nodeType === 3 && node.textContent.trim())) problems.push(`small text: ${item.textContent.trim()}`); }
@@ -151,8 +153,12 @@ def test_every_step_fits_the_window_and_leads_to_the_right_order(size, report, d
             await expect(screen.locator("[data-os-yield]")).to_contain_text("100.80")
             await step("3. Quantity")
             await screen.locator('[data-os="net"]').uncheck()
-            await expect(screen.locator("[data-os-yield]")).to_contain_text("90.00")
+            # The box changes what the number means, never the size of the order.
+            await expect(screen.locator('[data-os="quantity"]')).to_have_value("112")
+            await expect(screen.locator("[data-os-yield]")).to_contain_text("100.80")
             await screen.locator('[data-os="net"]').check()
+            await expect(screen.locator('[data-os="quantity"]')).to_have_value("100.8")
+            await screen.locator('[data-os="quantity"]').fill("100")
             await screen.locator('[data-os="quantity"]').focus()
             await page.keyboard.press("Enter")
 
@@ -261,7 +267,7 @@ def test_a_rented_order_is_checked_again_signed_once_and_confirmed(report, detai
 
 def test_the_same_rented_order_opens_on_the_last_step(report, details_by_id, tmp_path):
     board, details = _board(report, details_by_id)
-    order = {"symbol": "TBAR", "qty": 117, "dest_region_uid": OTHER, "rental": {"owner": "player0016", "plot": "65-1-1005", "fee_percent": 2}}
+    order = {"symbol": "TBAR", "qty": 117, "dest_region_uid": OTHER, "rental": {"owner": "player0017", "plot": "65-1-1005", "fee_percent": 2}}
 
     async def run():
         async with _browser(board, details, tmp_path, width=1366) as fixture:
@@ -355,6 +361,7 @@ async def _login_by_phone(page, screen):
     await expect(page.locator(".login-box .login-qr svg")).to_be_visible()
 
 
+OPENS = 20_000   # ms: opening and logging in take several simulated reads in a row, over 5 seconds on a busy computer
 CONNECTED = """() => { const expire = Date.now() + 3600000, account = window.asked.at(-1).account;
   window.phone.say({ type: 'connected', account, expire, signature: 'a'.repeat(130), credentials: { account, username: account, token: 't', key: 'k', expire } }); }"""
 
@@ -362,7 +369,7 @@ CONNECTED = """() => { const expire = Date.now() + 3600000, account = window.ask
 @pytest.mark.parametrize("size", [(1366, 650), (412, 915)])
 def test_the_sign_button_says_why_it_waits_and_a_failed_scan_gets_a_new_code(size, report, details_by_id, tmp_path):
     board, details = _board(report, details_by_id)
-    order = {"symbol": "TBAR", "qty": 117, "dest_region_uid": OTHER, "rental": {"owner": "player0016", "plot": "65-1-1005", "fee_percent": 2}}
+    order = {"symbol": "TBAR", "qty": 117, "dest_region_uid": OTHER, "rental": {"owner": "player0017", "plot": "65-1-1005", "fee_percent": 2}}
 
     async def run():
         async with _browser(board, details, tmp_path, width=size[0], login=False) as fixture:
@@ -378,7 +385,7 @@ def test_the_sign_button_says_why_it_waits_and_a_failed_scan_gets_a_new_code(siz
             await page.route("**/api/work-orders/rental-preview*", slowly)
             await page.evaluate("again => import('/static/order-screen.js').then(module => { module.openOrderScreen(again); })", {**order, "plotId": 1005})
             sign = screen.locator('[data-os-action="sign"]')
-            await expect(sign).to_have_text("Checking…")
+            await expect(sign).to_have_text("Checking…", timeout=OPENS)
             await expect(sign).to_be_disabled()
             await page.screenshot(path=tmp_path / f"sign-checking-{size[0]}.png", animations="disabled")
             checked.set()
@@ -531,13 +538,13 @@ def test_an_order_signed_on_the_phone_says_what_happens_and_shows_the_wallet_box
                 sign = screen.locator("[data-order-sign]")
             else:
                 await page.evaluate("again => import('/static/order-screen.js').then(module => { module.openOrderScreen(again); })",
-                    {"symbol": "TBAR", "qty": 117, "dest_region_uid": OTHER, "rental": {"owner": "player0016", "plot": "65-1-1005", "fee_percent": 2}, "plotId": 1005})
+                    {"symbol": "TBAR", "qty": 117, "dest_region_uid": OTHER, "rental": {"owner": "player0017", "plot": "65-1-1005", "fee_percent": 2}, "plotId": 1005})
                 screen = page.locator("#order-screen-overlay")
                 sign = screen.locator('[data-os-action="sign"]')
-            await expect(sign).to_have_text("Log in first")
+            await expect(sign).to_have_text("Log in first", timeout=OPENS)
             await _login_by_phone(page, screen)
             await page.evaluate(CONNECTED)
-            await expect(sign).to_be_enabled()
+            await expect(sign).to_be_enabled(timeout=OPENS)
             await sign.click()
             box = screen.locator(".os-outcome")
             await expect(box.get_by_role("heading")).to_have_text("Approve the order on your phone")

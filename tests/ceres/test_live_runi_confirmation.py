@@ -86,7 +86,7 @@ def _install_card_mocks(
                 "stake": {"cards": [], "items": []},
             }),
             "required_auths": [],
-            "required_posting_auths": ["player0007"],
+            "required_posting_auths": ["player0008"],
         },
     ]
     page.route(
@@ -94,7 +94,7 @@ def _install_card_mocks(
         lambda route: route.fulfill(
             status=200,
             content_type="application/json",
-            body=json.dumps({"account": "player0007", "chunks": [{"operations": [operation]}]}),
+            body=json.dumps({"account": "player0008", "chunks": [{"operations": [operation]}]}),
         ),
     )
     if install_verification_route:
@@ -227,7 +227,7 @@ def test_below_floor_pending_keeps_one_broadcast_after_two_portfolio_confirms(
     wait_for_board(page)
     index, deed_uid, detail = _runi_plot(page)
     _install_card_mocks(page, deed_uid, detail, "domain-pending", install_verification_route=False)
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0007")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0008")
     monkeypatch.setattr(routes_op_preview_mod, "verify_chain", lambda *_args, **_kwargs: {
         "status": "chain_verified", "evidence": {"tx_id": "FAKE-BELOW-FLOOR-TX", "block_num": 100, "observed": []},
     })
@@ -247,7 +247,7 @@ def test_below_floor_pending_keeps_one_broadcast_after_two_portfolio_confirms(
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
 
     def _real_verify(route):
-        result = op_verify(route.request.post_data_json, request, player="player0007")
+        result = op_verify(route.request.post_data_json, request, player="player0008")
         route.fulfill(status=200, content_type="application/json", body=result.body)
 
     page.route("**/api/op-verify*", _real_verify)

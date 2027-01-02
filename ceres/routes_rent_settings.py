@@ -9,17 +9,18 @@ import math
 import os
 import statistics
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from fides_land.ops import BUILDING_RENT_LIMITS, MAX_RENT_PERMILLE, LandOpError
+from fides_land.ops import BUILDING_RENT_LIMITS, MAX_PLOTS_PER_SETTINGS_OP, MAX_RENT_PERMILLE, LandOpError
 from praetoria.land_analysis import LandClient
 from praetoria.singleflight import recent
 
 from . import client_limits
-from .building_broadcast import build_rent_settings_preview
+from .building_broadcast import build_bulk_rent_settings_preview, build_rent_settings_preview
 from .land199_buildings import building_identity
 from .routes_board import player_for_request
 from .work_order_market import candidate_rows, catalogue
@@ -27,6 +28,9 @@ from .work_order_market import candidate_rows, catalogue
 logger = logging.getLogger(__name__)
 router = APIRouter()
 MAX_BUILDINGS_PER_READ = 14  # one page of the screen
+MAX_BUILDINGS_PER_TABLE_READ = 50  # the list of all buildings reads this many at a time
+MAX_BULK_BUILDINGS = 200
+MAX_GROUPS_PER_APPROVAL = 4
 # What the screen calls a setting -> the game's field.
 FIELDS = {"rentable": "is_rentable", "fee": "rent_percent", "min_items": "min_items_in_work_order",
           "max_items": "max_items_in_work_order", "max_hours": "max_work_order_hours"}
@@ -64,15 +68,50 @@ def changed_settings(body: Any, now: dict[str, Any]) -> dict[str, Any]:
     return changes
 
 
-def _own_building(request: Request, account: str, plot_id: Any) -> dict[str, Any]:
+def _own_buildings(request: Request, account: str, plot_ids: list[Any]) -> list[dict[str, Any]]:
     from .routes_op_preview import _snapshot
 
     _config, report = _snapshot(request, account)
-    plot = next((plot for plot in report.get("plots", []) if type(plot_id) is int and (plot.get("facts") or {}).get("plot_id") == plot_id), None)
-    facts = (plot or {}).get("facts") or {}
-    if facts.get("is_construction") is True or not all(building_identity(facts)):
-        raise HTTPException(status_code=422, detail="Choose one of your own finished buildings.")
-    return plot
+    plots = {(plot.get("facts") or {}).get("plot_id"): plot for plot in report.get("plots", [])}
+    found = []
+    for plot_id in plot_ids:
+        plot = plots.get(plot_id) if type(plot_id) is int else None
+        facts = (plot or {}).get("facts") or {}
+        if facts.get("is_construction") is True or not all(building_identity(facts)):
+            raise HTTPException(status_code=422, detail="Choose one of your own finished buildings.")
+        found.append(plot)
+    return found
+
+
+def _when(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else None
+
+
+def heaviest_item_hours(building: dict[str, Any]) -> float | None:
+    """Hours for one piece of the slowest item this building can make. A minimum computed from it blocks no order of that length."""
+    power, discount, made = building.get("work_order_pp"), building.get("work_order_pp_discount") or 0, building.get("specializations")
+    try:
+        efforts = [recipe["pp_required"] for level in building["recipes"] if level["level"] <= building["level"] for recipe in level["recipes"]
+                   if not building.get("can_specialize") or not made or recipe["output_symbol"] in made]
+        hours = max(efforts) * (1 + discount) / power
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
+    return hours if math.isfinite(hours) and hours > 0 else None
+
+
+def building_work(building: dict[str, Any], account: str, now: datetime) -> dict[str, Any]:
+    """What the list of all buildings needs besides the settings: speed, queue size, and the open orders without any names."""
+    power, size = building.get("work_order_pp"), building.get("max_queue_size")
+    orders = []
+    for order in building.get("work_orders") if isinstance(building.get("work_orders"), list) else []:
+        begin, end = (_when(order.get(key)) for key in ("start_date", "end_date")) if isinstance(order, dict) else (None, None)
+        if begin and end and end > now:  # a finished order takes no slot
+            orders.append({"mine": order.get("player") == account, "hours": round((end - begin).total_seconds() / 3600, 3)})
+    return {"item_hours": heaviest_item_hours(building), "slots": size if type(size) is int and size > 0 else None, "orders": orders}
 
 
 def _require_active() -> None:
@@ -83,25 +122,34 @@ def _require_active() -> None:
 
 
 @router.get("/api/rent-settings")
-def read_rent_settings(request: Request, plots: str, player: str | None = None):
-    """The current settings of up to one page of buildings. A building that could not be read is null."""
+def read_rent_settings(request: Request, plots: str, player: str | None = None, work: bool = False):
+    """The current settings of some buildings. A building that could not be read is null. `work` adds speed and queue."""
     _require_active()
     client_limits.limit(request, "order_market")
-    player_for_request(request, player)
+    account = player_for_request(request, player)
     ids = list(dict.fromkeys(plots.split(",")))
-    if not 1 <= len(ids) <= MAX_BUILDINGS_PER_READ or not all(item.isascii() and item.isdigit() and 0 < int(item) < 10**9 for item in ids):
+    if not 1 <= len(ids) <= (MAX_BUILDINGS_PER_TABLE_READ if work else MAX_BUILDINGS_PER_READ) or not all(item.isascii() and item.isdigit() and 0 < int(item) < 10**9 for item in ids):
         raise HTTPException(status_code=422, detail="Choose valid buildings.")
     client = LandClient(timeout=8, retries=1)
 
-    def read(plot_id: str) -> dict[str, Any] | None:
+    buildings = _read_all(client, ids)
+    answer = {"settings": {plot_id: rent_settings(buildings[plot_id]) for plot_id in ids}}
+    if work:
+        now = datetime.now(timezone.utc)
+        answer["work"] = {plot_id: building_work(buildings[plot_id], account, now) for plot_id in ids if buildings[plot_id]}
+    return JSONResponse(answer, headers={"Cache-Control": "no-store"})
+
+
+def _read_all(client: LandClient, ids: list[Any], workers: int = 6) -> dict[Any, dict[str, Any] | None]:
+    def read(plot_id: Any) -> dict[str, Any] | None:
         try:
-            return rent_settings(client.building(int(plot_id)))
+            return client.building(int(plot_id))
         except Exception as exc:
             logger.warning("rent settings unavailable: %s", type(exc).__name__)
             return None
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        return JSONResponse({"settings": dict(zip(ids, pool.map(read, ids)))}, headers={"Cache-Control": "no-store"})
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return dict(zip(ids, pool.map(read, ids)))
 
 
 def _typical_fee(account: str, building: str) -> int | None:
@@ -142,7 +190,7 @@ def preview_rent_settings(body: dict[str, Any], request: Request, player: str | 
     _require_active()
     client_limits.limit(request, "preview")
     account = player_for_request(request, player)
-    plot = _own_building(request, account, body.get("plot_id"))
+    [plot] = _own_buildings(request, account, [body.get("plot_id")])
     switched_on = isinstance(body.get("settings"), dict) and body["settings"].get("rentable") is True
     client = LandClient(timeout=8, retries=1)
     try:
@@ -163,3 +211,63 @@ def preview_rent_settings(body: dict[str, Any], request: Request, player: str | 
     except LandOpError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return JSONResponse(preview, headers={"Cache-Control": "no-store"})
+
+
+def settings_groups(changes: dict[int, dict[str, Any]]) -> list[tuple[list[int], dict[str, Any]]]:
+    """Buildings that get the same changes share one operation. The largest group comes first."""
+    groups: dict[tuple, list[int]] = {}
+    for plot_id, change in changes.items():
+        groups.setdefault(tuple(sorted(change.items())), []).append(plot_id)
+    ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), str(item[0])))
+    return [(sorted(plots)[at:at + MAX_PLOTS_PER_SETTINGS_OP], dict(change)) for change, plots in ordered
+            for at in range(0, len(plots), MAX_PLOTS_PER_SETTINGS_OP)]
+
+
+@router.post("/api/rent-settings/bulk-preview")
+def preview_bulk_rent_settings(body: dict[str, Any], request: Request, player: str | None = None):
+    """Read every chosen building again and build the next approval. `approvals` says how many the whole change takes."""
+    _require_active()
+    client_limits.limit(request, "preview")
+    account = player_for_request(request, player)
+    wanted = body.get("buildings")
+    if not isinstance(wanted, list) or not 1 <= len(wanted) <= MAX_BULK_BUILDINGS or not all(isinstance(item, dict) for item in wanted):
+        raise HTTPException(status_code=422, detail=f"Choose 1 to {MAX_BULK_BUILDINGS} buildings.")
+    ids = [item.get("plot_id") for item in wanted]
+    plots = dict(zip(ids, _own_buildings(request, account, ids)))
+    if len(plots) != len(ids):
+        raise HTTPException(status_code=422, detail="Choose every building once.")
+    client = LandClient(timeout=8, retries=1)
+    now = {plot_id: rent_settings(building) for plot_id, building in _read_all(client, ids).items()}
+    unread = [plot_id for plot_id in ids if now[plot_id] is None]
+    moved = {plot_id: now[plot_id] for plot_id, item in zip(ids, wanted) if now[plot_id] is not None and now[plot_id] != item.get("seen")}
+    changes = {}
+    for plot_id, item in zip(ids, wanted):
+        if now[plot_id] is not None and plot_id not in moved:
+            change = changed_settings(item.get("settings"), now[plot_id])
+            if change:
+                changes[plot_id] = change
+
+    def delegated(plot_id: int) -> bool | None:
+        try:
+            return _has_delegated_workers(client, str(plots[plot_id].get("deed_uid")))
+        except Exception as exc:
+            logger.warning("delegated worker check failed: %s", type(exc).__name__)
+            return None
+
+    opening = [plot_id for plot_id, change in changes.items() if change.get("rentable") is True]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        blocked = dict(zip(opening, pool.map(delegated, opening)))
+    unread += [plot_id for plot_id, answer in blocked.items() if answer is None]
+    delegating = [plot_id for plot_id, answer in blocked.items() if answer]
+    if unread or moved or delegating:  # nothing is handed out while any building is not as reviewed
+        return JSONResponse({"unread": unread, "changed": moved, "delegated": delegating}, headers={"Cache-Control": "no-store"})
+    groups = settings_groups(changes)
+    if not groups:
+        raise HTTPException(status_code=409, detail="These buildings already have these settings.")
+    first = groups[:MAX_GROUPS_PER_APPROVAL]
+    try:
+        preview = build_bulk_rent_settings_preview(account, [(group, {FIELDS[name]: value for name, value in change.items()}) for group, change in first])
+    except LandOpError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse({**preview, "plots": [plot_id for group, _change in first for plot_id in group],
+                         "approvals": math.ceil(len(groups) / MAX_GROUPS_PER_APPROVAL)}, headers={"Cache-Control": "no-store"})

@@ -41,9 +41,9 @@ def test_work_order_queue_reads_each_page_for_the_same_plot(monkeypatch):
         return SimpleNamespace(data={"status": "success", "data": {"total_count": 51, "orders": orders}})
 
     monkeypatch.setattr(client.transport, "get_json", get_json)
-    assert len(client.building_work_orders("player0007", 123)) == 51
+    assert len(client.building_work_orders("player0008", 123)) == 51
     assert urls == [
-        {"player": ["player0007"], "plot_id": ["123"], "limit": ["50"], "offset": [str(offset)]}
+        {"player": ["player0008"], "plot_id": ["123"], "limit": ["50"], "offset": [str(offset)]}
         for offset in (0, 50)
     ]
 
@@ -70,7 +70,7 @@ def test_work_order_queue_rejects_another_plots_rows(monkeypatch):
         data={"status": "success", "data": {"orders": [{"plot_id": 456}]}},
     ))
     with pytest.raises(SchemaError, match="Invalid live work order response"):
-        client.building_work_orders("player0007", 123)
+        client.building_work_orders("player0008", 123)
 
 
 def test_account_order_list_keeps_work_in_progress_but_claim_preview_only_returns_ready(monkeypatch):
@@ -333,7 +333,7 @@ def test_work_order_claim_can_close_before_wallet_and_finish_in_background_after
     result = run_in_module_context(r"""
     (async () => {
       const M = harvestModalState;
-      CURRENT_PLAYER = 'player0007';
+      CURRENT_PLAYER = 'player0008';
       const order = {work_order_id: 1, status: 1, item_symbol: 'IBAR'};
       const operations = [['custom_json', {id: 'sm_claim_work_orders'}]];
       walletReady = () => true;
@@ -398,7 +398,7 @@ def test_opening_the_work_orders_always_reads_the_game_and_never_shows_an_earlie
     result = run_in_module_context(r"""
     (async () => {
       const M = harvestModalState, check = (ok, text) => { if (!ok) throw Error(text); };
-      CURRENT_PLAYER = 'player0007'; render = () => {}; document.getElementById = () => null; setReadyOrderCount = () => {}; prepareOrderScreen = () => {};
+      CURRENT_PLAYER = 'player0008'; render = () => {}; document.getElementById = () => null; setReadyOrderCount = () => {}; prepareOrderScreen = () => {};
       let answers = [], urls = [];
       fetch = url => new Promise((resolve, reject) => { urls.push(url); answers.push({
         orders: list => resolve({ ok: true, json: async () => ({ orders: list }) }), fail: () => reject(Error('offline')) }); });

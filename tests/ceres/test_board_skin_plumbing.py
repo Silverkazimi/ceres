@@ -8,7 +8,7 @@ import pytest
 from ceres.board import _skin_by_asset_ref, _worker_row, project_board, project_single_plot
 
 
-REAL_SNAPSHOT = Path.home() / ".ceres" / "snapshots" / "land-player0007-latest.json"
+REAL_SNAPSHOT = Path.home() / ".ceres" / "snapshots" / "land-player0008-latest.json"
 
 
 def _snapshot_skins(report):

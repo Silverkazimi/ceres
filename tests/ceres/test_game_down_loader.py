@@ -56,7 +56,7 @@ window.scrollTo = () => {};
 """
 
 WITH_PLAYER = (
-    "window.location.search = '?player=player0007';"
+    "window.location.search = '?player=player0008';"
     " context.history = {replaceState() {}};"
     " document.documentElement.classList = {add() {}, remove() {}, toggle() {}, contains() { return false; }};"
 )
@@ -96,7 +96,7 @@ def test_failed_503_read_reaches_the_status_payload(monkeypatch):
 
     events = []
     monkeypatch.setattr(capture, "_capture_quick_body", boom)
-    capture._run_capture_body(None, "player0007", "quick", lambda event, **fields: events.append((event, fields)))
+    capture._run_capture_body(None, "player0008", "quick", lambda event, **fields: events.append((event, fields)))
     assert events[-1][0] == "failed" and events[-1][1]["outcome"] == {"code": "game_unavailable"}
 
 

@@ -77,7 +77,7 @@ def _capture(tmp_path: Path, history):
         cache=JsonCache(tmp_path),
         min_delay=0.0,
         concurrency=1,
-    ).capture("player0007")
+    ).capture("player0008")
 
 
 def _history():

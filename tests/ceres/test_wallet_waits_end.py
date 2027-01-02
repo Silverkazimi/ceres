@@ -25,7 +25,7 @@ def _stamp(when):
 
 def _sale(monkeypatch, sold=SOLD):
     expected = operations.sell(PLAYER, "", "SPS", 5, 30, "2.5")["payload"]
-    effects = {"external_swap_required": True, "pending_swap_id": 777, "pending_external_amount": 5, "external_transfer_account": "player0025", "resource": "SPS"}
+    effects = {"external_swap_required": True, "pending_swap_id": 777, "pending_external_amount": 5, "external_transfer_account": "player0026", "resource": "SPS"}
     monkeypatch.setattr(lp_routes, "lookup_trx_info", lambda getter, trx: {**_info(TX, expected, effects), "created_date": _stamp(sold) + ".000Z"})
     monkeypatch.setattr(bridge, "settle", lambda *args, **kwargs: {"state": "settling"})
     return {"tx_id": TX, "nonce": expected["n"], "kind": "swap_sell", "expected_payload": expected, "resolve": True}
@@ -125,7 +125,7 @@ def pool_history(monkeypatch):
     return reads, windows
 
 
-STEP = {"game_result": {"result": {"data": {"external_transfer_account": "player0025"}}}}
+STEP = {"game_result": {"result": {"data": {"external_transfer_account": "player0026"}}}}
 
 
 def test_an_old_payment_is_found_by_its_date(pool_history):
@@ -158,13 +158,13 @@ def test_a_search_that_ran_out_of_time_goes_on_where_it_stopped(pool_history, mo
 def test_a_search_that_does_not_reach_the_date_says_so(pool_history, monkeypatch):
     """Review 2026-12-27: after its last turn it read a page far from the date and answered "no payment"."""
     monkeypatch.setattr(bridge, "range", lambda n: [] if n == 17 else range(n), raising=False)
-    monkeypatch.setattr(bridge, "_DATED", {"player0025": {9000: SOLD + timedelta(days=1)}})
+    monkeypatch.setattr(bridge, "_DATED", {"player0026": {9000: SOLD + timedelta(days=1)}})
     with pytest.raises(bridge.routing.RoutingError):
         bridge.settle_at(PLAYER, STEP, SOLD)
 
 
 def test_remembered_rows_that_contradict_each_other_are_forgotten(pool_history, monkeypatch):
-    monkeypatch.setattr(bridge, "_DATED", {"player0025": {9000: SOLD - timedelta(days=1), 500: SOLD + timedelta(days=1)}})
+    monkeypatch.setattr(bridge, "_DATED", {"player0026": {9000: SOLD - timedelta(days=1), 500: SOLD + timedelta(days=1)}})
     with pytest.raises(bridge.routing.RoutingError):
         bridge.settle_at(PLAYER, STEP, SOLD)
     assert bridge.settle_at(PLAYER, STEP, SOLD)["bridge_transaction_id"] == PAID
@@ -174,7 +174,7 @@ def test_a_payment_that_never_came_ends_the_search(monkeypatch):
     monkeypatch.setattr(bridge, "_DATED", {})
     monkeypatch.setattr(bridge, "_history", lambda account, cursor: [[0, {"timestamp": _stamp(SOLD)}], [50, {"timestamp": _stamp(SOLD + timedelta(days=1))}]])
     monkeypatch.setattr(bridge, "settle", lambda *args, **kwargs: {"state": "settling"})
-    step = {"game_result": {"result": {"data": {"external_transfer_account": "player0025"}}}}
+    step = {"game_result": {"result": {"data": {"external_transfer_account": "player0026"}}}}
     assert bridge.settle_at(PLAYER, step, SOLD)["state"] == "settling"
 
 

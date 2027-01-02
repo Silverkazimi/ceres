@@ -7,6 +7,7 @@ import { requestBroadcastThroughGate } from './broadcast-gate.js';
 import { plotBadgeHtml } from './checkout.js';
 import { esc, num } from './format.js';
 import { cardColumns } from './order-catalogue.js';
+import { bulkActions, bulkChange, bulkPageSize, bulkStep, bulkWalletChanged, closeBulk, openBulk } from './rent-bulk.js';
 import { confirmAction, registerReview } from './shared-confirmer.js';
 import { stageToast } from './staging.js';
 import { buildStepScreen, outcomeHtml, stepScreenStyles } from './step-screen.js';
@@ -62,7 +63,8 @@ function pickStep() {
     if (!settings) return 'Not readable now';
     return settings.rentable ? `<span class="is-good">For rent at ${num(settings.fee / 10, 1)}%</span>` : 'Not for rent';
   };
-  return { ...head, body: `<div class="os-items" style="--columns:${cardColumns(shown.length)}">${shown.map(row => `<button type="button" class="ceres-btn ceres-btn--choice os-item" data-control-density="comfortable" data-os-pick data-os-building="${esc(row.plot_id)}">${art(row)}<span>${esc(row.building.name)}<span class="os-cost os-place">${badge(row)}${state(row)}</span></span></button>`).join('')}</div>${
+  const many = rows.length > 1 ? `<div class="os-line os-filters">${button('many', 'Change many buildings')}${button('tiny', 'Stop tiny orders')}</div>` : '';
+  return { ...head, body: `${many}<div class="os-items" style="--columns:${cardColumns(shown.length)}">${shown.map(row => `<button type="button" class="ceres-btn ceres-btn--choice os-item" data-control-density="comfortable" data-os-pick data-os-building="${esc(row.plot_id)}">${art(row)}<span>${esc(row.building.name)}<span class="os-cost os-place">${badge(row)}${state(row)}</span></span></button>`).join('')}</div>${
     pages > 1 ? `<div class="os-line">${R.page ? button('page-back', 'Previous buildings') : ''}<span role="status">Page ${R.page + 1} of ${pages}</span>${R.page < pages - 1 ? button('page-next', 'Next buildings') : ''}</div>` : ''}` };
 }
 const pageRows = () => ownBuildings().slice(R.page * CARDS_PER_PAGE, (R.page + 1) * CARDS_PER_PAGE);
@@ -280,9 +282,26 @@ async function savedInGame(plotId, wanted) {
 // Showing a step
 
 const STEPS = { pick: pickStep, settings: settingsStep, sign: signStep };
+// The list of all buildings is a step of this screen too; rent-bulk.js draws it.
+function toMany(tiny) {
+  serial += 1;
+  Object.assign(R, { step: 'many', row: null, signing: null, error: '' });
+  openBulk({ overlay: overlayElement(), player: R.player, rows: ownBuildings(), render, shown: () => R.step === 'many' && isOpen() && R.player === account(), leave: toPick }, tiny);
+  showStep();
+}
 
 function render() {
   if (!isOpen()) return;
+  if (R.step === 'many') {
+    const view = bulkStep();
+    part('#rent-settings-title').textContent = view.title;
+    part('[data-os-text]').innerHTML = view.text;
+    part('[data-os-back]').innerHTML = view.back ? button('back', 'Back') : '';
+    part('.os-main').innerHTML = view.body;
+    view.ready?.();
+    if (!overlayElement().contains(document.activeElement)) part('#rent-settings-title').focus();
+    return;
+  }
   const { title, text, body } = STEPS[R.step]();
   const number = Object.keys(STEPS).indexOf(R.step) + (R.only ? 0 : 1);
   const locked = Boolean(R.signing?.busy || R.signing?.sent);
@@ -306,6 +325,8 @@ function toPick() {
 
 const ACTIONS = {
   close: closeRentSettings,
+  many: () => toMany(false),
+  tiny: () => toMany(true),
   back: () => {
     if (R.step === 'settings') { toPick(); return; }
     serial += 1;
@@ -325,6 +346,7 @@ const ACTIONS = {
 function onClick(event) {
   const chosen = event.target.closest('button:not(:disabled)')?.dataset;
   if (!chosen) return;
+  if (R.step === 'many' && chosen.osAction !== 'close') { bulkActions(chosen); return; }
   if (chosen.osBuilding) openBuilding(ownBuildings().find(row => String(row.plot_id) === chosen.osBuilding));
   else if (chosen.osAction && chosen.osAction !== 'next') ACTIONS[chosen.osAction]();
 }
@@ -334,6 +356,7 @@ function onSubmit(event) {
 }
 function onChange(event) {
   const name = event.target.dataset.os;
+  if (R.step === 'many') { bulkChange(event); return; }
   if (name === 'free') { if (event.type === 'change') { R.free = event.target.checked; render(); part('[data-os="free"]')?.focus(); } return; }
   if (!R.form || !(name in R.form)) return;
   R.form[name] = event.target.valueAsNumber;
@@ -347,6 +370,7 @@ export function closeRentSettings() {
   const overlay = overlayElement();
   if (!overlay || overlay.hidden) return;
   overlay.hidden = true;
+  closeBulk();
   document.documentElement.classList.remove('ceres-order-screen-open');
   if (returnFocus?.isConnected) returnFocus.focus();
   returnFocus = null;
@@ -362,7 +386,8 @@ export async function openRentSettings(row = null) {
   Object.assign(R, { player: account(), only: Boolean(row) });
   if (!overlayElement()) {
     buildStepScreen('rent-settings', { onClose: closeRentSettings, onClick, onSubmit, onChange });
-    window.addEventListener('ceres:wallet-changed', () => { if (R.step === 'sign' && !R.signing) render(); });
+    window.addEventListener('ceres:wallet-changed', () => { if (R.step === 'many') bulkWalletChanged(); else if (R.step === 'sign' && !R.signing) render(); });
+    window.addEventListener('resize', () => { if (R.step === 'many' && isOpen()) bulkPageSize(); });
   }
   overlayElement().hidden = false;
   document.documentElement.classList.add('ceres-order-screen-open');

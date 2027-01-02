@@ -2430,7 +2430,7 @@ def test_changes_signs_workers_beside_an_upgrade_that_lacks_resources(width, rep
             async def preview(route):
                 sent.append(route.request.post_data_json)
                 operation = ["custom_json", {"id": "sm_land_operation", "json": "{}"}]
-                await route.fulfill(json={"account": "player0007", "key_tier": "Posting", "chunks": [{"operations": [operation]}]})
+                await route.fulfill(json={"account": "player0008", "key_tier": "Posting", "chunks": [{"operations": [operation]}]})
 
             await fixture.page.route("**/api/op-preview*", preview)
             await fixture.module("staging", """(m, uid) => {
@@ -2545,7 +2545,7 @@ def test_changes_show_construction_art_outputs_and_short_dates(width, report, de
             await fixture.page.route(f"**/api/plots/{uid}/expand*", lambda route: route.fulfill(json=completed))
             operation = ["custom_json", {"id": "sm_land_feed_worker", "json": '{"deed_uid":"eos-0008"}'}]
             await fixture.page.route(f"**/api/plots/{uid}/worksite-preview*", lambda route: route.fulfill(json={
-                "kind": "worksite_completion", "account": "player0007", "grain_cost": 25,
+                "kind": "worksite_completion", "account": "player0008", "grain_cost": 25,
                 "chunks": [{"operations": [operation]}],
             }))
             await fixture.page.route("**/api/confirm/review*", lambda route: route.fulfill(json={

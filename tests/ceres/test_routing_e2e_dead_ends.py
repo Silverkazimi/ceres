@@ -1,4 +1,4 @@
-"""Guards for the routing dead ends reproduced on player0007 on 2026-09-28.
+"""Guards for the routing dead ends reproduced on player0008 on 2026-09-28.
 
 1. A wallet that refuses before signing (Keychain Cancel, 2-minute signing timeout) left the bundle
    attached to a transaction id that was never signed, so the run could only end "unknown" and every

@@ -133,7 +133,7 @@ BADGE_META = badge_meta_projection()
 
 # Mythic ranks ABOVE legendary ( board-fix batch: mythic is rarer than
 # legendary -- observed live on player0001's 2 kingdom/Keep-Castle plots, absent from
-# player0007's collection). No mythic rarity gem asset exists on the CDN (checked
+# player0008's collection). No mythic rarity gem asset exists on the CDN (checked
 # common/rare/epic/legendary is the full gem set), so mythic renders text-only in
 # the UI (see app.js:rarityGemHtml) rather than a broken <img>; the rank here is
 # independent of that and still needs to sort correctly above legendary.
@@ -595,7 +595,7 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
     # worker_rows (ability_holders, dec, badges, multiplier_parts) still runs exactly
     # as before, since the frontend list/main-table view needs those, just not the
     # raw per-worker identity rows (name/edition/foil/bcx/land_abilities/etc.) that
-    # only the expanded row's worker sub-table renders. Measured against player0007's
+    # only the expanded row's worker sub-table renders. Measured against player0008's
     # 130-plot fully-captured board (2026-08-21): "workers" is 41.6% of total board
     # payload size, the single largest field by a wide margin (next is "capacity" at
     # 7.9%) -- see CHANGELOG.md's entry for the full per-field breakdown.
@@ -673,7 +673,7 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
     # resource-production/food.md, fetched 2026-08-21) states workers consume "Grain
     # at a rate of 0.01 Grain per base production point ... per hour", regardless of
     # what resource the worksite itself produces. `worksite_facts.grain_req_per_hour`
-    # is exactly that hourly rate -- verified against ALL 130 live plots in player0007's
+    # is exactly that hourly rate -- verified against ALL 130 live plots in player0008's
     # account with zero exceptions: grain_req_per_hour == total_base_pp_after_cap *
     # 0.01 * (1 + grain_food_discount + lite_food_discount) (the two known cap
     # residue plots, 7-25-93/7-81-20, only match on base_pp_AFTER_cap, confirming food
@@ -1100,7 +1100,7 @@ def _plot_row(plot: dict[str, Any], workers: list[dict[str, Any]], bonus_by_deed
         # `workers`/`idle_cards` above -- `biome` and `diagnostics` (below) are the
         # only two with ZERO references anywhere in the frontend, list or expanded
         # view alike (confirmed 2026-08-21, not merely "unused in the list"). Measured
-        # against player0026's current bulk-only board: together they're 17.7% of the
+        # against player0027's current bulk-only board: together they're 17.7% of the
         # already-lean per-plot payload (biome 8.1%, diagnostics 9.6%) -- real weight
         # for genuinely dead data. Both stay in the full (non-lean) contract
         # unchanged -- `tests/ceres/test_board_projection.py` still requires the KEYS
@@ -1656,7 +1656,7 @@ def project_board(report: dict[str, Any], details_by_id: dict[int, dict[str, Any
             # `[]` below -- so the frontend's "Idle cards (N)" summary is accurate
             # without shipping the array; `GET /api/idle-cards` fetches the real list
             # lazily, only when that <details> section is actually opened (
-            # board-fix batch). Measured live against `player0007`'s fully-captured
+            # board-fix batch). Measured live against `player0008`'s fully-captured
             # account, 2026-08-21: `idle_cards` alone was 3.04 MB of a 3.4 MB total
             # board payload (89%) -- by a wide margin the single biggest field in the
             # ENTIRE response, bigger than every plot row's own "workers" field
@@ -1686,7 +1686,7 @@ def project_single_plot(report: dict[str, Any], deed_uid: str,
     discarding a complete PlotRow for every OTHER plot in the account) just to read
     ONE row back out -- on a 6,303-plot whale that meant 6,302 wasted `_plot_row()`
     calls per click, each doing real work (ability annotation, DEC calc, badge
-    computation). Measured against player0026 (2026-08-21): `project_board()` on the
+    computation). Measured against player0027 (2026-08-21): `project_board()` on the
     full report takes ~0.37s of CPU for all 6,303 plots; this function does the
     equivalent of ONE of those 6,303 `_plot_row()` calls, not all of them, so it
     stays fast regardless of account size. `workers`/`bonus_assets` are still

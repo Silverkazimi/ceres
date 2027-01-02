@@ -495,8 +495,8 @@ def test_the_review_says_when_less_arrives_or_the_order_takes_longer():
          assert((await review(60, null)).includes('Less than your minimum of 100 arrives'), 'the raised fee costs the minimum');
          assert(!(await review(26, null)).includes('Less than'), 'still enough'); assert(!(await review(25, null)), 'an unread finish is not a later one');
          O.again = { symbol: O.symbol, qty: 110, asked: 100 };
-         assert((await review(25, null)) === 'This order makes 115 instead of 110, so that at least 100 arrives.', `a changed size is announced: ${O.notice}`);
-         const both = await review(60, null); assert(both.includes('makes 115 instead of 110. Less than your minimum of 100 arrives.') && !both.includes('so that at least'), both);
+         assert((await review(25, null)) === 'Less than your minimum of 100 arrives.' && orderBody().qty === 110, `a repeated order keeps its size and says what that costs: ${O.notice}`);
+         assert((await review(60, null)).includes('Less than your minimum of 100 arrives.') && orderBody().qty === 110, 'also when the fee went up');
          O.again.qty = 115; assert(!(await review(25, null)), 'the same size needs no words'); O.again = null;
          products = [{ symbol: 'TBAR', group: 'refined', inputs: [] }];
          Object.assign(O, { dest: 'RB', quantity: 100, picked: { row: { deed_uid: 'd7', region: 'RA' }, gross: 112, hours: 11.2, finish: 11.2 * 3.6e6 } });
@@ -679,12 +679,14 @@ def test_a_repeated_order_whose_building_is_gone_keeps_what_it_brought():
       const size = (rent, region, dest = 'RA') => api.finalAmount({ rental: { plot_id: 1, rent_int: rent, region } }, dest).gross;
       assert(back() === 102.37 && O.net, 'the last fee counts, and the box is ticked');
       assert(size(25, 'RA') === 117, 'the same fee gives the same order');
-      assert(size(50, 'RA') > 117, 'a higher fee needs a larger order for the same amount');
+      assert(size(50, 'RA') === 117, 'a higher fee lowers what arrives; the order keeps its size');
+      assert(size(25, 'RA', 'RB') === 117, 'transport does not change it either');
       back({ dest_region_uid: 'RB' });
       assert(size(25, 'RA', 'RB') === 117, 'the last transport counts too');
       back(); const typed = O.quantity = 50;
       try { api.go('quantity'); } catch { /* no page */ }
       assert(O.quantity === typed, 'what the player typed stays');
+      assert(size(50, 'RA') > size(25, 'RA'), 'a typed minimum is met again by the size of the order');
     """)
 
 
@@ -718,3 +720,48 @@ def test_order_fields_and_amounts():
       assert(size({ rental: { region: 'RA', rent_int: 70 } }, 'RA') === '121 true', 'so does the rental fee');
       O.quantity = NaN; assert(api.orderAmount() === null, 'no number');
     """)
+
+
+def test_what_is_signed_is_the_list_on_the_screen_and_nothing_running_is_ticked_again():
+    source = read_entry_source(STATIC / "order-screen.js")
+    hook = "async function signMany() {"
+    assert source.count(hook) == 1
+    source = source.replace(hook, "globalThis.api = { O: () => O, planRepeats, chosenOrders, rememberMove, repeatResults, signMany, planRest }; " + hook, 1)
+    run_in_module_context(SETUP + r"""(async () => {
+      let clock = Date.parse('2027-01-02T12:00:00Z'); serverNowMs = () => clock; CURRENT_PLAYER = 'alice'; BOARD = { player: 'alice', plots };
+      const offer = (id, more = {}) => ({ plot_id: id, region: 'RA', maintainer: `o${id}`, plot: `1-1-${id}`, start: new Date(clock).toISOString(), unit_hours: .1, queued: 0, queue_size: 4, min_items: 1, max_items: 1e5, max_hours: 720,
+        rentable: true, rent_int: 20, unit_costs: [{ type: 'LR', symbol: 'TIN', qty: 1 }], ...more });
+      const past = (id, more = {}) => ({ id: 100 - id, plot_id: id, symbol: 'TBAR', qty: 100, dest: 'RA', to_region: true, own: false, maintainer: `o${id}`, rent_int: 20, open: 0, offers: [offer(id)], ...more });
+      const O = api.O();
+      const load = earlier => { Object.assign(O, { many: 'repeat', step: 'repeat', player: 'alice', earlier, chosen: null, stock: { RA: { TIN: 1e6 } }, wallet: {}, prices: {} }); api.planRepeats(); return [...O.chosen].join(); };
+      // Two stand-ins that change places with the clock: a redraw must not plan again.
+      load([past(1, { offers: [offer(1, { queued: 4 }), offer(7, { rent_int: 10, unit_hours: .11 }), offer(8, { start: new Date(clock + 9e5).toISOString() })] })]);
+      const shown = api.chosenOrders(O.rows)[0].plotId, planned = O.planned;
+      clock += 36e5; api.repeatResults(); api.repeatResults();
+      let signed = null; newRun = orders => { signed = orders; throw new Error('enough'); }; walletReady = () => true; allConfirmations = () => [];
+      await api.signMany().catch(() => {});
+      assert(signed?.length === 1 && signed[0].plotId === shown && O.planned === planned, 'the drawn row is the signed one');
+      assert(load([past(1), past(2, { open: 1 })]) === '1|TBAR', 'an order that still runs is not ticked');
+      api.rememberMove({ key: '5|TBAR', plotId: '5', symbol: 'TBAR' }, 'alice');
+      assert(load([past(5)]) === '', 'what was just placed is not ticked while the game still lags behind');
+      const real = Date.now; Date.now = () => real() - 20 * 60 * 1000;   // moved twenty minutes ago
+      api.rememberMove({ key: '3|TBAR', plotId: '4', symbol: 'TBAR' }, 'alice');
+      Date.now = real;
+      assert(load([past(4, { id: 50 }), past(3, { id: 40 })]) === '4|TBAR', 'the same order is not ticked at its old and its new building');
+      assert(load([past(4, { id: 50 }), past(3, { id: 60 })]) === '4|TBAR,3|TBAR', 'a newer order at the old building counts again');
+      // Planned again: only the very same earlier orders are ticked, whatever else now stands at that building.
+      let asked = '', answer = [];
+      fetch = async url => { asked += String(url); return { ok: true, json: async () => ({ products: [], orders: answer, stock: { RA: { TIN: 1e6 } }, wallet: {}, prices: {} }) }; };
+      const again = async orders => { answer = orders; asked = ''; O.run = { items: [{ state: 'failed', order: { key: '7|TBAR', earlier: 50 } }] }; api.planRest(); await new Promise(done => setTimeout(done, 20)); return [...O.chosen].join(); };
+      assert(await again([past(7, { id: 99, open: 1 })]) === '' && asked.includes('keep=50') && O.notice.startsWith('1 order is'), `the order just placed is never ticked: ${[...O.chosen]} ${asked}`);
+      assert(await again([past(7, { id: 50, open: 1 })]) === '7|TBAR' && !O.notice, 'the order that is missing comes back');
+      assert(await again([past(7, { id: 50, rent_int: 10 })]) === '', 'a higher fee is the choice of the player');
+      // X takes the last place at building 1, Y stands in at 2. Without X, Y would fall back to building 1 and its higher fee.
+      O.keep = null;
+      const dear = offer(1, { rent_int: 50, queued: 3 }), x = past(1, { id: 9, rent_int: 50, offers: [dear] }), y = past(1, { id: 8, symbol: 'CBAR', offers: [dear, offer(2)] });
+      assert(load([x, y]) === '1|TBAR,1|CBAR' && O.rows[1].order.plotId === '2', 'both fit');
+      O.chosen.delete('1|TBAR'); api.planRepeats();
+      assert([...O.chosen].join() === '', 'the one that became dearer is unticked');
+      O.chosen.add('1|CBAR'); api.planRepeats('1|CBAR'); api.planRepeats();
+      assert([...O.chosen].join() === '1|CBAR' && O.rows[1].raised, 'ticked by hand, it stays');
+    })().catch(error => { setTimeout(() => { throw error; }, 0); });""", entry=STATIC / "order-screen.js", source=source)

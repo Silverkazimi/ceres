@@ -12,7 +12,7 @@ import { confirmAction, confirmationState, registerReview } from './shared-confi
 import { BOARD, BOARD_GENERATION, CURRENT_PLAYER, catalogNotice, noticeMessage, playerQueryAppend, renderNotices } from './board.js';
 import { buildingLevelLabel, esc, fmtSpsPerPp, formatPlotLabel, humanizeInstant, num, regionLabel } from './format.js';
 import { refreshPlotHarvest, serverNowMs, workOrderIconHtml } from './harvest-state.js';
-import { lastWorkOrderQuantity, openMaterialsPlan, readOrderPlans, rememberWorkOrder, rememberWorkOrderQuantity, removeOrderPlan, replaceStagedOrder, saveOrderPlan, stagedOrderSubmission, stagedWorkOrderRoute, updateStagedOrderSubmission } from './order-plans.js';
+import { buildingOrderForm, openMaterialsPlan, readOrderPlans, rememberBuildingOrderForm, rememberWorkOrder, removeOrderPlan, replaceStagedOrder, saveOrderPlan, stagedOrderSubmission, stagedWorkOrderRoute, updateStagedOrderSubmission } from './order-plans.js';
 import { minimumNetFor, orderCosts, orderYield } from './order-cost.js';
 import { forgetWorkOrderQueue, invalidateWorkOrderQueues, refreshWorkOrderQueue, workOrderProgress, workOrderQueue } from './work-order-queue.js';
 import { decorateResourceMentions, resourceIconHtml, territoryCellHtml, territorySlug, tooltipIconPath } from './icons.js';
@@ -663,7 +663,7 @@ function buildingOrdersHtml(row) {
             ${selectable.length ? selectable.map(r => `<option value="${esc(r.symbol)}">${esc(buildingOrderOptionLabel(r.symbol, r.name))}</option>`).join('') : '<option value="">No eligible recipes available</option>'}
           </select></div>
           <div class="ws-order-quantity-row">
-            <label><span data-order-qty-label>Minimum net amount</span><input class="ceres-wide-input" data-control-density="comfortable" type="number" data-order-qty min="0.01" max="100000" step="0.01" value="${BLUEPRINT_SYMBOL.test(selectable[0]?.symbol || '') ? 1 : lastWorkOrderQuantity()}"></label>
+            <label><span data-order-qty-label>Minimum net amount</span><input class="ceres-wide-input" data-control-density="comfortable" type="number" data-order-qty min="0.01" max="100000" step="0.01" value="1"></label>
             <label class="hm-check ws-net-quantity"><input type="checkbox" data-order-target-net checked>Set minimum net amount</label>
           </div>
           <div class="ws-order-regions">
@@ -894,6 +894,37 @@ function initWorksiteControls(overlay, row) {
   });
   updateOrderCosts(overlay, row);
   overlay.querySelectorAll('.csel-trigger').forEach(el => { el.dataset.controlDensity = 'comfortable'; });
+}
+
+// Every building opens with its own settings: what its form was left at, else its own last order.
+function restoreOrderForm(overlay, row) {
+  const last = readOrderPlans().last[row.deed_uid];
+  const form = buildingOrderForm(row.deed_uid) || (last && { symbol: last.symbol, source: last.source_region_uid, dest: last.dest_region_uid, ...asMinimum(row, last) });
+  const recipe = overlay.querySelector('[data-order-symbol]');
+  if (!form || ![...recipe.options].some(option => option.value === form.symbol)) return;
+  for (const [field, value] of [['symbol', form.symbol], ['source', form.source], ['dest', form.dest]]) {
+    const select = overlay.querySelector(`[data-order-${field}]`);
+    if (!value || ![...select.options].some(option => option.value === value)) continue;
+    select.value = value;
+    syncCustomSelect(select);
+  }
+  overlay.querySelector('[data-order-qty]').value = String(form.qty);
+  overlay.querySelector('[data-order-target-net]').checked = form.net;
+}
+function keepOrderForm(overlay, row) {
+  const value = field => overlay.querySelector(`[data-order-${field}]`)?.value;
+  if (row && !orderDraftEditing) rememberBuildingOrderForm(   // changing a staged order is no new habit of the building
+    row.deed_uid, { symbol: value('symbol'), qty: Number(value('qty')), net: overlay.querySelector('[data-order-target-net]')?.checked, source: value('source'), dest: value('dest') });
+}
+// An order as the form shows it: the minimum that arrives, or its size where no minimum stands for exactly that size.
+function asMinimum(row, body) {
+  const blueprint = BLUEPRINT_SYMBOL.test(body.symbol);
+  const options = { blueprint, transported: !blueprint && String(body.dest_region_uid || row.region) !== String(row.region) };
+  const typed = buildingOrderForm(row.deed_uid);
+  // The number the player typed for this same size reads better than the one worked back from it.
+  if (typed?.net && typed.symbol === body.symbol && orderYield(typed.qty, { ...options, targetNet: true })?.gross === Number(body.qty)) return { qty: typed.qty, net: true };
+  const minimum = minimumNetFor(Number(body.qty), options);
+  return { qty: minimum ?? body.qty, net: minimum !== null };
 }
 
 function keychainReady() {
@@ -1262,7 +1293,7 @@ function ensureWorksiteModalOverlay() {
       const button = event.target.closest('[data-order-sign]');
       if (button.disabled) return;
       const quantity = overlay.querySelector('[data-order-qty]');
-      if (quantity && !BLUEPRINT_SYMBOL.test(quantity.dataset.recipe || '')) rememberWorkOrderQuantity(quantity.valueAsNumber);
+      if (quantity) keepOrderForm(overlay, row);
       const result = updateOrderCosts(overlay, row);
       if (!result) return;
       overlay.dataset.orderSigning = 'true';
@@ -1341,8 +1372,16 @@ function ensureWorksiteModalOverlay() {
         quantity.value = '1';
         overlay.querySelector('[data-order-target-net]').checked = true;
       } else if (BLUEPRINT_SYMBOL.test(quantity.dataset.recipe || '')) {
-        quantity.value = String(lastWorkOrderQuantity());
+        quantity.value = '1';
       }
+    }
+    if (event.target.matches('[data-order-target-net]')) {
+      // The box changes what the number means, never the size of the order.
+      const row = worksiteModalRow(overlay), quantity = overlay.querySelector('[data-order-qty]'), net = event.target.checked;
+      const options = { blueprint: BLUEPRINT_SYMBOL.test(quantity.dataset.recipe || ''), transported: String(overlay.querySelector('[data-order-dest]').value || row?.region) !== String(row?.region) };
+      const size = orderYield(quantity.valueAsNumber, { ...options, targetNet: !net })?.gross;
+      const minimum = size && net ? minimumNetFor(size, options) : null;
+      if (size) { quantity.value = String(minimum ?? size); event.target.checked = minimum !== null; }   // some blueprint sizes have no exact minimum
     }
     if (event.target.matches('[data-building-mode], [data-building-tc], [data-building-box], [data-building-specialization], [data-order-symbol], [data-order-qty], [data-order-target-net], [data-order-use-tc], [data-order-tc], [data-order-source], [data-order-dest]')) {
       BUILDING_ACTION_REVIEW = null;
@@ -1350,6 +1389,7 @@ function ensureWorksiteModalOverlay() {
       const funding = overlay.querySelector('[data-building-dec-funding]');
       if (funding) funding.replaceChildren();
       updateOrderCosts(overlay, worksiteModalRow(overlay));
+      if (event.target.matches('[data-order-symbol], [data-order-qty], [data-order-target-net], [data-order-source], [data-order-dest]')) keepOrderForm(overlay, worksiteModalRow(overlay));
       if (BUILDING_MODE !== 'place') overlay.querySelectorAll('[data-building-sign], [data-order-sign]').forEach(el => {
         el.disabled = true;
         if (el.matches('[data-building-sign]') && worksiteModalRow(overlay)?.building) el.hidden = true;
@@ -1370,9 +1410,7 @@ function ensureWorksiteModalOverlay() {
   });
   overlay.addEventListener('input', event => {
     if (!event.target.matches('[data-order-qty], [data-order-tc]')) return;
-    if (event.target.matches('[data-order-qty]') && !BLUEPRINT_SYMBOL.test(event.target.dataset.recipe || '')) {
-      rememberWorkOrderQuantity(event.target.valueAsNumber);
-    }
+    if (event.target.matches('[data-order-qty]')) keepOrderForm(overlay, worksiteModalRow(overlay));
     BUILDING_ACTION_REVIEW = null;
     BUILDING_REVIEW_TOKEN += 1;
     updateOrderCosts(overlay, worksiteModalRow(overlay));
@@ -2119,6 +2157,8 @@ async function refreshSavedSpecialties(row, overlay, openId) {
   if (!building?.can_specialize || Array.isArray(building.specializations) || boardPlanningActive()) return;
   const current = () => openId === worksiteOpenId && !overlay.hidden
     && worksiteModalRow(overlay)?.building === building;
+  const formState = () => [...overlay.querySelectorAll('[data-order-symbol], [data-order-qty], [data-order-target-net], [data-order-source], [data-order-dest]')].map(el => `${el.value}|${el.checked}`).join();
+  const opened = formState();
   const note = overlay.querySelector('[data-building-preview-note]');
   if (overlay.dataset.screen === 'orders' && note) note.textContent = 'Checking saved specializations…';
   try {
@@ -2130,7 +2170,10 @@ async function refreshSavedSpecialties(row, overlay, openId) {
         || !Array.isArray(refreshed.specializations)) throw new Error('Saved specializations are unavailable.');
     building.specializations = refreshed.specializations;
     if (note?.textContent === 'Checking saved specializations…') note.textContent = '';
+    const untouched = formState() === opened;
     renderWorksiteModalBody(row);
+    // Only now are the recipes known, so only now can the building get its remembered order back.
+    if (untouched && !orderDraftId && overlay.querySelector('[data-order-qty]')) { restoreOrderForm(overlay, row); updateOrderCosts(overlay, row); }
   } catch {
     if (!current()) return;
     const status = overlay.querySelector('[data-specialties-status]') || note;
@@ -2201,6 +2244,7 @@ export async function openWorksiteModal(row, { screen = 'structure' } = {}) {
   overlay.querySelector('.worksite-modal-sub').textContent = screen !== 'orders' && row.building ? (row.terrain || '') : worksiteSubtitleText(row);
   overlay.querySelector('.worksite-modal-body').innerHTML = worksiteBodyForMode(row);
   initWorksiteControls(overlay, row);
+  if (overlay.querySelector('[data-order-qty]')) { restoreOrderForm(overlay, row); updateOrderCosts(overlay, row); }
   applyPlanningModalMode(overlay);
   retryBackgroundLayers(overlay);
   // the SPS tile fills in its SPS/hr once the pool rate arrives; never blocks the open.
@@ -2221,10 +2265,8 @@ export async function openWorksiteModal(row, { screen = 'structure' } = {}) {
 
 // "Set minimum net amount" is always preselected: an earlier order shows what it brings, and its size stays the same.
 function fillWorkOrderForm(overlay, row, body, savedMinimum = null) {
-  const blueprint = BLUEPRINT_SYMBOL.test(body.symbol);
-  const minNet = savedMinimum ?? minimumNetFor(Number(body.qty), { blueprint,
-    transported: !blueprint && String(body.dest_region_uid || row.region) !== String(row.region) });
-  for (const [field, value] of Object.entries({ symbol: body.symbol, qty: minNet ?? body.qty, tc: body.time_crystals || 0,
+  const { qty, net } = savedMinimum === null ? asMinimum(row, body) : { qty: savedMinimum, net: true };
+  for (const [field, value] of Object.entries({ symbol: body.symbol, qty, tc: body.time_crystals || 0,
     source: body.source_region_uid || row.region, dest: BLUEPRINT_SYMBOL.test(body.symbol) ? row.region : body.dest_region_uid || row.region })) {
     const input = overlay.querySelector(`[data-order-${field}]`);
     if (!input) continue;
@@ -2234,7 +2276,7 @@ function fillWorkOrderForm(overlay, row, body, savedMinimum = null) {
     input.value = value ?? '';
     if (input.options) syncCustomSelect(input);
   }
-  overlay.querySelector('[data-order-target-net]').checked = minNet !== null;
+  overlay.querySelector('[data-order-target-net]').checked = net;
   overlay.querySelector('[data-order-use-tc]').checked = Number(body.time_crystals) > 0;
   updateOrderCosts(overlay, row);
 }

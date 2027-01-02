@@ -9,7 +9,7 @@ def test_client_hydrates_retries_and_preserves_failures():
     fn = source[source.index("async function checkPlans(plans) {"):source.index("// phase 4")]
     script = """
 const assert = require('node:assert/strict');
-let CURRENT_PLAYER='player0007', BOARD={player:'player0007',generated_at:'old'};
+let CURRENT_PLAYER='player0008', BOARD={player:'player0008',generated_at:'old'};
 let calls=[], mode='ok', checked=0;
 function playerQueryAppend(url){return url+'?player='+CURRENT_PLAYER;}
 async function adoptLatestCapture(){calls.push('adopt');BOARD.generated_at='new';}
@@ -37,9 +37,9 @@ async function fetch(url, options){
  mode='collection';checked=0;calls=[];
  verdict=await checkPlans([]);
  assert.equal(verdict[0].verdict,'ok');
- assert.deepEqual(calls,['/api/stage-plans/check?player=player0007','adopt','/api/stage-plans/check?player=player0007']);
+ assert.deepEqual(calls,['/api/stage-plans/check?player=player0008','adopt','/api/stage-plans/check?player=player0008']);
  for(const scenario of ['failed','switch','incomplete']){
-  mode=scenario;checked=0;calls=[];CURRENT_PLAYER='player0007';
+  mode=scenario;checked=0;calls=[];CURRENT_PLAYER='player0008';
   await assert.rejects(checkPlans([]));
   if(scenario==='failed' || scenario==='switch') assert.equal(checked,1);
   if(scenario==='incomplete') assert.equal(checked,3);
@@ -54,7 +54,7 @@ async function fetch(url, options){
 def test_early_account_sync_leaves_the_staged_building_until_full_board_restore():
     result = run_in_module_context(r"""
 (async () => {
-  CURRENT_PLAYER = 'player0007';
+  CURRENT_PLAYER = 'player0008';
   const deedUid = 'furnace-test-deed';
   const build = {deed_uid:deedUid, kind:'building', target:'furnace', targetLabel:'Blast Furnace · level 1',
     level:1, building:{name:'Blast Furnace', slots_total:10},
@@ -80,13 +80,13 @@ def test_early_account_sync_leaves_the_staged_building_until_full_board_restore(
     null,
     {player:CURRENT_PLAYER, plots:[]},
     {player:CURRENT_PLAYER, generated_at:'capture-1', partial:true, plots:[{deed_uid:'different-deed'}]},
-    {player:'player0015', generated_at:'capture-1', plots:[]},
+    {player:'player0016', generated_at:'capture-1', plots:[]},
   ]) {
     BOARD = board;
     await restoreStagePlans();
     await persistStagePlans();
     if (checks || warnings.length || JSON.stringify([...__atlas.changes]) !== encoded
-        || localStorage.getItem('ceres:stage-plan-unrestored:v1:player0007')) {
+        || localStorage.getItem('ceres:stage-plan-unrestored:v1:player0008')) {
       throw Error('Early restore checked or removed the saved plan: ' + JSON.stringify(warnings));
     }
   }
@@ -107,7 +107,7 @@ def test_early_account_sync_leaves_the_staged_building_until_full_board_restore(
 def test_saved_changes_retry_automatically_and_only_restore_verified_moves():
     run_in_module_context(r"""
     (async () => {
-      CURRENT_PLAYER = 'player0007';
+      CURRENT_PLAYER = 'player0008';
       const mill = {deed_uid: 'mill', workers: []};
       BOARD = {player: CURRENT_PLAYER, generated_at: 'capture', plots: [mill]};
       const plan = index => ({deed_uid: 'mill', group_id: 'worker', slot_index: index, action: 'stake', asset_ref: 'worker-' + index});

@@ -12,7 +12,7 @@ from ceres.config import CeresConfig
 
 @pytest.fixture
 def client(tmp_path) -> TestClient:
-    return TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0007")))
+    return TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0008")))
 
 
 def _forbid_scan(monkeypatch):

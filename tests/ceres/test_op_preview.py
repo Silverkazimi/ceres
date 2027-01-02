@@ -48,7 +48,7 @@ def _report() -> dict:
         }],
         "cards": [{
             "asset_ref": "new-ref", "uid": "CARD-NEW",
-            "facts": {"uid": "CARD-NEW", "player": "player0007", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
+            "facts": {"uid": "CARD-NEW", "player": "player0008", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
         }],
         "bonus_assets": [],
         "unassigned_items": {},
@@ -96,7 +96,7 @@ def test_worker_with_unknown_slot_refuses_before_signing(slot_state):
         build_preview(report, [{
             "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
             "asset_ref": "new-ref", "slot_index": 0,
-        }], account="player0007")
+        }], account="player0008")
     error = caught.value.errors[0]
     assert error["notice"]["code"] == "worker_slot_unknown"
     assert error["reason"] == "worker slot occupancy is unknown after expanding the plot; refusing rather than guessing"
@@ -114,7 +114,7 @@ def test_known_worker_slot_refuses_taken_and_allows_free():
         build_preview(report, [{
             "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
             "asset_ref": "new-ref", "slot_index": 0,
-        }], account="player0007")
+        }], account="player0008")
     assert caught.value.errors[0]["notice"]["code"] == "worker_slot_taken"
     assert caught.value.errors[0]["reason"] == "worker slot(s) already occupied in the current snapshot: [1]"
     assert caught.value.errors[0]["notice"]["message"] == "The worker slot you chose is already occupied. Choose a different slot."
@@ -122,7 +122,7 @@ def test_known_worker_slot_refuses_taken_and_allows_free():
     free = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
         "asset_ref": "new-ref", "slot_index": 1,
-    }], account="player0007")
+    }], account="player0008")
     assert free["operation_count"] == 1
 
 
@@ -143,12 +143,12 @@ def test_uncertain_worker_claim_expands_only_that_deed_once_and_rechecks_slots(m
     result = build_preview(
         report,
         [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 1}],
-        account="player0007",
+        account="player0008",
         config=config,
     )
 
     assert result["operation_count"] == 1
-    assert calls == [(config, "player0007", "deed-1", False)]
+    assert calls == [(config, "player0008", "deed-1", False)]
 
 
 def test_worker_slot_expand_failure_stays_fail_closed(monkeypatch):
@@ -165,7 +165,7 @@ def test_worker_slot_expand_failure_stays_fail_closed(monkeypatch):
         build_preview(
             report,
             [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0}],
-            account="player0007",
+            account="player0008",
             config=object(),
         )
 
@@ -187,7 +187,7 @@ def test_residual_worker_count_mismatch_has_its_own_refusal(monkeypatch):
         build_preview(
             report,
             [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 1}],
-            account="player0007",
+            account="player0008",
             config=object(),
         )
 
@@ -226,7 +226,7 @@ def test_expansion_refreshes_bulk_worker_count_and_refuses_only_slot_six(monkeyp
         build_preview(
             report,
             [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 5}],
-            account="player0007",
+            account="player0008",
             config=object(),
         )
 
@@ -247,8 +247,8 @@ def test_repreview_reads_the_deed_live_every_time(monkeypatch):
     monkeypatch.setattr(capture_mod, "read_plots_live", _as_live_read(expand))
     move = [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 1}]
 
-    build_preview(report, move, account="player0007", config=object())
-    build_preview(report, move, account="player0007", config=object())
+    build_preview(report, move, account="player0008", config=object())
+    build_preview(report, move, account="player0008", config=object())
     assert calls == [("deed-1", False), ("deed-1", False)]
 
 
@@ -260,7 +260,7 @@ def test_missing_worker_count_refuses_after_expansion(monkeypatch):
         build_preview(
             report,
             [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 1}],
-            account="player0007",
+            account="player0008",
             config=object(),
         )
 
@@ -279,7 +279,7 @@ def test_missing_worker_count_on_source_deed_does_not_permit_capacity_fallback()
         build_preview(
             report,
             [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "old-ref", "slot_index": 0}],
-            account="player0007",
+            account="player0008",
         )
 
     # A worker staked on another deed can no longer move straight across: it must go through the unstake
@@ -305,7 +305,7 @@ def test_worker_slot_unknown_and_taken_have_distinct_payload_messages():
             build_preview(report, [{
                 "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
                 "asset_ref": "new-ref", "slot_index": 0,
-            }], account="player0007")
+            }], account="player0008")
         except PreviewValidationError as caught:
             notice = caught.errors[0]["notice"]
             messages.append((notice["code"], notice["message"]))
@@ -328,7 +328,7 @@ def test_quick_capture_roster_coverage_refuses_unknown_occupancy(roster):
     quick_worker = normalize_collection_worker({
         "uid": "QUICK-CARD",
         "card_detail_id": 49,
-        "player": "player0007",
+        "player": "player0008",
         "stake_ref_uid": "deed-1",
         "delegated_to": None,
         "rental_type": None,
@@ -344,7 +344,7 @@ def test_quick_capture_roster_coverage_refuses_unknown_occupancy(roster):
         build_preview(report, [{
             "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
             "asset_ref": "new-ref", "slot_index": 0,
-        }], account="player0007")
+        }], account="player0008")
     assert caught.value.errors[0]["notice"]["code"] == ("worker_slot_unknown" if roster == "quick" else "worker_count_mismatch")
     expected_reason = (
         "worker slot occupancy is unknown after expanding the plot; refusing rather than guessing"
@@ -366,7 +366,7 @@ def test_runi_is_subtracted_from_bulk_worker_count_before_slot_comparison():
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
         "asset_ref": "new-ref", "slot_index": 1,
-    }], account="player0007")
+    }], account="player0008")
     assert result["operation_count"] == 1
 
 
@@ -379,7 +379,7 @@ def test_ended_stake_ref_on_real_card_does_not_emit_unstake_for_empty_slot():
     result = build_preview(
         report,
         [{"deed_uid": "target-deed", "group_id": "worker", "action": "stake", "asset_ref": asset_ref, "slot_index": 0}],
-        account="player0007",
+        account="player0008",
         now=datetime(2026, 8, 31, tzinfo=timezone.utc),
     )
     assert result["operation_count"] == 1
@@ -395,21 +395,21 @@ def test_ended_stake_ref_on_real_card_does_not_emit_unstake_for_empty_slot():
         callback({"success": True, "result": {"id": "stubbed"}})
 
     for chunk in result["chunks"]:
-        request_broadcast("player0007", chunk["operations"], "Posting", lambda _response: None)
+        request_broadcast("player0008", chunk["operations"], "Posting", lambda _response: None)
     assert len(keychain_prompts) == 1
 
 
 def test_candidates_and_preview_agree_that_real_ended_stake_card_is_idle():
     report, asset_ref = _stale_stake_report()
     now = datetime(2026, 8, 31, tzinfo=timezone.utc)
-    candidates = rank_candidates(report, "target-deed", "worker", player="player0007", now=now, limit=10, details_by_id={})
+    candidates = rank_candidates(report, "target-deed", "worker", player="player0008", now=now, limit=10, details_by_id={})
     candidate = next(row for row in candidates["candidates"] if row["asset_ref"] == asset_ref)
     assert candidate["source_deed_uid"] is None
 
     preview = build_preview(
         report,
         [{"deed_uid": "target-deed", "group_id": "worker", "action": "stake", "asset_ref": asset_ref, "slot_index": 0}],
-        account="player0007",
+        account="player0008",
         now=now,
     )
     payload = json.loads(preview["chunks"][0]["operations"][0][1]["json"])
@@ -420,7 +420,7 @@ def test_replace_builds_split_custom_json_operations():
     result = build_preview(_report(), [{
         "deed_uid": "deed-1", "group_id": "worker", "slot_index": 0,
         "action": "replace", "asset_ref": "new-ref", "evict_asset_ref": "old-ref",
-    }], account="player0007")
+    }], account="player0008")
     assert result["key_tier"] == "Posting"
     assert len(result["chunks"]) == 1
     operations = result["operations"]
@@ -453,19 +453,19 @@ def test_title_unstake_is_now_accepted():
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "title", "slot_index": 0,
         "action": "unstake", "asset_ref": "title-ref",
-    }], account="player0007")
+    }], account="player0008")
     assert result["key_tier"] == "Posting"
     operations = result["operations"]
     payloads = [json.loads(operation[1]["json"]) for operation in operations]
     assert payloads[0]["unstake"]["items"] == [{"item_uid": "title-uid"}]
 
 
-def _runi_worker(deed_uid: str, *, asset_ref: str = "runi-ref", uid: str = "runi-uid", delegated_to: str | None = "player0007") -> dict:
+def _runi_worker(deed_uid: str, *, asset_ref: str = "runi-ref", uid: str = "runi-uid", delegated_to: str | None = "player0008") -> dict:
     """The REAL live shape (board.py:465-467's own comment, corroborated by the live
     snapshot): a staked Runi arrives in `report["workers"]` as `runi_worker_card`, not
     in `bonus_assets`. Crucially it carries a real `delegated_to` -- a Runi is an
     Ethereum NFT delegated to the HIVE account BY CONSTRUCTION, so `delegated_to`
-    matching the querying player ("player0007" here, matching `account=` in every call
+    matching the querying player ("player0008" here, matching `account=` in every call
     below) is the normal, permanent state, not an absent field.  finding 1's
     fixtures instead set `delegated_to: None`, which never exercised the self-
     delegation misread that made every real Runi move fail with a 409."""
@@ -486,7 +486,7 @@ def test_runi_unstake_is_now_accepted_and_emits_bare_card_shape():
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "runi", "slot_index": 0,
         "action": "unstake", "asset_ref": "runi-ref",
-    }], account="player0007")
+    }], account="player0008")
     operations = result["operations"]
     payloads = [json.loads(operation[1]["json"]) for operation in operations]
     assert payloads[0]["unstake"] == {"cards": [{"card_uid": "runi-uid"}], "items": []}
@@ -501,14 +501,14 @@ def test_runi_stake_emits_null_slot_in_cards_shape():
     report["cards"].append({
         "asset_ref": "runi-new-ref", "uid": "RUNI-NEW",
         "facts": {  # noqa: keep uid duplicated top-level + facts, matching _report()'s CARD-NEW fixture shape
-            "uid": "RUNI-NEW", "player": "player0024", "market_id": None, "delegated_to": "player0007",
+            "uid": "RUNI-NEW", "player": "player0025", "market_id": None, "delegated_to": "player0008",
             "rental_type": None, "unlock_date": None, "card_detail_id": 505,
         },
     })
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "runi", "slot_index": 0,
         "action": "stake", "asset_ref": "runi-new-ref",
-    }], account="player0007")
+    }], account="player0008")
     operations = result["operations"]
     payloads = [json.loads(operation[1]["json"]) for operation in operations]
     assert payloads[0]["stake"] == {"cards": [{"card_uid": "RUNI-NEW", "stake_type_uid": "STK-LND-RUNI", "slot": None}], "items": []}
@@ -526,7 +526,7 @@ def test_ordinary_worker_card_cannot_be_staged_as_runi():
         build_preview(report, [{
             "deed_uid": "deed-1", "group_id": "runi", "slot_index": 0,
             "action": "stake", "asset_ref": "new-ref",
-        }], account="player0007")
+        }], account="player0008")
     assert "not 'STK-LND-RUNI'" in str(caught.value.errors)
 
 
@@ -535,14 +535,14 @@ def test_self_delegated_runi_is_not_refused_as_delegated():
     player themselves (the normal, permanent state of a Runi delegation), and the old
     `classify_idle_availability` refused ANY `delegated_to`, misreading delegation-to-
     self as delegation-away. Staging this Runi's unstake must reach a real op, not a
-    'delegated to player0007' validation error."""
+    'delegated to player0008' validation error."""
     report = _report()
     report["plots"][0]["staking_facts"].update({"is_runi_staked": True, "worker_count": 2})
-    report["workers"].append(_runi_worker("deed-1", delegated_to="player0007"))
+    report["workers"].append(_runi_worker("deed-1", delegated_to="player0008"))
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "runi", "slot_index": 0,
         "action": "unstake", "asset_ref": "runi-ref",
-    }], account="player0007")
+    }], account="player0008")
     assert result["operation_count"] > 0
 
 
@@ -559,7 +559,7 @@ def test_sole_power_source_hazard_fires_on_runi_removal():
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "runi", "slot_index": 0,
         "action": "unstake", "asset_ref": "runi-ref",
-    }], account="player0007")
+    }], account="player0008")
     assert result["hazards"] == [{"type": "sole_power_source_removed", "deed_uid": "deed-1", "message": result["hazards"][0]["message"]}]
 
 
@@ -574,7 +574,7 @@ def test_every_transaction_names_the_moves_it_carries(count):
         report["workers"].append({**one["workers"][0], "asset_ref": f"old-{index}", "uid": f"OLD-{index}", "stake_ref_uid": deed})
         report["cards"].append({"asset_ref": f"new-{index}", "uid": f"NEW-{index}", "facts": {**one["cards"][0]["facts"], "uid": f"NEW-{index}"}})
         moves.append({"deed_uid": deed, "group_id": "worker", "slot_index": 0, "action": "replace", "asset_ref": f"new-{index}", "evict_asset_ref": f"old-{index}"})
-    chunks = build_preview(report, moves, account="player0007")["chunks"]
+    chunks = build_preview(report, moves, account="player0008")["chunks"]
     finished = {}
     for number, chunk in enumerate(chunks):
         in_it = {(json.loads(op[1]["json"])["deed_uid"], bool(json.loads(op[1]["json"])["stake"]["cards"])) for op in chunk["operations"]}
@@ -595,10 +595,10 @@ def test_chunking_returns_multiple_keychain_arrays():
         ref = f"new-{index}"
         report["cards"].append({
             "asset_ref": ref, "uid": f"CARD-{index}",
-            "facts": {"uid": f"CARD-{index}", "player": "player0007", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
+            "facts": {"uid": f"CARD-{index}", "player": "player0008", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
         })
         moves.append({"deed_uid": deed, "group_id": "worker", "slot_index": 0, "action": "stake", "asset_ref": ref})
-    result = build_preview(report, moves, account="player0007")
+    result = build_preview(report, moves, account="player0008")
     assert result["chunk_count"] == 3
     # Ten one-operation moves pack as 4 + 4 + 2; four is deliberate headroom below the chain's
     # hard five-op account-per-block limit because Ceres's broadcast paths are not coordinated.
@@ -616,7 +616,7 @@ def test_current_snapshot_eligibility_is_rechecked(mutator, expected):
         build_preview(report, [{
             "deed_uid": "deed-1", "group_id": "worker", "slot_index": 0,
             "action": "stake", "asset_ref": "new-ref",
-        }], account="player0007")
+        }], account="player0008")
     assert expected in str(caught.value.errors)
 
 
@@ -632,7 +632,7 @@ def test_sole_power_source_removal_is_a_hazard_not_a_refusal():
         "asset_ref": "core-ref", "uid": "ITEM-CORE", "stake_type_uid": "STK-LND-PCR",
         "stake_ref_uid": "deed-1", "asset_kind": "power_core",
     }]
-    result = build_preview(report, [{"deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref"}], account="player0007")
+    result = build_preview(report, [{"deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref"}], account="player0008")
     assert result["hazards"] == [{
         "type": "sole_power_source_removed", "deed_uid": "deed-1",
         "message": "This removes the plot's only power source. All five worker slots remain visible and staked workers remain detectable, but every worker is unpowered, inactive, and produces nothing.",
@@ -643,7 +643,7 @@ def test_sole_power_source_removal_is_a_hazard_not_a_refusal():
     # must succeed exactly like any other worker's, `sole_holder_for` notwithstanding.
     report = _report()
     report["workers"][0]["sole_holder_for"] = ["BLOODLINE"]
-    result = build_preview(report, [{"deed_uid": "deed-1", "group_id": "worker", "action": "unstake", "asset_ref": "old-ref"}], account="player0007")
+    result = build_preview(report, [{"deed_uid": "deed-1", "group_id": "worker", "action": "unstake", "asset_ref": "old-ref"}], account="player0008")
     assert result["operation_count"] > 0
 
 
@@ -666,7 +666,7 @@ def test_orphan_origin_deed_is_a_validation_error_not_a_500():
     with pytest.raises(PreviewValidationError, match="ghost-deed"):
         build_preview(report, [{
             "deed_uid": "deed-1", "group_id": "power_core", "action": "stake", "asset_ref": "orphan-core-ref",
-        }], account="player0007")
+        }], account="player0008")
 
 
 def test_unpowered_workers_are_signable_with_warning_and_same_batch_core_resolves_warning():
@@ -676,13 +676,13 @@ def test_unpowered_workers_are_signable_with_warning_and_same_batch_core_resolve
     report["workers"] = []
     report["unassigned_items"] = {"power_core": {"uids": ["core-ref"]}}  # IR-8355bj: the unstaked, owned core this test stages
     worker_move = {"deed_uid": "deed-1", "group_id": "worker", "slot_index": 0, "action": "stake", "asset_ref": "new-ref"}
-    warned = build_preview(report, [worker_move], account="player0007")
+    warned = build_preview(report, [worker_move], account="player0008")
     notice = next(notice for notice in warned["notices"] if notice["code"] == "worker_unpowered_inactive")
     assert "unpowered and inactive; it produces nothing" in notice["message"]
     assert warned["excluded_moves"] == []
 
     core_move = {"deed_uid": "deed-1", "group_id": "power_core", "slot_index": 0, "action": "stake", "asset_ref": "core-ref"}
-    powered = build_preview(report, [core_move, worker_move], account="player0007")
+    powered = build_preview(report, [core_move, worker_move], account="player0008")
     assert powered["hazards"] == []
     assert not any(notice["code"] == "worker_unpowered_inactive" for notice in powered["notices"])
 
@@ -705,8 +705,8 @@ def test_first_clear_signs_power_workers_runi_items_and_build_in_one_four_op_tra
     report["cards"].append({
         "asset_ref": "runi-ref", "uid": "RUNI-UID",
         "facts": {
-            "uid": "RUNI-UID", "name": "Runi Alpha", "player": "player0024",
-            "market_id": None, "delegated_to": "player0007", "rental_type": None,
+            "uid": "RUNI-UID", "name": "Runi Alpha", "player": "player0025",
+            "market_id": None, "delegated_to": "player0008", "rental_type": None,
             "unlock_date": None, "card_detail_id": 505,
         },
     })
@@ -717,16 +717,16 @@ def test_first_clear_signs_power_workers_runi_items_and_build_in_one_four_op_tra
         if index:
             report["cards"].append({
                 "asset_ref": ref, "uid": uid,
-                "facts": {"uid": uid, "name": f"Worker {index + 1}", "player": "player0007", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
+                "facts": {"uid": uid, "name": f"Worker {index + 1}", "player": "player0008", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
             })
         moves.append({"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": ref, "slot_index": index})
     moves.append({"deed_uid": "deed-1", "group_id": "runi", "action": "stake", "asset_ref": "runi-ref"})
     moves.append({"deed_uid": "deed-1", "group_id": "totem", "action": "stake", "asset_ref": "totem-ref"})
     moves.append({"deed_uid": "deed-1", "group_id": "title", "action": "stake", "asset_ref": "title-ref"})
-    result = build_preview(report, moves, account="player0007", staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}])
+    result = build_preview(report, moves, account="player0008", staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}])
     assert result["operation_count"] == 4
     assert result["chunk_count"] == 1
-    assert result["account"] == "player0007"
+    assert result["account"] == "player0008"
     assert result["key_tier"] == "Posting"
     assert result["combined_worksite_deeds"] == ["deed-1"]
     assert result["excluded_moves"] == []
@@ -774,7 +774,7 @@ def test_first_clear_allows_a_title_without_an_unproven_warning():
     ]
 
     result = build_preview(
-        report, moves, account="player0007",
+        report, moves, account="player0008",
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
 
@@ -798,8 +798,8 @@ def test_first_clear_allows_a_runi_as_the_staged_power_source(live_pp):
     report["cards"].append({
         "asset_ref": "runi-ref", "uid": "RUNI-UID",
         "facts": {
-            "uid": "RUNI-UID", "name": "Runi Alpha", "player": "player0024",
-            "market_id": None, "delegated_to": "player0007", "rental_type": None,
+            "uid": "RUNI-UID", "name": "Runi Alpha", "player": "player0025",
+            "market_id": None, "delegated_to": "player0008", "rental_type": None,
             "unlock_date": None, "card_detail_id": 505,
         },
     })
@@ -808,7 +808,7 @@ def test_first_clear_allows_a_runi_as_the_staged_power_source(live_pp):
     ]
 
     result = build_preview(
-        report, moves, account="player0007",
+        report, moves, account="player0008",
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
 
@@ -837,7 +837,7 @@ def test_first_clear_combination_refuses_instead_of_splitting_transactions():
     ]
     with pytest.raises(LandOpError, match="do not fit in one Hive transaction"):
         build_preview(
-            report, moves, account="player0007", max_ops_per_tx=2,
+            report, moves, account="player0008", max_ops_per_tx=2,
             staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
         )
 
@@ -854,7 +854,7 @@ def test_first_clear_parks_power_core_and_build_without_workers():
     result = build_preview(
         report,
         [{"deed_uid": "deed-1", "group_id": "power_core", "action": "stake", "asset_ref": "core-ref"}],
-        account="player0007",
+        account="player0008",
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
     assert result["chunk_count"] == 0
@@ -871,7 +871,7 @@ def test_first_clear_parks_build_while_same_plot_removal_can_sign():
     result = build_preview(
         report,
         [{"deed_uid": "deed-1", "group_id": "worker", "action": "unstake", "asset_ref": "old-ref"}],
-        account="player0007",
+        account="player0008",
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
     assert result["chunk_count"] == 1
@@ -891,7 +891,7 @@ def test_first_clear_packs_other_plot_moves_separately():
     result = build_preview(
         report,
         [{"deed_uid": "deed-2", "group_id": "power_core", "action": "stake", "asset_ref": "other-core"}],
-        account="player0007",
+        account="player0008",
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
     assert result["chunk_count"] == 2
@@ -910,7 +910,7 @@ def test_unpowered_first_clear_never_signs_workers_without_a_power_source_and_wo
     result = build_preview(
         report,
         [{"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0}],
-        account="player0007",
+        account="player0008",
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
     assert result["chunk_count"] == 0
@@ -929,12 +929,12 @@ def test_live_powered_slot_limit_warns_at_five_and_refuses_only_above_five():
     report["workers"].append(_runi_worker("deed-1"))
     report["cards"].append({
         "asset_ref": "new-ref-2", "uid": "CARD-NEW-2",
-        "facts": {"uid": "CARD-NEW-2", "name": "Second Worker", "player": "player0007", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
+        "facts": {"uid": "CARD-NEW-2", "name": "Second Worker", "player": "player0008", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
     })
     result = build_preview(report, [
         {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 4},
         {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref-2", "slot_index": 5},
-    ], account="player0007")
+    ], account="player0008")
     assert result["operation_count"] == 1
     assert [move["asset_ref"] for move in result["excluded_moves"]] == ["new-ref-2"]
     assert [move["index"] for move in result["excluded_moves"]] == [1]
@@ -954,7 +954,7 @@ def test_worker_only_unpowered_slot_is_signable_without_a_staged_power_source():
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
         "asset_ref": "new-ref", "slot_index": 1,
-    }], account="player0007")
+    }], account="player0008")
     assert result["excluded_moves"] == []
     warning = next(notice for notice in result["notices"] if notice["code"] == "worker_unpowered_inactive")
     assert "unpowered and inactive; it produces nothing" in warning["message"]
@@ -970,7 +970,7 @@ def test_runi_only_accepts_slot_five_with_warning_and_rejects_slot_six():
     allowed = build_preview(allowed_report, [{
         "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
         "asset_ref": "new-ref", "slot_index": 4,
-    }], account="player0007")
+    }], account="player0008")
     assert allowed["excluded_moves"] == []
     assert any(notice["code"] == "worker_unpowered_inactive" for notice in allowed["notices"])
 
@@ -984,7 +984,7 @@ def test_runi_only_accepts_slot_five_with_warning_and_rejects_slot_six():
         build_preview(refused_report, [{
             "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
             "asset_ref": "new-ref", "slot_index": 5,
-        }], account="player0007")
+        }], account="player0008")
     assert caught.value.errors[0]["reason"].endswith("worker slot 6 exceeds structure capacity 5")
 
 
@@ -1002,7 +1002,7 @@ def test_out_of_range_replacement_keeps_its_outgoing_worker_staked():
             "deed_uid": "deed-1", "group_id": "worker", "action": "replace",
             "asset_ref": "new-ref", "evict_asset_ref": "old-ref", "slot_index": 5,
         },
-    ], account="player0007")
+    ], account="player0008")
 
     assert [move["asset_ref"] for move in result["excluded_moves"]] == ["new-ref"]
     refusal = next(notice for notice in result["notices"] if notice["code"] == "worker_capacity_refusal")
@@ -1020,7 +1020,7 @@ def test_pure_unstake_from_existing_slot_above_live_capacity_remains_signable():
 
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "worker", "action": "unstake", "asset_ref": "old-ref",
-    }], account="player0007")
+    }], account="player0008")
 
     assert result["excluded_moves"] == []
     payloads = [json.loads(operation[1]["json"]) for operation in result["operations"]]
@@ -1049,7 +1049,7 @@ def test_core_removal_projects_runi_only_four_and_warns_for_the_fifth_worker():
     result = build_preview(report, [
         {"deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref"},
         {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 4},
-    ], account="player0007")
+    ], account="player0008")
 
     assert result["excluded_moves"] == []
     warning = next(notice for notice in result["notices"] if notice["code"] == "worker_unpowered_inactive")
@@ -1072,7 +1072,7 @@ def test_runi_removal_projects_zero_and_warns_for_a_new_worker():
     result = build_preview(report, [
         {"deed_uid": "deed-1", "group_id": "runi", "action": "unstake", "asset_ref": "runi-ref", "slot_index": 0},
         {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0},
-    ], account="player0007")
+    ], account="player0008")
 
     assert result["excluded_moves"] == []
     warning = next(notice for notice in result["notices"] if notice["code"] == "worker_unpowered_inactive")
@@ -1106,7 +1106,7 @@ def test_cross_deed_power_item_move_projects_source_removal_and_keeps_move(group
     result = build_preview(report, [
         {"deed_uid": "deed-2", "group_id": group_id, "action": "stake", "asset_ref": "power-ref", "slot_index": 0},
         {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 1},
-    ], account="player0007")
+    ], account="player0008")
 
     assert result["excluded_moves"] == []
     assert any(notice["code"] == "worker_unpowered_inactive" for notice in result["notices"])
@@ -1139,7 +1139,7 @@ def test_cross_deed_energized_move_projects_source_removal_and_keeps_move(monkey
     result = build_preview(report, [
         {"deed_uid": "deed-2", "group_id": "worker", "action": "stake", "asset_ref": "old-ref", "slot_index": 0},
         {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 0},
-    ], account="player0007", details_by_id=details)
+    ], account="player0008", details_by_id=details)
 
     assert result["excluded_moves"] == []
     assert any(notice["code"] == "worker_unpowered_inactive" for notice in result["notices"])
@@ -1173,7 +1173,7 @@ def test_energized_replacement_leaves_runi_powering_four_and_warns_for_slot_five
     report["cards"].append({
         "asset_ref": "extra-ref", "uid": "CARD-EXTRA",
         "facts": {
-            "uid": "CARD-EXTRA", "name": "Extra", "player": "player0007", "market_id": None,
+            "uid": "CARD-EXTRA", "name": "Extra", "player": "player0008", "market_id": None,
             "delegated_to": None, "rental_type": None, "unlock_date": None,
         },
     })
@@ -1188,7 +1188,7 @@ def test_energized_replacement_leaves_runi_powering_four_and_warns_for_slot_five
             "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
             "asset_ref": "extra-ref", "slot_index": 4,
         },
-    ], account="player0007", details_by_id=details)
+    ], account="player0008", details_by_id=details)
 
     assert result["excluded_moves"] == []
     warning = next(notice for notice in result["notices"] if notice["code"] == "worker_unpowered_inactive")
@@ -1209,7 +1209,7 @@ def test_capacity_exclusion_cannot_orphan_a_shared_worker_unstake():
     report["plots"][1]["staking_facts"]["worker_count"] = 0
     report["cards"].append({
         "asset_ref": "replacement-ref", "uid": "CARD-REPLACEMENT",
-        "facts": {"uid": "CARD-REPLACEMENT", "player": "player0007", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
+        "facts": {"uid": "CARD-REPLACEMENT", "player": "player0008", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None},
     })
     with pytest.raises(PreviewValidationError) as caught:
         build_preview(report, [
@@ -1221,7 +1221,7 @@ def test_capacity_exclusion_cannot_orphan_a_shared_worker_unstake():
                 "deed_uid": "deed-2", "group_id": "worker", "action": "stake",
                 "asset_ref": "old-ref", "slot_index": 0,
             },
-        ], account="player0007")
+        ], account="player0008")
     assert caught.value.errors[-1]["index"] == 1
     assert "used by more than one staged move" in caught.value.errors[-1]["reason"]
 
@@ -1235,12 +1235,12 @@ def test_staged_worksite_overlay_rejects_unknown_deed_and_illegal_target():
     }]
     with pytest.raises(ValueError, match="unknown deed"):
         build_preview(
-            report, move, account="player0007",
+            report, move, account="player0008",
             staged_worksites=[{"deed_uid": "missing-deed", "target": "grain"}],
         )
     with pytest.raises(ValueError, match="not legal"):
         build_preview(
-            report, move, account="player0007",
+            report, move, account="player0008",
             staged_worksites=[{"deed_uid": "deed-1", "target": "iron"}],
         )
 
@@ -1260,7 +1260,7 @@ def test_fixed_staged_first_clear_capacity_keeps_core_worker_and_build_signable(
             {"deed_uid": "deed-1", "group_id": "power_core", "action": "stake", "asset_ref": "core-ref"},
             {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 4},
         ],
-        account="player0007",
+        account="player0008",
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
     assert result["operation_count"] == 3
@@ -1294,7 +1294,7 @@ def test_uncleared_staged_energized_worker_powers_all_five_slots_and_signs_build
             "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
             "asset_ref": "new-ref", "slot_index": 4,
         }],
-        account="player0007",
+        account="player0008",
         details_by_id=details,
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
@@ -1325,7 +1325,7 @@ def test_fixed_staged_first_clear_rejects_slot_six():
             {"deed_uid": "deed-1", "group_id": "power_core", "action": "stake", "asset_ref": "core-ref"},
             {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 5},
         ],
-        account="player0007",
+        account="player0008",
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
 
@@ -1349,7 +1349,7 @@ def test_malformed_first_clear_projection_keeps_five_and_refuses_slot_six(monkey
         report["cards"].append({
             "asset_ref": f"new-ref-{index}", "uid": f"CARD-NEW-{index}",
             "facts": {
-                "uid": f"CARD-NEW-{index}", "name": f"Worker {index}", "player": "player0007",
+                "uid": f"CARD-NEW-{index}", "name": f"Worker {index}", "player": "player0008",
                 "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None,
             },
         })
@@ -1366,7 +1366,7 @@ def test_malformed_first_clear_projection_keeps_five_and_refuses_slot_six(monkey
     monkeypatch.setattr(op_preview_mod, "_project_staged_plot_state", malformed_projection)
 
     result = build_preview(
-        report, moves, account="player0007",
+        report, moves, account="player0008",
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
 
@@ -1402,7 +1402,7 @@ def test_malformed_first_clear_projection_keeps_fixed_five_slots(monkeypatch):
             {"deed_uid": "deed-1", "group_id": "power_core", "action": "stake", "asset_ref": "core-ref"},
             {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 4},
         ],
-        account="player0007",
+        account="player0008",
         staged_worksites=[{"deed_uid": "deed-1", "target": "grain"}],
     )
 
@@ -1421,7 +1421,7 @@ def test_malformed_ordinary_projection_keeps_positive_live_capacity(monkeypatch)
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
         "asset_ref": "new-ref", "slot_index": 1,
-    }], account="player0007")
+    }], account="player0008")
 
     assert result["excluded_moves"] == []
     payload = json.loads(result["operations"][0][1]["json"])
@@ -1449,7 +1449,7 @@ def test_malformed_power_removal_projection_still_uses_five_structural_slots(mon
     result = build_preview(report, [
         {"deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref"},
         {"deed_uid": "deed-1", "group_id": "worker", "action": "stake", "asset_ref": "new-ref", "slot_index": 1},
-    ], account="player0007")
+    ], account="player0008")
 
     assert result["excluded_moves"] == []
     assert not any(notice["code"] == "worker_capacity_refusal" for notice in result["notices"])
@@ -1472,7 +1472,7 @@ def test_malformed_unresolved_energized_removal_never_removes_structural_slots(m
             "deed_uid": "deed-1", "group_id": "worker", "action": "stake",
             "asset_ref": "new-ref", "slot_index": 0,
         },
-    ], account="player0007")
+    ], account="player0008")
 
     assert result["excluded_moves"] == []
     assert not any(notice["code"] == "worker_capacity_refusal" for notice in result["notices"])
@@ -1501,7 +1501,7 @@ def test_browser_preview_path_refuses_an_op_the_allowlist_rejects(monkeypatch):
         build_preview(_report(), [{
             "deed_uid": "deed-1", "group_id": "worker", "slot_index": 0,
             "action": "unstake", "asset_ref": "old-ref",
-        }], account="player0007")
+        }], account="player0008")
 
 
 def test_browser_preview_path_permits_a_legitimate_op(monkeypatch):
@@ -1510,12 +1510,12 @@ def test_browser_preview_path_permits_a_legitimate_op(monkeypatch):
     result = build_preview(_report(), [{
         "deed_uid": "deed-1", "group_id": "worker", "slot_index": 0,
         "action": "unstake", "asset_ref": "old-ref",
-    }], account="player0007")
+    }], account="player0008")
     assert result["chunks"][0]["op_count"] == 1
 
 
 def test_http_preview_contract_and_no_broadcast(monkeypatch, tmp_path):
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0007")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0008")
     report = _report()
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda config, player: (report, object()))
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
@@ -1531,7 +1531,7 @@ def test_http_preview_contract_and_no_broadcast(monkeypatch, tmp_path):
 
 def test_http_preview_passes_snapshot_config_to_builder(monkeypatch, tmp_path):
     """ROUTE GUARD: dropping `config=config` from the builder call must make this red."""
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0007")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0008")
     report = _report()
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda snapshot_config, player: (report, object()))
     monkeypatch.setattr(capture_mod, "read_plots_live", lambda config, account, deeds, base: {"report": base, "failed": [], "read": deeds})
@@ -1559,7 +1559,7 @@ def test_redundant_core_removal_builds_unstake_with_energized_power():
     }]
     result = build_preview(report, [{
         "deed_uid": "deed-1", "group_id": "power_core", "action": "unstake", "asset_ref": "core-ref",
-    }], account="player0007")
+    }], account="player0008")
     assert result["hazards"] == []
     assert len(result["operations"]) == 1
     payload = json.loads(result["operations"][0][1]["json"])
@@ -1574,10 +1574,10 @@ def test_empty_first_clear_plan_parks_without_blocking_other_plot():
     plot["diagnostics"] = [{"type": "no_worksite"}]
     report["plots"].append(plot)
     builds = [{"deed_uid": "empty", "target": "grain"}]
-    parked = build_preview(report, [], account="player0007", staged_worksites=builds)
+    parked = build_preview(report, [], account="player0008", staged_worksites=builds)
     assert parked["chunk_count"] == 0 and parked["parked_worksites"]
     ready = build_preview(report, [{"deed_uid": "deed-1", "group_id": "worker",
-        "action": "unstake", "asset_ref": "old-ref"}], account="player0007", staged_worksites=builds)
+        "action": "unstake", "asset_ref": "old-ref"}], account="player0008", staged_worksites=builds)
     assert ready["chunk_count"] == 1 and ready["parked_worksites"]
     assert json.loads(ready["operations"][0][1]["json"])["unstake"]["cards"] == [{"card_uid": "CARD-OLD"}]
 
@@ -1585,7 +1585,7 @@ def test_empty_first_clear_plan_parks_without_blocking_other_plot():
 def test_land199_staged_worksite_batch_requires_switch_but_legacy_behavior_remains():
     magical = [{"deed_uid": "magical-deed", "target": "essence"}]
     with pytest.raises(ValueError, match="requires CERES_LAND199"):
-        build_preview(_report(), [{"deed_uid":"deed-1", "group_id":"worker", "action":"unstake", "asset_ref":"old-ref"}], account="player0007", staged_worksites=magical)
+        build_preview(_report(), [{"deed_uid":"deed-1", "group_id":"worker", "action":"unstake", "asset_ref":"old-ref"}], account="player0008", staged_worksites=magical)
     report = _report()
     magical_plot = _plot("magical-deed", powered=True, workers=1)
     magical_plot["facts"].update({"terrain":"plains", "region":"PR-TST-1", "status":"occupied", "magic_type":"neutral"})
@@ -1593,7 +1593,7 @@ def test_land199_staged_worksite_batch_requires_switch_but_legacy_behavior_remai
     report["plots"].append(magical_plot)
     with __import__("unittest.mock", fromlist=["patch"]).patch("ceres.op_preview.land199_active", return_value=True):
         with __import__("unittest.mock", fromlist=["patch"]).patch("ceres.worksite_swap.land199.active", return_value=True):
-            result = build_preview(report, [{"deed_uid":"deed-1", "group_id":"worker", "action":"unstake", "asset_ref":"old-ref"}], account="player0007", staged_worksites=magical)
+            result = build_preview(report, [{"deed_uid":"deed-1", "group_id":"worker", "action":"unstake", "asset_ref":"old-ref"}], account="player0008", staged_worksites=magical)
     ops = [json.loads(row[1]["json"]) for row in result["operations"]]
     assert any(op.get("op") == "worksite_essence_construction" for op in ops)
     assert any("unstake" in op for op in ops)

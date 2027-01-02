@@ -337,7 +337,7 @@ def build_report(assets: dict | None = None, *, include_card_names: bool = True)
     if include_card_names:
         kwargs["card_names"] = {item["id"]: item["name"] for item in details if item.get("id") is not None and item.get("name")}
     return analyze_bundle(
-        "player0007",
+        "player0008",
         bundle,
         assets,
         **kwargs,

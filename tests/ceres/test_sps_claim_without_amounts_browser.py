@@ -44,7 +44,7 @@ def shot(page, name):
 def open_sps(page, base):
     page.add_init_script(KEYCHAIN)
     log_in(page)
-    page.goto(f"{base}/?player=player0007")
+    page.goto(f"{base}/?player=player0008")
     page.wait_for_function("() => window.__ceresReady && window.__ceresReady.ready === true", timeout=60000)
     page.evaluate("() => import('/static/regional-dec.js').then(m => m.openWalletDrawer('SPS'))")
 

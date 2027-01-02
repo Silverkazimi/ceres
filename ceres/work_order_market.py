@@ -109,6 +109,13 @@ def _unit_costs(raw: dict[str, Any], symbol: str) -> list[dict[str, Any]] | None
     return costs
 
 
+def _unit_hours(raw: dict[str, Any]) -> float | None:
+    """Building time of one item. `duration_hours` is rounded for the whole order, which is too coarse to divide an amount."""
+    power, effort = _number(raw.get("building_work_order_pp")), _number(raw["recipe"].get("pp_required"))
+    discount = _number(raw.get("work_order_pp_discount"), -1, 0)
+    return effort * (1 + discount) / power if power and effort and discount is not None and discount > -1 else None
+
+
 def rent_permille(value: Any) -> int | None:
     """The fee as the game's `max_rent_int`: a fraction times 1000. A finer fee is rounded up, so it is never understated."""
     fraction = _number(value, 0, 1)
@@ -145,7 +152,7 @@ def candidate_rows(payload: Any, symbol: str) -> list[dict[str, Any]]:
             "building": BUILDING_NAMES.get(raw.get("building_type")),
             "level": raw["building_level"] if raw.get("building_level") in (1, 2, 3, 4, 5) else None,
             "region": _text(raw.get("region_uid")), "territory": _text(raw.get("territory")), "terrain": _text(raw.get("biome")),
-            "plot": _plot_label(raw), "unit_costs": _unit_costs(raw, symbol),
+            "plot": _plot_label(raw), "unit_hours": _unit_hours(raw), "unit_costs": _unit_costs(raw, symbol),
             "food_saved": 0 if is_blueprint_symbol(symbol) else round(min(1.0, max(0.0, -float(food_discount(raw)))) * 100),
         })
     return rows
@@ -157,6 +164,9 @@ def _plot_label(raw: dict[str, Any]) -> str | None:
 
 
 FINISH_SLACK = timedelta(minutes=15)  # the game's own page allows the same
+
+
+MAX_BATCH_ORDERS = 4  # orders in one approval. The game accepted two; four is what Ceres already sends for card moves.
 
 
 class RentalChanged(ValueError):
@@ -195,3 +205,65 @@ def rental_terms(rows: list[dict[str, Any]], *, account: str, plot_id: Any, quan
             raise RentalChanged("The order would now finish later than you reviewed. Review the building again.")
     end = limit.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     return {"row": row, "max_rent_int": row["rent_int"] if max_rent_int is None else max_rent_int, "max_end_date": end}
+
+
+def own_terms(rows: list[dict[str, Any]], *, account: str, plot_id: Any, quantity: int | float, max_end_date: Any) -> dict[str, Any]:
+    """The same check for an own building. The maintainer's limits are checked too: it is not proven that the game leaves the maintainer out."""
+    row = next((item for item in rows if type(plot_id) is int and item["plot_id"] == plot_id and item["owner"] == account), None)
+    if row is None:
+        raise RentalChanged("The game no longer offers your building for this order.")
+    return {**rental_terms([{**row, "owner": "another player", "rentable": True, "rent_int": 0 if row["rent_int"] is None else row["rent_int"]}],
+                           account=account, plot_id=plot_id, quantity=quantity, max_end_date=max_end_date), "row": row, "max_rent_int": None}
+
+
+def behind(rows: list[dict[str, Any]], plot_id: Any, waiting: int, hours: float) -> list[dict[str, Any]]:
+    """The list as it will be once `waiting` orders of the same approval, `hours` long together, stand before this one."""
+    def moved(row: dict[str, Any]) -> dict[str, Any]:
+        finish = _instant(row["finish"])
+        return {**row, "queued": None if row["queued"] is None else row["queued"] + waiting,
+                "finish": None if finish is None else (finish + timedelta(hours=hours)).isoformat()}
+    return [moved(row) if waiting and row["plot_id"] == plot_id else row for row in rows]
+
+
+MAX_REPEATS = 24
+RENTED_STAND_INS = 8
+
+
+def earlier_orders(live: list[dict[str, Any]], history: list[dict[str, Any]], account: str, keep: frozenset[int] = frozenset()) -> list[dict[str, Any]]:
+    """The player's latest orders, each building and item once. `open` counts those that still run or wait there.
+    An order in `keep` is listed even when a newer one for the same building and item exists."""
+    found: dict[tuple[int, str], dict[str, Any]] = {}
+    rows = [(row, True) for row in live] + [(row, False) for row in history]
+    for row, is_live in sorted(rows, key=lambda item: (_number(item[0].get("work_order_id")) in keep, _number(item[0].get("work_order_id")) or 0), reverse=True):
+        plot_id, symbol, qty = row.get("plot_id"), _text(row.get("item_symbol")), _number(row.get("total_quantity"))
+        owner = _text(row.get("building_owner"))
+        if row.get("work_order_owner") != account or type(plot_id) is not int or not symbol or not qty or not owner:
+            continue
+        waiting = is_live and row.get("status") in (2, 3)
+        known = found.get((plot_id, symbol))
+        if known:
+            known["open"] += waiting
+            continue
+        fee = _number(row.get("rental_fee_quantity"))
+        found[plot_id, symbol] = {
+            "id": _number(row.get("work_order_id")) or 0, "plot_id": plot_id, "symbol": symbol, "qty": int(qty) if float(qty).is_integer() else qty,
+            "dest": _text(row.get("destination_region_uid")), "own": owner == account, "owner": owner,
+            # The game rounds the fee to two decimals of the order, so a small order can show a slightly higher one.
+            "rent_int": 0 if owner == account or not fee else math.ceil(fee / qty * 1000 - 0.5),
+            "open": int(waiting),
+        }
+    return list(found.values())[:MAX_REPEATS]
+
+
+def stand_ins(rows: list[dict[str, Any]], order: dict[str, Any], account: str) -> list[dict[str, Any]]:
+    """The building of an earlier order, the player's other buildings, and for a rented one the rentals that cost no more."""
+    def fits(row: dict[str, Any]) -> bool:
+        return (row["queued"] is not None and row["queue_size"] is not None and row["queued"] < row["queue_size"]
+                and all(row[key] is not None for key in ("min_items", "max_items", "max_hours", "hours", "unit_costs", "region"))
+                and row["min_items"] <= order["qty"] <= row["max_items"] and row["hours"] <= row["max_hours"] and _instant(row["finish"]) is not None)
+    same = [row for row in rows if row["plot_id"] == order["plot_id"] and (row["owner"] == account or row["rentable"])]
+    own = [row for row in rows if row["owner"] == account and row["plot_id"] != order["plot_id"]]
+    rented = [] if order["own"] else sorted(
+        (row for row in rows if row["owner"] not in (None, account) and row["plot_id"] != order["plot_id"] and row["rentable"]
+         and row["rent_int"] is not None and row["rent_int"] <= order["rent_int"] and fits(row)), key=lambda row: _instant(row["finish"]))
+    return same + own + rented[:RENTED_STAND_INS]

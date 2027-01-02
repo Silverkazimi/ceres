@@ -64,6 +64,8 @@ def test_it_runs_before_every_other_module_of_a_page():
 # Browser stores that hold no transaction (settings, plans, caches, drafts that were never sent).
 NO_TRANSACTION = {"ceres:signing-pages:v1",   # names of pages that may hold a right to sign: a refresh reports the gone ones to the production server (changes-store.js)
                   "ceres:order-last:v1:",      # the last order form per building
+                  "ceres:order-form:v1:",      # the recipe, amount and regions each building's order form was left at
+                  "ceres:order-moved:v1:",     # which building took over a repeated order, so the next list does not tick both
                   "ceres:confirm:v2-index", "ceres:confirm-notices:", "ceres:receipts:v1:", "ceres:planned-restake:v1:", "ceres:queue-evidence-synced:",
                   "ceres:wallet-lp-plan:v1:", "ceres:wallet-lp-plan-done:v1:", "ceres:wallet-lp-parked:v1:", "ceres:wallet-claim:pending:",
                   "ceres:hiveauth-session:v1:", "ceres:login:v2", "ceres:login-ended:v1", "ceres:space-", "ceres:staged-synced:v1:", "ceres:board", "ceres:cards:", "ceres:card-badges",

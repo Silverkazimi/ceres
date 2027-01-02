@@ -41,7 +41,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(card_market, "_default_get", _recording(sent))
     monkeypatch.setattr(card_market, "CACHE", MarketCache())  # cold cache: the earlier pages' reads have expired
     monkeypatch.setattr(routes_market, "load_details_by_id", lambda: DETAILS)
-    test_client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0007")))
+    test_client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0008")))
     test_client.sent = sent
     return test_client
 
@@ -58,7 +58,7 @@ def _deep_ids(sent: list[str]) -> set[tuple[int, int]]:
 
 @pytest.mark.parametrize("start", [200, 300, 400])
 def test_maxed_load_more_with_a_cold_cache_answers_200(client, start):
-    response = client.get(f"/api/market?player=player0007&maxed=1&start={start}")
+    response = client.get(f"/api/market?player=player0008&maxed=1&start={start}")
     assert response.status_code == 200, response.text  # 2840cdd5b: 502 at start=300 and 400
     body = response.json()
     assert len(client.sent) <= card_market.PAGE_CALL_CEILING
@@ -72,9 +72,9 @@ def test_maxed_load_more_with_a_cold_cache_answers_200(client, start):
 
 
 def test_a_warm_cache_load_more_skips_nothing(client):
-    first = client.get("/api/market?player=player0007&maxed=1").json()
+    first = client.get("/api/market?player=player0008&maxed=1").json()
     assert first["skipped"] == 0
-    second = client.get(f"/api/market?player=player0007&maxed=1&start={first['next_start']}")
+    second = client.get(f"/api/market?player=player0008&maxed=1&start={first['next_start']}")
     assert second.status_code == 200 and second.json()["skipped"] == 0  # page 1's reads come from the 60 s cache
 
 
@@ -140,7 +140,7 @@ RENDER_JS = r"""
 (async () => {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const filters = { q: '', set: '', rarity: '', foil: '', splinter: '', min_pp: '', max_pp: '', maxed: true };
-  initMarket({ tileHtml: () => '<article class="cb-tile"></article>', filters: () => filters, player: () => 'player0007', renderCards() {} });
+  initMarket({ tileHtml: () => '<article class="cb-tile"></article>', filters: () => filters, player: () => 'player0008', renderCards() {} });
   const plain = globalThis.fetch;
   const answer = (extra) => (url, init) => plain(url, init).then((r) => ({ ...r, json: async () => ({ ...(await r.json()), ...extra }) }));
   globalThis.fetch = window.fetch = answer({ uncertain: 12, skipped: 12 });

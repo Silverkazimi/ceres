@@ -35,10 +35,10 @@ def _stub_funding(monkeypatch, balances, *, staked=0, discount=0, foreman_cap=50
 def test_missing_foreman_cap_requires_live_staffing_evidence(monkeypatch, workers, ready):
     report = _building_report()
     monkeypatch.setattr("ceres.land199.active", lambda: True)
-    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0007")
+    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0008")
     monkeypatch.setattr(routes_op_preview, "_snapshot", lambda *_args: (None, report))
-    _stub_funding(monkeypatch, [{"player": "player0007", "token": "BIB", "balance": 1},
-                              {"player": "player0007", "token": "DEC", "balance": 100_000}], foreman_cap=None)
+    _stub_funding(monkeypatch, [{"player": "player0008", "token": "BIB", "balance": 1},
+                              {"player": "player0008", "token": "DEC", "balance": 100_000}], foreman_cap=None)
     monkeypatch.setattr(capture_mod, "expand_plot", lambda *_args: report)
     monkeypatch.setattr(routes_op_preview, "load_details_by_id", dict)
     monkeypatch.setattr(routes_op_preview, "project_single_plot", lambda *_args: {
@@ -52,7 +52,7 @@ def test_missing_foreman_cap_requires_live_staffing_evidence(monkeypatch, worker
 
 
 def test_building_preview_payload_matches_signer_and_includes_biome_cost():
-    preview = build_building_preview(_building_report(), "D-1", account="player0007", bldg_type="assembly", target_level=1)
+    preview = build_building_preview(_building_report(), "D-1", account="player0008", bldg_type="assembly", target_level=1)
     payload = json.loads(preview["operations"][0][1]["json"])
     assert {key: value for key, value in payload.items() if key not in {"app", "n"}} == {
         "op": "building_construction", "bldg_type": "assembly", "target_level": 1,
@@ -64,15 +64,15 @@ def test_building_preview_payload_matches_signer_and_includes_biome_cost():
 
 def test_building_preview_refuses_bad_level_or_specialization():
     with pytest.raises(LandOpError, match=r"current level \+ 1"):
-        build_building_preview(_building_report(), "D-1", account="player0007", bldg_type="mill", target_level=2)
+        build_building_preview(_building_report(), "D-1", account="player0008", bldg_type="mill", target_level=2)
     with pytest.raises(LandOpError, match="cannot be specialized"):
-        build_building_preview(_building_report(), "D-1", account="player0007", bldg_type="assembly", target_level=1,
+        build_building_preview(_building_report(), "D-1", account="player0008", bldg_type="assembly", target_level=1,
                                specialization="alchemy")
 
 
 @pytest.mark.parametrize("deed_tc_value", [1000, 10000, None])
 def test_building_time_crystals_use_fixed_site_value(deed_tc_value):
-    preview = build_building_preview(_building_report({"time_crystal_value": deed_tc_value}), "D-1", account="player0007",
+    preview = build_building_preview(_building_report({"time_crystal_value": deed_tc_value}), "D-1", account="player0008",
                                      bldg_type="dispensary", target_level=1, time_crystals=1)
     payload = json.loads(preview["operations"][0][1]["json"])
     assert payload["time_crystals"] == 150
@@ -81,19 +81,19 @@ def test_building_time_crystals_use_fixed_site_value(deed_tc_value):
 
 def test_building_upgrade_requires_current_type_and_next_level():
     report = _building_report({"building_type": "mill", "building_level": 2})
-    result = build_building_preview(report, "D-1", account="player0007", bldg_type="mill", target_level=3)
+    result = build_building_preview(report, "D-1", account="player0008", bldg_type="mill", target_level=3)
     assert result["target_level"] == 3
     with pytest.raises(LandOpError, match=r"current level \+ 1"):
-        build_building_preview(report, "D-1", account="player0007", bldg_type="mill", target_level=2)
+        build_building_preview(report, "D-1", account="player0008", bldg_type="mill", target_level=2)
 
 
 def test_building_upgrade_refuses_existing_specialization():
     report = _building_report({"building_type": "mill", "building_level": 1,
                                "building_specializations": ["KARNMIX"]})
     with pytest.raises(LandOpError, match="already specializes"):
-        build_building_preview(report, "D-1", account="player0007", bldg_type="mill", target_level=2,
+        build_building_preview(report, "D-1", account="player0008", bldg_type="mill", target_level=2,
                                specialization="KARNMIX")
-    preview = build_building_preview(report, "D-1", account="player0007", bldg_type="mill", target_level=2,
+    preview = build_building_preview(report, "D-1", account="player0008", bldg_type="mill", target_level=2,
                                      specialization="DREIDAK")
     assert json.loads(preview["operations"][0][1]["json"])["specialization"] == "DREIDAK"
 
@@ -103,10 +103,10 @@ def test_building_box_preview_rechecks_balance_and_replaces_materials(monkeypatc
     report = _building_report({"building_type": "assembly", "building_level": 1} if level == 2 else {})
     report["plots"][0]["staking_facts"] = {"worker_count": 0, "total_construction_pp": 0}
     monkeypatch.setattr("ceres.land199.active", lambda: True)
-    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0007")
+    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0008")
     monkeypatch.setattr(routes_op_preview, "_snapshot", lambda *_args: (None, report))
-    balances = [{"player": "player0007", "token": "BIB", "balance": boxes},
-                {"player": "player0007", "token": "DEC", "balance": 45_000}]
+    balances = [{"player": "player0008", "token": "BIB", "balance": boxes},
+                {"player": "player0008", "token": "DEC", "balance": 45_000}]
     _stub_funding(monkeypatch, balances, staked=45_000 if level == 2 else 0, discount=-0.1)
     body = {"bldg_type": "assembly", "target_level": level, "bib": boxes}
     preview = json.loads(routes_op_preview.plot_building_preview("D-1", body, None).body)
@@ -131,9 +131,9 @@ def test_building_box_preview_rechecks_balance_and_replaces_materials(monkeypatc
 def test_standard_sawmill_blocks_signing_when_blueprint_or_regional_costs_are_short(monkeypatch):
     report = _building_report()
     monkeypatch.setattr("ceres.land199.active", lambda: True)
-    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0007")
+    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0008")
     monkeypatch.setattr(routes_op_preview, "_snapshot", lambda *_args: (None, report))
-    balances = [{"player": "player0007", "token": "DEC", "balance": 60_000}]
+    balances = [{"player": "player0008", "token": "DEC", "balance": 60_000}]
     _stub_funding(monkeypatch, balances, staked=0, discount=-0.1)
     inventory = {}
     monkeypatch.setattr(routes_op_preview, "_building_region_inventory", lambda *_args: inventory)
@@ -147,7 +147,7 @@ def test_standard_sawmill_blocks_signing_when_blueprint_or_regional_costs_are_sh
     for item in materials.values():
         if item["source"] == "region":
             inventory[item["symbol"]] = item["required"]
-    balances.append({"player": "player0007", "token": "SAWMILL.L1", "balance": 1})
+    balances.append({"player": "player0008", "token": "SAWMILL.L1", "balance": 1})
     ready = json.loads(routes_op_preview.plot_building_preview("D-1", body, None).body)
     assert ready["construction_ready"] and ready["operations"]
 
@@ -155,12 +155,12 @@ def test_standard_sawmill_blocks_signing_when_blueprint_or_regional_costs_are_sh
 
 def test_work_order_preview_preserves_optional_omission():
     result = build_work_order_preview(_building_report({"building_type": "mill", "building_level": 1,
-                                                       "building_specializations": ["LATHEMEAL"]}), "D-1", account="player0007", action="place",
+                                                       "building_specializations": ["LATHEMEAL"]}), "D-1", account="player0008", action="place",
                                      body={"symbol": "LATHEMEAL", "qty": 3})
     payload = json.loads(result["operations"][0][1]["json"])
     assert payload["plot_id"] == 123 and payload["symbol"] == "LATHEMEAL" and payload["qty"] == 3
     assert result["key_tier"] == "Active"
-    assert result["operations"][0][1]["required_auths"] == ["player0007"]
+    assert result["operations"][0][1]["required_auths"] == ["player0008"]
     assert result["operations"][0][1]["required_posting_auths"] == []
     assert not {"source_region_uid", "dest_region_uid", "max_rent_int", "max_end_date"} & payload.keys()
 
@@ -169,20 +169,20 @@ def test_work_order_preview_preserves_optional_omission():
 def test_work_order_rejects_unselected_specialty(kind):
     report = _building_report({"building_type": kind, "building_level": 2, "building_specializations": ["QUARTZ"]})
     with pytest.raises(LandOpError, match="does not specialize"):
-        build_work_order_preview(report, "D-1", account="player0007", action="place",
+        build_work_order_preview(report, "D-1", account="player0008", action="place",
                                  body={"symbol": "GRANITE", "qty": 1})
 
 
 def test_preview_route_returns_the_signer_operation(monkeypatch, tmp_path):
     monkeypatch.setattr("ceres.land199.active", lambda: True)
     report = _building_report()
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0007")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0008")
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda _config, _player: (report, object()))
-    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0007")
-    quote = build_building_preview(report, "D-1", account="player0007", bldg_type="assembly", target_level=1)
-    balances = [{"player": "player0007", "token": "DEC", "balance": 100_000}]
-    balances += [{"player": "player0007", "token": item["symbol"], "balance": item["qty"]}
+    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0008")
+    quote = build_building_preview(report, "D-1", account="player0008", bldg_type="assembly", target_level=1)
+    balances = [{"player": "player0008", "token": "DEC", "balance": 100_000}]
+    balances += [{"player": "player0008", "token": item["symbol"], "balance": item["qty"]}
                  for item in quote["construction_cost"] if item["type"] == "PB" and item["symbol"] != "DEC"]
     _stub_funding(monkeypatch, balances)
     inventory = {item["symbol"]: item["qty"] for item in quote["construction_cost"] if item["type"] == "LR"}
@@ -192,7 +192,7 @@ def test_preview_route_returns_the_signer_operation(monkeypatch, tmp_path):
     }, request)
     assert response.status_code == 200
     body = json.loads(response.body)
-    signer_op = building_construction_op("D-1", "R-1", "assembly", 1, account="player0007", app=app_identity())
+    signer_op = building_construction_op("D-1", "R-1", "assembly", 1, account="player0008", app=app_identity())
     assert body["operations"][0][1]["id"] == signer_op.operation_id
     actual = json.loads(body["operations"][0][1]["json"])
     expected = signer_op.json_payload
@@ -217,10 +217,10 @@ def test_building_preview_route_is_disabled_with_land199_switch_off(monkeypatch)
 def test_preview_route_returns_400_for_invalid_level(monkeypatch, tmp_path):
     monkeypatch.setattr("ceres.land199.active", lambda: True)
     report = _building_report()
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0007")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0008")
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=config)))
     monkeypatch.setattr(capture_mod, "latest_snapshot", lambda _config, _player: (report, object()))
-    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0007")
+    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0008")
     with pytest.raises(HTTPException) as error:
         routes_op_preview.plot_building_preview("D-1", {"bldg_type": "mill", "target_level": 3}, request)
     assert error.value.status_code == 400
@@ -229,36 +229,36 @@ def test_preview_route_returns_400_for_invalid_level(monkeypatch, tmp_path):
 
 class BuildingOperationPayloadTests(unittest.TestCase):
     def test_building_construction_wire_payload_and_allowlist(self):
-        op = building_construction_op("D-1", "R-1", "assembly", 2, account="player0007", app=APP)
+        op = building_construction_op("D-1", "R-1", "assembly", 2, account="player0008", app=APP)
         self.assertEqual(op.operation_id, "sm_land_operation")
         self.assertEqual({k: v for k, v in op.json_payload.items() if k not in {"n", "app"}}, {
             "op": "building_construction", "bldg_type": "assembly", "target_level": 2,
             "region_uid": "R-1", "deed_uids": ["D-1"], "time_crystals": 0,
         })
-        self.assertTrue(self._allowlisted(op, "player0007"))
+        self.assertTrue(self._allowlisted(op, "player0008"))
 
     def test_building_optional_fields_and_validation(self):
-        op = building_construction_op("D-1", "R-1", "mill", 1, account="player0007", app=APP,
+        op = building_construction_op("D-1", "R-1", "mill", 1, account="player0008", app=APP,
                                        bib=1, specialization="alchemy")
         self.assertEqual(op.json_payload["bib"], 1)
         self.assertEqual(op.json_payload["specialization"], "alchemy")
-        op = building_construction_op("D-1", "R-1", "mill", 2, account="player0007", app=APP, bib=3)
+        op = building_construction_op("D-1", "R-1", "mill", 2, account="player0008", app=APP, bib=3)
         self.assertEqual(op.json_payload["bib"], 3)
         for level, boxes, crystals in [(1, 3, 0), (2, 1, 0), (3, 3, 0), (1, True, 0), (1, 1, 1)]:
             with self.assertRaises(LandOpError):
-                building_construction_op("D-1", "R-1", "mill", level, account="player0007", app=APP,
+                building_construction_op("D-1", "R-1", "mill", level, account="player0008", app=APP,
                                          bib=boxes, time_crystals=crystals)
         with self.assertRaises(LandOpError):
-            building_construction_op("D-1", "R-1", "wat", 1, account="player0007", app=APP)
+            building_construction_op("D-1", "R-1", "wat", 1, account="player0008", app=APP)
         with self.assertRaises(LandOpError):
-            building_construction_op("D-1", "R-1", "mill", 6, account="player0007", app=APP)
+            building_construction_op("D-1", "R-1", "mill", 6, account="player0008", app=APP)
         with self.assertRaises(LandOpError):
-            building_construction_op("D-1", "R-1", "dispensary", 1, account="player0007", app=APP,
+            building_construction_op("D-1", "R-1", "dispensary", 1, account="player0008", app=APP,
                                      specialization="alchemy")
 
     def test_place_work_order_wire_payload_matches_game_helper(self):
         op = place_work_order_op(
-            account="player0007", app=APP, plot_id=123, time_crystals=7,
+            account="player0008", app=APP, plot_id=123, time_crystals=7,
             symbol="GRAIN", qty=25, source_region_uid="REGION-A",
             dest_region_uid="REGION-B", max_rent_int=120, max_end_date="2027-01-01T00:00:00.000Z",
         )
@@ -270,7 +270,7 @@ class BuildingOperationPayloadTests(unittest.TestCase):
             "app": APP, "n": op.json_payload["n"],
         })
         self.assertEqual(len(op.json_payload["n"]), 10)
-        self.assertTrue(self._allowlisted(op, "player0007"))
+        self.assertTrue(self._allowlisted(op, "player0008"))
 
     def test_blueprint_order_uses_fractional_gross_and_wallet_destination(self):
         from decimal import Decimal
@@ -283,7 +283,7 @@ class BuildingOperationPayloadTests(unittest.TestCase):
         }, "staking_facts": {"grain_food_discount": -0.07}}]}
         body = {"symbol": "TOWER.L3", "qty": 1.12, "source_region_uid": "PR-CEF-65",
                 "dest_region_uid": "PR-BRL-41", "time_crystals": 0}
-        preview = build_work_order_preview(report, "D-1", account="player0007", action="place", body=body, app=app_identity())
+        preview = build_work_order_preview(report, "D-1", account="player0008", action="place", body=body, app=app_identity())
         wire = json.loads(preview["operations"][0][1]["json"])
         self.assertEqual(wire["qty"], 1.12)
         self.assertEqual(wire["source_region_uid"], "PR-CEF-65")
@@ -292,24 +292,24 @@ class BuildingOperationPayloadTests(unittest.TestCase):
                          {"RESEARCH": Decimal(4480), "KARNMIX": Decimal(2240)})
         for invalid in (0.99, 1.1201, True):
             with self.assertRaises(LandOpError):
-                place_work_order_op(account="player0007", app=APP, plot_id=109061, symbol="TOWER.L3", qty=invalid)
+                place_work_order_op(account="player0008", app=APP, plot_id=109061, symbol="TOWER.L3", qty=invalid)
 
     def test_place_work_order_omits_undefined_optional_fields(self):
-        op = place_work_order_op(account="player0007", app=APP, plot_id=123, symbol="GRAIN", qty=2)
+        op = place_work_order_op(account="player0008", app=APP, plot_id=123, symbol="GRAIN", qty=2)
         self.assertEqual(set(op.json_payload), {"plot_id", "time_crystals", "symbol", "qty", "app", "n"})
 
     def test_claim_work_orders_wire_payload_matches_game_helper(self):
-        op = claim_work_orders_op(account="player0007", app=APP, bldg_mode="building")
+        op = claim_work_orders_op(account="player0008", app=APP, bldg_mode="building")
         self.assertEqual(op.operation_id, "sm_claim_work_orders")
         self.assertEqual(op.json_payload, {"bldg_mode": "building", "app": APP, "n": op.json_payload["n"]})
         self.assertEqual(len(op.json_payload["n"]), 10)
-        self.assertTrue(self._allowlisted(op, "player0007"))
+        self.assertTrue(self._allowlisted(op, "player0008"))
 
     def test_refuses_invalid_required_work_order_fields(self):
         with self.assertRaises(LandOpError):
-            place_work_order_op(account="player0007", app=APP, plot_id=0, symbol="GRAIN", qty=1)
+            place_work_order_op(account="player0008", app=APP, plot_id=0, symbol="GRAIN", qty=1)
         with self.assertRaises(LandOpError):
-            claim_work_orders_op(account="player0007", app=APP, bldg_mode="")
+            claim_work_orders_op(account="player0008", app=APP, bldg_mode="")
 
     @staticmethod
     def _allowlisted(op, account):
@@ -341,7 +341,7 @@ def test_funded_dreidak_order_can_sign_when_board_shows_previous_release(monkeyp
                                "building_specializations": ["DREIDAK"]})
     monkeypatch.setattr("ceres.land199.active", lambda: True)
     monkeypatch.setattr("ceres.routes_board.released_version", lambda: "1.11.7")
-    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_: "player0007")
+    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_: "player0008")
     monkeypatch.setattr(routes_op_preview, "_snapshot", lambda *_: (None, report))
     _stub_funding(monkeypatch, [])
     source, destination = "REGION-65", "REGION-41"
@@ -392,9 +392,9 @@ def test_iron_bars_order_checks_selected_region_and_wallet_before_signing(monkey
     report = _building_report({"building_type": "foundry", "building_level": 2, "terrain": "Caldera"})
     report["plots"][0]["staking_facts"] = {"grain_food_discount": -0.2}
     monkeypatch.setattr("ceres.land199.active", lambda: True)
-    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0007")
+    monkeypatch.setattr(routes_op_preview, "player_for_request", lambda *_args: "player0008")
     monkeypatch.setattr(routes_op_preview, "_snapshot", lambda *_args: (None, report))
-    wallet = [{"player": "player0007", "token": "TC", "balance": 0}]
+    wallet = [{"player": "player0008", "token": "TC", "balance": 0}]
     _stub_funding(monkeypatch, wallet)
     inventory = {"WOOD": 2000, "IRON": 20000, "DREIDAK": 1535}
     regions = []

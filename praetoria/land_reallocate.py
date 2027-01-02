@@ -525,7 +525,7 @@ def plot_abilities_boost(roster: list[dict[str, Any]], resource: str | None, det
     """The plot-wide resource-match ("Bountiful ...") boost actually applied to every card's
     harvest on the plot. **Correction to the original per-card model** (docs/land-worker-abilities.md
     §1/§2, and the internal rules's Land/Verico hard rule, both describe this as a private per-card
-    contribution) -- re-verified live against `player0007`'s full account on 2026-08-19 during this fix:
+    contribution) -- re-verified live against `player0008`'s full account on 2026-08-19 during this fix:
     EVERY worker on a given plot shows the IDENTICAL `card_abilities_boost` value with zero
     exceptions across all 107 currently-staked plots, and that value always equals the MAX
     resource-matching table rate among the plot's ability-holders (the same "same ability never

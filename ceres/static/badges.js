@@ -55,7 +55,7 @@ export function foilBadgeHtml(card, extraClass = '') {
 // the official @splinterlands technical-spec post, read verbatim via
 // api.hive.blog). GRAIN/WOOD/STONE/IRON/AURA/RESEARCH/SPS follow the primary
 // source's own "Bountiful <Resource>" naming (confirmed for the 5 codes that
-// appear in player0007's live account -- Grain/Wood/Stone/Iron/Aura; RESEARCH/SPS
+// appear in player0008's live account -- Grain/Wood/Stone/Iron/Aura; RESEARCH/SPS
 // are not observed live but follow the identical naming pattern, flagged here
 // rather than silently assumed settled).
 const ABILITY_NAME = {
@@ -642,7 +642,7 @@ const BADGE_ABBR = {
 // worker slots -- a fact worth knowing at a glance, not a fault to fix.
 // 100% boost added to this tooltip (the owner, 2026-08-21: "add 100% boost to
 // runi tooltip"). Confirmed against live data, not just stated: every one of
-// player0007's 3 Runi-staked plots reports `multiplier_parts.runi_boost: 1.0`
+// player0008's 3 Runi-staked plots reports `multiplier_parts.runi_boost: 1.0`
 // (queried live via GET /api/board, 2026-08-21) -- the same figure the
 // worker-subtable's own multiplier breakdown already shows as "Runi +100%"
 // (multiplierPartsHtml() above), so this tooltip states a fact the board

@@ -246,7 +246,7 @@ class FixedGetTransport:
     # (2026-09-07), v0.9.27: a small FREE-LIST of warm connections per origin, shared
     # by every thread. v0.9.22 gave each pool thread its own connection, which removed the
     # per-origin queue but paid a TLS handshake per thread per origin -- 0.5-0.6 s per tail
-    # call on player0007 where a reused connection answers in 0.13 s. A connection is checked out
+    # call on player0008 where a reused connection answers in 0.13 s. A connection is checked out
     # for exactly one round trip (the guard is held for the pop/push only, never across the
     # request), returned when the body was read completely, and closed -- not returned -- on
     # any failure, so a half-read socket can never be reused ().

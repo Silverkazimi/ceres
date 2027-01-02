@@ -1,4 +1,5 @@
 // The frame of a step-by-step screen that fills the window (New work order, Rent settings), and its result box.
+import { initCustomSelect } from './customSelect.js';
 import { esc } from './format.js';
 import { HIVE_TX_EXPLORER } from './operations.js';
 
@@ -49,6 +50,34 @@ export function buildStepScreen(name, { onClose, onClick, onSubmit, onChange }) 
   overlay.addEventListener('change', onChange);
   document.body.appendChild(overlay);
   return overlay;
+}
+
+// Parts that the screens share
+
+export const cell = (label, html, right = false) => `<td data-label="${label}"${right ? ' class="is-number"' : ''}>${html}</td>`;
+
+// A filter that takes several choices. Its first, empty option clears it.
+export function multiHtml(name, label, empty, options, chosen, closed = empty) {
+  return `<select multiple data-os="${name}" data-empty-label="${esc(closed)}" aria-label="${label}"><option value="">${esc(empty)}</option>`
+    + options.map(([key, text]) => `<option value="${esc(key)}"${chosen.includes(key) ? ' selected' : ''}>${esc(text)}</option>`).join('') + '</select>';
+}
+export function initStepSelects(overlay, options = () => ({})) {
+  overlay.querySelectorAll('select').forEach(select => {
+    initCustomSelect(select, { ariaLabel: select.getAttribute('aria-label'), ...options(select) });
+    select.hidden = true;
+  });
+  overlay.querySelectorAll('.csel-trigger').forEach(trigger => { trigger.dataset.controlDensity = 'comfortable'; });
+}
+
+// A list with as many rows as the window has room for. A phone shows 20 rows a page and scrolls.
+const ROW_HEIGHTS = { list: 52, large: 88, dense: 43 };
+export const PAGER_HEIGHT = 60;
+export function pagedTable(overlay, kind, headings, rows, { taken = 0, paged = true } = {}) {
+  const phone = document.documentElement.classList.contains('ceres-lw-le-1279');
+  const free = (overlay?.querySelector('.os-main')?.clientHeight || 600) - (overlay?.querySelector('.os-filters')?.offsetHeight || 0) - 92 - taken;
+  const fit = height => Math.max(1, Math.floor(height / ROW_HEIGHTS[kind]));
+  const size = !paged ? rows.length : phone ? 20 : rows.length <= fit(free) ? fit(free) : fit(free - PAGER_HEIGHT);
+  return { size, html: shown => `<div class="os-table is-${kind}" style="--rows:${shown.length}"><table><thead><tr>${headings.map(([name, right]) => `<th scope="col"${right ? ' class="is-number"' : ''}>${name}</th>`).join('')}</tr></thead><tbody>${shown.join('')}</tbody></table></div>` };
 }
 
 // One large box that says how signing goes: amber while waiting (`wait`) or still unknown (`warn`), green when it worked (`good`)

@@ -862,8 +862,9 @@ def _verify_validated(config, account, tx_id, expected, raw_operations, verifica
     # is not this IR's defect).
     combine_nonce: str | None = None
     try:
-        direct_building_verdict = len(expected) == 1 and (
-            expected[0].operation_id in {"sm_place_work_order", "sm_claim_work_orders", "sm_set_building_props"}
+        # Several orders, or several settings changes, can share one approval: the game answers for each, and accepted means all.
+        direct_building_verdict = {op.operation_id for op in expected} in ({"sm_place_work_order"}, {"sm_set_building_props"}) or len(expected) == 1 and (
+            expected[0].operation_id == "sm_claim_work_orders"
             or (expected[0].operation_id == "sm_land_operation"
                 and isinstance(expected[0].json_payload, dict)
                 and expected[0].json_payload.get("op") == "building_construction")

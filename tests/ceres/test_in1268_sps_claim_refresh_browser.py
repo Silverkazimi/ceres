@@ -82,7 +82,7 @@ class Upstream:
         if not known:
             return None
         if self.confirmed_at is None: self.confirmed_at = now
-        base = {"id": tx, "player": "player0007", "type": "claim_rewards", "data": json.dumps({"app": "ceres", "n": self.nonce}),
+        base = {"id": tx, "player": "player0008", "type": "claim_rewards", "data": json.dumps({"app": "ceres", "n": self.nonce}),
                 "block_num": CLAIM_BLOCK, "created_date": "2026-11-17T15:13:54.000Z"}
         if self.fail:
             return {**base, "success": False, "error": FAIL_REASON, "result": None}
@@ -175,7 +175,7 @@ def run_case(server, label, watch, until=None, on_sample=None, **kw):
         pg.on("request", lambda r: net.append((round(time.time() - T0[0], 2), r.method, r.url.replace(base, ""))) if "/api/" in r.url else None)
         pg.add_init_script(KEYCHAIN)
         log_in(pg)
-        pg.goto(f"{base}/?player=player0007")
+        pg.goto(f"{base}/?player=player0008")
         pg.wait_for_function("() => window.__ceresReady && window.__ceresReady.ready === true", timeout=60000)   # start-up (incl. its quiet board re-read) is over before the claim window opens
         pg.evaluate("() => { window.__navmark = 'same-page'; return import('/static/regional-dec.js').then(m => m.openWalletDrawer('SPS')); }")
         pg.wait_for_selector('[data-dec="claim:review"]', timeout=15000)

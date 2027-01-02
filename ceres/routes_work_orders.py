@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from fides_land.ops import LandOpError, valid_work_order_quantity
@@ -17,9 +18,9 @@ from praetoria.singleflight import recent
 from praetoria.transport import FixedGetTransport
 
 from . import client_limits
-from .building_broadcast import build_rented_order_preview, material_funding
+from .building_broadcast import build_rented_order_preview, build_order_batch_preview, material_funding
 from .routes_board import player_for_request
-from .work_order_market import RentalChanged, candidate_rows, catalogue, rental_terms
+from .work_order_market import MAX_BATCH_ORDERS, RentalChanged, behind, candidate_rows, catalogue, earlier_orders, own_terms, rental_terms, stand_ins
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -182,3 +183,124 @@ def rental_preview(body: dict[str, Any], request: Request, player: str | None = 
     if not preview["order_ready"] or not preview["signing_enabled"]:
         preview.update(chunks=[], operations=[], operation_count=0, chunk_count=0)
     return JSONResponse(preview, headers={"Cache-Control": "no-store"})
+
+
+def _batch_funding(orders: list[dict[str, Any]], costs: list[list[dict[str, Any]]], wallet: Any, regional: dict[str, Any]) -> list[dict[str, Any]]:
+    """What all orders of one approval need together, per region and from the account."""
+    funding = []
+    for region in dict.fromkeys(order["source"] for order in orders):
+        needed = [cost for order, items in zip(orders, costs) for cost in items if order["source"] == region and cost["type"] == "LR"]
+        funding += [{**item, "region": region} for item in material_funding(needed, wallet, (regional[region] or {}).get("balances"))]
+    return funding + material_funding([cost for items in costs for cost in items if cost["type"] == "PB"], wallet, None)
+
+
+def _batch_order(item: dict[str, Any], regional: dict[str, Any]) -> dict[str, Any]:
+    product, quantity = _product(item.get("symbol"), item.get("qty"))
+    to_region = product["group"] == "refined"
+    source, dest = item.get("source_region_uid"), item.get("dest_region_uid") if to_region else None
+    if not isinstance(source, str) or source not in regional or (to_region and (not isinstance(dest, str) or dest not in regional)):
+        raise HTTPException(status_code=422, detail="Choose one of your own regions.")
+    if not isinstance(item.get("max_end_date"), str) or (item.get("own") is not True and type(item.get("max_rent_int")) is not int):
+        raise HTTPException(status_code=422, detail="Every order needs its reviewed finish and fee.")
+    return {"symbol": product["symbol"], "qty": quantity, "source": source, "dest": dest}
+
+
+@router.post("/api/work-orders/batch-preview")
+def batch_preview(body: dict[str, Any], request: Request, player: str | None = None):
+    """One approval with up to four orders, each read again at its exact size. An order that no longer fits is named in
+    `problems`; nothing can be signed then, so the page asks again without it."""
+    from .routes_op_preview import _work_order_wallet_balance
+
+    _require_active()
+    client_limits.limit(request, "preview")
+    account = player_for_request(request, player)
+    wanted = body.get("orders")
+    if not isinstance(wanted, list) or not 1 <= len(wanted) <= MAX_BATCH_ORDERS or not all(isinstance(item, dict) for item in wanted):
+        raise HTTPException(status_code=422, detail=f"Choose 1 to {MAX_BATCH_ORDERS} orders.")
+    regional = _regional(account, fresh=True)
+    if regional is None:
+        raise HTTPException(status_code=502, detail="Your regional stock is unavailable. Try again.")
+    orders = [_batch_order(item, regional) for item in wanted]
+    with ThreadPoolExecutor(max_workers=MAX_BATCH_ORDERS) as pool:
+        lists = list(pool.map(lambda order: _read_buildings(account, order["symbol"], order["qty"]), orders))
+    ahead: dict[Any, tuple[int, float]] = {}
+    problems = []
+    for index, (item, order, rows) in enumerate(zip(wanted, orders, lists)):
+        plot_id, own = item.get("plot_id"), item.get("own") is True
+        waiting, hours = ahead.get(plot_id, (0, 0.0))
+        terms = {"account": account, "plot_id": plot_id, "quantity": order["qty"], "max_end_date": item["max_end_date"]}
+        rows = behind(rows, plot_id, waiting, hours)
+        try:
+            if not own and not rental_signing_enabled():
+                raise RentalChanged("Signing rented orders is switched off in this copy of Ceres.")
+            order["terms"] = own_terms(rows, **terms) if own else rental_terms(rows, max_rent_int=item["max_rent_int"], **terms)
+            ahead[plot_id] = (waiting + 1, hours + order["terms"]["row"]["hours"])
+        except RentalChanged as exc:
+            problems.append({"index": index, "reason": str(exc)})
+    if problems:
+        return JSONResponse({"problems": problems}, headers={"Cache-Control": "no-store"})
+    try:
+        preview = build_order_batch_preview(account, orders)
+    except LandOpError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    costs = preview.pop("order_costs")
+    wallet = lambda _symbol: None
+    if any(cost["type"] == "PB" for items in costs for cost in items):
+        try:
+            wallet = _work_order_wallet_balance(account)
+        except Exception:
+            logger.warning("work order wallet balances unavailable")
+    preview["order_funding"] = _batch_funding(orders, costs, wallet, regional)
+    preview["order_ready"] = all(item["shortfall"] == 0 for item in preview["order_funding"])
+    if not preview["order_ready"]:
+        preview.update(chunks=[], operations=[], operation_count=0, chunk_count=0)
+    return JSONResponse(preview, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/work-orders/repeats")
+def repeatable_orders(request: Request, player: str | None = None, keep: str = Query("", max_length=600, pattern=r"^(\d{1,18}(,\d{1,18})*)?$")):
+    """The player's latest orders with what the game offers for each one now: its own building first, then stand-ins."""
+    from .routes_op_preview import _work_order_wallet_balance
+
+    _require_active()
+    client_limits.limit(request, "order_repeats")
+    account = player_for_request(request, player)
+    client = LandClient(timeout=8, retries=1)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            live, history = pool.map(lambda read: read(), (lambda: client.building_work_orders(account), lambda: client.work_order_history(account)))
+    except Exception as exc:
+        logger.warning("Earlier work orders unavailable: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Your earlier orders could not be read. Try again.") from exc
+    products = {item["symbol"]: item for item in catalogue() if item["orderable"]}
+    orders = [order for order in earlier_orders(live, history, account, frozenset(int(part) for part in keep.split(",") if part))
+              if order["symbol"] in products and valid_work_order_quantity(order["symbol"], order["qty"])]
+
+    for order in orders:  # only refined resources go to a region; the history names one for other products too
+        order["to_region"] = products[order["symbol"]]["group"] == "refined"
+        if not order["to_region"]:
+            order["dest"] = None
+
+    def offers(size: tuple[str, int | float]) -> list[dict[str, Any]] | None:
+        try:
+            return _read_buildings(account, *size)
+        except HTTPException:
+            return None
+
+    sizes = list(dict.fromkeys((order["symbol"], order["qty"]) for order in orders))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        lists = dict(zip(sizes, pool.map(offers, sizes)))
+    for order in orders:
+        rows = lists[order["symbol"], order["qty"]]
+        order["offers"] = None if rows is None else stand_ins(rows, order, account)
+    regional = _regional(account, fresh=True)
+    from_account = {item["symbol"] for order in orders for item in products[order["symbol"]]["inputs"] if item["type"] == "PB"}
+    wallet: dict[str, float | None] = {}
+    if from_account:
+        try:
+            balance = _work_order_wallet_balance(account)
+            wallet = {name: balance(name) for name in sorted(from_account)}
+        except Exception:
+            logger.warning("work order wallet balances unavailable")
+    return JSONResponse({"orders": orders, "stock": _stock(regional) if regional else None, "wallet": wallet,
+                         "prices": recent(("work-order-prices",), _read_prices, PRICE_TTL_SECONDS)}, headers={"Cache-Control": "no-store"})

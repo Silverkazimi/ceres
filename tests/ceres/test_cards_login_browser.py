@@ -130,15 +130,15 @@ def test_logged_in_cards_have_the_badge_and_the_account_panel(browser, width):
 
 
 def test_other_players_cards_lead_back_to_my_own_in_the_same_view(browser):
-    cards = Cards(browser, login="player0013")
+    cards = Cards(browser, login="player0014")
     page = cards.open(f"player={PLAYER}&mode=cards")
     assert page.evaluate("document.querySelector('.player-switch').dataset.login") == "other"
     page.evaluate("document.getElementById('cb-mode-purchases').click()")   # the view button does not write the address
     page.wait_for_function("document.body.dataset.cbMode === 'purchases'")
     page.click("#account-menu-btn")
     page.locator("#account-menu").get_by_role("button", name="Open my cards").click(timeout=15000)
-    page.wait_for_url("**/cards?player=player0013*")
-    assert parse_qs(urlparse(page.url).query) == {"player": ["player0013"], "mode": ["purchases"]}
+    page.wait_for_url("**/cards?player=player0014*")
+    assert parse_qs(urlparse(page.url).query) == {"player": ["player0014"], "mode": ["purchases"]}
     page.wait_for_function("document.getElementById('account-menu-btn').dataset.shown")
     expect(page.locator("#account-menu-btn")).to_have_class(re.compile("is-signed-in"))
     assert cards.errors == []
@@ -267,7 +267,7 @@ def test_a_login_in_another_tab_reaches_cards(browser):
 
 
 def test_a_player_name_from_the_address_is_only_text(browser):
-    cards = Cards(browser, login="player0013")
+    cards = Cards(browser, login="player0014")
     page = cards.open("mode=cards&player=" + quote('<img src=x onerror="window.hit=1">'))
     page.click("#account-menu-btn")
     expect(page.locator("#account-menu").get_by_role("button", name="Open my cards")).to_be_visible(timeout=15000)
@@ -337,7 +337,7 @@ def test_the_open_page_follows_the_cart_after_a_login_and_from_another_tab(brows
 
 
 @pytest.mark.parametrize("width", (390, 1600))
-@pytest.mark.parametrize("login,wallet", ((None, "hiveauth"), (PLAYER, "hiveauth"), (PLAYER, "keychain"), ("player0013", "hiveauth")))
+@pytest.mark.parametrize("login,wallet", ((None, "hiveauth"), (PLAYER, "hiveauth"), (PLAYER, "keychain"), ("player0014", "hiveauth")))
 def test_the_login_is_there_from_the_first_paint(browser, width, login, wallet):
     """The remembered login decides the first paint: places, words and logo stay the same when cards-login.js arrives."""
     cards = Cards(browser, width=width, login=login, wallet=wallet, avatar=False)

@@ -12,30 +12,30 @@ CARD = {"card_detail_id": 1031, "edition": 21, "card_set": "land", "bcx": 1, "go
 
 
 def test_own_card_has_no_custody():
-    assert _worker_custody({**CARD, "player": "player0018"}, True, "player0018") is None
+    assert _worker_custody({**CARD, "player": "player0019"}, True, "player0019") is None
 
 
 def test_owner_card_with_a_rental_or_delegation_field_is_never_called_not_yours():
     # is_owned is False here (a delegation field is set), but the card's maintainer IS the plot maintainer.
-    assert _worker_custody({**CARD, "player": "player0018", "delegated_to": "player03"}, False, "player0018") is None
-    assert _worker_custody({**CARD, "player": "player0018", "rental_type": "daily"}, False, "player0018") is None
+    assert _worker_custody({**CARD, "player": "player0019", "delegated_to": "player03"}, False, "player0019") is None
+    assert _worker_custody({**CARD, "player": "player0019", "rental_type": "daily"}, False, "player0019") is None
 
 
 def test_delegated_card_names_its_owner():
-    custody = _worker_custody({**CARD, "player": "player0019", "delegated_to": "player0018"}, False, "player0018")
-    assert custody == {"kind": "delegated", "owner": "player0019", "expires_at": None}
+    custody = _worker_custody({**CARD, "player": "player0020", "delegated_to": "player0019"}, False, "player0019")
+    assert custody == {"kind": "delegated", "owner": "player0020", "expires_at": None}
 
 
 def test_rented_card_carries_owner_and_rental_end():
     custody = _worker_custody({
-        **CARD, "player": "player0019", "delegated_to": "player0018", "rental_type": "season",
+        **CARD, "player": "player0020", "delegated_to": "player0019", "rental_type": "season",
         "expiration_date": "2027-01-05T10:00:00.000Z",
-    }, False, "player0018")
-    assert custody == {"kind": "rented", "owner": "player0019", "expires_at": "2027-01-05T10:00:00.000Z"}
+    }, False, "player0019")
+    assert custody == {"kind": "rented", "owner": "player0020", "expires_at": "2027-01-05T10:00:00.000Z"}
 
 
 def test_missing_owner_and_end_stay_unknown_not_invented():
-    assert _worker_custody({**CARD, "rental_type": "daily"}, False, "player0018") == {"kind": "rented", "owner": None, "expires_at": None}
+    assert _worker_custody({**CARD, "rental_type": "daily"}, False, "player0019") == {"kind": "rented", "owner": None, "expires_at": None}
 
 
 def _workers_by_ref(board):

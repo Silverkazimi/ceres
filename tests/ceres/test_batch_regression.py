@@ -29,7 +29,7 @@ def _three_plot_preview(start=0):
                           "asset_ref": f"new-{index}", "slot_index": 0})
             builds.append({"deed_uid": uid, "target": "essence"})
     with patch("ceres.op_preview.land199_active", return_value=True), patch("ceres.worksite_swap.land199.active", return_value=True):
-        return build_preview(report, moves, account="player0007", staged_worksites=builds)
+        return build_preview(report, moves, account="player0008", staged_worksites=builds)
 
 
 def test_three_independent_plots_pair_stake_before_construction_and_confirm_with_lagging_rosters():

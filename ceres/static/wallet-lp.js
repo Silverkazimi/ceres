@@ -1466,7 +1466,7 @@ async function poolAction(ctx, name, symbol, st) {
 }
 
 // Grain, Wood, Stone and Iron to ANOTHER player's region. The game's own transfer
-// (player0007 -> player0006, <tx id>, 2026-10-13) is the region-to-region pool swap with from_symbol = to_symbol and `to_player`
+// (player0008 -> player0006, <tx id>, 2026-10-13) is the region-to-region pool swap with from_symbol = to_symbol and `to_player`
 // two legs (resource -> DEC -> resource) at 2.5 % each, slippage 2.5 %. Reads happen on a press only (): Find reads the
 // account (Hive, Splinterlands, their land regions: 3 calls), a settled amount one pools read, Review 3 fresh reads. Review then
 // Sign; signing, the stored intent and the confirmation are the swap's own (signIntent, verify), so an unknown outcome never

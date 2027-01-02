@@ -520,18 +520,25 @@ BUILDING_RENT_LIMITS = {"min_items_in_work_order": (1, 100000), "max_items_in_wo
 MAX_RENT_PERMILLE = 500
 
 
-def set_building_props_op(*, account: str, app: str, plot_id: int, changes: dict[str, Any]) -> Op:
-    """Build the game's observed `sm_set_building_props` payload: one building and only the settings that change.
+# The game accepted one operation for four buildings (2026-12-22, `num_updated: 4`). Larger ones are not proven, so Ceres reads every building again.
+MAX_PLOTS_PER_SETTINGS_OP = 50
+
+
+def set_building_props_op(*, account: str, app: str, plot_id: int | list[int], changes: dict[str, Any]) -> Op:
+    """Build the game's observed `sm_set_building_props` payload: one or several buildings that get the same changes.
 
     `rent_percent` is given in thousandths and sent as the game's client does: a fraction as text with three decimals."""
     if not isinstance(account, str) or not account:
         raise LandOpError("account must be a non-empty string")
     app = _validate_app(app)
-    if type(plot_id) is not int or plot_id <= 0:
+    plot_ids = plot_id if isinstance(plot_id, list) else [plot_id]
+    if not plot_ids or any(type(item) is not int or item <= 0 for item in plot_ids):
         raise LandOpError("plot_id must be a positive integer")
+    if len(set(plot_ids)) != len(plot_ids) or len(plot_ids) > MAX_PLOTS_PER_SETTINGS_OP:
+        raise LandOpError(f"One operation changes up to {MAX_PLOTS_PER_SETTINGS_OP} different buildings")
     if not changes:
         raise LandOpError("No setting changes.")
-    payload: dict[str, Any] = {"plot_ids": [plot_id]}
+    payload: dict[str, Any] = {"plot_ids": plot_ids}
     for field, value in changes.items():
         if field == "is_rentable" and type(value) is bool:
             payload[field] = value

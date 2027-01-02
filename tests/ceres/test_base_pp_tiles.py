@@ -200,12 +200,12 @@ def test_candidate_row_promotes_base_pp_and_terrain_toggle_changes_the_request(l
 
 
 def test_terrain_penalty_is_hidden_by_default_but_toggle_reveals_it() -> None:
-    body = rank_candidates(_report(), "base-pp-plot", "worker", player="player0007", now=NOW, details_by_id=DETAILS)
+    body = rank_candidates(_report(), "base-pp-plot", "worker", player="player0008", now=NOW, details_by_id=DETAILS)
     refs = {row["asset_ref"] for row in body["candidates"]}
     assert "blue" not in refs
     assert body["excluded_counts"]["terrain_penalty"] == 1
     shown = rank_candidates(
-        _report(), "base-pp-plot", "worker", player="player0007", now=NOW,
+        _report(), "base-pp-plot", "worker", player="player0008", now=NOW,
         include_terrain_penalised=True, details_by_id=DETAILS,
     )
     assert "blue" in {row["asset_ref"] for row in shown["candidates"]}
@@ -219,7 +219,7 @@ def test_terrain_penalty_stays_hidden_when_best_unpenalized_card_wastes_headroom
     Injection: restore the `_base_pp_waste(...) > 0` disjunct; the penalised card
     would reappear and this assertion would go red."""
     body = rank_candidates(
-        _report(current_base=98000), "base-pp-plot", "worker", player="player0007", now=NOW,
+        _report(current_base=98000), "base-pp-plot", "worker", player="player0008", now=NOW,
         include_terrain_penalised=False,
         details_by_id=DETAILS,
     )
@@ -233,7 +233,7 @@ def test_terrain_penalty_stays_hidden_when_only_penalized_cards_exist() -> None:
     Injection: restore the `best_unpenalized_base is None` disjunct; the blue card
     would reappear and this assertion would go red."""
     body = rank_candidates(
-        _report(candidates=(("blue", 2000, 2),)), "base-pp-plot", "worker", player="player0007", now=NOW,
+        _report(candidates=(("blue", 2000, 2),)), "base-pp-plot", "worker", player="player0008", now=NOW,
         include_terrain_penalised=False,
         details_by_id=DETAILS,
     )

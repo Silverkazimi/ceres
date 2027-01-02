@@ -296,8 +296,8 @@ def test_the_old_v1_routing_routes_are_off_unless_an_operator_turns_them_on(tmp_
     from fastapi.testclient import TestClient
     from ceres.app import create_app
     from ceres.config import CeresConfig
-    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0007")))
+    client = TestClient(create_app(CeresConfig(root=tmp_path / ".ceres", player="player0008")))
     monkeypatch.delenv("CERES_LEGACY_ROUTING", raising=False)
-    assert client.post("/api/harvest/routing/review?player=player0007", json={"run_id": "d" * 32}).status_code == 404
+    assert client.post("/api/harvest/routing/review?player=player0008", json={"run_id": "d" * 32}).status_code == 404
     monkeypatch.setenv("CERES_LEGACY_ROUTING", "1")
-    assert client.post("/api/harvest/routing/review?player=player0007", json={"run_id": "d" * 32}).status_code != 404
+    assert client.post("/api/harvest/routing/review?player=player0008", json={"run_id": "d" * 32}).status_code != 404

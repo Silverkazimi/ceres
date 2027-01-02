@@ -17,7 +17,7 @@ SETTINGS = {"active_auth_ops": ["claim_staking_rewards"], "reward_pools": {"clai
 A, B = "a" * 40, "b" * 40
 
 
-def row(index, hours, tx, op="sm_claim_rewards", player="player0007"):
+def row(index, hours, tx, op="sm_claim_rewards", player="player0008"):
     return [index, {"timestamp": (NOW - timedelta(hours=hours)).isoformat(), "trx_id": tx,
                     "op": ["custom_json", {"id": op, "required_posting_auths": [player], "required_auths": [], "json": "{}"}]}]
 
@@ -45,24 +45,24 @@ SINCE = NOW.replace(tzinfo=timezone.utc) - timedelta(hours=23)
     ([OLD, row(6, 2, A, player="somebody")], {}, None),
 ])
 def test_last_claim(rows, verdicts, hours):
-    found = claim_history.last_claim("player0007", SINCE, lambda tx: {"success": verdicts[tx]}, rows=rows)
+    found = claim_history.last_claim("player0008", SINCE, lambda tx: {"success": verdicts[tx]}, rows=rows)
     assert found == (None if hours is None else NOW.replace(tzinfo=timezone.utc) - timedelta(hours=hours))
 
 
 @pytest.mark.parametrize("rows,answer", [([], None), ([row(900, 3, "d" * 40, "sm_x")], None), ([OLD, row(6, 1, A)], None), ([[1, {}]], None)])
 def test_unknown_is_said_not_guessed(rows, answer):
     with pytest.raises(claim_history.Unknown):
-        claim_history.last_claim("player0007", SINCE, lambda tx: answer, rows=rows)
+        claim_history.last_claim("player0008", SINCE, lambda tx: answer, rows=rows)
 
 
 def test_a_claim_of_the_last_minutes_without_an_answer_is_open():
     with pytest.raises(claim_history.StillOpen):
-        claim_history.last_claim("player0007", SINCE, lambda tx: None, rows=[OLD, row(6, 0.05, A)])
+        claim_history.last_claim("player0008", SINCE, lambda tx: None, rows=[OLD, row(6, 0.05, A)])
 
 
 def test_a_refusal_inside_the_result_starts_no_waiting_time():
     inside = {"success": True, "result": '{"success": false, "error": "too early"}'}
-    assert claim_history.last_claim("player0007", SINCE, lambda tx: inside, rows=[OLD, row(6, 2, A)]) is None
+    assert claim_history.last_claim("player0008", SINCE, lambda tx: inside, rows=[OLD, row(6, 2, A)]) is None
 
 
 def test_the_history_request_asks_only_for_custom_json_and_refuses_an_error_answer(monkeypatch):
@@ -84,11 +84,11 @@ def test_the_history_request_asks_only_for_custom_json_and_refuses_an_error_answ
             pass
 
     monkeypatch.setattr(claim_history, "HTTPSConnection", Connection)
-    assert claim_history.read_rows("player0007") == [[5, {"timestamp": "x"}]]
-    assert str(1 << 18) in str(sent[0]) and "player0007" in str(sent[0])
+    assert claim_history.read_rows("player0008") == [[5, {"timestamp": "x"}]]
+    assert str(1 << 18) in str(sent[0]) and "player0008" in str(sent[0])
     Connection.answer = b'{"error": {"message": "down"}}'
     with pytest.raises(Exception):
-        claim_history.read_rows("player0007")
+        claim_history.read_rows("player0008")
 
 
 def client(monkeypatch, tmp_path, *, verdict={"success": True}, settings=SETTINGS, error="HTTP 401 from Splinterlands API at /players/unclaimed_balances", rows=(OLD,)):
@@ -113,7 +113,7 @@ def client(monkeypatch, tmp_path, *, verdict={"success": True}, settings=SETTING
         return list(rows)
 
     monkeypatch.setattr(claim_history, "read_rows", read)
-    return TestClient(create_app(CeresConfig(root=tmp_path, player="player0007", card_art_cache_enabled=False)))
+    return TestClient(create_app(CeresConfig(root=tmp_path, player="player0008", card_art_cache_enabled=False)))
 
 
 @pytest.mark.parametrize("rows", [(OLD,), None])   # None: Hive does not answer; the game then decides
@@ -124,7 +124,7 @@ def test_claim_is_offered_without_amounts(monkeypatch, tmp_path, rows):
         preview = web.post("/api/wallet/claim/preview", json={})
     assert preview.status_code == 200 and preview.json()["total"] is None
     name, body = preview.json()["operations"][0]
-    assert name == "custom_json" and body["id"] == "sm_claim_rewards" and body["required_posting_auths"] == ["player0007"] and body["required_auths"] == []
+    assert name == "custom_json" and body["id"] == "sm_claim_rewards" and body["required_posting_auths"] == ["player0008"] and body["required_auths"] == []
 
 
 def test_waiting_time_is_told_before_signing(monkeypatch, tmp_path):
@@ -169,7 +169,7 @@ def test_an_outage_is_not_taken_for_hidden_amounts(monkeypatch, tmp_path):
 
 def test_the_card_signs_with_one_button_and_holds_it_while_waiting():
     body = """
-const base = {player:'player0007',busy:false,signing:false,claim:{busy:false,review:null,pending:null}};
+const base = {player:'player0008',busy:false,signing:false,claim:{busy:false,review:null,pending:null}};
 const open = claimHtml({...base,rewards:{total:null,rows:[],next_claim_at:null}});
 if (!open.includes('claim:sign') || open.includes('claim:review')) throw Error(open);
 const wait = claimHtml({...base,rewards:{total:null,rows:[],next_claim_at:new Date(Date.now()+3600e3).toISOString()}});
@@ -243,7 +243,7 @@ context.fetch = () => new Promise(done => context.__previews.push(done)); contex
 
 def test_the_button_is_off_when_the_server_does_not_sign():
     body = """
-const D = {player:'player0007',busy:false,signing:false,claim:{busy:false,review:null,pending:null},rewards:{total:null,rows:[],next_claim_at:null,signing_enabled:false}};
+const D = {player:'player0008',busy:false,signing:false,claim:{busy:false,review:null,pending:null},rewards:{total:null,rows:[],next_claim_at:null,signing_enabled:false}};
 if (!claimHtml(D).includes('Signing is disabled on this server.')) throw Error(claimHtml(D));
 console.log('OFF_OK');
 """
