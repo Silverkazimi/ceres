@@ -98,7 +98,7 @@ def test_ordinary_worker_candidates_report_card_copies_without_foreman_capacity(
     report["cards"].append(worker)
 
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         bucket="idle", details_by_id=BASIC_DETAILS,
     )
     row = next(row for row in body["candidates"] if row["asset_ref"] == "ordinary-worker")
@@ -122,7 +122,7 @@ def test_worker_ready_at_uses_stake_end_without_an_extra_cooldown():
         },
     })
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=datetime(2026, 8, 23, 1, tzinfo=timezone.utc),
+        report, "plot-api", "worker", player="player0008", now=datetime(2026, 8, 23, 1, tzinfo=timezone.utc),
         bucket="idle", include_cooling=True, details_by_id=BASIC_DETAILS,
     )
     row = next(row for row in body["candidates"] if row["asset_ref"] == "ended-worker")
@@ -146,7 +146,7 @@ def test_active_unconfirmed_cards_are_visible_only_in_all_as_cooling_rows():
         },
     })
     all_rows = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         bucket="all", include_cooling=True, details_by_id=BASIC_DETAILS,
     )
     row = next(row for row in all_rows["candidates"] if row["asset_ref"] == "active-unconfirmed")
@@ -155,18 +155,18 @@ def test_active_unconfirmed_cards_are_visible_only_in_all_as_cooling_rows():
     assert row["cooldown"]["ready"] is False
 
     gated = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         bucket="all", details_by_id=BASIC_DETAILS,
     )
     assert "active-unconfirmed" not in {row["asset_ref"] for row in gated["candidates"]}
     assert gated["excluded_counts"]["cooling"] >= 1
 
     idle_rows = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         bucket="idle", include_cooling=True, details_by_id=BASIC_DETAILS,
     )
     staked_rows = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         bucket="staked", include_cooling=True, details_by_id=BASIC_DETAILS,
     )
     assert "active-unconfirmed" not in {row["asset_ref"] for row in idle_rows["candidates"]}
@@ -213,7 +213,7 @@ def test_card_uid_twin_dedupe_keeps_unconfirmed_cards_without_staked_twins():
     ]
 
     rows, _ = _eligible_card_rows(
-        report, BASIC_DETAILS, "player0007", NOW, "runi", "all",
+        report, BASIC_DETAILS, "player0008", NOW, "runi", "all",
     )
 
     assert len(rows) == 4
@@ -256,7 +256,7 @@ def test_candidate_payload_preserves_card_skin_for_picker_art():
 
 def test_item_rows_expand_uids_and_join_aggregate_metadata():
     report = _report()
-    body = rank_candidates(report, "plot-api", "totem", player="player0007", now=NOW, details_by_id={})
+    body = rank_candidates(report, "plot-api", "totem", player="player0008", now=NOW, details_by_id={})
     assert body["pool_size"] == 2
     assert {row["asset_ref"] for row in body["candidates"]} == {"I-318-a", "I-318-b"}
     assert {row["card_uid"] for row in body["candidates"]} == {"I-318-a", "I-318-b"}
@@ -268,7 +268,7 @@ def test_item_rows_expand_uids_and_join_aggregate_metadata():
 
 
 def test_power_core_item_does_not_claim_an_unmodelled_pp_score():
-    body = rank_candidates(_report(), "plot-api", "power_core", player="player0007", now=NOW, details_by_id={})
+    body = rank_candidates(_report(), "plot-api", "power_core", player="player0008", now=NOW, details_by_id={})
     assert body["candidates"][0]["net_gain"] is None
     assert body["candidates"][0]["plot_impact"]["status"] == "not_applicable"
 
@@ -308,7 +308,7 @@ def test_staked_move_includes_donor_plot_delta():
         ],
     ])
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         bucket="staked", include_cooling=True, limit=100,
         details_by_id={**BASIC_DETAILS, 866: {"id": 866, "color": "Green", "sub_type": "Human", "stats": {"land_abilities": [[ ["GRAIN", 0.6] ]]}}},
     )
@@ -330,7 +330,7 @@ def test_all_negative_staked_pool_is_returned_with_advisory_count():
         "staking_facts": {"max_workers_allowed": 5, "total_base_pp_cap": 100000, "is_power_core_staked": True, "deed_rarity_boost": 1},
     })
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         bucket="staked", include_cooling=True, limit=100, details_by_id=BASIC_DETAILS,
     )
     assert body["pool_size"] == 1
@@ -353,14 +353,14 @@ def test_all_negative_default_pool_is_returned_with_advisory_count():
     })
     # a card staked on another plot is hidden by default and counted as on_land ...
     hidden = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         include_cooling=True, limit=100, details_by_id=BASIC_DETAILS,
     )
     assert hidden["pool_size"] == 0
     assert hidden["excluded_counts"]["on_land"] == 1
     # ... and the 'On land' chip (include_on_land) brings it back.
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         include_cooling=True, include_on_land=True, limit=100, details_by_id=BASIC_DETAILS,
     )
     assert body["pool_size"] == 1
@@ -386,7 +386,7 @@ def test_full_slot_returns_candidates_when_every_swap_is_negative():
         "facts": {"card_detail_id": 40001, "land_base_pp": 100, "level": 1},
     })
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         bucket="idle", include_cooling=True, limit=100, slot=0, details_by_id=BASIC_DETAILS,
     )
     assert body["pool_size"] == 1
@@ -409,7 +409,7 @@ def test_show_everything_preset_returns_the_full_negative_pool():
         "staking_facts": {"max_workers_allowed": 5, "total_base_pp_cap": 100000, "is_power_core_staked": True, "deed_rarity_boost": 1},
     })
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         preset="everything", include_cooling=True, include_rented_in=True, limit=100, details_by_id=BASIC_DETAILS,
     )
     assert body["preset"] == {"id": "everything", "label": "Show everything", "applied": True}
@@ -454,7 +454,7 @@ def test_staked_runi_donor_loses_power_gate_and_runi_multiplier():
         "stake_type_uid": "STK-LND-RUNI", "asset_kind": "worker_card", "slot": 0,
     })
     body = rank_candidates(
-        report, "plot-api", "runi", player="player0007", now=NOW,
+        report, "plot-api", "runi", player="player0008", now=NOW,
         bucket="staked", include_cooling=True, limit=100, details_by_id=BASIC_DETAILS,
     )
     row = next(row for row in body["candidates"] if row["asset_ref"] == "runi")
@@ -477,17 +477,17 @@ def test_runi_idle_picker_never_returns_ordinary_worker_cards():
     report["cards"].append({
         "asset_ref": "idle-ordinary", "classification": {"bucket": "unstaked_apparent"},
         "facts": {
-            "card_detail_id": 40001, "land_base_pp": 800, "player": "player0007",
+            "card_detail_id": 40001, "land_base_pp": 800, "player": "player0008",
             "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None,
         },
     })
     runi_body = rank_candidates(
-        report, "plot-api", "runi", player="player0007", now=NOW,
+        report, "plot-api", "runi", player="player0008", now=NOW,
         bucket="idle", include_cooling=True, limit=100, details_by_id=BASIC_DETAILS,
     )
     assert not any(row["asset_ref"] == "idle-ordinary" for row in runi_body["candidates"])
     worker_body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         bucket="idle", include_cooling=True, limit=100, details_by_id=BASIC_DETAILS,
     )
     assert any(row["asset_ref"] == "idle-ordinary" for row in worker_body["candidates"])
@@ -502,7 +502,7 @@ def test_unpowered_worksite_still_returns_worker_candidates():
         "asset_ref": "idle-capacity", "classification": {"bucket": "unstaked_apparent"},
         "facts": {"card_detail_id": 40001, "land_base_pp": 1000, "level": 1},
     })
-    body = rank_candidates(report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle", details_by_id={})
+    body = rank_candidates(report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle", details_by_id={})
     assert {row["asset_ref"] for row in body["candidates"]} == {"idle-capacity"}
 
 
@@ -515,7 +515,7 @@ def test_uncleared_plot_staged_worksite_and_power_core_offer_workers_at_fixed_fi
     }]
 
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle",
+        report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle",
         details_by_id=BASIC_DETAILS, staged_moves=moves, staged_worksite_type="grain",
     )
 
@@ -564,10 +564,10 @@ def test_omitted_and_explicit_empty_staged_moves_are_equivalent():
     report["cards"].append(_idle_worker("idle-capacity"))
 
     implicit = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle", details_by_id=BASIC_DETAILS,
+        report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle", details_by_id=BASIC_DETAILS,
     )
     explicit = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle", details_by_id=BASIC_DETAILS,
+        report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle", details_by_id=BASIC_DETAILS,
         staged_moves=[], staged_worksite_type=None,
     )
 
@@ -584,7 +584,7 @@ def test_staged_asset_type_must_match_move_group(move):
 
     with pytest.raises(ValueError, match="has stake type STK-LND-WKR, not power_core"):
         rank_candidates(
-            report, "plot-api", "worker", player="player0007", now=NOW,
+            report, "plot-api", "worker", player="player0008", now=NOW,
             details_by_id=BASIC_DETAILS, staged_moves=[move],
         )
 
@@ -597,7 +597,7 @@ def test_staged_workers_are_excluded_and_occupy_projected_slots():
     worker_two = {"deed_uid": "plot-api", "action": "stake", "group_id": "worker", "asset_ref": "staged-worker-2", "slot_index": 1}
 
     two_workers = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle", details_by_id=BASIC_DETAILS,
+        report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle", details_by_id=BASIC_DETAILS,
         staged_moves=[core, worker_one, worker_two], staged_worksite_type="grain", slot=0,
         reserved_asset_refs={"I-322-a"},
     )
@@ -614,11 +614,11 @@ def test_reserved_asset_is_removed_before_candidate_pagination_and_returns_when_
         "facts": {"card_detail_id": 40001, "land_base_pp": 1000, "level": 1},
     })
     reserved = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle",
+        report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle",
         reserved_asset_refs={"physical-card"}, details_by_id={},
     )
     released = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle",
+        report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle",
         reserved_asset_refs=set(), details_by_id={},
     )
     assert reserved["candidates"] == []
@@ -633,7 +633,7 @@ def test_base_cap_candidate_is_point_valued_and_counted_as_point():
         "asset_ref": "idle-base-cap", "classification": {"bucket": "unstaked_apparent"},
         "facts": {"card_detail_id": 40001, "land_base_pp": 1000, "level": 1},
     })
-    body = rank_candidates(report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle", details_by_id=BASIC_DETAILS)
+    body = rank_candidates(report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle", details_by_id=BASIC_DETAILS)
     assert body["pool_size"] == 1
     assert body["excluded_counts"]["base_cap"] == 0
     assert body["estimate_counts"]["point"] == 1
@@ -653,7 +653,7 @@ def test_negative_terrain_penalty_flows_through_construction_pp_delta_signed():
     })
     # R-89/R-90 and / 564e1b3b: penalised workers are opt-in candidates.
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle",
+        report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle",
         details_by_id=BASIC_DETAILS, include_terrain_penalised=True,
     )
     row = next(r for r in body["candidates"] if r["asset_ref"] == "penalized-idle")
@@ -686,7 +686,7 @@ def test_construction_pp_delta_nets_evicted_occupant_and_stays_distinct_from_tot
         "facts": {"card_detail_id": 40001, "land_base_pp": 2000, "level": 1},
     })
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW,
+        report, "plot-api", "worker", player="player0008", now=NOW,
         bucket="idle", slot=0, details_by_id=BASIC_DETAILS,
     )
     row = next(r for r in body["candidates"] if r["asset_ref"] == "idle-swap")
@@ -708,7 +708,7 @@ def test_cooldown_free_preset_remains_cooldown_free_with_include_cooling():
         "facts": {"card_detail_id": 40001, "land_base_pp": 1000, "level": 1, "stake_end_date": "2026-08-25T00:00:00Z"},
     })
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle",
+        report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle",
         include_cooling=True, preset="cooldown_free_only", details_by_id={},
     )
     assert "cooldown-preset" not in {row["asset_ref"] for row in body["candidates"]}
@@ -725,7 +725,7 @@ def test_survival_locked_cards_have_a_distinct_exclusion_count():
         },
     })
     body = rank_candidates(
-        report, "plot-api", "worker", player="player0007", now=NOW, bucket="idle",
+        report, "plot-api", "worker", player="player0008", now=NOW, bucket="idle",
         details_by_id=BASIC_DETAILS,
     )
     assert "survival-locked" not in {row["asset_ref"] for row in body["candidates"]}
@@ -751,7 +751,7 @@ def test_idle_pool_accounts_for_zero_base_rows(report, details_by_id):
     })
     deed_uid = report["plots"][0]["deed_uid"]
     body = rank_candidates(
-        report, deed_uid, "worker", player="player0007", now=NOW, bucket="idle", include_cooling=True,
+        report, deed_uid, "worker", player="player0008", now=NOW, bucket="idle", include_cooling=True,
         limit=100, details_by_id=details_by_id,
     )
     idle_total = sum(
@@ -764,7 +764,7 @@ def test_idle_pool_accounts_for_zero_base_rows(report, details_by_id):
 
 
 def _request():
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=SimpleNamespace(player="player0007"))))
+    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ceres_config=SimpleNamespace(player="player0008"))))
 
 
 def test_unknown_deed_is_not_upstream_failure(monkeypatch, report):
@@ -867,7 +867,7 @@ def test_item_candidates_resolve_catalogue_names_and_effects_from_old_snapshot()
         {"item_detail_id": 318, "name": "Item 318", "count": 1},
     ]
     report["unassigned_items"]["totem"]["uids"] = ["I-319-a", "I-318-a"]
-    body = rank_candidates(report, "plot-api", "totem", player="player0007", now=NOW, details_by_id={})
+    body = rank_candidates(report, "plot-api", "totem", player="player0008", now=NOW, details_by_id={})
     by_id = {row["item_detail_id"]: row for row in body["candidates"]}
     assert by_id[318]["name"] == "Common Totem"
     assert by_id[319]["name"] == "Rare Totem"
@@ -882,7 +882,7 @@ def test_hill_fill_does_not_match_an_unselected_primary_splinter():
     report["plots"][0]["staking_facts"].update(green_biome_modifier=0.0, red_biome_modifier=0.1)
     report["cards"] = [_idle_worker("dual-worker")]
     details = {**BASIC_DETAILS, 40001: {**BASIC_DETAILS[40001], "color": "Green", "secondary_color": "Red"}}
-    options = dict(player="player0007", now=NOW, bucket="idle", details_by_id=details)
+    options = dict(player="player0008", now=NOW, bucket="idle", details_by_id=details)
     assert rank_candidates(report, "plot-api", "worker", splinter="fire", **options)["total"] == 1
     assert rank_candidates(report, "plot-api", "worker", splinter="fire", primary_splinter_only=True, **options)["total"] == 0
     assert rank_candidates(report, "plot-api", "worker", splinter="earth", primary_splinter_only=True, **options)["total"] == 1
@@ -896,12 +896,12 @@ def test_dual_splinter_uses_best_terrain_for_filter_and_pp(secondary, sort, reve
     report["plots"][0]["staking_facts"].update(red_biome_modifier=-0.5, blue_biome_modifier=secondary)
     report["cards"] = [_idle_worker("dual-worker")]
     details = {**BASIC_DETAILS, 40001: {**BASIC_DETAILS[40001], "color": "Blue" if reverse else "Red", "secondary_color": "Red" if reverse else "Blue"}}
-    body = rank_candidates(report, "plot-api", "worker", player="player0007", now=NOW,
+    body = rank_candidates(report, "plot-api", "worker", player="player0008", now=NOW,
                            bucket="idle", details_by_id=details, sort=sort)
     matches = [row for row in body["candidates"] if row["asset_ref"] == "dual-worker"]
     if secondary < 0:
         assert not matches
-        body = rank_candidates(report, "plot-api", "worker", player="player0007", now=NOW,
+        body = rank_candidates(report, "plot-api", "worker", player="player0008", now=NOW,
                                bucket="idle", details_by_id=details, sort=sort, include_terrain_penalised=True)
         matches = [row for row in body["candidates"] if row["asset_ref"] == "dual-worker"]
     assert len(matches) == 1

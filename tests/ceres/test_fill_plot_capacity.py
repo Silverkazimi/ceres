@@ -133,7 +133,7 @@ def test_fill_plot_visits_four_powered_slots_before_unpowered_fifth(monkeypatch)
     result = fill_plot.propose_fill(
         report,
         "plot-1",
-        player="player0007",
+        player="player0008",
         settings=fill_plot.clean_settings({
             "workers": True, "land_cards": False, "runis": False, "totems": False,
             "titles": False, "power_cores": False, "keep_current": True,
@@ -287,7 +287,7 @@ def _first_clear_proposal(monkeypatch, *, planned_moves=None, free_runi=True):
     monkeypatch.setattr(fill_plot, "rank_candidates", ranked)
     monkeypatch.setattr(fill_plot, "_priced", lambda _report, _deed, moves, _details, _plots: float(len(moves)))
     return fill_plot.propose_fill(
-        report, "plot-1", player="player0007", settings=fill_plot.clean_settings({}),
+        report, "plot-1", player="player0008", settings=fill_plot.clean_settings({}),
         planned_moves=planned_moves or [], details_by_id={},
     )
 
@@ -333,7 +333,7 @@ def test_cleared_full_plot_keeps_existing_nothing_to_change_result(monkeypatch):
     monkeypatch.setattr(fill_plot, "_priced", lambda _report, _deed, moves, _details, _plots: float(len(moves)))
 
     result = fill_plot.propose_fill(
-        report, "plot-1", player="player0007",
+        report, "plot-1", player="player0008",
         settings=fill_plot.clean_settings({"keep_current": True, "runis": False, "totems": False, "titles": False, "power_cores": False}),
         planned_moves=[], details_by_id={},
     )

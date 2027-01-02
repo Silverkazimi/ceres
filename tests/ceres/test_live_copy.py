@@ -61,12 +61,12 @@ def test_live_copy_includes_runi_and_all_item_groups():
 def test_live_copy_route_is_capture_bound_and_local(tmp_path, monkeypatch, no_network):
     report = _complete_report()
     client = _client(tmp_path, monkeypatch, report)
-    url = '/api/board-plans/from-live?player=player0007'
+    url = '/api/board-plans/from-live?player=player0008'
     stale = client.post(url, json={'capture_generated_at': 'old'}, headers=HEADERS)
     assert stale.status_code == 409
     ok = client.post(url, json={'capture_generated_at': report['generated_at']}, headers=HEADERS)
     assert ok.status_code == 200, ok.text
-    assert ok.json()['account'] == 'player0007'
+    assert ok.json()['account'] == 'player0008'
     assert len(ok.json()['placements']) == 2
     assert no_network == []
 
@@ -78,7 +78,7 @@ def test_live_copy_route_direct_without_testclient(tmp_path, monkeypatch):
     async def body():
         return {'capture_generated_at': report['generated_at']}
     request.json = body
-    response = asyncio.run(routes_board_plans.board_plan_from_live(request, player='player0007'))
+    response = asyncio.run(routes_board_plans.board_plan_from_live(request, player='player0008'))
     payload = json.loads(response.body)
-    assert payload['account'] == 'player0007'
+    assert payload['account'] == 'player0008'
     assert len(payload['placements']) == 2

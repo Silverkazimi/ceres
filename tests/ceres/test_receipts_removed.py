@@ -20,7 +20,7 @@ REMOVED_MODULES = ("routes_receipts", "receipts_api", "land_activity", "land_act
 
 
 def test_no_receipts_route_is_registered(tmp_path):
-    app = create_app(CeresConfig(root=tmp_path / ".ceres", player="player0007"))
+    app = create_app(CeresConfig(root=tmp_path / ".ceres", player="player0008"))
     paths = [getattr(route, "path", "") for route in app.routes]
     assert not [path for path in paths if "/receipts" in path], paths
 
@@ -83,7 +83,7 @@ def test_harvest_verify_still_imports_and_uses_game_read():
     source = Path(routes_harvest.__file__).read_text(encoding="utf-8")
     assert "from .game_read import ACTION_MAX, OutboundBudget" in source and "game_read._get(" in source
     assert callable(routes_harvest._verify_harvest_attempt_inner)
-    budget = game_read.OutboundBudget("player0007", 2)
+    budget = game_read.OutboundBudget("player0008", 2)
     budget.spend()
     budget.spend()
     with pytest.raises(game_read.BudgetExceeded):
@@ -94,14 +94,14 @@ def test_stored_receipts_files_are_removed_once(tmp_path):
     root = tmp_path / ".ceres"
     (root / "account_activity").mkdir(parents=True)
     (root / "snapshots").mkdir()
-    for name in ("player0007.json", "worker-0.lock", "player0007.tmp"):
+    for name in ("player0008.json", "worker-0.lock", "player0008.tmp"):
         (root / "account_activity" / name).write_text("{}")
-    (root / "snapshots" / "deed-owners-player0007.json").write_text("[]")
-    (root / "snapshots" / "latest-player0007.json").write_text("{}")  # a board snapshot is not touched here
+    (root / "snapshots" / "deed-owners-player0008.json").write_text("[]")
+    (root / "snapshots" / "latest-player0008.json").write_text("{}")  # a board snapshot is not touched here
     summary = {"files": 0, "bytes": 0, "by_category": {}, "errors": 0}
     stored_data_cleanup.remove_receipts_files(root, summary)
     assert summary["files"] == 4 and summary["errors"] == 0
     assert set(summary["by_category"]) == {"receipts_activity_state", "receipts_deed_owners"}
     assert not (root / "account_activity").exists()
-    assert not (root / "snapshots" / "deed-owners-player0007.json").exists()
-    assert (root / "snapshots" / "latest-player0007.json").exists()
+    assert not (root / "snapshots" / "deed-owners-player0008.json").exists()
+    assert (root / "snapshots" / "latest-player0008.json").exists()

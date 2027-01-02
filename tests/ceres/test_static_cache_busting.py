@@ -42,7 +42,7 @@ def block_real_sockets(monkeypatch):
 
 @pytest.fixture
 def client(tmp_path) -> TestClient:
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0007")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0008")
     return TestClient(create_app(config))
 
 

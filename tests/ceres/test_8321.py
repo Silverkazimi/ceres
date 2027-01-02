@@ -42,14 +42,14 @@ def test_cancel_builder_has_observed_posting_payload() -> None:
     deed = "I-298-9d49865f1874af"
     report = {"plots": [{"deed_uid": deed, "facts": {"region": "PR-CEF-65"}, "worksite_facts": {}}]}
     preview = build_worksite_cancel_preview(
-        report, deed, account="player0007", app=app_identity(),
+        report, deed, account="player0008", app=app_identity(),
         worksite_override={"project_type": "worksite_stone_construction", "project_id": 413623},
     )
     name, body = preview["operations"][0]
     payload = json.loads(body["json"])
     assert name == "custom_json"
     assert body["id"] == "sm_land_operation"
-    assert body["required_posting_auths"] == ["player0007"]
+    assert body["required_posting_auths"] == ["player0008"]
     assert body["required_auths"] == []
     assert payload == {
         "op": "cancel_construction", "region_uid": "PR-CEF-65", "deed_uids": [deed],

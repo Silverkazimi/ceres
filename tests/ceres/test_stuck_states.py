@@ -39,7 +39,7 @@ class _Transport:
 
 def test_dec_verify_reports_an_unknown_transaction_as_not_found(monkeypatch, tmp_path):
     monkeypatch.setattr(routes_dec, "FixedGetTransport", _Transport({"trx_info": None}))
-    app = create_app(CeresConfig(root=tmp_path, player="player0007", card_art_cache_enabled=False))
+    app = create_app(CeresConfig(root=tmp_path, player="player0008", card_art_cache_enabled=False))
     with TestClient(app) as client:
         response = client.post("/api/dec/verify", json={"region_uid": "PR-BRL-41", "action": "stake", "amount": "1",
                                                         "tx_id": TX, "nonce": "b" * 16})
@@ -62,7 +62,7 @@ def test_the_games_not_found_answer_is_not_found_not_an_outage(monkeypatch, tmp_
     monkeypatch.setattr(routes_dec, "FixedGetTransport", _GameSaysNotFound())
     monkeypatch.setattr(routes_wallet, "FixedGetTransport", _GameSaysNotFound())
     monkeypatch.setattr(routes_plot_lock, "FixedGetTransport", _GameSaysNotFound())
-    app = create_app(CeresConfig(root=tmp_path, player="player0007", card_art_cache_enabled=False))
+    app = create_app(CeresConfig(root=tmp_path, player="player0008", card_art_cache_enabled=False))
     with TestClient(app) as client:
         dec = client.post("/api/dec/verify", json={"region_uid": "PR-BRL-41", "action": "stake", "amount": "1", "tx_id": TX, "nonce": "b" * 16})
         claim = client.post("/api/wallet/claim/verify", json={"tx_id": TX, "nonce": "b" * 16})
@@ -203,8 +203,8 @@ def test_lock_result_reads_the_game_verdict():
 
 
 def test_lock_verify_route_answers_by_transaction_id(monkeypatch, tmp_path):
-    monkeypatch.setattr(routes_plot_lock, "FixedGetTransport", _Transport({"trx_info": {**_LOCK, "player": "player0007", "success": False, "error": "Deed is staked"}}))
-    app = create_app(CeresConfig(root=tmp_path, player="player0007", card_art_cache_enabled=False))
+    monkeypatch.setattr(routes_plot_lock, "FixedGetTransport", _Transport({"trx_info": {**_LOCK, "player": "player0008", "success": False, "error": "Deed is staked"}}))
+    app = create_app(CeresConfig(root=tmp_path, player="player0008", card_art_cache_enabled=False))
     with TestClient(app) as client:
         response = client.post("/api/plot-lock/verify", json={"tx_id": TX, "deed_uid": "I-1-abc", "action": "lock"})
         assert response.status_code == 200 and response.json() == {"status": "failed", "message": "Deed is staked"}

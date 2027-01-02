@@ -1938,6 +1938,11 @@ def test_single_building_work_orders_show_recipe_balances_and_persist_inputs(wid
             await orders.get_by_role("button", name="Close", exact=True).click()
             await open_orders(fixture)
             await expect(qty).to_have_value("500")
+            # each building remembers its own regions (1.19.0), so the source chosen above is still chosen
+            await expect(orders.locator("[data-order-source]")).to_have_value(destination)
+            await expect(orders.locator("[data-order-dest]")).to_have_value(source)
+            await orders.get_by_role("combobox", name="Source region").click()
+            await orders.locator(".csel-list:not([hidden]) .csel-option").get_by_text("Broken Lands East", exact=True).click()
             await expect(orders.locator("[data-order-source]")).to_have_value(source)
             await expect(orders.locator("[data-order-tc]")).to_be_hidden()
             recipe = orders.get_by_role("combobox", name="Recipe")
@@ -1961,6 +1966,17 @@ def test_single_building_work_orders_show_recipe_balances_and_persist_inputs(wid
             await recipe.click()
             await orders.locator(".csel-list:not([hidden]) .csel-option").get_by_text("Dreidak Bites", exact=True).click()
             await expect(qty).to_have_value("500")
+            # the same round trip with the net box off keeps the full order size, and the box stays off
+            net = orders.locator("[data-order-target-net]")
+            await net.uncheck()
+            await expect(qty).to_have_value("556")
+            for name, amount in (("Mill I", "1"), ("Dreidak Bites", "556")):
+                await recipe.click()
+                await orders.locator(".csel-list:not([hidden]) .csel-option").get_by_text(name, exact=True).click()
+                await expect(qty).to_have_value(amount)
+            await expect(net).not_to_be_checked()
+            await net.check()
+            await qty.fill("500")
             await expect(orders.get_by_role("button", name="View Changes")).to_be_disabled()
             await fixture.page.route(f"**/api/plots/{uid}/work-order-plan*", lambda route: route.fulfill(json={
                 "steps": [{"kind": "claim", "symbol": "IBAR", "needed": 10}],
@@ -2430,7 +2446,7 @@ def test_changes_signs_workers_beside_an_upgrade_that_lacks_resources(width, rep
             async def preview(route):
                 sent.append(route.request.post_data_json)
                 operation = ["custom_json", {"id": "sm_land_operation", "json": "{}"}]
-                await route.fulfill(json={"account": "player0007", "key_tier": "Posting", "chunks": [{"operations": [operation]}]})
+                await route.fulfill(json={"account": "player0008", "key_tier": "Posting", "chunks": [{"operations": [operation]}]})
 
             await fixture.page.route("**/api/op-preview*", preview)
             await fixture.module("staging", """(m, uid) => {
@@ -2545,7 +2561,7 @@ def test_changes_show_construction_art_outputs_and_short_dates(width, report, de
             await fixture.page.route(f"**/api/plots/{uid}/expand*", lambda route: route.fulfill(json=completed))
             operation = ["custom_json", {"id": "sm_land_feed_worker", "json": '{"deed_uid":"eos-0008"}'}]
             await fixture.page.route(f"**/api/plots/{uid}/worksite-preview*", lambda route: route.fulfill(json={
-                "kind": "worksite_completion", "account": "player0007", "grain_cost": 25,
+                "kind": "worksite_completion", "account": "player0008", "grain_cost": 25,
                 "chunks": [{"operations": [operation]}],
             }))
             await fixture.page.route("**/api/confirm/review*", lambda route: route.fulfill(json={

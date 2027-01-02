@@ -721,7 +721,7 @@ def _combine_report(generated_at: str) -> dict:
             "stake_ref_uid": "deed-1", "slot": 1, "asset_kind": "worker_card", "name": "Old",
             "delegated_to": None, "rental_type": None,
         }],
-        "cards": [{"asset_ref": "new-ref", "uid": "CARD-NEW", "facts": {"uid": "CARD-NEW", "player": "player0007", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None}}],
+        "cards": [{"asset_ref": "new-ref", "uid": "CARD-NEW", "facts": {"uid": "CARD-NEW", "player": "player0008", "market_id": None, "delegated_to": None, "rental_type": None, "unlock_date": None}}],
         "bonus_assets": [],
         "unassigned_items": {},
     }
@@ -736,7 +736,7 @@ def test_pre_sign_combine_staleness_gate_still_refuses_old_board(tmp_path, monke
 
     Silent failure: a survivor can be staged from a board read older than its combine, creating a stale transaction preview.
     """
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0007")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0008")
     stale = _combine_report("2026-08-29T00:59:59Z")
     monkeypatch.setattr(routes_op_preview.capture_mod, "latest_snapshot", lambda _config, _player: (stale, object()))
     body = {
@@ -755,7 +755,7 @@ def test_combine_verification_performs_the_post_combine_collection_read(tmp_path
 
     Silent failure: a successful combine cannot verify against post-combine collection state and restaking remains blocked until manual reload.
     """
-    config = CeresConfig(root=tmp_path / ".ceres", player="player0007")
+    config = CeresConfig(root=tmp_path / ".ceres", player="player0008")
     reads: list[str] = []
 
     class FakeClient:
@@ -787,14 +787,14 @@ def test_combine_verification_performs_the_post_combine_collection_read(tmp_path
             "operations": [["custom_json", {
                 "id": "sm_combine_cards",
                 "required_auths": [],
-                "required_posting_auths": ["player0007"],
+                "required_posting_auths": ["player0008"],
                 "json": '{"cards":["CARD-A","CARD-B"],"app":"splinterlands","n":"nonce"}',
             }]],
         },
         _request(config),
     )
     assert response.status_code == 200
-    assert reads == ["player0007"]
+    assert reads == ["player0008"]
 
 
 def test_no_age_renderer_or_stale_marker_is_left_in_visible_client_copy() -> None:

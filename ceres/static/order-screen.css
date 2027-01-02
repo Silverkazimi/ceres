@@ -215,3 +215,22 @@ html.ceres-lw-le-1279 .sr-costs li { gap: .5rem; padding: .35rem .5rem; }
 html.ceres-lw-le-1279 .sr-costs li > img { inline-size: 2.25rem; block-size: 2.25rem; }
 html.ceres-lw-le-1279 .sr-costs b { font-size: 1rem; }
 html.ceres-lw-le-1279 .sr-run .os-steps li { font-size: .875rem; padding-block-start: .5rem; }
+/* Many orders, and many buildings */
+.os-table.is-dense table { block-size: auto; }
+.os-table.is-dense th { block-size: 2.25rem; }
+.os-table.is-dense td { block-size: 2.625rem; }
+.os-table.is-dense .os-icon { inline-size: 2.25rem; block-size: 2.25rem; }
+.os-run { flex: 1; min-block-size: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg2); overflow: hidden; }
+.os-screen input[type="checkbox"] { inline-size: 1.25rem; block-size: 1.25rem; accent-color: var(--primary); }
+.os-bulk-form { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 13rem); align-items: end; justify-content: center; gap: 1rem; }
+.os-bulk-form :is(label, .os-field > span:first-child) { color: var(--heading); font-weight: 700; }
+.os-bulk-form .ceres-wide-input { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; appearance: textfield; }
+.os-bulk-form input::-webkit-inner-spin-button { display: none; }
+.os-bulk-form :is(.csel-wrap, .csel-trigger) { box-sizing: border-box; inline-size: 100%; }
+.os-bulk-form .csel-trigger { justify-content: space-between; }
+.os-change { white-space: nowrap; }
+.os-change s { color: var(--meta); }
+.os-badges { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+html.ceres-lw-le-1279 .os-bulk-form { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html.ceres-lw-le-1279 .os-table.is-dense td { block-size: auto; }
+html.ceres-lw-le-1279 .os-table td:empty { display: none; }

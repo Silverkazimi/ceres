@@ -79,7 +79,7 @@ _board_cache_lock = threading.Lock()
 _board_cache_bytes: dict[tuple[str, str, bool, str], int] = {}
 _board_cache_total_bytes = 0
 # Byte budget alongside the entry cap above: `BOARD_CACHE_MAXSIZE` bounds ENTRY COUNT
-# not size -- a whale (player0026) lean board alone retains 67.0 MB, so 64 entries is
+# not size -- a whale (player0027) lean board alone retains 67.0 MB, so 64 entries is
 # nominally gigabytes on a shared deployment. 150MB fits roughly two whale-sized boards
 # at once, the realistic worst case for a small public deployment ().
 BOARD_CACHE_MAX_BYTES = 150 * 1024 * 1024
@@ -278,7 +278,7 @@ def _cached_project_board(report, ref, details_by_id, lean, player):
     return dict(board), key, token, details_mtime_ns
 
 
-# (2026-09-20 speed audit, F4): a whale account's board (`player0026`, 6,303
+# (2026-09-20 speed audit, F4): a whale account's board (`player0027`, 6,303
 # plots) paid ~3s of CPU on EVERY `/api/board` read of the SAME snapshot -- build
 # JSON-serialize and gzip -- even though `_cached_project_board` above already
 # cached the built board OBJECT. The cost this cache removes is the serialize+gzip
@@ -1184,7 +1184,7 @@ def get_worker_upgrade_options(deed_uid: str, asset_ref: str, request: Request, 
 def get_idle_cards(request: Request, player: str | None = None):
     """Lazy fetch for the Idle cards section ( board-fix batch). `GET /api/board`
     now omits this array from its own response in the interest of payload size --
-    measured live against `player0007`'s fully-captured account, 2026-08-21: `idle_cards`
+    measured live against `player0008`'s fully-captured account, 2026-08-21: `idle_cards`
     alone was 89% of the ENTIRE board payload (3.04 MB of 3.4 MB), the single
     biggest field by far, bigger than the sum of every plot row's own `workers`
     field. `build_idle_cards()` costs nothing extra beyond `GET /api/board` already
@@ -1205,7 +1205,7 @@ def get_idle_cards(request: Request, player: str | None = None):
     idle_cards, idle_cards_loaded = build_idle_cards(report, details_by_id)
     # Explicit JSONResponse ( whale-account performance batch) -- see
     # get_board()'s own comment; this array can be multi-MB on a large collection
-    # (2.7 MB measured for player0007's 7,609 idle cards), the same jsonable_encoder
+    # (2.7 MB measured for player0008's 7,609 idle cards), the same jsonable_encoder
     # cost applies here.
     return JSONResponse(content={"loaded": idle_cards_loaded, "cards": idle_cards})
 

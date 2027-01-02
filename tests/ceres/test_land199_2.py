@@ -185,7 +185,7 @@ def test_tower_survives_lean_board_and_expanded_plot(monkeypatch, report):
         assert 'building_in_box' in row['badges']
         assert row['building']['orders']
     from ceres.building_broadcast import build_work_order_preview
-    preview = build_work_order_preview(report, uid, account='player0007', action='place',
+    preview = build_work_order_preview(report, uid, account='player0008', action='place',
                                        body={'symbol': 'RESEARCH', 'qty': 1})
     assert preview['kind'] == 'work_order_place'
 
@@ -208,7 +208,7 @@ def test_in_progress_construction_stays_in_progress(monkeypatch, report):
         assert row['building'] is None
     for action in ('place', 'claim'):
         with pytest.raises(LandOpError, match='completed building'):
-            build_work_order_preview(report, uid, account='player0007', action=action,
+            build_work_order_preview(report, uid, account='player0008', action=action,
                                      body={'symbol': 'GRAIN', 'qty': 1})
 
 

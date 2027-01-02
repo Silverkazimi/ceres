@@ -24,7 +24,7 @@ STATIC = ROOT / "ceres" / "static"
 FIX = Path(__file__).parent / "fixtures"
 PURCHASE = json.loads((FIX / "ir9262_purchase_trx.json").read_text())["trx_info"]
 COMBINE = json.loads((FIX / "ir9262_combine_trx.json").read_text())["trx_info"]
-OWNER = "player0007"
+OWNER = "player0008"
 PURCHASE_PAYLOAD = json.loads(PURCHASE["data"])
 COMBINE_OP = ["custom_json", {"id": "sm_combine_cards", "json": COMBINE["data"], "required_auths": [], "required_posting_auths": [OWNER]}]
 
@@ -173,7 +173,7 @@ const realSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, 0, ...rest);
 let reads = 0;
 globalThis.fetch = async (url) => { reads += 1; return { ok: true, status: 200, json: async () => ({ status: 'not_found' }) }; };
-_checkoutForTests.player = 'player0007';
+_checkoutForTests.player = 'player0008';
 const g = { state: 'combine-sent', name: 'X', lkeys: ['a', 'b'], combine_tx: 'b'.repeat(40), operation: ['custom_json', {}], signed_at: new Date(Date.now() - 181000).toISOString() };
 const tx = { state: 'sent', tx_id: 'a'.repeat(40), nonce: 'ab'.repeat(8), payload: {}, lkeys: ['a'], signed_at: new Date(Date.now() - 181000).toISOString(), asked_at: new Date(Date.now() - 190000).toISOString() };
 _checkoutForTests.run = { token: 't', txs: [tx], groups: [g] };
@@ -195,7 +195,7 @@ globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, 0, ...rest);
 const urls = [];
 globalThis.fetch = async (url) => { urls.push(String(url)); return { ok: true, status: 200, json: async () => ({ status: 'confirmed', bcx: 115, land_base_pp: 1147.826, count: 17 }) }; };
 let combined = 0;
-_checkoutForTests.player = 'player0007';
+_checkoutForTests.player = 'player0008';
 _checkoutForTests.deps = { onCombined: () => { combined += 1; } };
 const g = { state: 'combine-sent', name: 'X', lkeys: ['a', 'b'], combine_tx: 'b'.repeat(40), operation: ['custom_json', {}], resulting_bcx: 115 };
 _checkoutForTests.run = { token: 't', txs: [{ state: 'confirmed', result: { fill: 'all', bought: 17, requested: 17, items: [] }, lkeys: [] }], groups: [g] };
@@ -204,20 +204,20 @@ for (let i = 0; i < 50 && g.state !== 'combined'; i++) await new Promise((r) => 
 console.log(JSON.stringify({ state: g.state, urls, combined, line: groupLineHtml(g), green: runAllGreen(_checkoutForTests.run) }));
 """)
     assert got["state"] == "combined" and got["combined"] == 1 and got["green"] is True
-    assert got["urls"] == ["/api/market/checkout/combine-verify?player=player0007"]                 # the game's record, not /api/op-verify
+    assert got["urls"] == ["/api/market/checkout/combine-verify?player=player0008"]                 # the game's record, not /api/op-verify
     assert "Combined: 115 CC, max level." in got["line"] and 'data-state="ok"' in got["line"]
 
 
 def test_the_wallet_reminder_is_the_shared_component_with_its_clock():
     got = _vm(r"""
-_checkoutForTests.player = 'player0007';
+_checkoutForTests.player = 'player0008';
 const asked = new Date(Date.now() - 30000).toISOString();
 console.log(JSON.stringify({
   buy: txLineHtml({ state: 'asked', asked_at: asked, lkeys: [] }),
   combine: groupLineHtml({ state: 'combine-asked', asked_at: asked, lkeys: ['a', 'b'] }),
   checking: txLineHtml({ state: 'sent', signed_at: new Date(Date.now() - 42000).toISOString(), lkeys: [] }),
   clock: [walletClockText(0, 120000, 30000), walletClockText(0, 110000, 110000), elapsedText(0, 42000)],
-  plain: walletWaitHtml('player0007', 'Active'),
+  plain: walletWaitHtml('player0008', 'Active'),
   ms: WALLET_REQUEST_MS,
 }));
 """)
@@ -241,7 +241,7 @@ console.log(JSON.stringify({
 
 def test_pay_bar_on_top_and_credits_icon():
     got = _vm(r"""
-_checkoutForTests.player = 'player0007';
+_checkoutForTests.player = 'player0008';
 _checkoutForTests.currency = 'CREDITS';
 const quote = { quote_id: 'q', dec_price: 0.0005, max_per_transaction: 150, signing: { enabled: true },
   items: [{ lkey: 'aaaaaaaaaaaaaaa1', pid: '349-3-0', status: 'ok', price_usd: 0.01, seen_usd: 0.01 }],
@@ -304,9 +304,9 @@ def test_owned_cards_refresh_waits_for_the_board_read_then_reloads():
 (async () => {
   const calls = []; let reads = 0; let reloaded = 0;
   const fetcher = async (url, opts) => { calls.push((opts?.method || 'GET') + ' ' + url); if (String(url).includes('/status')) { reads += 1; return { ok: true, json: async () => ({ state: reads < 3 ? 'running' : 'idle' }) }; } return { ok: true, json: async () => ({}) }; };
-  await cartRefreshOwned('player0007', () => { reloaded += 1; }, { fetcher });
+  await cartRefreshOwned('player0008', () => { reloaded += 1; }, { fetcher });
   console.log(JSON.stringify({ calls, reloaded }));
 })().catch((e) => { console.error(e); process.exit(1); });
 """, entry=STATIC / "card-cart.js").stdout
     got = json.loads(out.strip().splitlines()[-1])
-    assert got["calls"][0] == "POST /api/capture/refresh?player=player0007" and len(got["calls"]) == 4 and got["reloaded"] == 1
+    assert got["calls"][0] == "POST /api/capture/refresh?player=player0008" and len(got["calls"]) == 4 and got["reloaded"] == 1

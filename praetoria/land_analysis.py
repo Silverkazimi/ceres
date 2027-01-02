@@ -596,6 +596,22 @@ class LandClient:
                 return orders
         raise SchemaError("Live work order queue exceeds the read limit")
 
+    def work_order_history(self, player: str, pages: int = 2) -> list[dict[str, Any]]:
+        """The player's claimed orders, the latest claim first, up to 50 a page."""
+        _require_player(player)
+        orders: list[dict[str, Any]] = []
+        for page in range(pages):
+            query = urllib.parse.urlencode({"limit": 50, "offset": page * 50, "player": player})
+            result = self.transport.get_json(f"{LAND_ORIGIN}/land/buildings/wo/history?{query}").data
+            data = result.get("data") if isinstance(result, dict) and result.get("status") == "success" else None
+            rows = data.get("orders") if isinstance(data, dict) else None
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise SchemaError("Invalid work order history response")
+            orders.extend(rows)
+            if len(rows) < 50:
+                break
+        return orders
+
     def plot_place(self, plot_id: int) -> dict[str, Any]:
         """Where any player's plot lies: its region-tract-plot label, region and territory."""
         if type(plot_id) is not int or plot_id < 1:
@@ -661,7 +677,7 @@ class LandClient:
         ~150 bytes regardless of account size, vs. ~500KB+ (and ~10MB+ for a
         6,000-plot whale) for the full `bundle()` fetch to learn the same total.
         Verified live 2026-08-21: sum(counts) matches the known deed count exactly
-        for both player0007 (130) and player0001 (470). `player` is a PATH segment --
+        for both player0008 (130) and player0001 (470). `player` is a PATH segment --
         `?player=` on this endpoint returns `data: null`, not a 4xx, so the
         malformed-response check below is load-bearing, not defensive boilerplate."""
         encoded = urllib.parse.quote(player, safe="")
@@ -1157,7 +1173,7 @@ def analyze_bundle(
             card = raw  # the parsed payload is not kept or mutated; a second copy per card was a whale's biggest cost
             classification = classify_card(card, as_of, player, assigned.get(str(card["uid"])), str(card.get("stake_ref_uid")) in assets_by_deed)
             # built at final size. Popping keys from a full copy left every dict at its
-            # original ~70-key table -- 125,097 of them held ~270 MB on player0026.
+            # original ~70-key table -- 125,097 of them held ~270 MB on player0027.
             if DROPPED_COLLECTION_FIELDS.isdisjoint(card):
                 # a stream-parsed row is already at its final key set; one plain copy
                 # keeps the report's facts independent of the ETag memo's rows.
@@ -1606,7 +1622,7 @@ class LandCapture:
     ) -> dict[str, str | None]:
         # (2026-09-14): the per-deed project-history fetch ( the assistant task
         # 2026-08-26) filled pending_change.from/from_label, which no page script or server
-        # module reads; on player0008 (4357 plots, 3146 flagged is_construction because
+        # module reads; on player0009 (4357 plots, 3146 flagged is_construction because
         # undeveloped land carries the flag) it cost ~3150 requests and five minutes on first
         # load, and 4147 of 4194 histories on a production server were empty. Returns {} so
         # facts.prior_resource stays None and the report shape is unchanged.
@@ -1625,7 +1641,7 @@ class LandCapture:
         on every click, including every time the user reads the estimate and does NOT
         proceed, which was paying the full bundle cost for a number alone. Now uses
         `LandClient.owned_deed_counts()` (~150 bytes) instead -- verified live 2026-08-21
-        to match the bundle-derived count exactly for both player0007 and player0001. This
+        to match the bundle-derived count exactly for both player0008 and player0001. This
         does mean an eventual `capture()` no longer gets a pre-warmed bundle cache from
         preflight (the old "preflight-then-capture costs exactly one bundle request"
         property) -- but that was never guaranteed anyway (preflight is not always
@@ -2540,7 +2556,7 @@ def _plot_table_rows(report: dict[str, Any], limit: int | None = None) -> tuple[
             # "5/5+R" (not the old "5+R/5"): Runi is counted inside worker_count but does not
             # consume a monster-card slot -- max_workers_allowed IS the five-slot capacity, and
             # Runi genuinely occupies a real sixth slot beyond it (worker_count=6 over
-            # max_workers_allowed=5 on player0007's live Runi plots). "5/5+R" reads as five monsters
+            # max_workers_allowed=5 on player0008's live Runi plots). "5/5+R" reads as five monsters
             # in five slots plus a Runi; the "+R" therefore belongs on the capacity side, not
             # inflating the occupancy count. Aligned to Ceres's board display convention
             # (see ceres/board.py's `_plot_row`).

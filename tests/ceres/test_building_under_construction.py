@@ -132,9 +132,9 @@ def test_nothing_else_can_be_built_meanwhile(tower):
     from fides_land.ops import LandOpError
     report, plot = tower
     with pytest.raises(LandOpError, match="already under construction"):
-        build_building_preview(report, plot["deed_uid"], account="player0007", bldg_type="tower", target_level=3)
+        build_building_preview(report, plot["deed_uid"], account="player0008", bldg_type="tower", target_level=3)
     with pytest.raises(LandOpError, match="already under construction"):
-        build_worksite_preview(report, plot["deed_uid"], "stone", account="player0007")
+        build_worksite_preview(report, plot["deed_uid"], "stone", account="player0008")
 
 
 class Transport:

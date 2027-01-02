@@ -84,7 +84,7 @@ def open_claim(pg, base, hold=False):
     log_in(pg)
     if hold:
         pg.add_init_script("window.__kcHold = true;")
-    pg.goto(f"{base}/?player=player0007")
+    pg.goto(f"{base}/?player=player0008")
     pg.wait_for_function("() => window.__ceresReady && window.__ceresReady.ready === true", timeout=60000)
     pg.evaluate("() => import('/static/regional-dec.js').then(m => m.openWalletDrawer('SPS'))")
     pg.wait_for_selector('[data-dec="claim:review"]', timeout=15000)

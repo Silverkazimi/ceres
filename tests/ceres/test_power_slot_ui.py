@@ -559,8 +559,8 @@ if (isSoleSource({ staking_facts: { is_power_core_staked: true, is_energized: fa
     workers: [{ slot: 0, asset_ref: 'runi-sole', name: 'Sole Runi', card_detail_id: 505, land_abilities: [], sole_holder_for: [] }],
     bonus: {},
   };
-  BOARD = { plots: [rowH], player: 'player0007' };
-  CURRENT_PLAYER = 'player0007';
+  BOARD = { plots: [rowH], player: 'player0008' };
+  CURRENT_PLAYER = 'player0008';
   BOARD_GENERATION = 1;
   const overlay = { dataset: { deedUid: 'plot-hazard', groupId: 'runi', slotIndex: '0' }, querySelector() { return null; } };
   document.getElementById = (id) => (id === 'slot-hazard-overlay' ? overlay : null);

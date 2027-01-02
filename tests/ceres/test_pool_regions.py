@@ -57,7 +57,7 @@ def test_a_withdrawal_lowers_every_region_and_a_full_one_starts_again(tmp_path):
 
 
 def test_refused_foreign_and_other_operations_do_not_count(tmp_path):
-    chain = Chain([row(0, add("WOOD", A, 100, 100)), row(1, add("WOOD", B, 100, 100)), row(2, add("WOOD", B, 100, 100), player="player0011"),
+    chain = Chain([row(0, add("WOOD", A, 100, 100)), row(1, add("WOOD", B, 100, 100)), row(2, add("WOOD", B, 100, 100), player="player0012"),
                    row(3, {"op": "swap_tokens", "region_uid": B})], refused={"tx1"})
     assert chain.ask(tmp_path, {"WOOD": position(100, 100)})["shares"]["WOOD"] == {A: "1.000000"}
 

@@ -6,7 +6,7 @@ from .vm_context import STATIC, run_in_module_context
 def test_every_claim_state_shows_only_title_amounts_reason_and_buttons():
     body = """
 const one = {total:'205.585',rows:[{label:'Land mining',source:'land',balance:'205.585'}]};
-const base = {player:'player0007',busy:false,signing:false,rewards:one,claim:{busy:false,review:null,pending:null,checking:false}};
+const base = {player:'player0008',busy:false,signing:false,rewards:one,claim:{busy:false,review:null,pending:null,checking:false}};
 const row = {nonce:'a'.repeat(16),tx_id:'b'.repeat(40),total:'205.585',status:'pending'};
 const payout = {block_num:1,delegated:'51.395',delegates:3,staked:{before:'444443.509',after:'444597.698',change:'154.189'},liquid:{before:'0',after:'50.983',change:'50.983'}};
 const strip = h => h.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();

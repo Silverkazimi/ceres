@@ -66,10 +66,13 @@ def test_while_one_device_signs_the_other_cannot_and_its_wallet_stays_closed(rep
             second = await _changes(other, [], "hold", {"state": "domain-confirmed"})
             await _look(other)
             await expect(second.locator(SIGN)).to_be_enabled(timeout=30_000)
+            # A hidden page does not look at the production server by itself. Without this a slow computer can look before the click, and the button is rightly gone.
+            await other.page.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })")
             await first.locator(SIGN).click()
             await desk.page.wait_for_function("Boolean(window.approve)")
             await second.locator(SIGN).click(timeout=5_000)        # this page has not looked at the production server since
             await expect(second).to_contain_text("Being signed on another device or in another tab", timeout=15_000)
+            await other.page.evaluate("delete document.hidden")
             await _picture(other.page, tmp_path, "signing-elsewhere")
             assert await other.page.evaluate("window.asked") == []
             await desk.page.evaluate("window.approve()")

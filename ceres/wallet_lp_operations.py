@@ -110,7 +110,7 @@ def resource_swap(player: str, from_region_uid: str, to_region_uid: str, from_sy
 
 def transfer(player: str, from_region_uid: str, to_player: str, to_region_uid: str, symbol: str,
              in_amount, out_amount_1, out_amount_2, slippage, *, nonce: str | None = None) -> dict:
-    """: a land resource sent to ANOTHER player's region. The game's own transaction (maintainer player0007 -> player0006,
+    """: a land resource sent to ANOTHER player's region. The game's own transaction (maintainer player0008 -> player0006,
     <tx id>, 2026-10-13, Posting) is the region-to-region swap through the resource's pool -- two legs, 2.5 % each -- with
     from_symbol = to_symbol and `to_player`. The fields come from the routing builder (`region_swap_fields`)."""
     from .harvest_routing_operations import region_swap_fields

@@ -304,6 +304,8 @@ def test_every_legal_target_terrain_resolves_to_a_local_file() -> None:
     script = (
         "const ASSET_BASE = '/static/assets';\n"
         + constants
+        + source[source.index("const LAND199_WORKSITE_ART"):source.index("const LAND199_ART_GEOMETRY")]
+        + source[source.index("function land199WorksiteArtPath"):source.index("function sceneBuilding")]
         + function
         + "const targets = "
         + json.dumps({target: sorted(terrains) for target, terrains in LEGAL_TARGETS.items()})

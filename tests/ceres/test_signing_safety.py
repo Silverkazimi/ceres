@@ -59,10 +59,10 @@ TX = "c" * 40
 
 
 def _verdict(result):
-    expected = operations.sell("player0007", "PR-CEF-65", "GRAIN", 2, 1, 2.5)["payload"]
-    info = {"id": TX, "player": "player0007", "type": "land_operation", "data": json.dumps(expected), "success": True, "result": result}
+    expected = operations.sell("player0008", "PR-CEF-65", "GRAIN", 2, 1, 2.5)["payload"]
+    info = {"id": TX, "player": "player0008", "type": "land_operation", "data": json.dumps(expected), "success": True, "result": result}
     body = {"tx_id": TX, "nonce": expected["n"], "kind": "swap_sell", "resource_symbol": "GRAIN", "region_uid": "PR-CEF-65", "expected_payload": expected}
-    return lp_routes._verify(info, "player0007", TX, body)
+    return lp_routes._verify(info, "player0008", TX, body)
 
 
 @pytest.mark.parametrize("result", [
@@ -87,10 +87,10 @@ from ceres.harvest_routing import Pool
 
 def _built(body_extra, pool_dec="100"):
     pools = {"GRAIN": Pool(1, "GRAIN", Decimal("1000"), Decimal(pool_dec), Decimal("100"))}
-    balances = [{"player": "player0007", "token": "DEC", "balance": 100}]
+    balances = [{"player": "player0008", "token": "DEC", "balance": 100}]
     regional = {"status": "success", "data": [{"uid": "PR-CEF-65", "grain": 50, "wood": 0, "stone": 0, "iron": 0, "research": 0, "aura": 0}]}
     body = {"kind": "swap_sell", "region_uid": "PR-CEF-65", "resource_symbol": "GRAIN", "resource_amount": "10", **body_extra}
-    return lp_routes._build("player0007", body, pools, balances, regional), pools
+    return lp_routes._build("player0008", body, pools, balances, regional), pools
 
 
 def test_l2_05_the_signed_expected_output_is_the_figure_the_owner_saw():

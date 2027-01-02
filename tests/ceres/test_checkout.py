@@ -49,7 +49,7 @@ class Market:
         self.deep = [deep_row(i, price) for i in range(1, n + 1)]
         self.status = {mid(i): status_row(i, price) for i in range(1, n + 1)}
         self.dec_price = DEC_PRICE
-        self.balances = [{"player": "player0007", "token": "DEC", "balance": 5000.0}, {"player": "player0007", "token": "CREDITS", "balance": 1000}]
+        self.balances = [{"player": "player0008", "token": "DEC", "balance": 5000.0}, {"player": "player0008", "token": "CREDITS", "balance": 1000}]
         self.calls: list[str] = []
 
     def __call__(self, url: str):
@@ -99,7 +99,7 @@ def market(monkeypatch):
 @pytest.fixture
 def client(tmp_path, market, monkeypatch):
     monkeypatch.delenv(routes.ENV_SIGNING, raising=False)
-    app = create_app(CeresConfig(root=tmp_path / ".ceres", player="player0007"))
+    app = create_app(CeresConfig(root=tmp_path / ".ceres", player="player0008"))
     if not any(getattr(r, "path", "") == "/api/market/checkout/quote" for r in app.routes):
         app.include_router(routes.router)  # app.py registration is the integrator's (routes_market_purchase.router)
     return TestClient(app)
@@ -123,25 +123,25 @@ def test_price_rules_match_the_official_client():
 
 
 def test_payload_shape_active_and_key_order(market):
-    quote = mp.build_quote("player0007", cart(market), market)
-    txs = mp.build_transactions("player0007", quote, "DEC", nonces=["a" * 16])
+    quote = mp.build_quote("player0008", cart(market), market)
+    txs = mp.build_transactions("player0008", quote, "DEC", nonces=["a" * 16])
     assert len(txs) == 1
     op = txs[0]["operations"][0]
     assert op[0] == "custom_json" and op[1]["id"] == "sm_market_purchase"
-    assert op[1]["required_auths"] == ["player0007"] and op[1]["required_posting_auths"] == []
+    assert op[1]["required_auths"] == ["player0008"] and op[1]["required_posting_auths"] == []
     payload = json.loads(op[1]["json"])
     assert list(payload) == ["currency", "items", "price", "app", "n"]
     assert payload == {"currency": "DEC", "items": [mid(1), mid(2), mid(3)], "price": 60.0, "app": "ceres/0.29.0", "n": "a" * 16}
     assert txs[0]["authority"] == "Active" and txs[0]["lkeys"] == [listing_key(r) for r in market.deep]
-    credits = mp.build_transactions("player0007", quote, "CREDITS")[0]["payload"]
+    credits = mp.build_transactions("player0008", quote, "CREDITS")[0]["payload"]
     assert credits["currency"] == "CREDITS" and credits["price"] == 30 and re.fullmatch(r"[a-f0-9]{16}", credits["n"])
 
 
 def test_split_into_transactions_of_150():
     stub = Market(n=170)
-    quote = mp.build_quote("player0007", cart(stub), stub)
+    quote = mp.build_quote("player0008", cart(stub), stub)
     assert quote["totals"]["count"] == 170 and [t["count"] for t in quote["totals"]["transactions"]] == [150, 20]
-    txs = mp.build_transactions("player0007", quote, "CREDITS")
+    txs = mp.build_transactions("player0008", quote, "CREDITS")
     assert [len(t["payload"]["items"]) for t in txs] == [150, 20]
     assert [t["payload"]["price"] for t in txs] == [1500, 200]              # each transaction priced on its own listings
     assert len({t["nonce"] for t in txs}) == 2
@@ -151,7 +151,7 @@ def test_split_into_transactions_of_150():
 
 
 def test_lkey_resolves_to_market_id_only_on_the_server(client, market):
-    response = client.post("/api/market/checkout/quote?player=player0007", json={"items": cart(market)})
+    response = client.post("/api/market/checkout/quote?player=player0008", json={"items": cart(market)})
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     text = response.text
     assert not any(mid(i) in text or mid(i)[:20] in text for i in (1, 2, 3)) and "FAKEUID" not in text and "seller_a" not in text
@@ -163,12 +163,12 @@ def test_lkey_resolves_to_market_id_only_on_the_server(client, market):
     assert body["signing"]["enabled"] and body["max_per_transaction"] == 150
     # the market ids are kept server-side: in the registry and the stored quote, never in the page's view
     assert mp.KEYS.get(cart(market)[0]["lkey"], PID) == mid(1)
-    assert "_ids" not in body and mp.QUOTES.get(body["quote_id"], "player0007")["_ids"][cart(market)[0]["lkey"]] == mid(1)
+    assert "_ids" not in body and mp.QUOTES.get(body["quote_id"], "player0008")["_ids"][cart(market)[0]["lkey"]] == mid(1)
 
 
 def test_preview_builds_the_exact_operation(client, market):
-    quote = client.post("/api/market/checkout/quote?player=player0007", json={"items": cart(market)}).json()
-    response = client.post("/api/market/checkout/preview?player=player0007",
+    quote = client.post("/api/market/checkout/quote?player=player0008", json={"items": cart(market)}).json()
+    response = client.post("/api/market/checkout/preview?player=player0008",
                            json={"quote_id": quote["quote_id"], "currency": "DEC", "confirmed_total": quote["totals"]["DEC"]})
     assert response.status_code == 200, response.text
     body = response.json()
@@ -178,10 +178,10 @@ def test_preview_builds_the_exact_operation(client, market):
 
 
 def test_sold_and_price_rise_refuse_with_the_new_quote(client, market):
-    quote = client.post("/api/market/checkout/quote?player=player0007", json={"items": cart(market)}).json()
+    quote = client.post("/api/market/checkout/quote?player=player0008", json={"items": cart(market)}).json()
     market.status[mid(2)] = status_row(2, 0.01, status=1, purchaser="player_0002")   # sold in the meantime
     market.status[mid(3)] = status_row(3, 0.02)                                       # dearer
-    response = client.post("/api/market/checkout/preview?player=player0007",
+    response = client.post("/api/market/checkout/preview?player=player0008",
                            json={"quote_id": quote["quote_id"], "currency": "DEC", "confirmed_total": quote["totals"]["DEC"]})
     assert response.status_code == 409
     body = response.json()
@@ -192,50 +192,50 @@ def test_sold_and_price_rise_refuse_with_the_new_quote(client, market):
     assert body["changes"] == {"sold": 1, "price_rise": 1, "price_drop": 0} and body["totals"]["count"] == 2
     assert body["totals"]["DEC"] == 60.0 and body["quote_id"] != quote["quote_id"] and body["reasons"]
     # confirming the NEW quote goes through
-    again = client.post("/api/market/checkout/preview?player=player0007",
+    again = client.post("/api/market/checkout/preview?player=player0008",
                         json={"quote_id": body["quote_id"], "currency": "CREDITS", "confirmed_total": body["totals"]["CREDITS"]})
     assert again.status_code == 200 and again.json()["transactions"][0]["payload"]["items"] == [mid(1), mid(3)]
 
 
 def test_dec_rate_rise_alone_needs_reconfirmation(client, market):
-    quote = client.post("/api/market/checkout/quote?player=player0007", json={"items": cart(market)}).json()
+    quote = client.post("/api/market/checkout/quote?player=player0008", json={"items": cart(market)}).json()
     market.dec_price = 0.0004   # the same dollars now cost more DEC
-    response = client.post("/api/market/checkout/preview?player=player0007",
+    response = client.post("/api/market/checkout/preview?player=player0008",
                            json={"quote_id": quote["quote_id"], "currency": "DEC", "confirmed_total": quote["totals"]["DEC"]})
     assert response.status_code == 409 and response.json()["totals"]["DEC"] == 75.0
     # a rise in the cart since adding is amber in the first quote already (seen 0.005, now 0.01)
-    first = client.post("/api/market/checkout/quote?player=player0007", json={"items": cart(market, seen=0.005)}).json()
+    first = client.post("/api/market/checkout/quote?player=player0008", json={"items": cart(market, seen=0.005)}).json()
     assert first["changes"]["price_rise"] == 3 and all(r["status"] == "price_changed" and r["rise"] for r in first["items"])
 
 
 def test_balance_gate(client, market):
-    market.balances = [{"player": "player0007", "token": "DEC", "balance": 10.0}]   # no CREDITS row = 0
-    quote = client.post("/api/market/checkout/quote?player=player0007", json={"items": cart(market)}).json()
+    market.balances = [{"player": "player0008", "token": "DEC", "balance": 10.0}]   # no CREDITS row = 0
+    quote = client.post("/api/market/checkout/quote?player=player0008", json={"items": cart(market)}).json()
     assert quote["currencies"]["DEC"] == {"total": 60.0, "balance": 10.0, "enough": False, "short": 50.0, "reason": "Not enough DEC."}
     assert not quote["currencies"]["CREDITS"]["enough"] and quote["currencies"]["CREDITS"]["balance"] == 0.0
-    response = client.post("/api/market/checkout/preview?player=player0007",
+    response = client.post("/api/market/checkout/preview?player=player0008",
                            json={"quote_id": quote["quote_id"], "currency": "DEC", "confirmed_total": 60.0})
     assert response.status_code == 409 and "your DEC balance is not enough" in response.json()["reasons"]
 
 
 def test_classify_unavailable_listings():
     item = {"lkey": "a" * 16, "pid": PID, "seen_usd": 0.01}
-    assert mp.classify(item, None, None, "player0007")["status"] == "unresolved"
-    assert mp.classify(item, mid(1), None, "player0007")["status"] == "gone"
-    assert mp.classify(item, mid(1), status_row(1, 0.01, status=1, purchaser="x"), "player0007")["status"] == "sold"
-    assert mp.classify(item, mid(1), status_row(1, 0.01, expires="2020-01-01T00:00:00.000Z"), "player0007")["status"] == "gone"
-    assert mp.classify(item, mid(1), status_row(1, 0.01, seller="player0007"), "player0007")["status"] == "own"
-    assert mp.classify(item, mid(1), status_row(1, 0.01, card=(350, 3, 0)), "player0007")["status"] == "gone"
-    drop = mp.classify(item, mid(1), status_row(1, 0.008), "player0007")
+    assert mp.classify(item, None, None, "player0008")["status"] == "unresolved"
+    assert mp.classify(item, mid(1), None, "player0008")["status"] == "gone"
+    assert mp.classify(item, mid(1), status_row(1, 0.01, status=1, purchaser="x"), "player0008")["status"] == "sold"
+    assert mp.classify(item, mid(1), status_row(1, 0.01, expires="2020-01-01T00:00:00.000Z"), "player0008")["status"] == "gone"
+    assert mp.classify(item, mid(1), status_row(1, 0.01, seller="player0008"), "player0008")["status"] == "own"
+    assert mp.classify(item, mid(1), status_row(1, 0.01, card=(350, 3, 0)), "player0008")["status"] == "gone"
+    drop = mp.classify(item, mid(1), status_row(1, 0.008), "player0008")
     assert drop["status"] == "price_changed" and drop["rise"] is False
-    assert mp.classify(item, mid(1), status_row(1, 0.01), "player0007")["status"] == "ok"
+    assert mp.classify(item, mid(1), status_row(1, 0.01), "player0008")["status"] == "ok"
 
 
 def test_quote_refuses_bad_items(client):
-    assert client.post("/api/market/checkout/quote?player=player0007", json={"items": []}).status_code == 422
-    assert client.post("/api/market/checkout/quote?player=player0007", json={"items": [{"lkey": "x", "pid": PID}]}).status_code == 422
-    assert client.post("/api/market/checkout/preview?player=player0007", json={"quote_id": "0" * 24, "currency": "DEC"}).status_code == 410
-    assert client.post("/api/market/checkout/preview?player=player0007", json={"quote_id": "0" * 24, "currency": "SPS"}).status_code == 422
+    assert client.post("/api/market/checkout/quote?player=player0008", json={"items": []}).status_code == 422
+    assert client.post("/api/market/checkout/quote?player=player0008", json={"items": [{"lkey": "x", "pid": PID}]}).status_code == 422
+    assert client.post("/api/market/checkout/preview?player=player0008", json={"quote_id": "0" * 24, "currency": "DEC"}).status_code == 410
+    assert client.post("/api/market/checkout/preview?player=player0008", json={"quote_id": "0" * 24, "currency": "SPS"}).status_code == 422
 
 
 # outcome
@@ -249,30 +249,30 @@ def _expected():
 
 def _info(result, success=True, error=None, **over):
     data = json.dumps(_expected())
-    return {"id": TX, "type": "market_purchase", "player": "player0007", "data": data, "success": success, "error": error,
+    return {"id": TX, "type": "market_purchase", "player": "player0008", "data": data, "success": success, "error": error,
             "result": json.dumps(result) if result is not None else None, **over}
 
 
 def test_outcome_all_partial_none_failed_and_unknown():
     keys = [listing_key({"market_id": mid(i)}) for i in (1, 2, 3)]
     full = mp.outcome(_info({"success": True, "num_cards": 3, "total_usd": 0.03, "total_dec": 60.0,
-                             "by_seller": [{"seller": "a", "items": [mid(1), mid(2)]}, {"seller": "b", "items": [mid(3)]}]}), "player0007", TX, _expected())
+                             "by_seller": [{"seller": "a", "items": [mid(1), mid(2)]}, {"seller": "b", "items": [mid(3)]}]}), "player0008", TX, _expected())
     assert full["status"] == "confirmed" and full["fill"] == "all" and full["paid_dec"] == 60.0
     assert [r["outcome"] for r in full["items"]] == ["bought"] * 3 and [r["lkey"] for r in full["items"]] == keys
-    part = mp.outcome(_info({"success": True, "num_cards": 1, "by_seller": [{"items": [mid(2)]}]}), "player0007", TX, _expected())
+    part = mp.outcome(_info({"success": True, "num_cards": 1, "by_seller": [{"items": [mid(2)]}]}), "player0008", TX, _expected())
     assert part["fill"] == "partial" and [r["outcome"] for r in part["items"]] == ["not_bought", "bought", "not_bought"]
-    none = mp.outcome(_info({"success": True, "num_cards": 0, "by_seller": []}), "player0007", TX, _expected())
+    none = mp.outcome(_info({"success": True, "num_cards": 0, "by_seller": []}), "player0008", TX, _expected())
     assert none["fill"] == "none"
-    failed = mp.outcome(_info(None, success=False, error="<b>Card is no longer for sale</b>"), "player0007", TX, _expected())
+    failed = mp.outcome(_info(None, success=False, error="<b>Card is no longer for sale</b>"), "player0008", TX, _expected())
     assert failed["status"] == "failed" and failed["message"] == "<b>Card is no longer for sale</b>"  # verbatim; the page escapes
     assert all(r["outcome"] == "not_bought" for r in failed["items"])
-    nested = mp.outcome(_info({"success": True, "result": {"success": False, "error": "Insufficient DEC"}}), "player0007", TX, _expected())
+    nested = mp.outcome(_info({"success": True, "result": {"success": False, "error": "Insufficient DEC"}}), "player0008", TX, _expected())
     assert nested["status"] == "failed" and nested["message"] == "Insufficient DEC"
-    assert mp.outcome(None, "player0007", TX, _expected()) == {"status": "not_found"}
-    assert mp.outcome(_info(None, success=None), "player0007", TX, _expected())["status"] == "pending"
-    assert mp.outcome(_info({"success": True}, player="player_0002"), "player0007", TX, _expected())["status"] == "mismatch"
+    assert mp.outcome(None, "player0008", TX, _expected()) == {"status": "not_found"}
+    assert mp.outcome(_info(None, success=None), "player0008", TX, _expected())["status"] == "pending"
+    assert mp.outcome(_info({"success": True}, player="player_0002"), "player0008", TX, _expected())["status"] == "mismatch"
     other = {**_expected(), "n": "d" * 16}
-    assert mp.outcome(_info({"success": True}), "player0007", TX, other)["status"] == "mismatch"
+    assert mp.outcome(_info({"success": True}), "player0008", TX, other)["status"] == "mismatch"
 
 
 def test_verify_route_by_id(client, monkeypatch):
@@ -284,24 +284,24 @@ def test_verify_route_by_id(client, monkeypatch):
 
     monkeypatch.setattr(routes, "lookup_trx_info", lookup)
     body = {"tx_id": TX, "nonce": "c" * 16, "expected_payload": _expected()}
-    response = client.post("/api/market/checkout/verify?player=player0007", json=body)
+    response = client.post("/api/market/checkout/verify?player=player0008", json=body)
     assert response.status_code == 200 and response.json()["fill"] == "all" and seen["tx"] == TX
     assert mid(1) not in response.text
-    bad = client.post("/api/market/checkout/verify?player=player0007", json={**body, "nonce": "e" * 16})
+    bad = client.post("/api/market/checkout/verify?player=player0008", json={**body, "nonce": "e" * 16})
     assert bad.status_code == 422
     monkeypatch.setattr(routes, "lookup_trx_info", lambda g, t: (_ for _ in ()).throw(RuntimeError("down")))
-    down = client.post("/api/market/checkout/verify?player=player0007", json=body)
+    down = client.post("/api/market/checkout/verify?player=player0008", json=body)
     assert down.status_code == 502 and "without buying again" in down.json()["detail"]
 
 
 def test_find_in_own_history_by_nonce():
-    def row(i, nonce, op_id="sm_market_purchase", auths=("player0007",)):
+    def row(i, nonce, op_id="sm_market_purchase", auths=("player0008",)):
         return [i, {"trx_id": f"{i:040x}", "timestamp": "2026-10-15T10:00:00",
                     "op": ["custom_json", {"id": op_id, "required_auths": list(auths), "required_posting_auths": [],
                                            "json": json.dumps({"currency": "DEC", "items": [mid(1)], "price": 1, "app": "ceres/x", "n": nonce})}]}]
     rows = [row(5, "f" * 16, op_id="sm_land_operation"), row(6, "f" * 16, auths=("player_0002",)), row(7, "f" * 16)]
-    assert mp.find_in_history(rows, "player0007", "f" * 16) == f"{7:040x}"
-    assert mp.find_in_history(rows[:2], "player0007", "f" * 16) is None
+    assert mp.find_in_history(rows, "player0008", "f" * 16) == f"{7:040x}"
+    assert mp.find_in_history(rows[:2], "player0008", "f" * 16) is None
 
 
 # signing gate and the test buy
@@ -317,7 +317,7 @@ def test_signing_is_owner_only_by_default(client, market, monkeypatch):
     monkeypatch.setenv(routes.ENV_SIGNING, "on")
     assert client.post("/api/market/checkout/quote?player=someone-else", json={"items": cart(market)}).json()["signing"]["enabled"]
     monkeypatch.setenv(routes.ENV_SIGNING, "off")
-    assert not client.post("/api/market/checkout/quote?player=player0007", json={"items": cart(market)}).json()["signing"]["enabled"]
+    assert not client.post("/api/market/checkout/quote?player=player0008", json={"items": cart(market)}).json()["signing"]["enabled"]
 
 
 def test_test_buy_is_the_cheapest_listing_for_the_owner_on_a_local_build(client, market, monkeypatch):
@@ -325,21 +325,21 @@ def test_test_buy_is_the_cheapest_listing_for_the_owner_on_a_local_build(client,
     from tests.ceres.test_shop_cart import DETAILS
 
     monkeypatch.setattr(board, "load_details_by_id", lambda: DETAILS)
-    market.deep = [deep_row(1, 0.02), deep_row(2, 0.004), deep_row(3, 0.003, seller="player0007")]   # the own one never
+    market.deep = [deep_row(1, 0.02), deep_row(2, 0.004), deep_row(3, 0.003, seller="player0008")]   # the own one never
     market.status = {mid(i): status_row(i, p) for i, p in ((1, 0.02), (2, 0.004))}
     monkeypatch.setattr(routes, "dev_watch_enabled", lambda: True)
-    response = client.post("/api/market/checkout/test-buy?player=player0007", json={})
+    response = client.post("/api/market/checkout/test-buy?player=player0008", json={})
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["test_item"]["lkey"] == listing_key(deep_row(2, 0.004)) and body["totals"]["count"] == 1
     assert body["totals"]["CREDITS"] == 4 and body["test_buy"] is True and "FAKEUID" not in response.text
     assert client.post("/api/market/checkout/test-buy?player=someone-else", json={}).status_code == 404
     monkeypatch.setattr(routes, "dev_watch_enabled", lambda: False)
-    assert client.post("/api/market/checkout/test-buy?player=player0007", json={}).status_code == 404
+    assert client.post("/api/market/checkout/test-buy?player=player0008", json={}).status_code == 404
 
 
 def test_checkout_reads_have_their_own_bucket(client, market):
-    statuses = [client.post("/api/market/checkout/quote?player=player0007", json={"items": cart(market)}).status_code for _ in range(21)]
+    statuses = [client.post("/api/market/checkout/quote?player=player0008", json={"items": cart(market)}).status_code for _ in range(21)]
     assert statuses[:20] == [200] * 20 and statuses[20] == 429
 
 
@@ -348,18 +348,18 @@ def test_checkout_reads_have_their_own_bucket(client, market):
 def test_active_allowlist_admits_only_the_reviewed_purchase():
     out = run_in_module_context(r"""
 const p = (over = {}) => ({ currency: 'DEC', items: ['%s'], price: 1.5, app: 'ceres/0.29.0', n: 'aaaaaaaaaaaaaaaa', ...over });
-const op = (payload, over = {}) => [['custom_json', { id: 'sm_market_purchase', json: JSON.stringify(payload), required_auths: ['player0007'], required_posting_auths: [], ...over }]];
+const op = (payload, over = {}) => [['custom_json', { id: 'sm_market_purchase', json: JSON.stringify(payload), required_auths: ['player0008'], required_posting_auths: [], ...over }]];
 const r = {
-  ok: reviewedMarketPurchase('player0007', op(p())),
-  credits: reviewedMarketPurchase('player0007', op(p({ currency: 'CREDITS', price: 1500 }))),
+  ok: reviewedMarketPurchase('player0008', op(p())),
+  credits: reviewedMarketPurchase('player0008', op(p({ currency: 'CREDITS', price: 1500 }))),
   other_account: reviewedMarketPurchase('player_0001', op(p())),
-  posting: reviewedMarketPurchase('player0007', op(p(), { required_auths: [], required_posting_auths: ['player0007'] })),
-  sps: reviewedMarketPurchase('player0007', op(p({ currency: 'SPS' }))),
-  extra_field: reviewedMarketPurchase('player0007', op({ ...p(), memo: 'x' })),
-  zero: reviewedMarketPurchase('player0007', op(p({ price: 0 }))),
-  uid_item: reviewedMarketPurchase('player0007', op(p({ items: ['C3-349-ABC'] }))),
-  too_many: reviewedMarketPurchase('player0007', op(p({ items: Array.from({ length: 151 }, (_, i) => i.toString(16).padStart(40, '0') + '-0') }))),
-  two_ops: reviewedMarketPurchase('player0007', [...op(p()), ...op(p())]),
+  posting: reviewedMarketPurchase('player0008', op(p(), { required_auths: [], required_posting_auths: ['player0008'] })),
+  sps: reviewedMarketPurchase('player0008', op(p({ currency: 'SPS' }))),
+  extra_field: reviewedMarketPurchase('player0008', op({ ...p(), memo: 'x' })),
+  zero: reviewedMarketPurchase('player0008', op(p({ price: 0 }))),
+  uid_item: reviewedMarketPurchase('player0008', op(p({ items: ['C3-349-ABC'] }))),
+  too_many: reviewedMarketPurchase('player0008', op(p({ items: Array.from({ length: 151 }, (_, i) => i.toString(16).padStart(40, '0') + '-0') }))),
+  two_ops: reviewedMarketPurchase('player0008', [...op(p()), ...op(p())]),
 };
 console.log(JSON.stringify(r));
 """ % mid(1), entry=STATIC / "broadcast-gate.js").stdout
@@ -396,9 +396,9 @@ eq(changeNotes(quote).map((n) => n.tone), ['danger', 'warn'], 'notes');
 // an unknown outcome keeps its listings locked and the run open (no second purchase is offered)
 const run = { token: 't', txs: [{ nonce: 'n1', lkeys: ['aaaaaaaaaaaaaaa1'], state: 'unknown' }, { nonce: 'n2', lkeys: ['aaaaaaaaaaaaaaa3'], state: 'skipped' }] };
 eq(runIsOpen(run), true, 'unknown is open');
-eq(writeRun('player0007', run), true, 'stored');
-eq([...checkoutLockedKeys('player0007')], ['aaaaaaaaaaaaaaa1'], 'locked keys');
-eq(writeRun('player0007', { token: 'other', txs: [{ state: 'asked', lkeys: [] }] }), false, 'another purchase cannot overwrite an open one');
+eq(writeRun('player0008', run), true, 'stored');
+eq([...checkoutLockedKeys('player0008')], ['aaaaaaaaaaaaaaa1'], 'locked keys');
+eq(writeRun('player0008', { token: 'other', txs: [{ state: 'asked', lkeys: [] }] }), false, 'another purchase cannot overwrite an open one');
 eq(listingOutcome({ state: 'confirmed', result: { items: [{ lkey: 'k1', outcome: 'bought' }, { lkey: 'k2', outcome: 'not_bought' }] } }, 'k2'), 'not_bought', 'partial');
 eq(listingOutcome({ state: 'unknown' }, 'k1'), 'unknown', 'unknown');
 eq(runIsOpen({ txs: [{ state: 'confirmed' }, { state: 'not_sent' }, { state: 'declined' }] }), false, 'all resolved');
@@ -451,7 +451,7 @@ def test_split_keeps_a_maxed_group_in_one_transaction():
     assert [len(c) for c in mp.split(big)] == [150, 10]                         # too big for one purchase: split as singles
 
 
-def _bought_status(n, purchaser="player0007", status=1):
+def _bought_status(n, purchaser="player0008", status=1):
     row = status_row(n, 0.01, status=status, purchaser=purchaser)
     row["cards"][0]["player"] = purchaser
     return row
@@ -475,7 +475,7 @@ def combine_client(client, market, monkeypatch):
 
 def _combine(client, lkeys, info, monkeypatch):
     monkeypatch.setattr(routes, "lookup_trx_info", lambda get_json, tx: info)
-    return client.post("/api/market/checkout/combine?player=player0007",
+    return client.post("/api/market/checkout/combine?player=player0008",
                        json={"tx_id": TX, "nonce": "c" * 16, "expected_payload": _expected(), "lkeys": lkeys})
 
 

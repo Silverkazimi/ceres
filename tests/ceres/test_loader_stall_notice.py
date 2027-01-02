@@ -63,7 +63,7 @@ window.scrollTo = () => {};
 """
 
 WITH_PLAYER = (
-    "window.location.search = '?player=player0007';"
+    "window.location.search = '?player=player0008';"
     " context.history = {replaceState() {}};"
     " document.documentElement.classList = {add() {}, remove() {}, toggle() {}, contains() { return false; }};"
 )

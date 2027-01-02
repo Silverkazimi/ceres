@@ -228,6 +228,34 @@ def build_rented_order_preview(account: str, terms: dict[str, Any], *, symbol: s
                     source_region_uid=source_region_uid, max_rent_int=terms["max_rent_int"], max_end_date=terms["max_end_date"])
 
 
+def _joined(account: str, parts: list[dict[str, Any]], **fields: Any) -> dict[str, Any]:
+    """Several reviewed operations as one transaction. Each part has passed the allowlist on its own."""
+    operations = [operation for part in parts for operation in part["operations"]]
+    chunk = {"index": 0, "operations": operations, "op_count": len(operations),
+             "serialized_bytes": len(json.dumps(operations, separators=(",", ":")).encode())}
+    return {**parts[0], "operation_count": len(operations), "chunks": [chunk], "operations": operations, **fields}
+
+
+def build_order_batch_preview(account: str, orders: list[dict[str, Any]]) -> dict[str, Any]:
+    """Orders for different buildings in one approval. Every order carries the reviewed latest finish, and a rented one its fee."""
+    app = app_identity()
+    parts, costs = [], []
+    for order in orders:
+        terms, qty = order["terms"], order["qty"]
+        op = place_work_order_op(account=account, app=app, plot_id=terms["row"]["plot_id"], symbol=order["symbol"], qty=qty,
+            source_region_uid=order["source"], dest_region_uid=order["dest"],
+            max_rent_int=terms["max_rent_int"], max_end_date=terms["max_end_date"])
+        parts.append(_preview(op, account, app, kind="work_order_place", work_order_app=app))
+        costs.append([{**item, "qty": str(Decimal(str(item["qty"])) * Decimal(str(qty)))} for item in terms["row"]["unit_costs"] if item["qty"]])
+    return _joined(account, parts, order_costs=costs)
+
+
+def build_bulk_rent_settings_preview(account: str, groups: list[tuple[list[int], dict[str, Any]]]) -> dict[str, Any]:
+    app = app_identity()
+    return _joined(account, [_preview(set_building_props_op(account=account, app=app, plot_id=plots, changes=changes), account, app, kind="rent_settings")
+                             for plots, changes in groups])
+
+
 def build_rent_settings_preview(account: str, plot_id: int, changes: dict[str, Any]) -> dict[str, Any]:
     app = app_identity()
     return _preview(set_building_props_op(account=account, app=app, plot_id=plot_id, changes=changes), account, app, kind="rent_settings")

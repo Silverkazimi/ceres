@@ -40,6 +40,7 @@ const values = {
   stageSetAside:()=>null, mintTransactionRunId:()=> 'synthetic-run',
   confirmOperationBroadcast:async()=>{ signed++; stage.length=0; builds.get(row.deed_uid).txId='synthetic-tx'; },
   prepareStagedWorksiteBuild:async()=>{prepared++; throw Error('duplicate worksite preparation');},
+  readOrderPlans:()=>({goals:[], drafts:[], last:{}}), buildingOrderForm:()=>null,
   playerQueryAppend:x=>x, buildingArtPath:x=>x, ASSET_BASE:'assets',
 };
 const context=vm.createContext({document,window:{addEventListener(){}}, console, setTimeout, clearTimeout,

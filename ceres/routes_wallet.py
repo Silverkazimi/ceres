@@ -328,7 +328,7 @@ def wallet(request: Request, player: str | None = None):
         raise HTTPException(502, "The wallet could not be loaded. Please retry.") from exc
 
 
-# (read side): claimable SPS rewards by type. Evidence 2026-09-19 (player0007)
+# (read side): claimable SPS rewards by type. Evidence 2026-09-19 (player0008)
 # `/players/unclaimed_balances?username=&token_type=SPS` lists one row per reward type
 # (land_mining, wild, modern, brawl, focus, season, land, tax_collection, ...) with a string
 # balance and last_claim_date; the game's own client claims ALL of them with one Posting

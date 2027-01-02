@@ -217,7 +217,7 @@ def test_picker_route_refuses_stale_capture_provenance(tmp_path, monkeypatch):
 
 
 _PICKER_PREVIEW_PROVENANCE_BODY = r"""
-BOARD = {player: 'player0007', generated_at: '2026-08-29T01:00:00Z', plots: [], totals: {}, notices: []};
+BOARD = {player: 'player0008', generated_at: '2026-08-29T01:00:00Z', plots: [], totals: {}, notices: []};
 CERES_STAGE.length = 0;
 CERES_STAGE.push({deed_uid: 'deed-1', group_id: 'worker', slot_index: 0, action: 'replace', asset_ref: 'new-ref', evict_asset_ref: 'old-ref'});
 const previewRequests = [];

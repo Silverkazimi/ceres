@@ -310,7 +310,7 @@ def test_totem_rarity_groups_use_full_pool_when_candidates_are_paged() -> None:
         },
     }
     body = rank_candidates(
-        report, "totem-page-test", "totem", player="player0007", now=now,
+        report, "totem-page-test", "totem", player="player0008", now=now,
         sort="boost", limit=25, details_by_id={},
     )
 
@@ -362,7 +362,7 @@ def test_title_rarity_groups_use_catalogue_boost_not_names() -> None:
         },
     }
     body = rank_candidates(
-        report, "title-rarity-test", "title", player="player0007", now=now,
+        report, "title-rarity-test", "title", player="player0008", now=now,
         sort="boost", limit=1, details_by_id={},
     )
 
@@ -375,7 +375,7 @@ def test_title_rarity_groups_use_catalogue_boost_not_names() -> None:
     assert body["rarity_groups"]["rare"]["candidate"]["rarity"] == "rare"
     assert body["rarity_groups"]["legendary"]["candidate"] is None
     rare_body = rank_candidates(
-        report, "title-rarity-test", "title", player="player0007", now=now,
+        report, "title-rarity-test", "title", player="player0008", now=now,
         rarity="rare", sort="boost", limit=25, details_by_id={},
     )
     assert rare_body["total"] == 2

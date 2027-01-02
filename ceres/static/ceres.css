@@ -2966,7 +2966,7 @@ table.plot-table tbody tr.plot-row.row-pending > td:last-child { --glow-right: 1
  pure black (script-checked, not eyeballed -- see docs/ceres.md), never
  assumed from the theme's default text color. 12 of 14 hexes come from
  the Praetoria API's per-plot hex_code field; Badlands/Bog are
- the owner-direct (player0007 owns neither terrain) -- see the manifest's
+ the owner-direct (player0008 owns neither terrain) -- see the manifest's
  terrain_colors_source note. */
 :root {
   /* shared width of the Wallet edge picker's `.edge-toggle` and the Iris

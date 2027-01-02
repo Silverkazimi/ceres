@@ -104,7 +104,7 @@ CHECK_PRINTS = 12           # prints re-read per cart check
 OVER_CHEAPEST_FLAG = 0.25   # a listing 25 % or more over the print's cheapest price per CC is marked
 
 # Print identity for a market row. Listings carry only (card_detail_id, edition, foil); card_details carries
-# `tier` (the set a card was first released in). Measured on player0007's 2026-10-14 snapshot (7,968 copies)
+# `tier` (the set a card was first released in). Measured on player0008's 2026-10-14 snapshot (7,968 copies)
 # card_set is the tier's set, except Gladius (edition 6) and the tier-less Alpha/Beta prints (editions 0/1).
 _TIER_SET = {0: "alpha", 1: "beta", 3: "untamed", 4: "untamed", 7: "chaos", 9: "other", 12: "rebellion",
              14: "conclave", 15: "foundations", 19: "land"}

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.19.0
+
+- New work order: an order can be split over several own and rented buildings, by best, fastest or cheapest plan, with up to four orders in one approval.
+- Repeat orders: earlier orders are checked against every queue and the stock and placed again together.
+- A repeated order keeps its exact size, also with a minimum net amount.
+- Every building remembers its own order settings in the browser.
+- Rent settings: the fee, the limits and renting out can be changed for many buildings at once, and a smallest order can be set against tiny orders.
+
 ## 1.18.5
 
 - Optional: with `CERES_SECOND_ADDRESS` set, the browser offers a second address when the usual one does not answer.

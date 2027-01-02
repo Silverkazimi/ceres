@@ -385,6 +385,10 @@ function handleAction(el, event) {
     openInstead(openOrderScreen);
     return;
   }
+  if (action === 'repeat-orders') {
+    openInstead(() => openOrderScreen(null, { many: true }));
+    return;
+  }
   if (action === 'rent-settings') {
     openInstead(openRentSettings);
     return;
@@ -1390,6 +1394,7 @@ function renderHarvestTabs(panel, header, content, footer) {
   if (!sameOpen) {
     panel.innerHTML = `${header}<div class="hm-tab-rail"><div class="ceres-tabs wallet-tabs--icons hm-tabs" role="tablist" aria-label="Harvest"></div>
       <button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="new-order">New work order</button>
+      <button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="repeat-orders">Repeat orders</button>
       <button type="button" class="ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="rent-settings">Rent settings</button>
       <button type="button" class="hm-tab-refresh ceres-btn ceres-btn--secondary" data-control-density="compact" data-hm="reload-orders" hidden>Refresh</button></div>
       <div class="hm-body" id="harvest-tab-panel" role="tabpanel"></div>`;
@@ -1410,7 +1415,7 @@ function renderHarvestTabs(panel, header, content, footer) {
     tab.tabIndex = active ? 0 : -1;
   });
   const body = panel.querySelector('#harvest-tab-panel');
-  panel.querySelectorAll('[data-hm="new-order"], [data-hm="rent-settings"]').forEach(button => { button.hidden = !keys.includes('orders'); });
+  panel.querySelectorAll('[data-hm="new-order"], [data-hm="repeat-orders"], [data-hm="rent-settings"]').forEach(button => { button.hidden = !keys.includes('orders'); });
   const refresh = panel.querySelector('.hm-tab-refresh');
   refresh.hidden = M.scopeKind !== 'orders';
   refresh.disabled = !M.workOrders || !!(M.workOrders.loading || (M.workOrders.busy && !M.workOrders.pending));

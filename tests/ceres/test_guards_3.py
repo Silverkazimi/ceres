@@ -59,6 +59,8 @@ ALLOWED_TIMERS = {
     ("wallet.js", "if (openSignature()) { settleTimer = setTimeout(settleWallet, 5000);"): "wallet transport: after a logout or a board switch the old phone connection ends once its open signature is answered; reads no transaction",
     ("worksite.js", "timer = setTimeout(() => (late instanceof Error ? reject(late) : resolve(late)), ms);"): "maintainer rule 2026-12-28: an open order never holds up the next one; confirmAction keeps reading its result",
     ("wallet.js", "clockTimer ??= setInterval(() => {"): "UI: time left to approve on the phone, redrawn in place",
+    ("rent-bulk.js", "setTimeout(resolve, pause)"): "the same four re-reads after a proven change, for the buildings of that approval",
+    ("order-batch.js", "setTimeout(resolve, RESULT_MS, LATE)"): "how long the next approval waits for this result; the confirmer keeps looking for it",
     ("rent-settings.js", "setTimeout(resolve, pause)"): "after the confirmer proved the change: four re-reads of the building at most before saying it is saved",
     ("regional-dec.js", "const timeout = setTimeout(() => request.abort(), 25000);"): "transport: one wallet-rewards read bound",
     ("regional-dec.js", "if (again) setTimeout(() => { if (current()) loadPoolRegions(turn + 1, misses); }, 4000 * (misses + 1));"): "display only: reads on through old pool deposits for the region cards",
@@ -135,9 +137,10 @@ def test_g1_enumeration_finds_the_known_entry_points():
     sites = facade_sites()
     # The IN-0709 count (signing-paths.md). A new call site changes this number: add it to the library page and
     # register it with the shared confirmer, then update the expected count here.
-    assert sum(sites.values()) == 22, sites
+    assert sum(sites.values()) == 24, sites
     assert set(sites) == {"harvest-modal.js", "wallet-lp.js", "wallet-claim.js", "regional-dec.js", "worksite.js", "plot-lock.js",
-                          "operations.js", "card-checkout.js", "harvest-routing.js", "routing-run.js", "construction-review.js", "order-screen.js", "rent-settings.js"}, sites
+                          "operations.js", "card-checkout.js", "harvest-routing.js", "routing-run.js", "construction-review.js", "order-screen.js", "rent-settings.js",
+                          "order-batch.js", "rent-bulk.js"}, sites
 
 
 def test_g1a_raw_signer_primitives_stay_in_the_signer_layer():
@@ -559,6 +562,7 @@ SWEEP_SILENT = {
     "feed-changes.js": ['constructionRowHtml'],
     "order-plans.js": ['orderPlansHtml'],
     "board-work-orders.js": ['boardOrderIconsHtml', 'boardWorkOrderCellHtml'],
+    'step-screen.js': ['multiHtml'],   # a filter needs its options
     'signing-run.js': ['signingRunHtml'],   # needs the orders of a run
 }
 # Modules whose WHOLE sweep is empty. Those in RENDERERS are covered by hand-written states; the others are residual N8

@@ -11,13 +11,13 @@ test('own card has no wording', () => {
 
 test('delegated card names its owner', () => {
   assert.equal(borrowedWorkerTitle({ kind: 'delegated' }), 'Delegated card');
-  assert.equal(borrowedWorkerText({ kind: 'delegated', owner: 'player0019' }), 'Delegated, not your card. Owned by player0019.');
+  assert.equal(borrowedWorkerText({ kind: 'delegated', owner: 'player0020' }), 'Delegated, not your card. Owned by player0020.');
 });
 
 test('rented card shows owner and the formatted rental end', () => {
-  const text = borrowedWorkerText({ kind: 'rented', owner: 'player0019', expires_at: '2027-01-05T10:00:00Z' }, () => '5 Jan 2027, 10:00 UTC');
+  const text = borrowedWorkerText({ kind: 'rented', owner: 'player0020', expires_at: '2027-01-05T10:00:00Z' }, () => '5 Jan 2027, 10:00 UTC');
   assert.equal(borrowedWorkerTitle({ kind: 'rented' }), 'Rented card');
-  assert.equal(text, 'Rented, not your card. Owned by player0019. Rental ends 5 Jan 2027, 10:00 UTC.');
+  assert.equal(text, 'Rented, not your card. Owned by player0020. Rental ends 5 Jan 2027, 10:00 UTC.');
 });
 
 test('unknown owner or end is said, not invented', () => {

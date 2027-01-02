@@ -247,7 +247,23 @@ export function rememberWorkOrder(account, deedUid, body, draftId) {
   if (draftId) orderReadiness.delete(`${account}:${draftId}`);
 }
 
-const orderQuantityKey = account => `ceres.order-quantity.v1:${account}`;
+// Each building keeps what its own order form was set to: { symbol, qty, net, source, dest }. `net` says what `qty` means, so a
+// size typed before tax never comes back as the amount after it. Time Crystals are spent once and are never filled in again.
+const formKey = account => `ceres:order-form:v1:${account}`;
+function readOrderForms(account) {
+  try { return JSON.parse(localStorage.getItem(formKey(account))) || {}; } catch { return {}; }
+}
+export function buildingOrderForm(deedUid, account = BOARD?.player) {
+  const form = account && readOrderForms(account)[deedUid];
+  return form && typeof form.symbol === 'string' && form.qty > 0 && form.qty <= 100000 ? form : null;
+}
+export function rememberBuildingOrderForm(deedUid, { symbol, qty, net, source, dest }, account = BOARD?.player) {
+  if (!account || !symbol || !(qty > 0 && qty <= 100000)) return;
+  try { localStorage.setItem(formKey(account), JSON.stringify({ ...readOrderForms(account), [deedUid]: { symbol, qty, net: Boolean(net), source, dest } })); } catch { /* only a convenience */ }
+}
+
+// The last amount of the New work order screen, always as the minimum that arrives. v1 also held sizes before tax.
+const orderQuantityKey = account => `ceres.order-quantity.v2:${account}`;
 
 export function lastWorkOrderQuantity(account = BOARD?.player) {
   try {

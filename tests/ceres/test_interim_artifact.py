@@ -11,7 +11,7 @@ from ceres.app import create_app
 from ceres.config import CeresConfig
 from tests.ceres.conftest import build_report_quick
 
-PLAYER = "player0007"
+PLAYER = "player0008"
 
 
 class _FakeCapture:  # calls `on_bulk_ready` (the interim publish) and lets the test look at the window

@@ -60,7 +60,7 @@ def _report() -> dict:
         "bonus_assets": [],
         "cards": [_card("idle"), _card("cooling", end="2026-09-14T00:00:00Z"), _card("dead", survival="2026-09-20T00:00:00Z")],
         "unassigned_items": {},
-        "query": {"player": "player0007"},
+        "query": {"player": "player0008"},
     }
 
 
@@ -253,7 +253,7 @@ def _client(tmp_path, monkeypatch, report):
 
 
 HEADERS = {"Origin": "http://testserver"}
-URL = "/api/board-plans/evaluate?player=player0007"
+URL = "/api/board-plans/evaluate?player=player0008"
 
 
 def test_route_is_capture_bound_and_makes_no_network_call(tmp_path, monkeypatch, no_network):

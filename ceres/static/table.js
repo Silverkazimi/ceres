@@ -265,7 +265,7 @@ export function render(isNewDataset) {
   }
 
   // Idle cards ( board-fix batch, item 3 follow-on): GET /api/board no longer
-  // embeds the idle_cards array at all -- measured live against player0007's
+  // embeds the idle_cards array at all -- measured live against player0008's
   // fully-captured account, 2026-08-21: it was 89% of the ENTIRE board payload
   // (3.04 MB of 3.4 MB), bigger by far than every plot row's own `workers` field
   // combined. The "Idle cards"/"Unassigned bonus assets" sections that used to
@@ -629,7 +629,7 @@ export function onTableScroll() {
   if (isMobileBoardTier()) return;
   // Below VIRTUALIZE_THRESHOLD, tableWindow() always returns [0, total]
   // there is never a window change to react to. Bailing here (measured
-  // regression, player0007 59.5fps -> 15.0fps) skips captureTableAnchor()'s
+  // regression, player0008 59.5fps -> 15.0fps) skips captureTableAnchor()'s
   // per-node getBoundingClientRect() scan, which otherwise runs on every
   // scroll frame for a plot count that will never actually re-window.
   if (CURRENT_ROWS.length <= VIRTUALIZE_THRESHOLD) return;
