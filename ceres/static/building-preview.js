@@ -334,7 +334,7 @@ export function specializationSummaryHtml(target, symbol) {
 }
 
 export function buildingFactsHtml(target, { compact = false, liveBuilding = target } = {}) {
-  if (!target) return '';
+  if (!target || target.level === '?') return ''; // level unknown: no figures to state
   const pp = target.pp_per_hour;
   const art = compact ? null : buildingArtPath(target.name, target.level);
   const available = new Set(compact ? [] : buildingOutputSymbols(liveBuilding));

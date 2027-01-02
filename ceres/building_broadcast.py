@@ -14,7 +14,7 @@ from fides_land.render import allowlist_rules, evaluate_allowlist
 
 from .notices import notice_catalog
 from .transaction_identity import app_identity
-from .land199_buildings import STATIC_BY_NAME, building_identity, building_projection, food_discount
+from .land199_buildings import STATIC_BY_NAME, building_construction, building_identity, building_projection, food_discount
 from .worksite_swap import clearing_pp_required
 
 STATIC = json.loads((Path(__file__).with_name("land199_buildings_static.json")).read_text())
@@ -92,6 +92,8 @@ def build_building_preview(report: dict[str, Any], deed_uid: str, *, account: st
     facts = plot.get("facts") or {}
     if str(facts.get("status") or "").lower() == "kingdom":
         raise LandOpError("buildings cannot be constructed on a Keep or Castle plot")
+    if building_construction(facts) is not None:
+        raise LandOpError("A building is already under construction on this plot.")
     building = BY_SHORT.get(bldg_type)
     if building is None:
         raise LandOpError(f"unknown building shorthand {bldg_type!r}")

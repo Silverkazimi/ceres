@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.18.5
+
+- Optional: with `CERES_SECOND_ADDRESS` set, the browser offers a second address when the usual one does not answer.
+
+## 1.18.4
+
+- A building under construction or being upgraded is treated as a building everywhere, and its Foreman keeps the level badge.
+
+## 1.18.3
+
+- A building under construction or being upgraded is found by the Structure filter.
+
+## 1.18.2
+
+- A building under construction is shown with its progress and the time left, and its workers stay visible.
+- A signed building leaves Changes as soon as the game shows the construction.
+- While a building is under construction, no second building or worksite can be signed for that plot.
+
 ## 1.18.1
 
 - A Runi moves to another plot with one approval, and its removal is never signed twice.

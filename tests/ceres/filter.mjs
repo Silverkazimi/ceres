@@ -36,7 +36,7 @@ const context = vm.createContext({ document, BOARD: { plots }, CERES_RESOURCES: 
   boardFilterLabel: value => value, boardFilterValues: id => el(id).options.filter(o => o.selected).map(o => o.value),
   boardPlanningViewRow: row => row, stagedWorksitePresentation: () => null, rowHasBadge: () => false, plotRegion: () => '',
   S: { CERES_NAV_INCLUDE: null }, plotHasStagedChange: () => false });
-vm.runInContext(`${functionSource('populateFilterOptions')}\n${functionSource('filterWorksiteName')}\n${functionSource('matchesFilters')}`, context);
+vm.runInContext(`${functionSource('populateFilterOptions')}\n${functionSource('rowBuilding')}\n${functionSource('filterWorksiteName')}\n${functionSource('matchesFilters')}`, context);
 context.populateFilterOptions();
 const expected = [...resources.filter(r => r.worksite_name && !['RESEARCH', 'AURA'].includes(r.symbol)).map(r => r.worksite_name),
   'Mill', 'Sawmill', 'Foundry', 'Blast Furnace', 'Runology Tower', 'Aura Lab', 'Artifice Assembly', 'Arcane Dispensary'];
@@ -54,6 +54,25 @@ assert.equal(context.matchesFilters(plots[1]), true);
 assert.equal(context.matchesFilters({worksite_type: 'Mill', resource: 'GRAIN'}), true);
 assert.equal(context.matchesFilters({building: {name: 'Foundry'}}), false);
 assert.equal(context.matchesFilters({planned_building: {name: 'Mill'}, resource: 'GRAIN'}), true);
+// The row carries its building also while that is being built or upgraded.
+const upgrading = { plot: '41-8-61', plot_status: 'natural', is_construction: true, resource: null, building: { name: 'Runology Tower', level: 3 } };
+selected('Runology Tower');
+assert.equal(context.matchesFilters(upgrading), true);
+assert.equal(context.matchesFilters({ ...upgrading, is_construction: false }), true);
+assert.equal(context.matchesFilters({ ...upgrading, building: null }), false);
+selected('Mill');
+assert.equal(context.matchesFilters(upgrading), false);
+const planned = { ...upgrading, building: null, planned_structure: 'GRAIN', worksite_type: 'Grain Farm', resource: 'GRAIN' };
+selected('GRAIN');
+assert.equal(context.matchesFilters(planned), true);
+selected('Runology Tower');
+assert.equal(context.matchesFilters(planned), false);
+selected(null);
+for (const o of el('status-filter').options) o.selected = o.value === 'building';
+assert.equal(context.matchesFilters(upgrading), true);
+for (const o of el('status-filter').options) o.selected = o.value === 'worksite';
+assert.equal(context.matchesFilters(upgrading), false);
+for (const o of el('status-filter').options) o.selected = false;
 selected('GRAIN');
 assert.equal(context.matchesFilters({resource: 'GRAIN'}), true);
 assert.equal(context.matchesFilters({resource: 'GRAIN', building: {name: 'Mill'}}), false);

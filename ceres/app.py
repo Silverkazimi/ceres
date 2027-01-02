@@ -52,6 +52,7 @@ from .routes_wallet_transfer import router as wallet_transfer_router
 from .routes_market_purchase import router as market_purchase_router  # checkout (Buy from Ceres)
 from .routes_combinables import router as combinables_router  # find combinables (read only)
 from .routes_purchase_history import router as purchase_history_router  # on-demand purchases
+from .route_fallback import register_route_fallback, with_route_fallback
 from .routes_styleguide import router as styleguide_router  # living style guide (read only)
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -355,6 +356,8 @@ def create_app(config: CeresConfig | None = None) -> FastAPI:
     )
     app.mount("/static", _NoCacheStaticFiles(directory=str(STATIC_DIR)), name="static")
 
+    register_route_fallback(app)
+
     @app.get("/")
     def index(request: Request) -> Response:
         # Version hygiene (board-polish batch 11): the version
@@ -402,6 +405,7 @@ def create_app(config: CeresConfig | None = None) -> FastAPI:
         # tokens in the first place. `/static/assets/*`'s own long
         # `immutable` caching (`_CachedStaticFiles`, above) is UNCHANGED
         # this only touches the document response itself.
+        html = with_route_fallback(html)
         etag = f'"{hashlib.sha256(html.encode("utf-8")).hexdigest()[:32]}"'
         # the CSP is built from this exact HTML, so every inline script is hashed as served.
         headers = {"Cache-Control": "no-cache, must-revalidate", "ETag": etag, **csp_header(html, handler_hashes)}
@@ -418,6 +422,7 @@ def create_app(config: CeresConfig | None = None) -> FastAPI:
 
         html = _stamp_import_map(stamp_version_tokens((STATIC_DIR / "cards.html").read_text(encoding="utf-8")))
         html = html.replace("{{CERES_LAND199}}", "true" if land199_active() else "false")
+        html = with_route_fallback(html)
         etag = f'"{hashlib.sha256(html.encode("utf-8")).hexdigest()[:32]}"'
         headers = {"Cache-Control": "no-cache, must-revalidate", "ETag": etag, **csp_header(html, handler_hashes)}
         if request.headers.get("if-none-match") == etag:

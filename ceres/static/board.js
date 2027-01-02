@@ -1395,8 +1395,13 @@ function populateFilterOptions() {
   restoreBoardFilterChoices();
 }
 
+// The row carries its building also while that is being built or upgraded (ceres/board.py).
+function rowBuilding(row) {
+  return row.planned_building || row.building || null;
+}
+
 function filterWorksiteName(row) {
-  const building = row.planned_building?.name || row.building?.name;
+  const building = rowBuilding(row)?.name;
   if (building) return building;
   // A named worksite wins over an old production resource during construction.
   const name = row.worksite_type || row.worksite;
@@ -1409,7 +1414,7 @@ export function matchesFilters(row) {
   // badges): planned worker names, plan badges. In Live this is the row itself.
   row = boardPlanningViewRow(row);
   const stagedStructure = row.planning_view ? null : stagedWorksitePresentation(row);
-  const building = stagedStructure ? stagedStructure.building : row.planned_building || row.building;
+  const building = stagedStructure ? stagedStructure.building : rowBuilding(row);
   const worksite = stagedStructure ? stagedStructure.resource : row.resource;
   if (S.CERES_NAV_INCLUDE && row.deed_uid === S.CERES_NAV_INCLUDE) return true; // a jumped-to plot outside the filters
   const text = document.getElementById('text-filter').value.trim().toLowerCase();

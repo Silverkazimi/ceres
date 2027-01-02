@@ -435,7 +435,7 @@ def work_order_plan(deed_uid: str, body: dict[str, Any], request: Request, playe
     try:
         board = project_board(report, load_details_by_id(), lean=True)
         rates = {row["deed_uid"]: row["building"]["pp_per_hour"] for row in board["plots"]
-                 if row.get("building") and (row["building"].get("pp_per_hour") or 0) > 0
+                 if row.get("building") and row.get("is_construction") is not True and (row["building"].get("pp_per_hour") or 0) > 0
                  and math.isfinite(row["building"]["pp_per_hour"])}
         now = datetime.now(timezone.utc)
         args = (report, deed_uid, account, kind, goal, regional, wallet_balance, active)

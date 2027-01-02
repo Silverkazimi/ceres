@@ -19,7 +19,7 @@ from fides_land.render import allowlist_rules, evaluate_allowlist
 
 from . import aura_lab_state, land199
 from .card_browser import plot_label
-from .land199_buildings import building_identity
+from .land199_buildings import building_construction, building_identity
 from .notices import format_notice, notice_catalog
 from .transaction_identity import app_identity
 from .worksite_swap import ready_worksite_change, swap_control_available, swap_eligibility, legal_targets, worksite_tc_cost
@@ -61,6 +61,8 @@ def build_worksite_change(
     sf = plot.get("staking_facts") or {}
     wf = plot.get("worksite_facts") or {}
     diagnostics = [item.get("type") for item in plot.get("diagnostics", [])]
+    if building_construction(facts) is not None:
+        raise LandOpError(f"a building is already under construction on {display_plot}")
     if not swap_control_available(
         plot_status=facts.get("status"), diagnostics=diagnostics, project_type=wf.get("project_type"),
         allow_first_clear=True,

@@ -178,7 +178,7 @@ def test_checkout_pauses_at_construction_and_resumes_staffing_after_unlock():
         if (errors.length) throw Error(errors.join(','));
         if (prompts.join(',') !== 'core,foreman,construction' || CERES_STAGE[0] !== worker)
           throw Error('Workers must remain staged until construction unlocks their slots');
-        if (!worksiteBuildHtml(id, staged, BOARD.plots[0]).includes('Workers stay staged')) throw Error('Missing construction wait status');
+        if (!worksiteBuildHtml(id, staged, BOARD.plots[0]).includes('Your staged workers wait')) throw Error('Missing construction wait status');
         plot = {...plot, is_construction: false, capacity: {powered_slots: 10}};
         if ((await advanceStagedBuildings(id, () => 'next-run')).length) throw Error('Staffing failed after unlock');
         if (prompts[3] !== 'worker' || CERES_STAGE.length || CERES_STAGED_WORKSITES.has(id))

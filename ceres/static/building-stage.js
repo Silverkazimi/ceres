@@ -3,8 +3,14 @@ export function buildingStageReady(row, build) {
     && Number(row.building.level) >= build.level);
 }
 
+// The game itself shows this building under construction on the plot.
+export function buildingUnderConstruction(row, build) {
+  const change = row?.pending_change;
+  return change?.kind === 'building_construction' && change.to === build.target && Number(change.building?.level) >= build.level;
+}
+
 export function buildingConstructionStarted(row, build) {
-  return Boolean(build.confirmed || (row?.is_construction && row.building?.shorthand === build.target
+  return Boolean(build.confirmed || buildingUnderConstruction(row, build) || (row?.is_construction && row.building?.shorthand === build.target
     && Number(row.building?.level) >= build.level));
 }
 
@@ -44,14 +50,16 @@ export function stagedBuildingPhase(row, build, moves) {
     return !powered && power ? { phase: 'power', move: power } : { phase: 'staff' };
   }
   if (buildingConstructionStarted(row, build)) {
-    return { phase: 'wait', reason: 'Construction signed. Workers stay staged until the new slots unlock.' };
+    const waiting = moves.some(move => move.group_id === 'worker' && move.action !== 'unstake');
+    return { phase: 'wait', reason: waiting
+      ? 'Construction signed. Your staged workers wait until the new slots unlock.' : 'Construction signed.' };
   }
   if (build.txId || build.pendingOperations) {
     return { phase: 'wait', reason: 'Checking the construction signature with the game.' };
   }
   // Uncleared deeds also carry is_construction=true. A real project has
   // separate evidence, and a different project cannot confirm this plan.
-  if (row.pending_change?.kind === 'worksite_change' || row.worksite_completion
+  if (row.pending_change || row.worksite_completion
       || (row.is_construction && (row.building || row.harvest?.construction?.started_at || row.harvest?.construction?.to))) {
     return { phase: 'wait', reason: 'Finish the current plot construction before starting this building.' };
   }

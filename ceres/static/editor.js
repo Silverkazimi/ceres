@@ -1133,7 +1133,9 @@ function renderEditorTile(row, group, index, occupant, options = {}) {
   const staged = !!stagedEntry;
   const inFlight = !!(stagedEntry?.txId && (stagedEntry?.broadcast_at || stagedEntry?.queued_at));
   const inFlightLabel = inFlight ? noticeMessage(catalogNotice('verification_in_flight')) : '';
-  const textOnly = group.capacity > 20 && !row.building; // building slots keep full card art
+  // building slots keep full card art, also while the building is staged, signed or being built.
+  const textOnly = group.capacity > 20 && !row.building && row.pending_change?.kind !== 'building_construction'
+    && !(!boardPlanningActive() && stagedWorksitePresentation(row)?.building);
   const shapeClass = `slot-tile-${editorTileShape(group)}`;
   const focusDecoration = pickerFocusDecoration(row, focusGroup, index);
   if (!occupant) {
@@ -1934,7 +1936,7 @@ export function renderEditorBandContents(row, presentation, { dataReady = true, 
   // Keep the large roster and its scene for any plot that can display more than five workers.
   const usesBuildingRoster = !!worker && (worker.capacity > DEFAULT_WORKER_SLOTS || buildingCapacity
     || Boolean(worksiteStage?.building && !worksiteStage.blueprint)
-    || replacingBuilding);
+    || replacingBuilding || (!planningPlan && pending?.kind === 'building_construction'));
   const powerGroup = groups.find((group) => group.id === 'runi' && group.slots[0])
     || groups.find((group) => group.id === 'power_core' && group.slots[0])
     || groups.find((group) => group.id === 'runi');
@@ -2151,7 +2153,7 @@ export function renderEditorBandContents(row, presentation, { dataReady = true, 
     && !strongestBuildingForeman(renderRow, worker.slots)
       ? '<div class="building-foreman-required" role="status">Foreman required for production. Stake a land-ability card.</div>' : '';
   const buildingDetails = stagedBuildingFacts && usesBuildingRoster
-    ? `<details class="building-detail-disclosure"><summary${terrainArt ? ` style="--building-details-art: url('${esc(terrainArt)}')"` : ''}><span class="ceres-btn ceres-btn--glass" data-control-density="comfortable">Building production details</span></summary>${buildingFactsHtml(stagedBuildingFacts, { liveBuilding: row.building || null })}</details>`
+    ? `<details class="building-detail-disclosure"><summary${terrainArt ? ` style="--building-details-art: url('${esc(terrainArt)}')"` : ''}><span class="ceres-btn ceres-btn--glass" data-control-density="comfortable">${row.building && row.is_construction && !planningPlan && !planned && !stagedBuilding ? 'Production once construction is finished' : 'Building production details'}</span></summary>${buildingFactsHtml(stagedBuildingFacts, { liveBuilding: row.building || null })}</details>`
     : buildingFactsHtml(stagedBuildingFacts, { liveBuilding: row.building || null });
   const pendingBuilding = !dataReady && !error && !row.is_construction && !harvestOptions.planning
     ? stagedBuilding || renderRow.building : null;

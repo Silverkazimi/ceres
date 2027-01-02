@@ -56,7 +56,13 @@ const X_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="
 let BUILDING_MODE = 'construct';
 let buildingForm = null;
 
+// The plot's building is being built or upgraded: it can be looked at, but not upgraded, replaced or given work.
+function buildingInProgress(row) {
+  return Boolean(row?.building && row.is_construction && !boardPlanningActive());
+}
+
 function availableBuildingTargets(row) {
+  if (buildingInProgress(row)) return [];
   const level = row.building ? Number(row.building.level) + 1 : 1;
   return (row.building_targets || []).filter(target =>
     target.level === level && (!row.building || target.name === row.building.name));
@@ -259,12 +265,12 @@ function manageBuildingHtml(row) {
   const overview = `<section class="hm-card ws-manage-current" data-worksite-section="current">
     <header class="ws-manage-heading">
       <img class="ws-manage-art" src="${buildingArtPath(building.name, building.level)}" alt="">
-      <div><h3>${esc(building.name)}</h3><span class="ws-manage-level">Level ${esc(String(building.level))}</span></div>
+      <div><h3>${esc(building.name)}</h3><span class="ws-manage-level">Level ${esc(String(building.level))}${buildingInProgress(row) ? ' · under construction' : ''}</span></div>
     </header>
     <dl class="ws-manage-stats">${stats.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
     ${currentBuildingOutputsHtml(building)}
   </section>`;
-  const upgrade = buildingSelectorHtml(row) || `<section class="hm-card ws-manage-no-upgrade"><h3>${availableBuildingTargets(row).length ? 'Choose the next upgrade above' : 'No further upgrade available'}</h3></section>`;
+  const upgrade = buildingSelectorHtml(row) || `<section class="hm-card ws-manage-no-upgrade"><h3>${buildingInProgress(row) && Number(building.level) < 5 ? 'The next upgrade is possible once construction is finished' : availableBuildingTargets(row).length ? 'Choose the next upgrade above' : 'No further upgrade available'}</h3></section>`;
   return `<div class="ws-manage-layout">${overview}${upgrade}</div>`;
 }
 
@@ -850,6 +856,7 @@ function buildingActionsHtml(row) {
   const button = (hook, label, primary = false, disabled = false) => `<button type="button" class="ceres-btn ceres-btn--${primary ? 'primary' : 'secondary'}" data-control-density="comfortable" ${hook}${disabled ? ' disabled' : ''}>${label}</button>`;
   const signOrder = () => `<span class="wallet-sign-pair">${walletControlsHtml()}
     <button type="button" class="hm-btn ceres-btn ceres-btn--primary" data-order-sign data-control-density="comfortable" data-control-case="commit" disabled>${walletSignLabelHtml()}</button></span>`;
+  if (buildingInProgress(row)) return '';
   if (BUILDING_MODE === 'place') return `<span class="ws-order-draft-actions">
     ${button('data-order-save-draft', 'Stage order')}${button('data-order-edit-cancel hidden', 'Cancel change')}${button('data-order-view-changes', 'View Changes (0)', false, true)}
     ${button('data-order-plan-materials', 'Preview material plan')}
@@ -1959,6 +1966,7 @@ function renderWorksiteFooter(overlay, row = worksiteModalRow(overlay)) {
   const schedule = overlay.querySelector('[data-order-schedule]');
   if (schedule) schedule.hidden = BUILDING_MODE !== 'place';
   navigation.innerHTML = overlay.dataset.screen === 'orders' || boardPlanningActive() || row.worksite_completion ? ''
+    : buildingInProgress(row) ? ''
     : row.building && viewName === 'overview' ? structureSwitchButton('Switch structure', 'switch')
     : !row.building && viewName === 'build' ? structureSwitchButton('Back to structures', 'switch')
     : !row.building && viewName === 'switch' && (row.swap_targets || []).some(target => target.is_current)
@@ -2133,6 +2141,7 @@ async function refreshSavedSpecialties(row, overlay, openId) {
 export async function openWorksiteModal(row, { screen = 'structure' } = {}) {
   if (!row) return;
   if (screen === 'orders' && (!row.building || row.is_construction || boardPlanningActive())) return;
+  if (row.pending_change?.building && !boardPlanningActive()) return; // a building in progress: nothing can change until it is built
   const isConstruction = row.is_construction || row.harvest?.state === 'construction' || row.pending_change?.kind === 'worksite_change';
   if (!boardPlanningActive() && !row.worksite_completion && isConstruction) {
     try {

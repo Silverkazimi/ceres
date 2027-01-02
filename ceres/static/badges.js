@@ -746,17 +746,18 @@ function pendingChangeChip(row) {
   const change = row?.pending_change;
   if (!change) return null;
   const toLabel = change?.to_label || change?.to || 'a new worksite';
+  const what = change?.kind === 'building_construction' ? 'Construction' : 'Worksite change';
   if (change?.stalled) {
     // "stalled", never a countdown to the year-116104 overflow date
     // build_pending_change already guards against (the internal rules/plan §4.3).
-    const tip = { title: 'Worksite change stalled', body: `This plot produces no PP, so the build toward ${toLabel} is not progressing.`, peer: 'plot_pending' };
+    const tip = { title: `${what} stalled`, body: `This plot produces no PP, so the build toward ${toLabel} is not progressing.`, peer: 'plot_pending' };
     return `<span class="${badgeClasses('pending_change_stalled', 'badge-problem', 'pending_change')}"${tipAttrs(tip)}>Stalled</span>`;
   }
   const when = change?.ready_at ? humanizeInstant(change.ready_at) : null;
   const pct = change?.progress_pct !== null && change?.progress_pct !== undefined ? `${Math.round(change.progress_pct * 100)}%` : null;
   const hasReadyTime = Boolean(when?.absolute && when?.relative);
   const tip = {
-    title: 'Worksite change under way',
+    title: `${what} under way`,
     ...(pct ? { key: `${pct} built` } : {}),
     body: hasReadyTime ? `Building ${toLabel}. Ready ${when.absolute} (${when.relative}).` : `Building ${toLabel}. Ready time unknown.`,
     peer: 'plot_pending',
@@ -999,7 +1000,8 @@ export function foodPerHourCell(row) {
   const building = row?.planned_building || row?.building;
   if (building) {
     // a building plot eats its Elemental Food (the Mill: Grain) per PP of work-order effort.
-    if (building.food_per_hour == null) return { tip: '', html: '—' };
+    // No work order runs before the building is finished, so nothing is eaten.
+    if (building.food_per_hour == null || (row.is_construction && !row.planned_building)) return { tip: '', html: '—' };
     const icon = `<img class="dec-stake-icon" src="${ASSET_BASE}/resources/${building.food_symbol === 'GRAIN' ? 'grain.png' : `${building.food_symbol.toLowerCase()}_200.webp`}" alt="" aria-hidden="true">`;
     const tip = { title: `${building.food_label} per hour`, body: `${num(building.pp_per_hour, 0)} PP/hour × ${building.food_per_pp} ${building.food_label} per table PP ÷ ${num(1 - building.discount, 2)} (level ${building.level} work-order discount cuts effort, not food)${building.food_discount ? ` × ${num(1 + building.food_discount, 2)} (Rationing)` : ''} = ${num(building.food_per_hour, 2)} ${building.food_label}/hour while work orders run. Paid upfront with each order.` };
     return { tip: tipAttrs(tip), html: `${num(building.food_per_hour, 2)}${icon}` };

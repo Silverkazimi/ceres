@@ -33,7 +33,7 @@ import { buildChangesModel } from './changes-model.js';
 import { constructionCardHtml } from './construction-card.js';
 import { fetchPickerPage, handleSlotEditorClick } from './picker-actions.js';
 import { signStagedWorksiteBuild, prepareStagedWorksiteBuild, readStagedBuildingQuote, signStagedBuilding, buildingBoxCountHtml, currentBuildingBoxCount, refreshBuildingBoxCount } from './worksite.js';
-import { alreadyStakedBuildingWorkers, buildingConstructionStarted, buildingPhaseLabel, buildingPrerequisites, buildingStageReady, readyBeforeUpgrade, removesBuildingNeed, stagedBuildingPhase, waitsForBuilding } from './building-stage.js';
+import { alreadyStakedBuildingWorkers, buildingConstructionStarted, buildingPhaseLabel, buildingPrerequisites, buildingStageReady, buildingUnderConstruction, readyBeforeUpgrade, removesBuildingNeed, stagedBuildingPhase, waitsForBuilding } from './building-stage.js';
 import { stagedStructureUndoHtml } from './staged-worksite-view.js';
 import { buildingCostEntries, buildingDecFundingHtml, buildingDecShortfallMessage, buildingMaterialFundingHtml } from './building-preview.js';
 import { constructionModel, constructionRowHtml } from './feed-changes.js';
@@ -1298,14 +1298,18 @@ export function renderCheckoutSurface() {
   button.classList.remove('is-checking'); // the check is done
   if (button.getAttribute('data-tip')?.startsWith('Checking ')) button.removeAttribute('data-tip');
   if (!CERES_WORKSITE_SIGNING && !pendingStagePlanCount()) {
-    let completed = false;
+    const completed = [];
     for (const [id, build] of CERES_STAGED_WORKSITES) {
       if (build.kind !== 'building' || !build.confirmed || CERES_STAGE.some(move => move.deed_uid === id)) continue;
-      if (!buildingStageReady(BOARD?.plots.find(plot => plot.deed_uid === id), build)) continue;
+      const plot = BOARD?.plots.find(item => item.deed_uid === id);
+      if (!buildingStageReady(plot, build) && !buildingUnderConstruction(plot, build)) continue;
       CERES_STAGED_WORKSITES.delete(id);
-      completed = true;
+      completed.push(id);
     }
-    if (completed) persistStagePlans();
+    if (completed.length) {
+      persistStagePlans();
+      completed.forEach(id => updateMountedRow(id)); // drawn with the staged building a moment ago
+    }
   }
   const model = buildChangesModel(CERES_STAGE, (entry) => stageSetAside(entry) || (entry._worksite_parked_reason ? "blocked" : null));
   model.constructions = constructionModel();
